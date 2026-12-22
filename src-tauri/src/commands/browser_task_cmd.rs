@@ -217,6 +217,7 @@ pub fn record_browser_task_step(
     tool: &str,
     tab_id: Option<&str>,
     mode: Option<&str>,
+    action: Option<&str>,
     url: Option<&str>,
     tab_title: Option<&str>,
     ok: bool,
@@ -243,6 +244,9 @@ pub fn record_browser_task_step(
         }
         if let Some(m) = mode.map(str::trim).filter(|s| !s.is_empty()) {
             step.insert("mode".into(), json!(m));
+        }
+        if let Some(a) = action.map(str::trim).filter(|s| !s.is_empty()) {
+            step.insert("action".into(), json!(a));
         }
         if let Some(u) = url.map(str::trim).filter(|s| !s.is_empty()) {
             step.insert("url".into(), json!(u));
@@ -405,6 +409,7 @@ mod tests {
             tool,
             tab,
             Some("page"),
+            None,
             Some("https://example.com/a"),
             Some("示例页"),
             true,
@@ -480,6 +485,7 @@ mod tests {
             &long_goal,
             None,
             "browser_tabs",
+            None,
             None,
             None,
             None,

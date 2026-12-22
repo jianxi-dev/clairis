@@ -27,10 +27,10 @@ mod xmind_viewer;
 
 use commands::ai_agent_cmd::{agent_cancel, run_agent_turn};
 use commands::browser_cmd::{
-    browser_back, browser_clear_site_data, browser_close, browser_extract, browser_favicon,
-    browser_find, browser_forward, browser_hide, browser_navigate, browser_open,
-    browser_open_external, browser_reload, browser_set_bounds, browser_show,
-    browser_show_history_window,
+    browser_action_exec, browser_action_probe, browser_back, browser_clear_site_data,
+    browser_close, browser_extract, browser_favicon, browser_find, browser_forward, browser_hide,
+    browser_navigate, browser_open, browser_open_external, browser_reload, browser_set_bounds,
+    browser_show, browser_show_history_window,
 };
 use commands::browser_history::{
     browser_history_clear, browser_history_list, browser_history_remove,
@@ -711,6 +711,8 @@ pub fn run() {
             browser_open_external,
             browser_find,
             browser_extract,
+            browser_action_probe,
+            browser_action_exec,
             browser_favicon,
             browser_navigate,
             browser_back,

@@ -642,12 +642,38 @@ pub fn tool_schemas() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "browser_action",
+                "description": "执行浏览器动作：低风险 navigate / open / back / forward / reload / find / scroll 直接执行；高副作用 click / type / download 需用户在确认卡确认后才会执行。不接受 path；url 仅 http/https；tabId 限当前或已附加页签。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["navigate", "open", "back", "forward", "reload", "find", "scroll", "click", "type", "download"],
+                            "description": "动作名：低风险 navigate/open/back/forward/reload/find/scroll；确认档 click/type/download"
+                        },
+                        "tabId": { "type": "string", "description": "可选，当前或已附加浏览器页签 id" },
+                        "url": { "type": "string", "description": "navigate / open / download 的 http(s) URL" },
+                        "query": { "type": "string", "description": "find 的查询词" },
+                        "direction": { "type": "string", "enum": ["up", "down", "top", "bottom"], "description": "scroll 方向" },
+                        "amount": { "type": "integer", "description": "scroll 步长（缺省 600，钳制 ≤2000）" },
+                        "selector": { "type": "string", "description": "click / type 目标的 CSS selector" },
+                        "text": { "type": "string", "description": "type 输入的文本" }
+                    },
+                    "required": ["action"],
+                    "additionalProperties": false
+                }
+            }
+        }),
     ]
 }
 
 /// 全部工具 schema 是否含 `path` 属性（安全边界：模型不得传路径）。
 fn new_tool_schemas_have_no_path() -> bool {
-    const NEW_TOOLS: [&str; 9] = [
+    const NEW_TOOLS: [&str; 10] = [
         "doc_outline",
         "doc_read_units",
         "suggestion_create",
@@ -657,6 +683,7 @@ fn new_tool_schemas_have_no_path() -> bool {
         "table_query",
         "browser_tabs",
         "browser_read",
+        "browser_action",
     ];
     tool_schemas()
         .iter()
@@ -1165,6 +1192,251 @@ pub fn browser_tabs_result(browser: &BrowserToolScope) -> Value {
         })
         .collect();
     json!(items)
+}
+
+// ── browser_action 工具（browser-agent-actions-6b D1 / D2 / D8）──────────
+
+/// 低风险动作（用户发起的任务内免确认直接执行）。
+pub const BROWSER_ACTION_LOW_RISK: [&str; 7] = [
+    "navigate", "open", "back", "forward", "reload", "find", "scroll",
+];
+/// 高副作用动作（必须经确认卡确认后才执行）。
+pub const BROWSER_ACTION_CONFIRM_TIER: [&str; 3] = ["click", "type", "download"];
+/// scroll 默认步长 / 上限（钳制口径）。
+pub const BROWSER_ACTION_SCROLL_DEFAULT: u32 = 600;
+pub const BROWSER_ACTION_SCROLL_MAX: u32 = 2000;
+
+/// 动作分档：`Some("low")` / `Some("confirm")` / `None`（未知动作）。
+pub fn browser_action_tier(action: &str) -> Option<&'static str> {
+    if BROWSER_ACTION_LOW_RISK.contains(&action) {
+        Some("low")
+    } else if BROWSER_ACTION_CONFIRM_TIER.contains(&action) {
+        Some("confirm")
+    } else {
+        None
+    }
+}
+
+/// 动作是否需要既有浏览器页签（open / download 不需要）。
+fn browser_action_needs_tab(action: &str) -> bool {
+    !matches!(action, "open" | "download")
+}
+
+/// `browser_action` 执行计划（纯数据结构，供单测与派发共用）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrowserActionPlan {
+    pub action: String,
+    pub tier: &'static str,
+    pub tab_id: Option<String>,
+    pub url: Option<String>,
+    pub query: Option<String>,
+    pub direction: Option<String>,
+    pub amount: Option<u32>,
+    pub selector: Option<String>,
+    pub text: Option<String>,
+}
+
+fn str_arg(args: &Value, key: &str) -> Option<String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// `browser_action` 纯函数前置校验 + 计划（design D1 / D8）：拒绝 `path`、
+/// 校验动作枚举、url 仅 http/https、tabId 授权、find / scroll / click / type
+/// 参数与 scroll 步长钳制。任何错误都在执行前返回，保证零调用。
+pub fn browser_action_plan(
+    args: &Value,
+    scope: &SessionSourceScope,
+) -> Result<BrowserActionPlan, String> {
+    if let Some(err) = reject_path(args, "browser_action") {
+        return Err(err);
+    }
+    let action = str_arg(args, "action").unwrap_or_default();
+    let Some(tier) = browser_action_tier(&action) else {
+        return Err(tool_error(
+            "validation",
+            format!("未知 browser_action 动作: `{action}`"),
+        ));
+    };
+    let url_like = matches!(action.as_str(), "navigate" | "open" | "download");
+    if !url_like && args.get("url").is_some() {
+        return Err(tool_error(
+            "validation",
+            format!("动作 `{action}` 不接受 url 参数"),
+        ));
+    }
+    let mut url = None;
+    if url_like {
+        let raw = str_arg(args, "url").unwrap_or_default();
+        if raw.is_empty() {
+            return Err(tool_error(
+                "validation",
+                format!("动作 `{action}` 需要 http(s) url"),
+            ));
+        }
+        match crate::commands::browser_cmd::validate_url(&raw) {
+            Ok(parsed) => url = Some(parsed.to_string()),
+            Err(e) => return Err(tool_error("validation", e.to_string())),
+        }
+    }
+    let mut tab_id = None;
+    if browser_action_needs_tab(&action) {
+        match resolve_browser_read_tab(args, scope) {
+            Ok(id) => tab_id = Some(id),
+            Err(err) => return Err(err),
+        }
+    }
+    let mut query = None;
+    let mut direction = None;
+    let mut amount = None;
+    let mut selector = None;
+    let mut text = None;
+    match action.as_str() {
+        "find" => {
+            let q = str_arg(args, "query").unwrap_or_default();
+            if q.is_empty() {
+                return Err(tool_error("validation", "find 需要非空 query"));
+            }
+            query = Some(q);
+        }
+        "scroll" => {
+            let dir = str_arg(args, "direction").unwrap_or_else(|| "down".to_string());
+            if !matches!(dir.as_str(), "up" | "down" | "top" | "bottom") {
+                return Err(tool_error(
+                    "validation",
+                    format!("非法 scroll 方向: `{dir}`（up / down / top / bottom）"),
+                ));
+            }
+            let raw_amount = args
+                .get("amount")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32)
+                .unwrap_or(BROWSER_ACTION_SCROLL_DEFAULT);
+            direction = Some(dir);
+            amount = Some(raw_amount.clamp(1, BROWSER_ACTION_SCROLL_MAX));
+        }
+        "click" | "type" => {
+            let sel = str_arg(args, "selector").unwrap_or_default();
+            if sel.is_empty() {
+                return Err(tool_error(
+                    "validation",
+                    format!("动作 `{action}` 需要非空 selector"),
+                ));
+            }
+            selector = Some(sel);
+            if action == "type" {
+                text = Some(
+                    args.get("text")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        _ => {}
+    }
+    Ok(BrowserActionPlan {
+        action,
+        tier,
+        tab_id,
+        url,
+        query,
+        direction,
+        amount,
+        selector,
+        text,
+    })
+}
+
+/// `browser_action` 桌面执行入口（design D1 / D2 / D8）：低风险动作直接执行；
+/// 确认档返回 `confirmation_required`（未确认前零执行）。
+pub fn dispatch_browser_action(
+    app: &tauri::AppHandle,
+    args: &Value,
+    scope: &SessionSourceScope,
+) -> Result<String, AgentError> {
+    let plan = match browser_action_plan(args, scope) {
+        Ok(plan) => plan,
+        Err(err) => return Ok(err),
+    };
+    if plan.tier == "confirm" {
+        return Ok(tool_error(
+            "confirmation_required",
+            format!(
+                "动作 `{}` 需要用户在确认卡确认后才会执行（未确认前不执行）",
+                plan.action
+            ),
+        ));
+    }
+    let result: Result<Value, String> = match plan.action.as_str() {
+        "navigate" => {
+            let tab = plan.tab_id.clone().unwrap_or_default();
+            let url = plan.url.clone().unwrap_or_default();
+            crate::commands::browser_cmd::browser_navigate(tab, url)
+                .map(|_| json!({ "action": "navigate", "url": plan.url }))
+                .map_err(|e| e.to_string())
+        }
+        "open" => {
+            let url = plan.url.clone().unwrap_or_default();
+            crate::commands::browser_cmd::emit_action_open(app, &url);
+            Ok(json!({ "action": "open", "url": url, "newTab": true }))
+        }
+        "back" => {
+            let tab = plan.tab_id.clone().unwrap_or_default();
+            crate::commands::browser_cmd::browser_back(app.clone(), tab)
+                .map(|_| json!({ "action": "back" }))
+                .map_err(|e| e.to_string())
+        }
+        "forward" => {
+            let tab = plan.tab_id.clone().unwrap_or_default();
+            crate::commands::browser_cmd::browser_forward(app.clone(), tab)
+                .map(|_| json!({ "action": "forward" }))
+                .map_err(|e| e.to_string())
+        }
+        "reload" => {
+            let tab = plan.tab_id.clone().unwrap_or_default();
+            crate::commands::browser_cmd::browser_reload(tab)
+                .map(|_| json!({ "action": "reload" }))
+                .map_err(|e| e.to_string())
+        }
+        "find" => {
+            let tab = plan.tab_id.clone().unwrap_or_default();
+            let q = plan.query.clone().unwrap_or_default();
+            crate::commands::browser_cmd::browser_find(tab, "find".into(), Some(q))
+                .map(|_| json!({ "action": "find", "query": plan.query }))
+                .map_err(|e| e.to_string())
+        }
+        "scroll" => {
+            let tab = plan.tab_id.clone().unwrap_or_default();
+            tauri::async_runtime::block_on(
+                crate::commands::browser_cmd::browser_action_exec(
+                    tab,
+                    "scroll".into(),
+                    None,
+                    None,
+                    plan.direction.clone(),
+                    plan.amount,
+                    None,
+                ),
+            )
+            .map(|_| {
+                json!({
+                    "action": "scroll",
+                    "direction": plan.direction,
+                    "amount": plan.amount,
+                })
+            })
+            .map_err(|e| e.to_string())
+        }
+        other => Err(format!("不支持的动作: {other}")),
+    };
+    match result {
+        Ok(value) => Ok(tool_ok(value)),
+        Err(message) => Ok(tool_error("browser_action_failed", message)),
+    }
 }
 
 // ── browser_read 工具（design D4 / D5 / D9）───────────────────────────
@@ -2614,6 +2886,10 @@ pub fn dispatch_tool_with_scope(
             "browser_read",
             "browser_read 需要桌面运行时（AppHandle），无法在无运行时执行",
         ))),
+        "browser_action" => Ok(tool_err(&AgentError::tool(
+            "browser_action",
+            "browser_action 需要桌面运行时（AppHandle），无法在无运行时执行",
+        ))),
         other => Ok(tool_err(&AgentError::tool(
             other,
             format!("未知工具 {other}"),
@@ -2747,23 +3023,43 @@ fn record_browser_task_step_hook(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let (tab_id, mode) = if tool == "browser_read" {
-        let explicit = args
-            .get("tabId")
+    let action = if tool == "browser_action" {
+        args.get("action")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    } else {
+        None
+    };
+    let explicit_tab = args
+        .get("tabId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let (tab_id, mode) = if tool == "browser_read" {
         (
-            explicit.or(active).map(str::to_string),
+            explicit_tab.or(active).map(str::to_string),
             args.get("mode").and_then(Value::as_str).map(str::to_string),
         )
+    } else if tool == "browser_action" {
+        (explicit_tab.or(active).map(str::to_string), None)
     } else {
         (active.map(str::to_string), None)
     };
     let tab_summary = tab_id
         .as_deref()
         .and_then(|id| scope.browser.tabs.iter().find(|t| t.tab_id.trim() == id));
-    let url = tab_summary.map(|t| t.url.as_str());
+    let url_override = if tool == "browser_action" {
+        args.get("url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    } else {
+        None
+    };
+    let url = url_override.as_deref().or(tab_summary.map(|t| t.url.as_str()));
     let tab_title = tab_summary.map(|t| t.title.as_str());
     let source_id = if scope.all_sources {
         None
@@ -2789,6 +3085,7 @@ fn record_browser_task_step_hook(
         tool,
         tab_id.as_deref(),
         mode.as_deref(),
+        action.as_deref(),
         url,
         tab_title,
         ok,
@@ -3184,7 +3481,10 @@ async fn run_loop_inner(
                 None,
             );
 
-            if matches!(call.name.as_str(), "browser_tabs" | "browser_read") {
+            if matches!(
+                call.name.as_str(),
+                "browser_tabs" | "browser_read" | "browser_action"
+            ) {
                 record_browser_task_step_hook(
                     base,
                     turn_id,
@@ -4015,12 +4315,12 @@ mod tests {
     }
 
     #[test]
-    fn tool_schemas_cover_sixteen_tools() {
+    fn tool_schemas_cover_seventeen_tools() {
         let names: Vec<String> = tool_schemas()
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names.len(), 16, "工具面应为 16 项");
+        assert_eq!(names.len(), 17, "工具面应为 17 项");
         assert_eq!(
             names,
             vec![
@@ -4040,10 +4340,10 @@ mod tests {
                 "table_query",
                 "browser_tabs",
                 "browser_read",
+                "browser_action",
             ]
         );
         for action in [
-            "browser_action",
             "browser_click",
             "browser_type",
             "browser_download",
@@ -4051,13 +4351,13 @@ mod tests {
         ] {
             assert!(
                 !names.iter().any(|n| n == action),
-                "不得出现动作工具 {action}"
+                "不得出现独立动作工具 {action}"
             );
         }
     }
 
     #[test]
-    fn 工具面无浏览器动作工具且新工具无path_url() {
+    fn 浏览器工具面仅单一browser_action且新工具无path() {
         let schemas = tool_schemas();
         let names: Vec<&str> = schemas
             .iter()
@@ -4065,10 +4365,9 @@ mod tests {
             .collect();
         assert!(names.contains(&"browser_tabs"), "缺 browser_tabs");
         assert!(names.contains(&"browser_read"), "缺 browser_read");
-        // 动作工具一律不得作为 agent 工具出现（含仅作 Tauri 命令的
-        // browser_open / browser_extract）。
+        assert!(names.contains(&"browser_action"), "缺 browser_action");
+        // 独立写动作工具一律不得出现（统一经 browser_action + 确认卡）。
         for action in [
-            "browser_action",
             "browser_click",
             "browser_type",
             "browser_download",
@@ -4077,15 +4376,19 @@ mod tests {
             "browser_input",
             "browser_fill",
             "browser_submit",
+            "browser_upload",
+            "browser_cookie",
+            "browser_keyring",
             "browser_open",
             "browser_extract",
         ] {
             assert!(
                 !names.iter().any(|n| *n == action),
-                "不得出现动作工具 {action}"
+                "不得出现独立动作 / 越权工具 {action}"
             );
         }
-        // browser_tabs / browser_read 的 path / url 属性数严格为 0。
+        // browser_tabs / browser_read 的 path / url 属性数严格为 0；
+        // browser_action 不得含 path（url 仅用于 navigate / open / download）。
         for name in ["browser_tabs", "browser_read"] {
             let schema = schemas
                 .iter()
@@ -4100,6 +4403,153 @@ mod tests {
                 "{name} 的 path/url 属性数须为 0：{props:?}"
             );
         }
+        let schema = schemas
+            .iter()
+            .find(|s| s["function"]["name"].as_str() == Some("browser_action"))
+            .expect("缺 browser_action");
+        let props = schema["function"]["parameters"]["properties"]
+            .as_object()
+            .unwrap();
+        assert_eq!(props.keys().filter(|k| *k == "path").count(), 0);
+        for key in ["action", "tabId", "url", "query", "direction", "amount", "selector", "text"] {
+            assert!(props.contains_key(key), "browser_action 缺属性 {key}");
+        }
+        assert_eq!(
+            props["action"]["enum"],
+            json!(["navigate", "open", "back", "forward", "reload", "find", "scroll", "click", "type", "download"])
+        );
+    }
+
+    fn browser_action_scope() -> SessionSourceScope {
+        SessionSourceScope {
+            browser: BrowserToolScope {
+                active_tab_id: Some("t1".into()),
+                attached_tab_ids: vec!["t2".into()],
+                tabs: vec![
+                    BrowserTabSummary {
+                        tab_id: "t1".into(),
+                        title: "当前页".into(),
+                        url: "https://p1.example/".into(),
+                    },
+                    BrowserTabSummary {
+                        tab_id: "t2".into(),
+                        title: "附加页".into(),
+                        url: "https://p2.example/".into(),
+                    },
+                ],
+            },
+            ..SessionSourceScope::default()
+        }
+    }
+
+    #[test]
+    fn browser_action_分级与低风险计划() {
+        assert_eq!(browser_action_tier("navigate"), Some("low"));
+        assert_eq!(browser_action_tier("scroll"), Some("low"));
+        assert_eq!(browser_action_tier("click"), Some("confirm"));
+        assert_eq!(browser_action_tier("download"), Some("confirm"));
+        assert_eq!(browser_action_tier("eval"), None);
+        let scope = browser_action_scope();
+        let plan = browser_action_plan(
+            &json!({ "action": "navigate", "url": "https://example.com/a" }),
+            &scope,
+        )
+        .unwrap();
+        assert_eq!(plan.tab_id.as_deref(), Some("t1"));
+        assert_eq!(plan.url.as_deref(), Some("https://example.com/a"));
+        let plan = browser_action_plan(
+            &json!({ "action": "scroll", "direction": "up", "amount": 99999 }),
+            &scope,
+        )
+        .unwrap();
+        assert_eq!(plan.tab_id.as_deref(), Some("t1"));
+        assert_eq!(plan.direction.as_deref(), Some("up"));
+        assert_eq!(plan.amount, Some(2000));
+        let plan = browser_action_plan(
+            &json!({ "action": "scroll", "direction": "down" }),
+            &scope,
+        )
+        .unwrap();
+        assert_eq!(plan.amount, Some(600));
+        let plan = browser_action_plan(&json!({ "action": "open", "url": "https://example.com" }), &scope).unwrap();
+        assert_eq!(plan.tab_id, None, "open 不需要既有页签");
+        let plan = browser_action_plan(&json!({ "action": "find", "query": "citrus" }), &scope).unwrap();
+        assert_eq!(plan.query.as_deref(), Some("citrus"));
+        let plan = browser_action_plan(
+            &json!({ "action": "navigate", "url": "https://example.com", "tabId": "t2" }),
+            &scope,
+        )
+        .unwrap();
+        assert_eq!(plan.tab_id.as_deref(), Some("t2"));
+        let err = browser_action_plan(
+            &json!({ "action": "navigate", "url": "https://example.com", "path": "/etc/passwd" }),
+            &scope,
+        )
+        .unwrap_err();
+        assert!(err.contains("validation"), "got {err}");
+    }
+
+    #[test]
+    fn browser_action_拒绝非http_url与未授权tabid_零调用() {
+        let scope = browser_action_scope();
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x"] {
+            let err = browser_action_plan(&json!({ "action": "navigate", "url": bad }), &scope)
+                .unwrap_err();
+            assert!(err.contains("\"ok\":false"), "got {err}");
+            assert!(err.contains("validation"), "got {err}");
+        }
+        let err = browser_action_plan(
+            &json!({ "action": "navigate", "url": "https://example.com", "tabId": "evil" }),
+            &scope,
+        )
+        .unwrap_err();
+        assert!(err.contains("browser_tab_not_authorized"), "got {err}");
+        let err = browser_action_plan(&json!({ "action": "navigate" }), &scope).unwrap_err();
+        assert!(err.contains("validation"), "got {err}");
+        let err = browser_action_plan(
+            &json!({ "action": "click", "selector": "#buy", "url": "https://x.example" }),
+            &scope,
+        )
+        .unwrap_err();
+        assert!(err.contains("不接受 url"), "got {err}");
+        let plan = browser_action_plan(&json!({ "action": "click", "selector": "#buy" }), &scope)
+            .unwrap();
+        assert_eq!(plan.tier, "confirm");
+    }
+
+    #[test]
+    fn browser_action_确认档仅返回确认提示且零执行() {
+        let scope = browser_action_scope();
+        let plan = browser_action_plan(
+            &json!({ "action": "click", "selector": "#buy" }),
+            &scope,
+        )
+        .unwrap();
+        assert_eq!(plan.tier, "confirm");
+        assert_eq!(plan.selector.as_deref(), Some("#buy"));
+        let plan = browser_action_plan(
+            &json!({ "action": "type", "selector": "#email", "text": "me@example.com" }),
+            &scope,
+        )
+        .unwrap();
+        assert_eq!(plan.text.as_deref(), Some("me@example.com"));
+        let plan = browser_action_plan(
+            &json!({ "action": "download", "url": "https://example.com/a.xlsx" }),
+            &scope,
+        )
+        .unwrap();
+        assert_eq!(plan.tier, "confirm");
+        assert_eq!(plan.tab_id, None);
+        let dir = temp_base("browser_action_confirm");
+        let raw = dispatch_tool_with_scope(
+            dir.path(),
+            "browser_action",
+            &json!({ "action": "click", "selector": "#buy" }),
+            &scope,
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["ok"], json!(false));
     }
 
     #[test]
@@ -7368,6 +7818,7 @@ mod tests {
             "browser_read",
             Some("tab-1"),
             Some("page"),
+            None,
             None,
             None,
             true,

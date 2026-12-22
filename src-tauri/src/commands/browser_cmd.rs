@@ -866,6 +866,132 @@ const SELECTION_JS: &str = r#"(function(){
 })();
 "#;
 
+
+/// 动作桥超时（与提取桥对齐的 5 秒级预算）。
+const ACTION_TIMEOUT_SECS: u64 = 5;
+
+/// 动作桥初始化脚本（browser-agent-actions-6b D2）：暴露
+/// `window.__biaoyueAction.run(op, requestId, payload)`，执行结果经既有注入桥
+/// 回传 `action` 消息（带 requestId 供宿主 pending 表关联）。仅执行受控动作：
+/// probe / click / type / scroll / find；不读 cookie / keyring，不发起网络请求。
+const ACTION_JS: &str = r#"(function(){
+  if (window.top !== window) return;
+  if (window.__biaoyueAction) return;
+  var FALLBACK_SCROLL = 600;
+  var MAX_SCROLL = 2000;
+  function safeTrim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function currentUrl() { try { return String(location.href || ''); } catch (e) { return ''; } }
+  function report(payload) {
+    try { if (window.__biaoyueBridge) window.__biaoyueBridge.post('action', payload); } catch (e) {}
+  }
+  function findEl(selector) {
+    var s = String(selector == null ? '' : selector);
+    if (!s) return null;
+    try { return document.querySelector(s); } catch (e) { return null; }
+  }
+  function fieldType(el) {
+    if (!el) return 'none';
+    try {
+      var tag = String(el.tagName || '').toUpperCase();
+      if (tag === 'INPUT') return 'input';
+      if (tag === 'TEXTAREA') return 'textarea';
+      if (el.isContentEditable) return 'contenteditable';
+      return 'tag';
+    } catch (e) { return 'none'; }
+  }
+  function targetUrlOf(el) {
+    try {
+      if (el) {
+        var tag = String(el.tagName || '').toUpperCase();
+        if (tag === 'A' && el.href) return String(el.href);
+        var anchor = el.closest ? el.closest('a[href]') : null;
+        if (anchor && anchor.href) return String(anchor.href);
+      }
+    } catch (e) {}
+    return currentUrl();
+  }
+  function doProbe(payload, requestId) {
+    var selector = payload && payload.selector;
+    var el = findEl(selector);
+    if (!el) return { requestId: requestId, op: 'probe', ok: false, error: 'target_not_found' };
+    var text = '';
+    try { text = safeTrim(String(el.innerText != null ? el.innerText : el.textContent || '')).slice(0, 80); } catch (e) {}
+    return {
+      requestId: requestId, op: 'probe', ok: true,
+      selector: String(selector || ''),
+      found: true,
+      targetText: text,
+      targetUrl: targetUrlOf(el),
+      fieldType: fieldType(el),
+      pageUrl: currentUrl()
+    };
+  }
+  function doClick(payload, requestId) {
+    var el = findEl(payload && payload.selector);
+    if (!el) return { requestId: requestId, op: 'click', ok: false, error: 'target_not_found' };
+    try { el.click(); } catch (e) { return { requestId: requestId, op: 'click', ok: false, error: 'click_failed' }; }
+    return { requestId: requestId, op: 'click', ok: true, clicked: true };
+  }
+  function doType(payload, requestId) {
+    var el = findEl(payload && payload.selector);
+    if (!el) return { requestId: requestId, op: 'type', ok: false, error: 'target_not_found' };
+    var text = String(payload && payload.text == null ? '' : payload.text);
+    try {
+      if (el.focus) el.focus();
+      var tag = String(el.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+        el.value = text;
+      } else if (el.isContentEditable) {
+        el.textContent = text;
+      } else {
+        return { requestId: requestId, op: 'type', ok: false, error: 'target_not_editable' };
+      }
+      try { el.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+      try { el.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+    } catch (e) { return { requestId: requestId, op: 'type', ok: false, error: 'type_failed' }; }
+    return { requestId: requestId, op: 'type', ok: true, written: text.length };
+  }
+  function doScroll(payload, requestId) {
+    var dir = String(payload && payload.direction || 'down');
+    var amount = Number(payload && payload.amount);
+    if (!isFinite(amount) || amount <= 0) amount = FALLBACK_SCROLL;
+    if (amount > MAX_SCROLL) amount = MAX_SCROLL;
+    try {
+      if (dir === 'up') window.scrollBy(0, -amount);
+      else if (dir === 'down') window.scrollBy(0, amount);
+      else if (dir === 'top') window.scrollTo(0, 0);
+      else if (dir === 'bottom') window.scrollTo(0, document.body ? document.body.scrollHeight : 0);
+      else return { requestId: requestId, op: 'scroll', ok: false, error: 'invalid_direction' };
+    } catch (e) { return { requestId: requestId, op: 'scroll', ok: false, error: 'scroll_failed' }; }
+    return { requestId: requestId, op: 'scroll', ok: true, direction: dir, amount: amount };
+  }
+  function doFind(payload, requestId) {
+    var query = String(payload && payload.query || '');
+    if (!query) return { requestId: requestId, op: 'find', ok: false, error: 'empty_query' };
+    try {
+      if (window.__biaoyueFind && window.__biaoyueFind.run) window.__biaoyueFind.run('find', query);
+      else return { requestId: requestId, op: 'find', ok: false, error: 'find_unavailable' };
+    } catch (e) { return { requestId: requestId, op: 'find', ok: false, error: 'find_failed' }; }
+    return { requestId: requestId, op: 'find', ok: true, query: query };
+  }
+  function run(op, requestId, payload) {
+    var id = String(requestId == null ? '' : requestId);
+    var o = String(op == null ? '' : op);
+    try {
+      if (o === 'probe') report(doProbe(payload || {}, id));
+      else if (o === 'click') report(doClick(payload || {}, id));
+      else if (o === 'type') report(doType(payload || {}, id));
+      else if (o === 'scroll') report(doScroll(payload || {}, id));
+      else if (o === 'find') report(doFind(payload || {}, id));
+      else report({ requestId: id, op: o, ok: false, error: 'invalid_op' });
+    } catch (e) {
+      report({ requestId: id, op: o, ok: false, error: 'action_failed' });
+    }
+  }
+  window.__biaoyueAction = { run: run };
+})();
+"#;
+
 struct HistoryEvent {
     url: String,
     kind: String,
@@ -1460,6 +1586,14 @@ fn make_builder(
                                 }
                                 return false;
                             }
+                            // 'action'（browser-agent-actions-6b D2）：动作桥回传，
+                            // 同样按 requestId 关联 pending 表完成等待。
+                            if msg.kind == "action" {
+                                if let Some(request_id) = extract_request_id(&msg.payload) {
+                                    complete_extract(&request_id, msg.payload);
+                                }
+                                return false;
+                            }
                             // 'history'（#2806）：同文档 History API 跳转在 Rust 侧直接
                             // 入自建栈 + 全局历史并广播状态，无需前端转发。
                             if msg.kind == "history" {
@@ -1620,6 +1754,7 @@ fn make_builder(
         .initialization_script(BRIDGE_JS)
         .initialization_script(FIND_JS)
         .initialization_script(EXTRACT_JS)
+        .initialization_script(ACTION_JS)
         .initialization_script(SELECTION_JS)
         .initialization_script(HISTORY_JS);
 
@@ -1894,6 +2029,194 @@ pub async fn browser_extract(tab_id: String, mode: String) -> Result<serde_json:
             })
         }
     }
+}
+
+// ── 动作桥命令（browser-agent-actions-6b D1 / D2）──────────────────
+
+/// 生成唯一动作 requestId（进程内自增，action- 前缀避免与 extract 冲突）。
+fn next_action_request_id() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("action-{n}")
+}
+
+/// 动作桥 op 白名单。
+fn validate_action_op(op: &str) -> Result<(), AppError> {
+    match op {
+        "probe" | "click" | "type" | "scroll" | "find" => Ok(()),
+        _ => Err(AppError::Validation {
+            context: "browser_action".into(),
+            message: format!("不支持的动作: {op}"),
+        }),
+    }
+}
+
+/// 纯函数：构造下发给 guest 的动作脚本。op / requestId / payload 经 JSON 编码。
+fn build_action_eval(op: &str, request_id: &str, payload: &serde_json::Value) -> String {
+    let op_lit = serde_json::to_string(op).unwrap_or_else(|_| "\"\"".into());
+    let id_lit = serde_json::to_string(request_id).unwrap_or_else(|_| "\"\"".into());
+    let payload_lit = serde_json::to_string(payload).unwrap_or_else(|_| "{}".into());
+    format!(
+        "(function(){{var o={op_lit};var id={id_lit};var p={payload_lit};try{{if(window.__biaoyueAction){{window.__biaoyueAction.run(o,id,p);return;}}if(window.__biaoyueBridge){{window.__biaoyueBridge.post('action',{{requestId:id,op:o,ok:false,error:\"action_unavailable\"}});}}}}catch(e){{try{{if(window.__biaoyueBridge){{window.__biaoyueBridge.post('action',{{requestId:id,op:o,ok:false,error:\"action_error\"}});}}}}catch(e2){{}}}}}})();"
+    )
+}
+
+async fn run_action(
+    tab_id: &str,
+    op: &str,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value, AppError> {
+    validate_action_op(op)?;
+    let webview = {
+        let reg = registry().lock().unwrap();
+        match reg.get(tab_id) {
+            Some(state) if !state.dormant => state.webview.clone(),
+            Some(_) => {
+                return Err(AppError::Validation {
+                    context: "browser_action".into(),
+                    message: "浏览器页签休眠中，无法执行动作".into(),
+                });
+            }
+            None => {
+                return Err(AppError::Validation {
+                    context: "browser_action".into(),
+                    message: "未知浏览器页签".into(),
+                });
+            }
+        }
+    };
+    let request_id = next_action_request_id();
+    let (tx, rx) = tokio::sync::oneshot::channel::<serde_json::Value>();
+    extract_pending()
+        .lock()
+        .unwrap()
+        .insert(request_id.clone(), tx);
+    let js = build_action_eval(op, &request_id, &payload);
+    if let Err(e) = webview.eval(&js) {
+        extract_pending().lock().unwrap().remove(&request_id);
+        return Err(AppError::Validation {
+            context: "browser_action".into(),
+            message: format!("动作脚本下发失败: {e}"),
+        });
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(ACTION_TIMEOUT_SECS), rx).await {
+        Ok(Ok(payload)) => {
+            if payload.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+                let err = payload
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown");
+                return Err(AppError::Validation {
+                    context: "browser_action".into(),
+                    message: format!("动作失败: {err}"),
+                });
+            }
+            Ok(payload)
+        }
+        Ok(Err(_)) => Err(AppError::Validation {
+            context: "browser_action".into(),
+            message: "动作通道中断".into(),
+        }),
+        Err(_) => {
+            extract_pending().lock().unwrap().remove(&request_id);
+            Err(AppError::Validation {
+                context: "browser_action".into(),
+                message: "动作超时（页面可能受 CSP 或脚本注入限制）".into(),
+            })
+        }
+    }
+}
+
+/// 目标探测（browser-agent-actions-6b D2）：读取 selector 目标的文本、链接
+/// 目标 / 页面 URL、字段类型与页面 URL，供确认卡展示目标摘要。
+#[tauri::command]
+pub async fn browser_action_probe(
+    tab_id: String,
+    selector: String,
+) -> Result<serde_json::Value, AppError> {
+    if selector.trim().is_empty() {
+        return Err(AppError::Validation {
+            context: "browser_action_probe".into(),
+            message: "selector 不能为空".into(),
+        });
+    }
+    run_action(&tab_id, "probe", serde_json::json!({ "selector": selector })).await
+}
+
+/// 动作执行（browser-agent-actions-6b D2）：click / type / scroll / find 经
+/// 动作桥在目标页执行；未知动作 / 非法参数 / 目标不存在 / 超时返回校验错误。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn browser_action_exec(
+    tab_id: String,
+    action: String,
+    selector: Option<String>,
+    text: Option<String>,
+    direction: Option<String>,
+    amount: Option<u32>,
+    query: Option<String>,
+) -> Result<serde_json::Value, AppError> {
+    match action.as_str() {
+        "click" | "type" => {
+            let sel = selector.unwrap_or_default();
+            if sel.trim().is_empty() {
+                return Err(AppError::Validation {
+                    context: "browser_action_exec".into(),
+                    message: format!("动作 {action} 需要非空 selector"),
+                });
+            }
+            let mut payload = serde_json::json!({ "selector": sel });
+            if action == "type" {
+                payload["text"] = serde_json::json!(text.unwrap_or_default());
+            }
+            run_action(&tab_id, &action, payload).await
+        }
+        "scroll" => {
+            let dir = direction.unwrap_or_else(|| "down".into());
+            if !matches!(dir.as_str(), "up" | "down" | "top" | "bottom") {
+                return Err(AppError::Validation {
+                    context: "browser_action_exec".into(),
+                    message: format!("非法 scroll 方向: {dir}"),
+                });
+            }
+            let amount = amount.unwrap_or(600).clamp(1, 2000);
+            run_action(
+                &tab_id,
+                "scroll",
+                serde_json::json!({ "direction": dir, "amount": amount }),
+            )
+            .await
+        }
+        "find" => {
+            let q = query.unwrap_or_default();
+            if q.trim().is_empty() {
+                return Err(AppError::Validation {
+                    context: "browser_action_exec".into(),
+                    message: "find 需要非空 query".into(),
+                });
+            }
+            run_action(&tab_id, "find", serde_json::json!({ "query": q })).await
+        }
+        "probe" => {
+            let sel = selector.unwrap_or_default();
+            if sel.trim().is_empty() {
+                return Err(AppError::Validation {
+                    context: "browser_action_exec".into(),
+                    message: "probe 需要非空 selector".into(),
+                });
+            }
+            run_action(&tab_id, "probe", serde_json::json!({ "selector": sel })).await
+        }
+        other => Err(AppError::Validation {
+            context: "browser_action_exec".into(),
+            message: format!("不支持的动作: {other}"),
+        }),
+    }
+}
+
+/// 新页签打开事件（browser_action 的 `open` 动作）：前端监听后 newBrowserTab。
+pub fn emit_action_open(app: &AppHandle, url: &str) {
+    let _ = app.emit("browser://action-open", serde_json::json!({ "url": url }));
 }
 
 // ── favicon 全链路（BR-18，design D1）────────────────────────
@@ -3268,5 +3591,53 @@ mod tests {
         assert!(SELECTION_JS.contains("res.text === lastText && url === lastUrl"));
         assert!(SELECTION_JS.contains("PAYLOAD_LIMIT = 60000"));
         assert!(SELECTION_JS.contains("TRUNCATED_MARKER"));
+    }
+    #[test]
+    fn action_js_受控动作且不读取凭据与网络() {
+        assert!(ACTION_JS.contains("window.__biaoyueAction"));
+        assert!(ACTION_JS.contains("post('action'"));
+        for op in ["'probe'", "'click'", "'type'", "'scroll'", "'find'"] {
+            assert!(ACTION_JS.contains(op), "缺动作分支 {op}");
+        }
+        assert!(ACTION_JS.contains("FALLBACK_SCROLL = 600"));
+        assert!(ACTION_JS.contains("MAX_SCROLL = 2000"));
+        assert!(ACTION_JS.contains("MAX_SCROLL = 2000;\n    if (amount > MAX_SCROLL) amount = MAX_SCROLL;") || ACTION_JS.contains("amount = MAX_SCROLL"));
+        for forbidden in [
+            "cookie",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "keyring",
+            "navigator.clipboard",
+            "fetch(",
+            "XMLHttpRequest",
+            "window.open",
+            "window.location.href =",
+        ] {
+            assert!(!ACTION_JS.contains(forbidden), "ACTION_JS 不得含越权能力 `{forbidden}`");
+        }
+        assert_eq!(ACTION_TIMEOUT_SECS, 5);
+    }
+
+    #[test]
+    fn build_action_eval_转义参数并回传_action_消息() {
+        let js = build_action_eval("click", "action-7", &serde_json::json!({"selector":"#buy"}));
+        assert!(js.contains("var o=\"click\""));
+        assert!(js.contains("var id=\"action-7\""));
+        assert!(js.contains("__biaoyueAction"));
+        assert!(js.contains("post('action'"));
+        let bad = build_action_eval("x\"y", "id", &serde_json::json!({"a":"b\"c"}));
+        assert!(bad.contains("\\\""));
+    }
+
+    #[test]
+    fn validate_action_op_仅允许五项() {
+        for op in ["probe", "click", "type", "scroll", "find"] {
+            assert!(validate_action_op(op).is_ok(), "{op}");
+        }
+        for op in ["download", "navigate", "cookie", "eval", ""] {
+            assert!(validate_action_op(op).is_err(), "{op} 应被拒");
+        }
+        assert_eq!(next_action_request_id(), "action-1");
     }
 }
