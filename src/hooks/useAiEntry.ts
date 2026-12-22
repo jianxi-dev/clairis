@@ -132,6 +132,35 @@ export interface BrowserTaskRecord {
   updatedAt: string;
 }
 
+/** 待确认浏览器动作的字段摘要（type 动作的「将发送字段」）。 */
+export interface BrowserPendingActionField {
+  selector: string;
+  fieldType: string;
+  summary: string;
+}
+
+/** 待确认浏览器动作记录（票 2.1 / 2.2）：落 `user-state/browser-actions/<id>.json`。 */
+export interface BrowserPendingAction {
+  id: string;
+  turnId: string;
+  action: string;
+  tabId?: string;
+  pageUrl?: string;
+  selector?: string;
+  targetText?: string;
+  targetUrl?: string;
+  payloadSummary: string;
+  fields?: BrowserPendingActionField[];
+  text?: string;
+  url?: string;
+  suggestedName?: string;
+  status: "pending" | "confirmed" | "rejected" | "failed";
+  createdAt?: string;
+  updatedAt?: string;
+  decidedAt?: string;
+  result?: unknown;
+}
+
 /** 任务状态中文标签（面板展示）。 */
 export function browserTaskStatusLabel(status: string): string {
   switch (status) {
@@ -232,7 +261,11 @@ export function __resetAiSession(): void {
   loadSessionsInFlight = null;
   progressListenerInFlight = null;
   progressHandlerForTest = null;
-  useAiEntryStore.setState({ attachedBrowserTabIds: [], browserTasks: [] });
+  useAiEntryStore.setState({
+    attachedBrowserTabIds: [],
+    browserTasks: [],
+    pendingBrowserActions: [],
+  });
 }
 
 export function parseSnapshotTime(name: string): Date | null {
@@ -344,6 +377,7 @@ interface AiEntryState {
   suggestions: SuggestionRecord[];
   browserTasks: BrowserTaskRecord[];
   browserTasksLoading: boolean;
+  pendingBrowserActions: BrowserPendingAction[];
 
   /** 显式附加的浏览器页签 id（仅内存态，不持久化；上限 5）。 */
   attachedBrowserTabIds: string[];
@@ -394,6 +428,10 @@ interface AiEntryState {
   // 浏览器任务（票 3.1）
   loadBrowserTasks: () => Promise<void>;
   cancelBrowserTask: (id: string) => Promise<void>;
+  // 浏览器动作待确认队列（票 2.2）
+  loadBrowserActions: () => Promise<void>;
+  confirmBrowserAction: (id: string, destination?: string) => Promise<void>;
+  rejectBrowserAction: (id: string) => Promise<void>;
   captureSnapshot: () => ContextSnapshot | null;
   loadSuggestions: () => Promise<void>;
   rejectSuggestion: (turnId: string, hunkId?: string) => Promise<void>;
@@ -644,6 +682,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         );
         void get().loadSuggestions();
         void get().loadBrowserTasks();
+        void get().loadBrowserActions();
       } catch (err) {
         set({ submitting: false, runningSessionId: null, turnId: null, turnProgress: null });
         appendMessage(
@@ -656,6 +695,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           sessionId,
         );
         void get().loadBrowserTasks();
+        void get().loadBrowserActions();
       }
     })();
   }
@@ -683,6 +723,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     suggestions: [],
     browserTasks: [],
     browserTasksLoading: false,
+    pendingBrowserActions: [],
     attachedBrowserTabIds: [],
 
     attachBrowserTab: (tabId) => {
@@ -807,6 +848,39 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         // 取消失败不打断界面；下次刷新仍以磁盘状态为准。
       });
       await get().loadBrowserTasks();
+    },
+
+    loadBrowserActions: () => {
+      if (!isTauriEnv()) {
+        set({ pendingBrowserActions: [] });
+        return Promise.resolve();
+      }
+      return Promise.resolve(
+        invoke<BrowserPendingAction[]>("browser_pending_action_list"),
+      )
+        .then((list) => {
+          set({
+            pendingBrowserActions: Array.isArray(list) ? list : [],
+          });
+        })
+        .catch(() => {});
+    },
+
+    confirmBrowserAction: async (id, destination) => {
+      if (!isTauriEnv()) return;
+      await invoke("browser_pending_action_confirm", {
+        id,
+        ...(destination ? { destination } : {}),
+      }).catch(() => {
+        // 确认失败不打断界面；重新拉取磁盘状态（可能已被处理 / 失败）。
+      });
+      await get().loadBrowserActions();
+    },
+
+    rejectBrowserAction: async (id) => {
+      if (!isTauriEnv()) return;
+      await invoke("browser_pending_action_reject", { id }).catch(() => {});
+      await get().loadBrowserActions();
     },
 
     rejectSuggestion: async (turnId, hunkId) => {
