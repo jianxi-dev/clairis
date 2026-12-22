@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
 import {
+  extractPluginSlash,
+  loadPluginSlashCommands,
   loadUserExtensions,
+  pluginSlashToCommand,
   snippetToCommand,
+  type PluginSlashEntry,
   type UserSnippet,
 } from "../../editors/user-extensions";
 
@@ -89,6 +93,99 @@ describe("loadUserExtensions", () => {
   it("调用抛错时静默返回空列表", async () => {
     await expect(
       loadUserExtensions(async () => {
+        throw new Error("list_extensions unavailable");
+      }),
+    ).resolves.toEqual([]);
+  });
+});
+
+describe("pluginSlashToCommand", () => {
+  const entry: PluginSlashEntry = {
+    id: "plugin:demo-pack:open-panel",
+    label: "打开演示面板",
+    icon: "sparkle",
+    keywords: ["demo"],
+    pluginId: "demo-pack",
+    execution: "host",
+    hostCommand: "open-settings",
+  };
+
+  it("映射为「插件」分组并带插件名与执行模型", () => {
+    const cmd = pluginSlashToCommand(entry);
+    expect(cmd.id).toBe("plugin:demo-pack:open-panel");
+    expect(cmd.group).toBe("插件");
+    expect(cmd.pluginName).toBe("demo-pack");
+    expect(cmd.execution).toBe("host");
+    expect(cmd.hostCommand).toBe("open-settings");
+    expect(cmd.aliases).toEqual(["demo"]);
+  });
+
+  it("缺 hostCommand 时省略", () => {
+    const cmd = pluginSlashToCommand({
+      ...entry,
+      execution: "skill",
+      hostCommand: undefined,
+    });
+    expect(cmd.execution).toBe("skill");
+    expect(cmd.hostCommand).toBeUndefined();
+  });
+});
+
+describe("extractPluginSlash", () => {
+  it("取出合法条目", () => {
+    const list = extractPluginSlash({
+      slash: [
+        {
+          id: "plugin:demo-pack:open-panel",
+          label: "打开演示面板",
+          icon: "sparkle",
+          keywords: ["demo"],
+          pluginId: "demo-pack",
+          execution: "host",
+          hostCommand: "open-settings",
+        },
+      ],
+    });
+    expect(list).toHaveLength(1);
+    expect(list[0].pluginId).toBe("demo-pack");
+  });
+
+  it("形状不对返回空列表", () => {
+    expect(extractPluginSlash(null)).toEqual([]);
+    expect(extractPluginSlash({ slash: "nope" })).toEqual([]);
+    expect(
+      extractPluginSlash({
+        slash: [{ id: "x", label: "y", execution: "recipe" }],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("loadPluginSlashCommands", () => {
+  it("把 slash 投影映射成命令", async () => {
+    const commands = await loadPluginSlashCommands(async () => ({
+      slash: [
+        {
+          id: "plugin:demo-pack:open-panel",
+          label: "打开演示面板",
+          icon: "sparkle",
+          keywords: [],
+          pluginId: "demo-pack",
+          execution: "host",
+          hostCommand: "open-settings",
+        },
+      ],
+    }));
+    expect(commands.map((cmd) => cmd.group)).toEqual(["插件"]);
+    expect(commands[0].pluginName).toBe("demo-pack");
+  });
+
+  it("空返回与异常都得到空列表", async () => {
+    await expect(
+      loadPluginSlashCommands(async () => ({ slash: [] })),
+    ).resolves.toEqual([]);
+    await expect(
+      loadPluginSlashCommands(async () => {
         throw new Error("list_extensions unavailable");
       }),
     ).resolves.toEqual([]);

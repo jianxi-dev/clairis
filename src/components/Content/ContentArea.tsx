@@ -74,11 +74,15 @@ import { useAiEntryStore } from "../../hooks/useAiEntry";
 import {
   slashKeymap,
   setUserSlashCommands,
+  setSlashPluginCommands,
   registerPickMediaFile,
   markdownDestination,
 } from "../../editors/slash";
 import { isTauriEnv } from "../../utils/tauri";
-import { loadUserExtensions } from "../../editors/user-extensions";
+import {
+  loadUserExtensions,
+  loadPluginSlashCommands,
+} from "../../editors/user-extensions";
 import HtmlVisualEditor from "./HtmlVisualEditor";
 import { horizontalToolbar } from "../../editors/orchestration/horizontal-toolbar";
 import { floatingToolbar } from "../../editors/orchestration/floating-toolbar";
@@ -1382,6 +1386,10 @@ function ContentArea({
     void loadUserExtensions(invoke).then((commands) => {
       setUserSlashCommands(commands);
     });
+    // 插件斜杠条目（票 2.1）：同样从 `list_extensions` 的 `slash` 投影加载。
+    void loadPluginSlashCommands(invoke).then((commands) => {
+      setSlashPluginCommands(commands);
+    });
 
     return () => {
       viewDestroyedRef.current = true;
@@ -1401,6 +1409,9 @@ function ContentArea({
     const reload = () => {
       void loadUserExtensions(invoke).then((commands) => {
         setUserSlashCommands(commands);
+      });
+      void loadPluginSlashCommands(invoke).then((commands) => {
+        setSlashPluginCommands(commands);
       });
     };
     window.addEventListener("extensions-changed", reload);

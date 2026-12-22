@@ -74,6 +74,10 @@ pub struct ExtensionsSnapshot {
     /// 内置命令目录投影（票 1.1 / 设计 D4）：⌘P 命令分组的数据源。
     /// 插件命令槽投影归票 1.3。
     pub commands: Vec<crate::surfaces::CommandCatalogEntry>,
+    /// 斜杠贡献投影（票 2.1 / 设计 D7）：已启用包的合法 `contributes.slash`
+    /// 条目，供编辑器斜杠菜单「插件」分组渲染。
+    #[serde(default)]
+    pub slash: Vec<crate::extension_packages::SlashContribution>,
     pub warnings: Vec<String>,
 }
 
@@ -1310,6 +1314,7 @@ pub fn scan_extensions_with_theme(
         lamp_pet_assets,
         lamp_pet_content,
         commands,
+        slash: contributions.slash,
         warnings,
     }
 }

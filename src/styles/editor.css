@@ -2970,6 +2970,16 @@ html[data-tab-drag="true"] body * {
   white-space: nowrap;
 }
 
+.mdb-slash-item-plugin {
+  flex-shrink: 0;
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--app-text-3);
+}
+
 .mdb-slash-item-kbd,
 .mdb-slash-flyout-kbd {
   flex-shrink: 0;

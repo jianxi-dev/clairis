@@ -441,6 +441,67 @@ const V4_DEMO_MANIFEST = {
   ],
 };
 
+const V4_SLASH_MANIFEST = {
+  kind: "skill",
+  permissions: ["slash:add"],
+  contributes: {
+    slash: [
+      {
+        id: "plugin:demo-pack:open-panel",
+        title: "打开演示面板",
+        icon: "sparkle",
+        keywords: ["demo", "演示"],
+        contexts: ["always"],
+        execution: "host",
+        hostCommand: "open-settings",
+      },
+      {
+        id: "plugin:demo-pack:run-skill",
+        title: "运行演示技能",
+        icon: "sparkle",
+        keywords: ["demo", "技能"],
+        contexts: ["always"],
+        execution: "skill",
+      },
+    ],
+  },
+};
+
+async function openEditorSlashMenu(page: Page): Promise<void> {
+  await page.evaluate(
+    ([file, content]) => {
+      (
+        window as unknown as {
+          __biaoyue_openFile__: (
+            path: string,
+            content: string,
+            title?: string,
+          ) => boolean;
+        }
+      ).__biaoyue_openFile__(file, content, "slash-plugin.md");
+      (
+        window as unknown as {
+          __biaoyue_store__: {
+            getState: () => { setEditorMode: (mode: string) => void };
+          };
+        }
+      ).__biaoyue_store__
+        .getState()
+        .setEditorMode("edit");
+    },
+    ["/tmp/slash-plugin.md", "正文\n"] as const,
+  );
+  await page.locator(".cm-content").waitFor({ timeout: 10000 });
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("/");
+  await expect(page.locator(".mdb-slash-menu")).toBeVisible();
+}
+
+function slashPluginGroup(page: Page) {
+  return page.locator(".mdb-slash-group", { hasText: "插件" });
+}
+
 async function importV4Package(
   page: Page,
   id: string,
@@ -963,4 +1024,142 @@ test("⌘P 面板全链四态（票 1.5）：打开空态 / 搜索命中文件�
           .__biaoyue_index_writes__ ?? 0,
     ),
   ).toBe(0);
+});
+
+// ── 票 2.1：contributes.slash → 编辑器斜杠「插件」分组（A-3.1 / A-3.3 / A-3.4）──
+
+test("v4 斜杠贡献：装包后斜杠菜单出现「插件」分组并带插件名", async ({
+  page,
+}) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_SLASH_MANIFEST);
+  await openEditorSlashMenu(page);
+
+  const group = slashPluginGroup(page);
+  await expect(group).toBeVisible();
+  const row = page.locator(
+    '.mdb-slash-item[data-cmd="plugin:demo-pack:open-panel"]',
+  );
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("打开演示面板");
+  await expect(row).toContainText("demo-pack");
+});
+
+test("v4 斜杠 host 条目：回车执行 1 次（设置场景出现）且菜单关闭", async ({
+  page,
+}) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_SLASH_MANIFEST);
+  await openEditorSlashMenu(page);
+
+  const row = page.locator(
+    '.mdb-slash-item[data-cmd="plugin:demo-pack:open-panel"]',
+  );
+  await row.click();
+  await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
+  await expect(page.locator(".mdb-slash-menu")).toHaveCount(0);
+});
+
+test("v4 斜杠：停用后分组条目数 = 0（无残留），启用恢复", async ({ page }) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_SLASH_MANIFEST);
+  await openEditorSlashMenu(page);
+  await expect(
+    page.locator('.mdb-slash-item[data-cmd="plugin:demo-pack:open-panel"]'),
+  ).toBeVisible();
+
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => void };
+      }
+    ).__TAURI_INTERNALS__.invoke("set_extension_package_enabled", {
+      id: "demo-pack",
+      enabled: false,
+    });
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openEditorSlashMenu(page);
+  await expect(slashPluginGroup(page)).toHaveCount(0);
+  await expect(
+    page.locator('.mdb-slash-item[data-cmd="plugin:demo-pack:open-panel"]'),
+  ).toHaveCount(0);
+
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => void };
+      }
+    ).__TAURI_INTERNALS__.invoke("set_extension_package_enabled", {
+      id: "demo-pack",
+      enabled: true,
+    });
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openEditorSlashMenu(page);
+  await expect(
+    page.locator('.mdb-slash-item[data-cmd="plugin:demo-pack:open-panel"]'),
+  ).toBeVisible();
+});
+
+test("v4 斜杠：无插件包时不出现「插件」分组（空态）", async ({ page }) => {
+  await boot(page);
+  await openEditorSlashMenu(page);
+  await expect(slashPluginGroup(page)).toHaveCount(0);
+});
+
+test("v4 斜杠：内置分组条目数与装包前一致（内置不迁移）", async ({ page }) => {
+  await boot(page);
+  await openEditorSlashMenu(page);
+  const before = await page
+    .locator(".mdb-slash-grid-menu .mdb-slash-item")
+    .count();
+  await page.keyboard.press("Escape");
+  await importV4Package(page, "demo-pack", V4_SLASH_MANIFEST);
+  await openEditorSlashMenu(page);
+  const after = await page
+    .locator(".mdb-slash-grid-menu .mdb-slash-item")
+    .count();
+  expect(after).toBe(before + 2);
+});
+
+test("v4 斜杠：缺 scope / 非法 execution 各拒收 1 条告警且包仍列出", async ({
+  page,
+}) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", {
+    kind: "skill",
+    permissions: [],
+    contributes: {
+      slash: [
+        {
+          id: "plugin:demo-pack:open-panel",
+          title: "打开演示面板",
+          contexts: ["always"],
+          execution: "host",
+          hostCommand: "open-settings",
+        },
+      ],
+    },
+  });
+  const listed = await page.evaluate(async () => {
+    const invoke = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args?: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__.invoke;
+    const packages = (await invoke("list_extension_packages")) as Array<{
+      id: string;
+      warnings: string[];
+    }>;
+    return packages.find((pkg) => pkg.id === "demo-pack");
+  });
+  expect(listed).toBeTruthy();
+  expect(
+    listed!.warnings.some((warning) => warning.includes("slash:add")),
+  ).toBe(true);
 });

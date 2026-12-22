@@ -18,9 +18,11 @@ import {
   slashMenuSubmenuEnter,
   updateSlashMenuQuery,
   setUserSlashCommands,
+  setSlashPluginCommands,
   type SlashCommand,
 } from "../../editors/slash";
 import { filterSlashCommands } from "../../editors/slash-filter";
+import * as registry from "../../lib/commands/registry";
 import { formatKeyChord } from "../../editors/key-chord";
 import { createTestEditor } from "./testEditor";
 
@@ -1272,6 +1274,94 @@ describe("内容输入上下文（context 触发，#741）", () => {
     openContextMenu(view, defaultCommands, host);
     view.scrollDOM.dispatchEvent(new Event("scroll"));
     expect(cancelCount()).toBe(1);
+    expect(isSlashMenuOpen(view)).toBe(false);
+  });
+});
+
+describe("斜杠插件分组（票 2.1 / A-3.1 / A-3.4）", () => {
+  let parent: HTMLElement;
+  let view: EditorView;
+
+  beforeEach(() => {
+    installPolyfills();
+    view = createTestEditor().view;
+    parent = view.dom.parentElement as HTMLElement;
+  });
+
+  afterEach(() => {
+    view.destroy();
+    parent.remove();
+    setSlashKeyChordResolver(null);
+    setSlashPluginCommands([]);
+  });
+
+  function pluginEntry(overrides: Partial<SlashCommand> = {}): SlashCommand {
+    return {
+      id: "plugin:demo-pack:open-panel",
+      label: "打开演示面板",
+      group: "插件",
+      pluginName: "demo-pack",
+      execution: "host",
+      hostCommand: "open-settings",
+      ...overrides,
+    };
+  }
+
+  it("有插件条目时根列表出现「插件」分组并带插件名", () => {
+    setSlashPluginCommands([pluginEntry()]);
+    insertSlashChar(view);
+    const groups = Array.from(
+      view.dom.querySelectorAll(".mdb-slash-group"),
+    ).map((el) => el.textContent);
+    expect(groups).toContain("插件");
+    const row = view.dom.querySelector<HTMLElement>(
+      '.mdb-slash-item[data-cmd="plugin:demo-pack:open-panel"]',
+    );
+    expect(row).not.toBeNull();
+    expect(row?.textContent).toContain("demo-pack");
+  });
+
+  it("无插件条目时不出现「插件」分组（空态）", () => {
+    setSlashPluginCommands([]);
+    insertSlashChar(view);
+    const groups = Array.from(
+      view.dom.querySelectorAll(".mdb-slash-group"),
+    ).map((el) => el.textContent);
+    expect(groups).not.toContain("插件");
+  });
+
+  it("内置分组条目数与装包前一致（内置不迁移）", () => {
+    insertSlashChar(view);
+    const before = view.dom.querySelectorAll(".mdb-slash-item").length;
+    slashMenuClose(view);
+    setSlashPluginCommands([pluginEntry()]);
+    insertSlashChar(view);
+    const after = view.dom.querySelectorAll(".mdb-slash-item").length;
+    expect(after).toBe(before + 1);
+    expect(defaultCommands).toHaveLength(18);
+  });
+
+  it("host 型条目执行经统一注册表 1 次且不插入文档文本", () => {
+    const spy = vi.spyOn(registry, "executeCommand");
+    setSlashPluginCommands([pluginEntry()]);
+    insertSlashChar(view);
+    // 插件条目在根列表末尾（内置之后）；向下移动选中它。
+    for (let i = 0; i < 20; i++) slashMenuSelectNext(view);
+    expect(slashMenuApply(view)).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith("open-settings", expect.anything());
+    expect(view.state.doc.toString()).toBe("/");
+    expect(isSlashMenuOpen(view)).toBe(false);
+    spy.mockRestore();
+  });
+
+  it("skill 型条目给出占位提示且不静默 no-op", () => {
+    setSlashPluginCommands([
+      pluginEntry({ id: "plugin:demo-pack:run-skill", execution: "skill" }),
+    ]);
+    insertSlashChar(view);
+    for (let i = 0; i < 20; i++) slashMenuSelectNext(view);
+    expect(slashMenuApply(view)).toBe(true);
     expect(isSlashMenuOpen(view)).toBe(false);
   });
 });

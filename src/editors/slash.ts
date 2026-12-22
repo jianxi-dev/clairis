@@ -13,9 +13,10 @@
  *   绑定优先于 `defaultKeymap`。
  * - 菜单关闭时每个绑定都返回 false，默认 CM6 行为（换行、移动光标、插入斜杠）
  *   不受影响。
- * - 菜单直接按 `defaultCommands` 渲染（`applyCommand` 调 `cmd.insert`），
- *   不注册进共享命令注册表——注册会重复命令面板行，并遮蔽 commands.ts 里
- *   规范的光标插入命令。
+ * - 内置命令不迁移：`defaultCommands` 逐字节保持原样，`applyCommand` 调
+ *   `cmd.insert`，不注册进共享命令注册表——注册会重复命令面板行，并遮蔽
+ *   commands.ts 里规范的光标插入命令。插件斜杠条目经 `contributes.slash`
+ *   投影追加（`setSlashPluginCommands`），渲染进「插件」分组，执行走统一注册表。
  *
  * 与上游的差异只有一处：上游从 `commandRegistry.getKeyBinding(id)` 取产品
  * 快捷键，本仓库的命令注册表还没移植，所以改由宿主通过
@@ -43,6 +44,8 @@ import {
 } from "./orchestration/anchor";
 import { placeMenu } from "./orchestration/placement";
 import { MENU_ROW_HEIGHT, MENU_WIDTH } from "./orchestration/menu-metrics";
+import { executeCommand } from "../lib/commands/registry";
+import { notifyApp } from "../lib/appNotice";
 
 export interface SlashCommand {
   id: string;
@@ -89,6 +92,12 @@ export interface SlashCommand {
    * 而不是插入静态文本。选中文件的文件名变成可编辑的 `![name](name.ext)`。
    */
   pickMedia?: boolean;
+  /** 插件斜杠条目的来源包名（徽标）；内置与用户片段无此字段。 */
+  pluginName?: string;
+  /** 插件斜杠条目的执行模型：`host`（走统一注册表）/ `skill`（占位提示）。 */
+  execution?: "host" | "skill";
+  /** host 型引用的宿主命令 id；执行时经统一注册表派发到该命令。 */
+  hostCommand?: string;
 }
 
 /**
@@ -440,14 +449,22 @@ export const addHandleCommands: SlashCommand[] = [
 // 菜单每次打开都读这份列表，所以后加载的命令下一次打开即出现，无需重建视图。
 let userSlashCommands: SlashCommand[] = [];
 
+/** 插件斜杠条目（票 2.1：`contributes.slash` 投影）。 */
+let pluginSlashCommands: SlashCommand[] = [];
+
 /** 注册用户片段命令；传空数组回到纯内置命令。 */
 export function setUserSlashCommands(commands: SlashCommand[]): void {
   userSlashCommands = [...commands];
 }
 
-/** 内置 + 用户命令。菜单每次打开都取这份最新列表，用户命令后加载也生效。 */
+/** 注册插件斜杠条目（「插件」分组）；传空数组回到无插件分组。 */
+export function setSlashPluginCommands(commands: SlashCommand[]): void {
+  pluginSlashCommands = [...commands];
+}
+
+/** 内置 + 用户 + 插件命令。菜单每次打开都取这份最新列表，后加载也生效。 */
 export function getSlashCommands(): SlashCommand[] {
-  return [...defaultCommands, ...userSlashCommands];
+  return [...defaultCommands, ...userSlashCommands, ...pluginSlashCommands];
 }
 
 /** 第一个 code/alias 等于 `query` 的根行或子行（可叶子应用）。 */
@@ -940,6 +957,13 @@ function renderRootGrid(view: EditorView, state: SlashMenuState): void {
     label.className = "mdb-slash-item-label";
     label.textContent = cmd.label;
     cell.appendChild(label);
+
+    if (cmd.pluginName) {
+      const badge = document.createElement("span");
+      badge.className = "mdb-slash-item-plugin";
+      badge.textContent = cmd.pluginName;
+      cell.appendChild(badge);
+    }
 
     const keybind = slashKeybind(cmd.id);
     if (keybind !== "") {
@@ -1506,6 +1530,17 @@ export function markdownDestination(href: string): string {
 function applyCommand(view: EditorView, cmd: SlashCommand): void {
   const state = menus.get(view);
   const trigger = state?.trigger ?? "slash";
+  // 插件斜杠条目（票 2.1 / A-3.4）：host 型经统一注册表执行被引用的宿主命令
+  // （不往文档插入文本）；skill 型本票落占位提示（技能回合归 2.2）。
+  if (cmd.pluginName && cmd.execution) {
+    closeMenu(view);
+    if (cmd.execution === "host" && cmd.hostCommand) {
+      executeCommand(cmd.hostCommand, {});
+      return;
+    }
+    notifyApp("技能调用将在后续版本提供");
+    return;
+  }
   // 上下文触发（#741）：插入落点在宿主控件内，不经 CM6 dispatch。媒体引用
   // 之外的命令在此解析插入文本（宿主只拿最终文本，净化规则归宿主）。
   if (trigger === "context") {

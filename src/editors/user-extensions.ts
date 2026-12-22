@@ -97,6 +97,73 @@ export function extractSnippets(result: unknown): UserSnippet[] {
   return out;
 }
 
+/** 插件斜杠条目的原始形状（`list_extensions` 的 `slash[]` 元素，camelCase）。 */
+export interface PluginSlashEntry {
+  id: string;
+  label: string;
+  icon: string;
+  keywords: string[];
+  pluginId: string;
+  execution: "host" | "skill";
+  hostCommand?: string;
+}
+
+/**
+ * 插件斜杠条目 → 斜杠命令（票 2.1 / A-3.1）：渲染进「插件」分组，带插件名
+ * 徽标；执行模型与宿主命令 id 原样透传，由 `applyCommand` 走统一注册表。
+ */
+export function pluginSlashToCommand(entry: PluginSlashEntry): SlashCommand {
+  return {
+    id: entry.id,
+    label: entry.label,
+    icon: entry.icon || undefined,
+    aliases: entry.keywords,
+    group: "插件",
+    pluginName: entry.pluginId,
+    execution: entry.execution,
+    hostCommand: entry.hostCommand,
+  };
+}
+
+/** 宽松解析单个插件斜杠条目；缺 `id`/`label` 或 execution 非法返回 null。 */
+function toPluginSlash(raw: unknown): PluginSlashEntry | null {
+  if (!isRecord(raw)) return null;
+  const { id, label, icon, keywords, pluginId, execution, hostCommand } = raw;
+  if (typeof id !== "string" || id === "") return null;
+  if (typeof label !== "string" || label === "") return null;
+  if (pluginId !== undefined && typeof pluginId !== "string") return null;
+  if (execution !== "host" && execution !== "skill") return null;
+  const kw = keywords === undefined ? [] : asStringArray(keywords);
+  if (kw === null) return null;
+  const iconValue = icon === undefined || icon === null ? "" : icon;
+  if (typeof iconValue !== "string") return null;
+  const hostValue =
+    hostCommand === undefined || hostCommand === null ? undefined : hostCommand;
+  if (hostValue !== undefined && typeof hostValue !== "string") return null;
+  return {
+    id,
+    label,
+    icon: iconValue,
+    keywords: kw,
+    pluginId: typeof pluginId === "string" ? pluginId : "",
+    execution,
+    hostCommand: hostValue,
+  };
+}
+
+/** 从 `list_extensions` 返回值里取插件斜杠条目；形状不对返回空列表。 */
+export function extractPluginSlash(result: unknown): PluginSlashEntry[] {
+  if (!isRecord(result)) return [];
+  const slash = result.slash;
+  if (!Array.isArray(slash)) return [];
+  const out: PluginSlashEntry[] = [];
+  for (const entry of slash) {
+    const parsed = toPluginSlash(entry);
+    if (parsed !== null) out.push(parsed);
+  }
+  return out;
+}
+
 /**
  * 调 `list_extensions` 并把 `snippets` 映射成斜杠命令。
  *
@@ -108,6 +175,21 @@ export async function loadUserExtensions(
   try {
     const result = await invokeFn("list_extensions");
     return extractSnippets(result).map(snippetToCommand);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 调 `list_extensions` 并把插件斜杠条目映射成斜杠命令（票 2.1）。异常与形状
+ * 不对都静默返回 `[]`——菜单退回无插件分组，不抛错。
+ */
+export async function loadPluginSlashCommands(
+  invokeFn: (cmd: string) => Promise<unknown>,
+): Promise<SlashCommand[]> {
+  try {
+    const result = await invokeFn("list_extensions");
+    return extractPluginSlash(result).map(pluginSlashToCommand);
   } catch {
     return [];
   }
