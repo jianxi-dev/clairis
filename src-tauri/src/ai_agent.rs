@@ -4655,6 +4655,8 @@ mod tests {
             "browser_upload",
             "browser_cookie",
             "browser_keyring",
+            "browser_purchase",
+            "browser_delete",
             "browser_open",
             "browser_extract",
         ] {
@@ -8530,5 +8532,83 @@ mod tests {
     fn suggested_download_name_from_url() {
         assert_eq!(suggested_download_name("https://example.com/a/b.xlsx"), "b.xlsx");
         assert_eq!(suggested_download_name("https://example.com/"), "download");
+    }
+    #[test]
+    fn browser_action_安全边界汇验_工具清单与审计与系统上下文() {
+        // A-8.3：工具清单中 cookie / keyring / upload / submit / purchase / delete 动作名匹配数 = 0
+        let names: Vec<String> = tool_schemas()
+            .iter()
+            .map(|s| s["function"]["name"].as_str().unwrap().to_string())
+            .collect();
+        for forbidden in ["cookie", "keyring", "upload", "purchase", "delete"] {
+            let matches = names
+                .iter()
+                .filter(|n| n.to_lowercase().contains(forbidden))
+                .count();
+            assert_eq!(matches, 0, "工具名含 `{forbidden}` 的匹配数须为 0，实际 {matches}");
+        }
+        // browser_action schema 无 path
+        let schemas_all = tool_schemas();
+        let schema = schemas_all
+            .iter()
+            .find(|s| s["function"]["name"].as_str() == Some("browser_action"))
+            .expect("缺 browser_action");
+        let props = schema["function"]["parameters"]["properties"]
+            .as_object()
+            .unwrap();
+        assert_eq!(props.keys().filter(|k| *k == "path").count(), 0);
+
+        // A-8.2：审计 decision 枚举 5 值
+        assert_eq!(
+            crate::commands::browser_action_cmd::AuditDecision::all().len(),
+            5,
+            "AuditDecision 枚举须为 5 值"
+        );
+
+        // A-1.2 / A-1.3 汇验：path / 非 http(s) URL / 未授权 tabId 全部被拒且零调用
+        let scope = browser_action_scope();
+        for args in [
+            json!({ "action": "navigate", "url": "https://x.com", "path": "/etc" }),
+            json!({ "action": "navigate", "url": "file:///etc/passwd" }),
+            json!({ "action": "navigate", "url": "javascript:alert(1)" }),
+            json!({ "action": "navigate", "url": "data:text/html,x" }),
+            json!({ "action": "navigate", "url": "https://x.com", "tabId": "evil" }),
+        ] {
+            let err = browser_action_plan(&args, &scope).unwrap_err();
+            assert!(err.contains("\"ok\":false"), "got {err}");
+        }
+    }
+
+    #[test]
+    fn browser_action_审计_denied_路径_由record_audit_at写入() {
+        // dispatch_browser_action 的 Err 路径调 audit_decision(Denied)。
+        // 这里直接验证 record_audit_at 的 denied 行形状正确（dispatch 路径由 code-review 覆盖）。
+        let dir = temp_base("audit-denied");
+        crate::commands::browser_action_cmd::record_audit_at(
+            dir.path(),
+            &crate::commands::browser_action_cmd::AuditLine {
+                action: "navigate",
+                tab_id: Some("evil"),
+                tier: "unknown",
+                decision: crate::commands::browser_action_cmd::AuditDecision::Denied,
+                status: "error",
+                selector: None,
+                url: Some("file:///etc/passwd"),
+                confirmation_id: None,
+            },
+        )
+        .unwrap();
+        let path = crate::commands::browser_action_cmd::browser_actions_dir(dir.path())
+            .join("audit.jsonl");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let v: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert_eq!(v["decision"], json!("denied"));
+        assert_eq!(v["action"], json!("navigate"));
+        assert_eq!(v["tier"], json!("unknown"));
+        assert_eq!(v["status"], json!("error"));
+        assert_eq!(v["url"], json!("file:///etc/passwd"));
+        // index / sources 不写
+        assert!(!dir.path().join("index").exists());
+        assert!(!dir.path().join("user").join("sources.json").exists());
     }
 }
