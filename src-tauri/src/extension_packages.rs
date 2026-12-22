@@ -137,15 +137,31 @@ pub(crate) fn derive_execution(manifest: &ExtensionManifest) -> &'static str {
 }
 
 fn derive_execution_parts(
-    _contributes: &serde_json::Value,
+    contributes: &serde_json::Value,
     commands: &[serde_json::Value],
 ) -> &'static str {
     let mut has_host = false;
+    let mut consider =
+        |entry: &serde_json::Value| match entry.get("execution").and_then(|v| v.as_str()) {
+            Some("skill") => Some("skill"),
+            Some("host") => {
+                has_host = true;
+                None
+            }
+            _ => None,
+        };
     for command in commands {
-        match command.get("execution").and_then(|v| v.as_str()) {
-            Some("skill") => return "skill",
-            Some("host") => has_host = true,
-            _ => {}
+        if let Some(found) = consider(command) {
+            return found;
+        }
+    }
+    for slot in ["slash", "selection"] {
+        if let Some(list) = contributes.get(slot).and_then(|v| v.as_array()) {
+            for entry in list {
+                if let Some(found) = consider(entry) {
+                    return found;
+                }
+            }
         }
     }
     if has_host {
@@ -9043,6 +9059,38 @@ mod tests {
 
         let plain = v2_manifest("skill", 4);
         assert_eq!(derive_execution(&plain), "declarative");
+    }
+
+    #[test]
+    fn derive_execution_贡献槽参与推导() {
+        // EXT-V2-1 / CP-4：slash / selection 贡献的 execution 也参与三档推导。
+        let slash_host = ExtensionManifest {
+            schema_version: 4,
+            contributes: serde_json::json!({
+                "slash": [{ "id": "plugin:v2-ext:run", "execution": "host" }]
+            }),
+            ..v2_manifest("skill", 4)
+        };
+        assert_eq!(derive_execution(&slash_host), "host");
+
+        let selection_skill = ExtensionManifest {
+            schema_version: 4,
+            contributes: serde_json::json!({
+                "selection": [{ "id": "plugin:v2-ext:run", "execution": "skill" }]
+            }),
+            ..v2_manifest("skill", 4)
+        };
+        assert_eq!(derive_execution(&selection_skill), "skill");
+
+        let both = ExtensionManifest {
+            schema_version: 4,
+            contributes: serde_json::json!({
+                "slash": [{ "id": "plugin:v2-ext:a", "execution": "host" }],
+                "selection": [{ "id": "plugin:v2-ext:b", "execution": "skill" }]
+            }),
+            ..v2_manifest("skill", 4)
+        };
+        assert_eq!(derive_execution(&both), "skill", "skill 优先于 host");
     }
 
     #[test]
