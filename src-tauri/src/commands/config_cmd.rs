@@ -69,10 +69,25 @@ pub async fn restore_surface_snapshot(
     config::restore_surface_snapshot(&config::config_base(&app), &id, name.as_deref())
 }
 
+/// 保存某个数据面的用户覆盖（票 1.4）：写前校验 + 快照 + 原子写，只动 user 层。
+/// `items` 为 null 时删除覆盖（恢复默认）。
+#[tauri::command]
+pub async fn save_surface_override(
+    app: AppHandle,
+    id: String,
+    items: Option<serde_json::Value>,
+) -> Result<(), AppError> {
+    let base = config::config_base(&app);
+    crate::surfaces::save_surface_override(&base, &id, items)
+}
+
 /// 按作用域清数据（design §D2 / #2765）：`derivedIndex` / `userState` /
 /// `sourceConfig` 三作用域分别确认；清派生索引不触碰用户状态与数据源配置。
 #[tauri::command]
-pub async fn clear_data(app: AppHandle, scope: String) -> Result<config::ClearDataResult, AppError> {
+pub async fn clear_data(
+    app: AppHandle,
+    scope: String,
+) -> Result<config::ClearDataResult, AppError> {
     config::clear_data_at(&config::config_base(&app), &scope)
 }
 

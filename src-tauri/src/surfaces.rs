@@ -1320,9 +1320,33 @@ fn uses_three_modifiers(chord: &str) -> bool {
     chord.contains('⌘') && chord.contains('⌥') && chord.contains('⇧')
 }
 
+/// 合成目录（票 1.4 / 设计 D5）：内置命令 id ∪ 指定包声明的插件命令 id。
+/// 用于键位校验——插件命令不默认占键，但用户覆盖可引用已启用插件命令。
+fn keybinding_catalog_contains(
+    command: &str,
+    plugin_ids: Option<&std::collections::HashSet<String>>,
+) -> bool {
+    if command_catalog_ids().contains(command) {
+        return true;
+    }
+    match plugin_ids {
+        Some(ids) => ids.contains(command),
+        None => false,
+    }
+}
+
 /// 校验单个键位项：缺字段 / 类型错 / 未知 command / 三修饰键 → None。
-/// `pub` 供 `ai_agent` 写边界复用同一校验。
+/// `pub` 供 `ai_agent` 写边界复用同一校验（内置目录语义）。
 pub fn validate_keybinding_item(entry: &Value) -> Option<KeybindingSpec> {
+    validate_keybinding_item_with_catalog(entry, None)
+}
+
+/// 同 `validate_keybinding_item`，但额外接受 `plugin_ids` 里的插件命令 id
+/// （票 1.4 / 设计 D5 合成目录）。
+pub(crate) fn validate_keybinding_item_with_catalog(
+    entry: &Value,
+    plugin_ids: Option<&std::collections::HashSet<String>>,
+) -> Option<KeybindingSpec> {
     let obj = entry.as_object()?;
     let id = obj.get("id")?.as_str()?;
     let label = obj.get("label")?.as_str()?;
@@ -1331,7 +1355,7 @@ pub fn validate_keybinding_item(entry: &Value) -> Option<KeybindingSpec> {
     if id.is_empty() || label.is_empty() || command.is_empty() || family.is_empty() {
         return None;
     }
-    if !command_catalog_ids().contains(command) {
+    if !keybinding_catalog_contains(command, plugin_ids) {
         return None;
     }
     let kind = obj
@@ -1420,10 +1444,18 @@ fn keybinding_chords_ok(spec: &KeybindingSpec) -> bool {
 /// 同 `(scope, context)` 内 chord 是否重复（区间/备选展开后比较）。
 /// 返回 `false` 表示有重复。
 pub(crate) fn keybindings_conflict_free(items: &[Value]) -> bool {
+    keybindings_conflict_free_with_catalog(items, None)
+}
+
+/// 同 `keybindings_conflict_free`，但额外接受 `plugin_ids` 里的插件命令 id。
+pub(crate) fn keybindings_conflict_free_with_catalog(
+    items: &[Value],
+    plugin_ids: Option<&std::collections::HashSet<String>>,
+) -> bool {
     let mut seen: std::collections::HashSet<(String, String, String)> =
         std::collections::HashSet::new();
     for entry in items {
-        let Some(spec) = validate_keybinding_item(entry) else {
+        let Some(spec) = validate_keybinding_item_with_catalog(entry, plugin_ids) else {
             continue;
         };
         let mut raws = vec![("global".to_string(), spec.keys.global.clone())];
@@ -2301,6 +2333,34 @@ pub(crate) fn has_surface_override(spec: &SurfaceSpec, base: &Path) -> bool {
     user_override(spec, base).is_some()
 }
 
+/// 保存某面用户覆盖（票 1.4）：`items` 为 null 删除覆盖，否则写 `{"items": [...]}`。
+/// 写前快照 + 校验 + 原子写，只动 user 层。
+pub fn save_surface_override(base: &Path, id: &str, items: Option<Value>) -> Result<(), AppError> {
+    let spec = find_surface(id).ok_or_else(|| AppError::Validation {
+        context: "surface".into(),
+        message: format!("数据面未登记: {id}"),
+    })?;
+    snapshot_surface(base, spec).map_err(|e| AppError::Io {
+        context: "save_surface_override".into(),
+        source: e,
+    })?;
+    let payload = match items {
+        Some(items) => serde_json::json!({ "items": items }),
+        None => Value::Null,
+    };
+    if payload.is_null() {
+        return install_surface_override(spec, base, None);
+    }
+    validate_surface_override_with_catalog(
+        spec,
+        &payload,
+        Some(&crate::extension_packages::enabled_plugin_command_ids_at(
+            base,
+        )),
+    )?;
+    install_surface_override(spec, base, Some(&payload))
+}
+
 /// 安装某面的用户覆盖（profile 包应用 / 联合快照回滚共用）：把 `payload`
 /// 原子写进该面的覆盖文件，只动用户覆盖层。`payload` 为 `None` 表示删除
 /// 覆盖（恢复默认）。写前经 `validate_surface_override` 校验，非法即拒绝。
@@ -2356,6 +2416,16 @@ pub(crate) fn install_surface_override(
 /// 读语义一致（html-toolbar 为 id 字符串数组；icons 为概念键对象；其余为对象
 /// 数组）。非法即拒绝，不落盘。
 fn validate_surface_override(spec: &SurfaceSpec, payload: &Value) -> Result<(), AppError> {
+    validate_surface_override_with_catalog(spec, payload, None)
+}
+
+/// 同 `validate_surface_override`，但键位项按合成目录（内置 ∪ `plugin_ids`）校验：
+/// 未登记命令的覆盖项拒绝落盘（票 1.4 / D5）。
+fn validate_surface_override_with_catalog(
+    spec: &SurfaceSpec,
+    payload: &Value,
+    plugin_ids: Option<&std::collections::HashSet<String>>,
+) -> Result<(), AppError> {
     if override_schema_version_value(payload) > SUPPORTED_SURFACE_SCHEMA {
         return Err(AppError::Validation {
             context: "profile".into(),
@@ -2372,6 +2442,40 @@ fn validate_surface_override(spec: &SurfaceSpec, payload: &Value) -> Result<(), 
             context: "profile".into(),
             message: format!("数据面 {} 覆盖 items 形状不符", spec.id),
         });
+    }
+    if spec.shape == SurfaceShape::Keybinding {
+        let items = payload.get("items").and_then(Value::as_array);
+        if let Some(items) = items {
+            let defaults = embedded_defaults_json(spec);
+            let mut merged_set = defaults.clone();
+            for entry in items {
+                let id = entry.get("id").and_then(|v| v.as_str());
+                let merged = defaults
+                    .iter()
+                    .find(|item| item.get("id").and_then(|v| v.as_str()) == id)
+                    .map(|base| deep_merge(base, entry))
+                    .unwrap_or_else(|| entry.clone());
+                if validate_keybinding_item_with_catalog(&merged, plugin_ids).is_none() {
+                    return Err(AppError::Validation {
+                        context: "keybindings".into(),
+                        message: format!("键位项非法或引用未登记命令: {}", id.unwrap_or("(缺 id)")),
+                    });
+                }
+                match merged_set
+                    .iter()
+                    .position(|item| item.get("id").and_then(|v| v.as_str()) == id)
+                {
+                    Some(pos) => merged_set[pos] = merged,
+                    None => merged_set.push(merged),
+                }
+            }
+            if !keybindings_conflict_free_with_catalog(&merged_set, plugin_ids) {
+                return Err(AppError::Validation {
+                    context: "keybindings".into(),
+                    message: "键位覆盖存在同作用域同上下文键冲突".into(),
+                });
+            }
+        }
     }
     Ok(())
 }
@@ -2735,6 +2839,18 @@ fn merge_keybindings_surface(
     defaults: &[Value],
     over: Option<&[Value]>,
 ) -> SurfaceLoad {
+    merge_keybindings_surface_with_catalog(spec, defaults, over, None)
+}
+
+/// 同 `merge_keybindings_surface`，但按合成目录（内置 ∪ `plugin_ids`）校验。
+/// 覆盖项引用的插件命令若不在合成目录（包停用 / 卸载）→ 保留该项并聚合一条
+/// 失效告警（不整面拒收）；重新启用后告警消失、绑定恢复。
+fn merge_keybindings_surface_with_catalog(
+    spec: &SurfaceSpec,
+    defaults: &[Value],
+    over: Option<&[Value]>,
+    plugin_ids: Option<&std::collections::HashSet<String>>,
+) -> SurfaceLoad {
     let fallback = || SurfaceLoad {
         id: spec.id.to_string(),
         items: defaults.to_vec(),
@@ -2750,6 +2866,7 @@ fn merge_keybindings_surface(
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut unknown: Vec<String> = Vec::new();
     let mut invalid: Vec<String> = Vec::new();
+    let mut stale: Vec<String> = Vec::new();
     for entry in list {
         let Some(partial) = entry.as_object() else {
             invalid.push("(非对象)".into());
@@ -2761,6 +2878,15 @@ fn merge_keybindings_surface(
         };
         if !seen.insert(id.to_string()) {
             continue;
+        }
+        // 失效插件命令：覆盖项 command 指向的插件命令当前不在合成目录 →
+        // 保留行（不参与冲突校验）+ 告警（不整面拒收），重新启用后自动恢复。
+        if let Some(command) = partial.get("command").and_then(|v| v.as_str()) {
+            if !keybinding_catalog_contains(command, plugin_ids) {
+                stale.push(format!("{id}（{command}）"));
+                out.push(entry.clone());
+                continue;
+            }
         }
         let Some(pos) = out
             .iter()
@@ -2801,7 +2927,7 @@ fn merge_keybindings_surface(
                 merged["keys"] = Value::Object(keys);
             }
         }
-        if validate_keybinding_item(&merged).is_none() {
+        if validate_keybinding_item_with_catalog(&merged, plugin_ids).is_none() {
             invalid.push(id.to_string());
             continue;
         }
@@ -2812,13 +2938,16 @@ fn merge_keybindings_surface(
             .map(|(_, item)| item.clone())
             .collect();
         candidate.push(merged.clone());
-        if !keybindings_conflict_free(&candidate) {
+        if !keybindings_conflict_free_with_catalog(&candidate, plugin_ids) {
             invalid.push(id.to_string());
             continue;
         }
         out[pos] = merged;
     }
     let mut warnings = Vec::new();
+    if !stale.is_empty() {
+        warnings.push(format!("键位引用的插件命令已失效: {}", stale.join(", ")));
+    }
     if !unknown.is_empty() {
         warnings.push(format!("未知动作 id: {}", unknown.join(", ")));
     }
@@ -3357,13 +3486,13 @@ fn unsupported_schema_warning(spec: &SurfaceSpec, version: u32, target: &str) ->
 fn load_embedded_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
     let defaults = materialize(spec, base);
     let over = user_override(spec, base);
-    let mut loaded = merge_override(spec, &defaults, over);
+    let mut loaded = merge_override(spec, &defaults, over, None);
     // profile 层在用户层之上再并一次（SP-2）：有效集 = 默认 ← 用户层 ← profile 层。
     let active = active_profile_id_at(base);
     if active != DEFAULT_PROFILE_ID {
         match profile_override(spec, base, &active) {
             Some(profile_over) => {
-                loaded = merge_override(spec, &loaded.items, Some(profile_over));
+                loaded = merge_override(spec, &loaded.items, Some(profile_over), None);
             }
             None => loaded.warnings.insert(
                 0,
@@ -3382,13 +3511,20 @@ fn load_embedded_surface(spec: &SurfaceSpec, base: &Path) -> SurfaceLoad {
     loaded
 }
 
-fn merge_override(spec: &SurfaceSpec, defaults: &[Value], over: Option<Override>) -> SurfaceLoad {
+fn merge_override(
+    spec: &SurfaceSpec,
+    defaults: &[Value],
+    over: Option<Override>,
+    plugin_ids: Option<&std::collections::HashSet<String>>,
+) -> SurfaceLoad {
     match over {
         None => merge_list_surface(spec, defaults, None),
         Some(Override::Ids(ids)) => merge_list_surface(spec, defaults, Some(&ids)),
         Some(Override::Items(items)) => match spec.shape {
             SurfaceShape::Menu => merge_menu_surface(spec, defaults, Some(&items)),
-            SurfaceShape::Keybinding => merge_keybindings_surface(spec, defaults, Some(&items)),
+            SurfaceShape::Keybinding => {
+                merge_keybindings_surface_with_catalog(spec, defaults, Some(&items), plugin_ids)
+            }
             SurfaceShape::NewDoc => merge_new_doc_surface(spec, defaults, Some(&items)),
             _ => merge_object_list_surface(spec, defaults, Some(&items)),
         },
@@ -3404,8 +3540,20 @@ pub fn load_all(base: &Path) -> Vec<SurfaceLoad> {
         .collect();
 
     let (contributions, _) = crate::extension_packages::enabled_contributions(base);
+    let plugin_ids = crate::extension_packages::enabled_plugin_command_ids_at(base);
     for load in &mut loads {
-        if load.id == "menus" {
+        if load.id == "keybindings" {
+            // 合成目录（票 1.4 / D5）：用启用插件命令重算有效集合与失效告警。
+            let defaults = embedded_defaults_json(find_surface("keybindings").unwrap());
+            let over = user_override(find_surface("keybindings").unwrap(), base);
+            let merged = merge_override(
+                find_surface("keybindings").unwrap(),
+                &defaults,
+                over,
+                Some(&plugin_ids),
+            );
+            *load = merged;
+        } else if load.id == "menus" {
             let mut known: std::collections::HashSet<String> = load
                 .items
                 .iter()
@@ -6913,6 +7061,58 @@ mod tests {
     }
 
     #[test]
+    fn save_surface_override_写插件键位行_校验拒绝未登记命令() {
+        let dir = temp_base("save_kb");
+        let base = dir.path();
+        let spec = keybindings_spec();
+        let valid = json!([{
+            "id": "plugin:demo-pack:open-panel",
+            "keys": { "global": "⌘J" },
+            "command": "plugin:demo-pack:open-panel",
+            "kind": "chord",
+            "family": "plugin",
+            "label": "演示面板",
+            "implemented": true,
+            "remappable": true,
+        }]);
+        assert!(save_surface_override(base, spec.id, Some(valid.clone())).is_err());
+        assert!(
+            !base.join("user").join("keybindings.json").exists(),
+            "非法覆盖不得落盘"
+        );
+        let builtin = json!([{
+            "id": "global-quick-open",
+            "keys": { "global": "⌘J" },
+        }]);
+        save_surface_override(base, spec.id, Some(builtin.clone())).unwrap();
+        let loaded = load_surface(spec, base);
+        let item = loaded
+            .items
+            .iter()
+            .find(|item| item.get("id").and_then(|v| v.as_str()) == Some("global-quick-open"))
+            .expect("应并入该 id");
+        assert_eq!(
+            item.get("keys")
+                .and_then(|v| v.get("global"))
+                .and_then(|v| v.as_str()),
+            Some("⌘J")
+        );
+        save_surface_override(base, spec.id, None).unwrap();
+        assert!(!base.join("user").join("keybindings.json").exists());
+    }
+
+    #[test]
+    fn save_surface_override_键冲突拒绝() {
+        let dir = temp_base("save_kb_conflict");
+        let base = dir.path();
+        // ⌘P 已被 quick-open 占用；覆盖再写一条同键 → 冲突拒。
+        let conflict = json!([{ "id": "global-grid", "keys": { "global": "⌘P" } }]);
+        let err = save_surface_override(base, "keybindings", Some(conflict)).unwrap_err();
+        assert!(err.to_string().contains("冲突"), "应拒绝键冲突：{err}");
+        assert!(!base.join("user").join("keybindings.json").exists());
+    }
+
+    #[test]
     fn keybindings_非法默认项被过滤并聚合告警() {
         let raw = r#"{"items":[
             {"id":"ok","keys":{"global":"⌘P"},"command":"quick-open","family":"global","label":"好项","implemented":true,"remappable":true},
@@ -6925,6 +7125,80 @@ mod tests {
             "应聚合告警并含被过滤 id: {warnings:?}"
         );
         assert_eq!(warnings.len(), 1, "多项非法聚合为一条告警");
+    }
+
+    #[test]
+    fn keybindings_合成目录_已启用插件命令放行_未登记拒绝() {
+        let mut plugin_ids = std::collections::HashSet::new();
+        plugin_ids.insert("plugin:demo-pack:open-panel".to_string());
+        let entry = keybinding_entry("x", "⌘P", "plugin:demo-pack:open-panel");
+        assert!(
+            validate_keybinding_item_with_catalog(&entry, Some(&plugin_ids)).is_some(),
+            "已启用插件命令应放行"
+        );
+        assert!(
+            validate_keybinding_item_with_catalog(&entry, None).is_none(),
+            "无合成目录时插件命令仍拒绝（默认不占键）"
+        );
+        let unknown = keybinding_entry("y", "⌘J", "plugin:other:cmd");
+        assert!(
+            validate_keybinding_item_with_catalog(&unknown, Some(&plugin_ids)).is_none(),
+            "未登记插件命令应拒绝"
+        );
+        let builtin = keybinding_entry("z", "⌘K", "quick-open");
+        assert!(
+            validate_keybinding_item_with_catalog(&builtin, Some(&plugin_ids)).is_some(),
+            "内置命令始终放行"
+        );
+    }
+
+    #[test]
+    fn keybindings_失效插件引用_保留行并告警不整面拒收() {
+        let dir = temp_base("kb_stale_plugin");
+        let base = dir.path();
+        let spec = keybindings_spec();
+        let defaults = embedded_defaults_json(spec);
+        let over = vec![json!({
+            "id": "plugin:demo-pack:open-panel",
+            "keys": { "global": "⌘J" },
+            "command": "plugin:demo-pack:open-panel",
+            "kind": "chord",
+            "family": "global",
+            "label": "演示面板",
+            "implemented": true,
+            "remappable": true,
+        })];
+        let loaded = merge_keybindings_surface_with_catalog(spec, &defaults, Some(&over), None);
+        assert!(
+            loaded
+                .items
+                .iter()
+                .any(|item| item.get("id").and_then(|v| v.as_str())
+                    == Some("plugin:demo-pack:open-panel")),
+            "失效行应保留（不整面拒收）"
+        );
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("失效")
+                    && warning.contains("plugin:demo-pack:open-panel")),
+            "应聚合一条失效告警：{:?}",
+            loaded.warnings
+        );
+        let mut plugin_ids = std::collections::HashSet::new();
+        plugin_ids.insert("plugin:demo-pack:open-panel".to_string());
+        let loaded =
+            merge_keybindings_surface_with_catalog(spec, &defaults, Some(&over), Some(&plugin_ids));
+        assert!(
+            !loaded
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("失效")),
+            "启用后不应有失效告警：{:?}",
+            loaded.warnings
+        );
+        let _ = base;
     }
 
     #[test]
