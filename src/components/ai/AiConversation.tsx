@@ -33,14 +33,14 @@ function SkillBadge({ skill }: { skill: AgentSkillRef }) {
       <span data-agent-skill-name-label className="font-medium">
         {skill.name}
       </span>
-      {skill.permissions.length > 0 && (
-        <span
-          data-agent-skill-permission
-          className="rounded-full border border-[var(--app-border)] px-1.5 py-0.5"
-        >
-          {skill.permissions.join("、")}
-        </span>
-      )}
+      <span
+        data-agent-skill-permission
+        className="rounded-full border border-[var(--app-border)] px-1.5 py-0.5"
+      >
+        {skill.permissions.length > 0
+          ? skill.permissions.join("、")
+          : "无额外权限"}
+      </span>
     </div>
   );
 }
@@ -93,7 +93,14 @@ function SkillPalette({
       data-agent-skill-palette
       role="menu"
       aria-label="技能目录"
-      className="absolute bottom-full left-2 right-2 z-20 mb-1 max-h-[60vh] overflow-y-auto rounded-[12px] border border-[var(--app-border)] bg-white shadow-[var(--shadow-panel)] dark:bg-[#1c1c1e]"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+      className="absolute bottom-full left-2 right-2 z-20 mb-1 max-h-[60vh] overflow-y-auto rounded-[12px] border border-[var(--app-border)] bg-[var(--app-surface)] shadow-[var(--shadow-panel)]"
     >
       <div className="flex items-center gap-1.5 border-b border-[var(--app-border)] px-2 py-1.5">
         <input
@@ -144,6 +151,14 @@ function SkillPalette({
                   {skill.description}
                 </span>
               )}
+              {skill.triggers.length > 0 && (
+                <span
+                  data-agent-skill-item-triggers
+                  className="mt-0.5 block text-[10px] text-[var(--app-text-3)]"
+                >
+                  触发词：{skill.triggers.join("、")}
+                </span>
+              )}
             </button>
           ))
         )}
@@ -168,11 +183,14 @@ export default function AiConversation() {
     if (skills.length === 0) void loadSkills();
   }, [skills.length, loadSkills]);
 
+  // `/` 浮层仅在「开头单个 `/`」时出现（票 2.2 / A-4.1）；`/` 后继续输入的
+  // 文本作为查询过滤（参考编辑器斜杠菜单体验）。无已启用技能时浮层不渲染。
+  const slashActive = input.startsWith("/") && !input.startsWith("//");
   const paletteSkills = useMemo(
-    () => (input.startsWith("/") ? skills : []),
-    [input, skills],
+    () => (slashActive ? filterAgentSkills(skills, input.slice(1)) : []),
+    [slashActive, input, skills],
   );
-  const paletteVisible = paletteOpen && paletteSkills.length > 0;
+  const paletteVisible = paletteOpen && slashActive && skills.length > 0;
 
   const pickSkill = (skill: AgentSkill) => {
     setPaletteOpen(false);

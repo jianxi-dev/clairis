@@ -154,7 +154,16 @@ test("有技能时输入 `/` 列出条目（名称/描述/插件名徽标）并�
   await expect(item).toContainText("演示技能");
   await expect(item).toContainText("用于演示技能目录");
   await expect(item).toContainText("demo-pack");
+  await expect(item).toContainText("演示");
 
+  // 主输入框 `/` 后继续输入也参与过滤（编辑斜杠体验）。
+  await sidebarInput(page).fill("/不存在");
+  await expect(page.locator("[data-agent-skill-item]")).toHaveCount(0);
+  await expect(page.locator("[data-agent-skill-empty]")).toBeVisible();
+  await sidebarInput(page).fill("/演示");
+  await expect(page.locator("[data-agent-skill-item]")).toHaveCount(1);
+
+  await sidebarInput(page).fill("/");
   await page.locator("[data-agent-skill-filter]").fill("不存在");
   await expect(page.locator("[data-agent-skill-item]")).toHaveCount(0);
   await expect(page.locator("[data-agent-skill-empty]")).toBeVisible();
@@ -371,14 +380,14 @@ test("斜杠 skill 条目触发进入技能回合（A-3.4 收口）", async ({ p
     () =>
       (
         window as unknown as {
-          __biaoyue_ai__?: {
+          __biaoyue_ai_store__?: {
             getState: () => {
               pendingSkill: { name: string; pluginId: string } | null;
               agentSidebarOpen: boolean;
             };
           };
         }
-      ).__biaoyue_ai__?.getState().pendingSkill ?? null,
+      ).__biaoyue_ai_store__?.getState().pendingSkill ?? null,
   );
   expect(pending).not.toBeNull();
   expect(pending!.name).toBe("运行演示技能");

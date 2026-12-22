@@ -101,6 +101,9 @@ describe("Agent 技能目录浮层（票 2.2 / A-4.1）", () => {
     expect(
       document.querySelector("[data-agent-skill-item-plugin]")?.textContent,
     ).toContain("演示包");
+    expect(
+      document.querySelector("[data-agent-skill-item-triggers]")?.textContent,
+    ).toContain("演示");
   });
 
   it("Esc 关闭浮层且输入严格等于键入值、无残留节点", () => {
@@ -156,6 +159,39 @@ describe("Agent 技能目录浮层（票 2.2 / A-4.1）", () => {
     );
     fireEvent.change(filter, { target: { value: "polish" } });
     const items = document.querySelectorAll("[data-agent-skill-item]");
+    expect(items).toHaveLength(1);
+    expect(items[0].getAttribute("data-agent-skill-item-name")).toBe("润色");
+  });
+
+  it("主输入框 `/` 后继续输入按名称/描述/触发词/插件名过滤", () => {
+    useAgentSkillsStore.setState({
+      skills: [
+        skill(),
+        skill({
+          name: "润色",
+          description: "让文字更顺",
+          triggers: ["polish"],
+          pluginName: "写作包",
+        }),
+      ],
+      loaded: true,
+    });
+    render(<AiConversation />);
+    const input = screen.getByLabelText("告诉 AI 要做什么");
+    fireEvent.change(input, { target: { value: "/写作包" } });
+    let items = document.querySelectorAll("[data-agent-skill-item]");
+    expect(items).toHaveLength(1);
+    expect(items[0].getAttribute("data-agent-skill-item-name")).toBe("润色");
+
+    fireEvent.change(input, { target: { value: "/演示" } });
+    items = document.querySelectorAll("[data-agent-skill-item]");
+    expect(items).toHaveLength(1);
+    expect(items[0].getAttribute("data-agent-skill-item-name")).toBe(
+      "演示技能",
+    );
+
+    fireEvent.change(input, { target: { value: "/更顺" } });
+    items = document.querySelectorAll("[data-agent-skill-item]");
     expect(items).toHaveLength(1);
     expect(items[0].getAttribute("data-agent-skill-item-name")).toBe("润色");
   });

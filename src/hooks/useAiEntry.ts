@@ -1398,8 +1398,8 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
   };
 });
 
-// e2e 桥：与 `__biaoyue_store__` 同构，供 Playwright 读取技能回合 pendingSkill。
+// e2e 桥：与 `__biaoyue_store__` 同构（既有用例与技能回合共用此句柄）。
 if (typeof window !== "undefined") {
-  (window as unknown as Record<string, unknown>).__biaoyue_ai__ =
+  (window as unknown as Record<string, unknown>).__biaoyue_ai_store__ =
     useAiEntryStore;
 }
