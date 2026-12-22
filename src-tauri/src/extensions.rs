@@ -1299,6 +1299,9 @@ pub fn scan_extensions_with_theme(
     }
     warnings.extend(package_warnings);
 
+    let mut commands = crate::surfaces::command_catalog_entries().to_vec();
+    commands.extend(contributions.commands);
+
     ExtensionsSnapshot {
         snippets,
         templates,
@@ -1306,7 +1309,7 @@ pub fn scan_extensions_with_theme(
         effects,
         lamp_pet_assets,
         lamp_pet_content,
-        commands: crate::surfaces::command_catalog_entries().to_vec(),
+        commands,
         warnings,
     }
 }

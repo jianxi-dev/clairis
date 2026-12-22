@@ -726,7 +726,12 @@ pub(crate) fn command_catalog_entries() -> &'static [CommandCatalogEntry] {
         value
             .get("commands")
             .and_then(|v| v.as_array())
-            .map(|commands| commands.iter().map(CommandCatalogEntry::from_json).collect())
+            .map(|commands| {
+                commands
+                    .iter()
+                    .map(CommandCatalogEntry::from_json)
+                    .collect()
+            })
             .unwrap_or_default()
     })
 }
@@ -745,6 +750,27 @@ pub(crate) struct CommandCatalogEntry {
     pub keywords: Vec<String>,
     #[serde(default)]
     pub surfaces: Vec<String>,
+    /// 插件命令来源包 id（票 1.3）；内置条目为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_id: Option<String>,
+    /// 来源标记：`"builtin"` / `"plugin"`（票 1.3）；内置条目为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// 上下文可用性声明（受控枚举，票 1.3）；内置条目为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contexts: Option<Vec<String>>,
+    /// 包优先级（票 1.3）；内置条目为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i64>,
+    /// 执行模型 `host|skill`（票 1.3）；内置条目为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<String>,
+    /// 确认卡文本（票 1.3 / A-2.8）；无确认时为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmation: Option<String>,
+    /// host 型引用的宿主命令 id（X-5 / D3）；执行时经统一注册表派发到该命令。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_command: Option<String>,
 }
 
 impl CommandCatalogEntry {
@@ -773,6 +799,13 @@ impl CommandCatalogEntry {
             description: str_field("description"),
             keywords: list_field("keywords"),
             surfaces: list_field("surfaces"),
+            plugin_id: None,
+            source: None,
+            contexts: None,
+            priority: None,
+            execution: None,
+            confirmation: None,
+            host_command: None,
         }
     }
 }

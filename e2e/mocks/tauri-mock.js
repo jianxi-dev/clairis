@@ -3752,6 +3752,20 @@ function normalizeCommandCatalog(list) {
           })
         : undefined,
       priority: typeof src.priority === "number" ? src.priority : undefined,
+      // 票 1.3：执行模型与确认卡文本（camelCase 与 Rust 投影一致）。
+      execution:
+        src.execution === "host" || src.execution === "skill"
+          ? src.execution
+          : undefined,
+      confirmation:
+        typeof src.confirmation === "string" && src.confirmation.trim()
+          ? src.confirmation
+          : undefined,
+      // P1：host 型引用的宿主命令 id（camelCase 与 Rust 投影一致）。
+      hostCommand:
+        typeof src.hostCommand === "string" && src.hostCommand.trim()
+          ? src.hostCommand
+          : undefined,
     };
   });
 }
@@ -6928,7 +6942,19 @@ function mockInvoke(cmd, args) {
           ? window.__biaoyue_command_catalog__
           : BUILTIN_COMMAND_CATALOG,
     );
-    // 基底：内置主题包 token（与后端 default_theme_tokens 同值）。
+    // 票 1.3：已启用包的 v4 commands 槽投影（import 期已校验并写入 pkg.commands，
+    // 已由 normalizeCommandCatalog 归一化为 camelCase 形状）。
+    for (var ci = 0; ci < extensionPackages.length; ci++) {
+      var cmdPkg = extensionPackages[ci];
+      if (cmdPkg.verifiedSource === "builtin" || !cmdPkg.enabled) continue;
+      if (Array.isArray(cmdPkg.commands)) {
+        cmdPkg.commands.forEach(function (entry) {
+          if (entry && typeof entry === "object") {
+            commands.push(normalizeCommandCatalog([entry])[0]);
+          }
+        });
+      }
+    }
     var activeId = window.__biaoyue_active_theme__;
     var activePkg = activeId ? findExtensionPackage(activeId) : null;
     if (activeId && !activePkg) {
@@ -7143,6 +7169,108 @@ function mockInvoke(cmd, args) {
     var warnings = Array.isArray(meta.warnings)
       ? meta.warnings.slice()
       : audit.warnings;
+    // 票 1.3：v4 commands 槽投影进 ExtensionsSnapshot.commands（与 Rust 同语义）。
+    var commands = [];
+    if (Array.isArray(meta.commands) && meta.commands.length > 0) {
+      if (permissions.indexOf("commands:declare") < 0) {
+        warnings.push(
+          base + ": 缺少 commands:declare 权限，已跳过 commands 槽",
+        );
+      } else {
+        var cmdPrefix = "plugin:" + base + ":";
+        var cmdRejected = 0;
+        var cmdFirst = "";
+        meta.commands.forEach(function (entry) {
+          if (!entry || typeof entry !== "object") {
+            cmdRejected += 1;
+            if (!cmdFirst) cmdFirst = "命令项必须是对象";
+            return;
+          }
+          var cid = typeof entry.id === "string" ? entry.id : "";
+          var cexec =
+            typeof entry.execution === "string" ? entry.execution : "";
+          var cctx = Array.isArray(entry.contexts) ? entry.contexts : [];
+          var csurf = Array.isArray(entry.surfaces) ? entry.surfaces : [];
+          // P1 / D3：host 型必须引用命令目录里的宿主命令 id。
+          var chost =
+            typeof entry.hostCommand === "string" ? entry.hostCommand : "";
+          var chostOk =
+            cexec !== "host" ||
+            (chost.length > 0 &&
+              BUILTIN_COMMAND_CATALOG.some(function (c) {
+                return c && c.id === chost;
+              }));
+          var cok =
+            cid.indexOf(cmdPrefix) === 0 &&
+            (cexec === "host" || cexec === "skill") &&
+            chostOk &&
+            cctx.every(function (c) {
+              return (
+                c === "document" ||
+                c === "selection" ||
+                c === "editor" ||
+                c === "workspace" ||
+                c === "browser" ||
+                c === "always"
+              );
+            }) &&
+            csurf.every(function (s) {
+              return (
+                s === "palette" ||
+                s === "menu" ||
+                s === "toolbar" ||
+                s === "slash" ||
+                s === "selection" ||
+                s === "agent"
+              );
+            });
+          if (!cok) {
+            cmdRejected += 1;
+            if (!cmdFirst) cmdFirst = "命令 " + (cid || "(缺 id)") + " 非法";
+            return;
+          }
+          commands.push(
+            normalizeCommandCatalog([
+              {
+                id: cid,
+                label: typeof entry.title === "string" ? entry.title : cid,
+                icon: typeof entry.icon === "string" ? entry.icon : "sparkle",
+                scope: "global",
+                description:
+                  typeof entry.description === "string" ? entry.description : "",
+                keywords: Array.isArray(entry.keywords)
+                  ? entry.keywords.filter(function (k) {
+                      return typeof k === "string";
+                    })
+                  : [],
+                surfaces: csurf,
+                pluginId: base,
+                source: "plugin",
+                contexts: cctx,
+                priority: typeof meta.priority === "number" ? meta.priority : 0,
+                execution: cexec,
+                confirmation:
+                  typeof entry.confirmation === "string" &&
+                  entry.confirmation.trim()
+                    ? entry.confirmation
+                    : undefined,
+                hostCommand: chost || undefined,
+              },
+            ])[0],
+          );
+        });
+        if (cmdRejected > 0) {
+          warnings.push(
+            base +
+              ": commands 槽有 " +
+              cmdRejected +
+              " 项被拒（" +
+              cmdFirst +
+              "）",
+          );
+        }
+      }
+    }
     var markerFlags = window.__biaoyue_extension_disabled_markers__ || {};
     window.__biaoyue_extension_files__ =
       window.__biaoyue_extension_files__ || {};
@@ -7167,6 +7295,8 @@ function mockInvoke(cmd, args) {
           enabled: extensionEnabledFor(base),
           dir: args.path,
           skill: "# " + base + "\n\n用户导入的扩展。",
+          commands: commands,
+          priority: typeof meta.priority === "number" ? meta.priority : 0,
         };
     if (existing) {
       extensionPackages[extensionPackages.indexOf(existing)] = imported;

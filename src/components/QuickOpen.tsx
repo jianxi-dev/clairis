@@ -7,6 +7,7 @@ import { fileTypeOf, iconOfType, colorOfType } from "../lib/fileType";
 import {
   buildQuickItems,
   evaluateContexts,
+  needsConfirm,
   type QuickContextSnapshot,
   type QuickItem,
   type QuickCommandSpec,
@@ -39,6 +40,9 @@ interface CatalogCommand {
   source?: "builtin" | "plugin";
   contexts?: CommandContextKind[];
   priority?: number;
+  execution?: "host" | "skill";
+  confirmation?: string;
+  hostCommand?: string;
 }
 
 interface KeybindingRow {
@@ -95,6 +99,14 @@ function buildCommandSpecs(
   };
   const specs: QuickCommandSpec[] = catalog.map((command) => {
     const run = runners[command.id];
+    // host 型插件命令经 hostCommand 派发到宿主命令（X-5 / D3）：走统一注册表
+    // 执行被引用的宿主命令（如 open-settings）；其余插件条目仍执行自身 id。
+    const dispatchId =
+      command.source === "plugin" &&
+      command.execution === "host" &&
+      command.hostCommand
+        ? command.hostCommand
+        : command.id;
     return {
       key: command.id,
       label: command.label,
@@ -102,10 +114,13 @@ function buildCommandSpecs(
       keywords: command.keywords,
       hint: shortcutForCommand(command.id, command.label, ctx.shortcuts),
       icon: (command.icon || "sparkle") as IconName,
-      run: () => executeCommand(command.id, {}),
+      run: () => executeCommand(dispatchId, {}),
       source: command.source ?? "builtin",
       pluginId: command.pluginId,
       contexts: command.contexts,
+      execution: command.execution,
+      confirmation: command.confirmation,
+      hostCommand: command.hostCommand,
     };
   });
   const covered = new Set(catalog.map((command) => command.id));
@@ -281,6 +296,8 @@ export default function QuickOpen({
   }, [open]);
   // BR-19：清站点数据命令两步确认态。
   const [confirming, setConfirming] = useState(false);
+  // 票 1.3 / A-2.8：host 命令确认卡态——记录待确认的命令项，确认后才执行。
+  const [pendingCommand, setPendingCommand] = useState<QuickItem | null>(null);
   const recentFiles = useStore((s) => s.recentFiles);
   const inputRef = useRef<HTMLInputElement>(null);
   // 选中项与查询绑定：查询一变即回到首项，避免依赖 effect 重置。
@@ -326,6 +343,18 @@ export default function QuickOpen({
                 }) as CommandContextKind[])
               : undefined,
             priority: typeof item.priority === "number" ? item.priority : undefined,
+            execution:
+              item.execution === "host" || item.execution === "skill"
+                ? item.execution
+                : undefined,
+            confirmation:
+              typeof item.confirmation === "string" && item.confirmation.trim()
+                ? item.confirmation
+                : undefined,
+            hostCommand:
+              typeof item.hostCommand === "string" && item.hostCommand.trim()
+                ? item.hostCommand
+                : undefined,
           });
         }
         setCatalog(next);
@@ -557,6 +586,11 @@ export default function QuickOpen({
         setConfirming(true);
         return;
       }
+      // 票 1.3 / A-2.8：host 命令带 confirmation → 先弹确认卡，确认后才执行。
+      if (needsConfirm(item)) {
+        setPendingCommand(item);
+        return;
+      }
       if (item.kind === "tab") onOpenTab(item.tabId);
       else if (item.kind === "recent") onOpenPath(item.path);
       else item.run();
@@ -564,6 +598,20 @@ export default function QuickOpen({
     },
     [onOpenTab, onOpenPath, onClose],
   );
+
+  const confirmPendingCommand = useCallback(() => {
+    const item = pendingCommand;
+    setPendingCommand(null);
+    if (!item) return;
+    if (item.kind === "tab") onOpenTab(item.tabId);
+    else if (item.kind === "recent") onOpenPath(item.path);
+    else item.run();
+    onClose();
+  }, [pendingCommand, onOpenTab, onOpenPath, onClose]);
+
+  const cancelPendingCommand = useCallback(() => {
+    setPendingCommand(null);
+  }, []);
 
   // BR-19 确认态执行：清数据 → 已创建 browser 页签销毁（切回自动重建）→ 提示。
   const confirmClearSiteData = useCallback(() => {
@@ -591,6 +639,11 @@ export default function QuickOpen({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        // 票 1.3 / A-2.8：确认卡最先关（先于面板）。
+        if (pendingCommand) {
+          setPendingCommand(null);
+          return;
+        }
         if (confirming) {
           setConfirming(false);
           return;
@@ -610,6 +663,10 @@ export default function QuickOpen({
       } else if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
+        if (pendingCommand) {
+          confirmPendingCommand();
+          return;
+        }
         if (confirming) {
           // 确认态：仍停在清数据命令上再按 Enter 才执行；移开则回到普通执行。
           if (items[active]?.key === CLEAR_DATA_KEY) confirmClearSiteData();
@@ -631,6 +688,8 @@ export default function QuickOpen({
     active,
     query,
     confirming,
+    pendingCommand,
+    confirmPendingCommand,
     confirmClearSiteData,
     onClose,
     onOpenTab,
@@ -771,6 +830,47 @@ export default function QuickOpen({
           </div>
         )}
       </div>
+      {pendingCommand && pendingCommand.kind === "command" && (
+        <div
+          data-quick-confirm-card
+          role="alertdialog"
+          aria-label="命令确认"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) cancelPendingCommand();
+          }}
+        >
+          <div className="w-[420px] max-w-full rounded-[var(--radius-12)] border border-[var(--app-border)] bg-[var(--app-bg)] p-4 [box-shadow:var(--shadow-dialog)]">
+            <div className="text-sm font-medium text-[var(--app-text)]">
+              {pendingCommand.label}
+            </div>
+            <div className="mt-1 text-[12px] text-[var(--app-text-3)]">
+              插件：{pendingCommand.sourceLabel}
+            </div>
+            <div className="mt-3 text-[13px] text-[var(--app-text-2)]">
+              {pendingCommand.confirmation}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                data-quick-confirm-cancel
+                onClick={cancelPendingCommand}
+                className="rounded-[var(--radius-6)] border border-[var(--app-border)] px-3 py-1.5 text-[13px] text-[var(--app-text-2)]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-quick-confirm-ok
+                onClick={confirmPendingCommand}
+                className="rounded-[var(--radius-6)] bg-[var(--app-accent-fill)] px-3 py-1.5 text-[13px] text-[var(--app-on-accent)]"
+              >
+                确认
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

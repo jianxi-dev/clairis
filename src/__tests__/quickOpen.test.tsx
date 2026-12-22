@@ -549,6 +549,165 @@ describe("QuickOpen —— 来源徽标与 when 禁用态（票 1.2）", () => {
   });
 });
 
+describe("QuickOpen —— host 命令确认卡（票 1.3 / A-2.8）", () => {
+  function seedConfirmCommand() {
+    invokeMock.mockResolvedValue({
+      commands: [
+        {
+          id: "plugin:demo-pack:open-panel",
+          label: "打开演示面板",
+          icon: "sparkle",
+          description: "来自 demo-pack",
+          keywords: [],
+          pluginId: "demo-pack",
+          source: "plugin",
+          contexts: ["always"],
+          execution: "host",
+          confirmation: "确定要打开演示面板吗？",
+        },
+      ],
+    });
+  }
+
+  it("带 confirmation 的 host 命令 Enter 先弹确认卡（命令名+插件名+确认文本）", async () => {
+    seedConfirmCommand();
+    setup("打开演示面板");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="plugin:demo-pack:open-panel"]'),
+      ).not.toBeNull(),
+    );
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() =>
+      expect(document.querySelector("[data-quick-confirm-card]")).not.toBeNull(),
+    );
+    const card = document.querySelector("[data-quick-confirm-card]");
+    expect(card).toHaveTextContent("打开演示面板");
+    expect(card).toHaveTextContent("demo-pack");
+    expect(card).toHaveTextContent("确定要打开演示面板吗？");
+  });
+
+  it("确认卡取消：执行次数 = 0 且面板无残留浮层节点", async () => {
+    seedConfirmCommand();
+    const props = setup("打开演示面板");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="plugin:demo-pack:open-panel"]'),
+      ).not.toBeNull(),
+    );
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() => expect(document.querySelector("[data-quick-confirm-card]")).not.toBeNull());
+    fireEvent.click(document.querySelector("[data-quick-confirm-cancel]") as HTMLElement);
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-quick-confirm-card]")).toBeNull();
+  });
+
+  it("确认卡 Esc 先关卡（先于面板），再 Esc 才关面板", async () => {
+    seedConfirmCommand();
+    const props = setup("打开演示面板");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="plugin:demo-pack:open-panel"]'),
+      ).not.toBeNull(),
+    );
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() => expect(document.querySelector("[data-quick-confirm-card]")).not.toBeNull());
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector("[data-quick-confirm-card]")).toBeNull();
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("确认后执行 1 次并关闭面板", async () => {
+    seedConfirmCommand();
+    const props = setup("打开演示面板");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="plugin:demo-pack:open-panel"]'),
+      ).not.toBeNull(),
+    );
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() => expect(document.querySelector("[data-quick-confirm-card]")).not.toBeNull());
+    fireEvent.click(document.querySelector("[data-quick-confirm-ok]") as HTMLElement);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-quick-confirm-card]")).toBeNull();
+  });
+
+  it("点击命令项同样先弹确认卡", async () => {
+    seedConfirmCommand();
+    setup("打开演示面板");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="plugin:demo-pack:open-panel"]'),
+      ).not.toBeNull(),
+    );
+    fireEvent.click(
+      document.querySelector(
+        '[data-quick-id="plugin:demo-pack:open-panel"]',
+      ) as HTMLElement,
+    );
+    expect(document.querySelector("[data-quick-confirm-card]")).not.toBeNull();
+  });
+
+  it("无 confirmation 的插件命令 Enter 直接执行不弹卡", async () => {
+    invokeMock.mockResolvedValue({
+      commands: [
+        {
+          id: "plugin:demo-pack:plain",
+          label: "普通插件命令",
+          icon: "sparkle",
+          description: "无确认",
+          keywords: [],
+          pluginId: "demo-pack",
+          source: "plugin",
+          contexts: ["always"],
+          execution: "host",
+        },
+      ],
+    });
+    const props = setup("普通插件命令");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="plugin:demo-pack:plain"]'),
+      ).not.toBeNull(),
+    );
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-quick-confirm-card]")).toBeNull();
+  });
+
+  it("host 型插件命令经 hostCommand 派发到宿主命令（open-settings）", async () => {
+    // P1 / D3：hostCommand 存在时 run 走 executeCommand(hostCommand)，
+    // 命中注册表里 open-settings 的执行体（onOpenSettings）。
+    invokeMock.mockResolvedValue({
+      commands: [
+        {
+          id: "plugin:demo-pack:open-panel",
+          label: "打开演示面板",
+          icon: "sparkle",
+          description: "来自 demo-pack",
+          keywords: [],
+          pluginId: "demo-pack",
+          source: "plugin",
+          contexts: ["always"],
+          execution: "host",
+          hostCommand: "open-settings",
+        },
+      ],
+    });
+    const props = setup("打开演示面板");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="plugin:demo-pack:open-panel"]'),
+      ).not.toBeNull(),
+    );
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("QuickOpen —— 键盘与执行", () => {
   it("Enter 执行选中的命令项并关闭", () => {
     const props = setup("网格");
