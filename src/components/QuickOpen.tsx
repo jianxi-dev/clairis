@@ -4,12 +4,130 @@ import { invoke } from "@tauri-apps/api/core";
 import { closeBrowser, setSinkPopupExempt } from "../lib/browserHost";
 import { notifyApp } from "../lib/appNotice";
 import { fileTypeOf, iconOfType, colorOfType } from "../lib/fileType";
-import { buildQuickItems, type QuickItem } from "../lib/quickOpen";
+import {
+  buildQuickItems,
+  type QuickItem,
+  type QuickCommandSpec,
+} from "../lib/quickOpen";
+import { useShortcuts, type ShortcutDef } from "../lib/shortcuts";
+import { getSurfaceItems } from "../lib/dataSurfaces/store";
+import { executeCommand, hasCommand } from "../lib/commands/registry";
 import type { IconName } from "../ui/icons";
 import Icon from "./Icon";
 
 /** BR-19：清站点数据命令键（固定 commands 面，两步确认）。 */
 const CLEAR_DATA_KEY = "cmd:browser-clear-data";
+
+/** 内置命令目录条目（`list_extensions` 快照 `commands[]` 元素，camelCase）。 */
+interface CatalogCommand {
+  id: string;
+  label: string;
+  icon: string;
+  description: string;
+  keywords: string[];
+}
+
+interface KeybindingRow {
+  id?: unknown;
+  command?: unknown;
+}
+
+/**
+ * 键位提示从键位面派生（设计 D6）：按命令 id 经键位面 `command` 映射找到
+ * keybinding 项，再从 `useShortcuts` 派生表取 chord；面未加载（回落默认表）
+ * 时按展示名查默认表；无键位显示「未分配」。
+ */
+function shortcutForCommand(
+  id: string,
+  label: string,
+  shortcuts: readonly ShortcutDef[],
+): string {
+  const bindings = getSurfaceItems<KeybindingRow>("keybindings");
+  if (bindings.length > 0) {
+    const binding = bindings.find((item) => item && item.command === id);
+    if (binding && typeof binding.id === "string") {
+      const derived = shortcuts.find((shortcut) => shortcut.id === binding.id);
+      if (derived?.keys) return derived.keys;
+    }
+    return "未分配";
+  }
+  return (
+    shortcuts.find((shortcut) => shortcut.label === label)?.keys || "未分配"
+  );
+}
+
+interface CommandSpecContext {
+  onOpenGrid: () => void;
+  onOpenSettings: () => void;
+  onOpenBrowser?: () => void;
+  onOpenHistory?: () => void;
+  onOpenBrowserSettings?: () => void;
+  onRunCatalog: (id: string) => void;
+  shortcuts: readonly ShortcutDef[];
+}
+
+/**
+ * 命令分组数据源（票 1.1 / 设计 D4/D6）：快照目录条目优先，执行体仍走既有
+ * App 回调（行为不变）；目录未覆盖的旧硬编码入口保留为回退。
+ */
+function buildCommandSpecs(
+  catalog: CatalogCommand[],
+  ctx: CommandSpecContext,
+): QuickCommandSpec[] {
+  const runners: Record<string, () => void> = {
+    "open-grid": ctx.onOpenGrid,
+    "open-settings": ctx.onOpenSettings,
+    "new-browser-tab": () => ctx.onOpenBrowser?.(),
+    "open-browser-history": () => ctx.onOpenHistory?.(),
+  };
+  const specs: QuickCommandSpec[] = catalog.map((command) => {
+    const run = runners[command.id];
+    return {
+      key: command.id,
+      label: command.label,
+      description: command.description,
+      keywords: command.keywords,
+      hint: shortcutForCommand(command.id, command.label, ctx.shortcuts),
+      icon: (command.icon || "sparkle") as IconName,
+      run: run ?? (() => ctx.onRunCatalog(command.id)),
+    };
+  });
+  const covered = new Set(catalog.map((command) => command.id));
+  if (!covered.has("open-browser-history")) {
+    specs.push({
+      key: "cmd:history-fallback",
+      label: "全局历史",
+      hint: shortcutForCommand(
+        "open-browser-history",
+        "全局历史",
+        ctx.shortcuts,
+      ),
+      icon: "clock",
+      run: () => ctx.onOpenHistory?.(),
+    });
+  }
+  specs.push(
+    {
+      key: CLEAR_DATA_KEY,
+      label: "清空浏览器站点数据…",
+      hint: shortcutForCommand(
+        CLEAR_DATA_KEY,
+        "清空浏览器站点数据…",
+        ctx.shortcuts,
+      ),
+      icon: "refresh",
+      run: () => {},
+    },
+    {
+      key: "cmd:browser-settings",
+      label: "浏览器设置",
+      hint: shortcutForCommand("browser-settings", "浏览器设置", ctx.shortcuts),
+      icon: "settings",
+      run: () => ctx.onOpenBrowserSettings?.(),
+    },
+  );
+  return specs;
+}
 
 /**
  * 快速打开（reading-surface-refine 6.1）。
@@ -103,57 +221,142 @@ export default function QuickOpen({
   // 选中项与查询绑定：查询一变即回到首项，避免依赖 effect 重置。
   const [selection, setSelection] = useState({ query: "", index: 0 });
 
-  const commands = useMemo(
+  // 内置命令目录投影（票 1.1 / 设计 D4）：⌘P 命令分组的数据源。
+  // 拉一次 `list_extensions`，失败静默降级空目录（面板仍有回退硬编码入口）。
+  const [catalog, setCatalog] = useState<CatalogCommand[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void invoke<Record<string, unknown>>("list_extensions")
+      .then((result) => {
+        if (cancelled || !result || !Array.isArray(result.commands)) return;
+        const next: CatalogCommand[] = [];
+        for (const raw of result.commands) {
+          if (!raw || typeof raw !== "object") continue;
+          const item = raw as Record<string, unknown>;
+          if (typeof item.id !== "string" || typeof item.label !== "string") {
+            continue;
+          }
+          next.push({
+            id: item.id,
+            label: item.label,
+            icon: typeof item.icon === "string" ? item.icon : "",
+            description:
+              typeof item.description === "string" ? item.description : "",
+            keywords: Array.isArray(item.keywords)
+              ? item.keywords.filter((k): k is string => typeof k === "string")
+              : [],
+          });
+        }
+        setCatalog(next);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const shortcuts = useShortcuts();
+
+  // 目录未覆盖时的回退：旧硬编码 6 条命令（浏览器设置 / 清站点数据保留在此）。
+  const fallbackSpecs = useMemo<QuickCommandSpec[]>(
     () => [
       {
         key: "cmd:grid",
         label: "网格概览",
-        hint: "⌘⇧\\",
-        icon: "grid" as IconName,
+        hint: shortcutForCommand("open-grid", "网格概览", shortcuts),
+        icon: "grid",
         run: onOpenGrid,
       },
       {
         key: "cmd:settings",
         label: "设置",
-        hint: "⌘,",
-        icon: "settings" as IconName,
+        hint: shortcutForCommand("open-settings", "设置", shortcuts),
+        icon: "settings",
         run: onOpenSettings,
       },
       {
         key: "cmd:browser",
         label: "新建浏览器页签",
-        hint: "⌘⌥T",
-        icon: "globe" as IconName,
+        hint: shortcutForCommand(
+          "new-browser-tab",
+          "新建浏览器页签",
+          shortcuts,
+        ),
+        icon: "globe",
         run: () => onOpenBrowser?.(),
       },
       {
-        key: "cmd:browser-clear-data",
+        key: CLEAR_DATA_KEY,
         label: "清空浏览器站点数据…",
-        hint: "",
-        icon: "refresh" as IconName,
+        hint: shortcutForCommand(
+          CLEAR_DATA_KEY,
+          "清空浏览器站点数据…",
+          shortcuts,
+        ),
+        icon: "refresh",
         run: () => {},
       },
       {
         key: "cmd:browser-settings",
         label: "浏览器设置",
-        hint: "",
-        icon: "settings" as IconName,
+        hint: shortcutForCommand("browser-settings", "浏览器设置", shortcuts),
+        icon: "settings",
         run: () => onOpenBrowserSettings?.(),
       },
       {
         key: "cmd:history",
         label: "全局历史",
-        hint: "⌘Y",
-        icon: "clock" as IconName,
+        hint: shortcutForCommand("open-browser-history", "全局历史", shortcuts),
+        icon: "clock",
         run: () => onOpenHistory?.(),
       },
     ],
-    [onOpenGrid, onOpenSettings, onOpenBrowser, onOpenHistory, onOpenBrowserSettings],
+    [
+      shortcuts,
+      onOpenGrid,
+      onOpenSettings,
+      onOpenBrowser,
+      onOpenHistory,
+      onOpenBrowserSettings,
+    ],
+  );
+
+  // 目录命令执行（票 1.1 最小路径）：id 在既有注册表已登记则 executeCommand，
+  // 否则维持展示（统一执行归票 1.2，不新建 App 级分发）。
+  const runCatalogCommand = useCallback((id: string) => {
+    if (!hasCommand(id)) return;
+    executeCommand(id, {});
+  }, []);
+
+  const allCommands = useMemo(
+    () =>
+      catalog.length > 0
+        ? buildCommandSpecs(catalog, {
+            onOpenGrid,
+            onOpenSettings,
+            onOpenBrowser,
+            onOpenHistory,
+            onOpenBrowserSettings,
+            onRunCatalog: runCatalogCommand,
+            shortcuts,
+          })
+        : fallbackSpecs,
+    [
+      catalog,
+      fallbackSpecs,
+      runCatalogCommand,
+      shortcuts,
+      onOpenGrid,
+      onOpenSettings,
+      onOpenBrowser,
+      onOpenHistory,
+      onOpenBrowserSettings,
+    ],
   );
 
   const items = useMemo(
-    () => buildQuickItems(tabs, recentFiles, commands, query),
-    [tabs, recentFiles, commands, query],
+    () => buildQuickItems(tabs, recentFiles, allCommands, query),
+    [tabs, recentFiles, allCommands, query],
   );
 
   const { groups, indexByKey } = useMemo(() => {
@@ -290,7 +493,7 @@ export default function QuickOpen({
       }}
     >
       <div
-        className="w-[560px] max-w-full overflow-hidden rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] shadow-2xl"
+        className="w-[560px] max-w-full overflow-hidden rounded-[var(--radius-12)] border border-[var(--app-border)] bg-[var(--app-bg)] [box-shadow:var(--shadow-panel)]"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-[var(--app-border)] px-3 py-2.5">
@@ -355,7 +558,7 @@ export default function QuickOpen({
                     aria-current={isActive ? "true" : undefined}
                     onMouseEnter={() => setSelection({ query, index })}
                     onClick={() => runItem(item)}
-                    className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-[var(--app-text)] ${
+                    className={`flex w-full items-center gap-2 rounded-[var(--radius-6)] px-3 py-1.5 text-left text-sm text-[var(--app-text)] ${
                       isActive ? "bg-[var(--app-accent-soft)]" : ""
                     }`}
                   >
@@ -365,6 +568,14 @@ export default function QuickOpen({
                         text={item.kind === "command" ? item.label : item.title}
                         query={query}
                       />
+                      {item.kind === "command" && (
+                        <span
+                          data-testid="quick-open-subtitle"
+                          className="ml-2 text-[11px] text-[var(--app-text-3)]"
+                        >
+                          {item.subtitle}
+                        </span>
+                      )}
                     </span>
                     {item.kind === "command" && (
                       <kbd className="shrink-0 rounded border border-[var(--app-border)] bg-[var(--app-sunken)] px-1.5 py-0.5 text-[11px] text-[var(--app-text-3)]">

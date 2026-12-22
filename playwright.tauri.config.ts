@@ -5,13 +5,14 @@ import { defineConfig } from "@playwright/test";
 const DEV_PORT = process.env.PW_DEV_PORT ?? "1424";
 
 export default defineConfig({
-  // tauri 套件在 e2e/tauri；e2e/rail-two-state.spec.ts 自带 tauri-mock 注入，
-  // 也归本配置收集（ticket #2762 验收命令按本配置运行该用例）。
+  // tauri 套件在 e2e/tauri；根目录自带 tauri-mock 注入的用例也归本配置收集
+  // （rail-two-state #2762 / pane-toggles #2763 / command-palette #3094 验收命令）。
   testDir: "./e2e",
   testMatch: [
     "**/tauri/**/*.spec.ts",
     "**/rail-two-state.spec.ts",
     "**/pane-toggles.spec.ts",
+    "**/command-palette.spec.ts",
   ],
   timeout: 30000,
   retries: 1,

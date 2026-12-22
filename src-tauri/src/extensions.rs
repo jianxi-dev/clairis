@@ -71,6 +71,9 @@ pub struct ExtensionsSnapshot {
     /// 灯宠内容投影（content 包中 `purpose=lamp-pet` 的 `line` / `allusion` /
     /// `poem` / `riddle` 项）。
     pub lamp_pet_content: Vec<LampPetContent>,
+    /// 内置命令目录投影（票 1.1 / 设计 D4）：⌘P 命令分组的数据源。
+    /// 插件命令槽投影归票 1.3。
+    pub commands: Vec<crate::surfaces::CommandCatalogEntry>,
     pub warnings: Vec<String>,
 }
 
@@ -1303,6 +1306,7 @@ pub fn scan_extensions_with_theme(
         effects,
         lamp_pet_assets,
         lamp_pet_content,
+        commands: crate::surfaces::command_catalog_entries().to_vec(),
         warnings,
     }
 }
@@ -1349,6 +1353,20 @@ mod tests {
         assert_eq!(snapshot.templates.len(), 1);
         assert_eq!(snapshot.templates[0].name, "日记");
         assert_eq!(snapshot.templates[0].body, "# {{title}}\n{{date}}\n");
+    }
+
+    #[test]
+    fn snapshot_projects_builtin_command_catalog() {
+        let dir = temp_dir("commands");
+        let snapshot = scan_extensions(dir.path());
+        assert!(!snapshot.commands.is_empty(), "快照应投影内置命令目录");
+        let grid = snapshot
+            .commands
+            .iter()
+            .find(|command| command.id == "open-grid")
+            .expect("应有 open-grid");
+        assert_eq!(grid.label, "网格概览");
+        assert!(!grid.description.is_empty());
     }
 
     #[test]

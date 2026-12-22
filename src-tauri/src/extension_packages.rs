@@ -49,8 +49,8 @@ const MAX_ASSET_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 /// 迁移包 `manifest.json` 的首版 schema。
 const MIGRATION_MANIFEST_SCHEMA_VERSION: u32 = 1;
 /// 宿主支持的扩展包 manifest 最高 schemaVersion（与 `manifest_issues` 的
-/// `1 | 2 | 3` 白名单一致）。
-const MAX_EXTENSION_SCHEMA_VERSION: u32 = 3;
+/// `1 | 2 | 3 | 4` 白名单一致）。
+const MAX_EXTENSION_SCHEMA_VERSION: u32 = 4;
 /// 迁移包文件名时间戳（RFC3339 安全形式：冒号 → `-`）。
 const MIGRATION_STAMP_FORMAT: &str = "%Y-%m-%dT%H-%M-%SZ";
 /// profile 包文件名时间戳（RFC3339 安全形式：冒号与微秒分隔符 → `-`）。
@@ -100,9 +100,9 @@ pub struct ExtensionManifest {
     /// `contributes` 推导（见 `derive_execution`），投影到 `ExtensionPackage.execution`。
     #[serde(default)]
     pub execution: Option<String>,
-    /// 预留空槽（E2 / 设计 D8）：锁住命名空间，字段可出现但必须为空数组。
-    /// `schemaVersion >= 3` 时正式解析；非空拒收。旧版本（1/2）携带时按未知
-    /// 字段告警并忽略。
+    /// 预留空槽（E2 / 设计 D8）：v3 锁住命名空间（可出现但必须为空数组）；
+    /// v4 起正式解析（commands 槽校验与投影归票 1.3）。旧版本（1/2）携带时
+    /// 按未知字段告警并忽略。
     #[serde(default)]
     pub skills: Vec<serde_json::Value>,
     /// 预留空槽（E2 / 设计 D8），语义同 `skills`。
@@ -354,17 +354,17 @@ fn manifest_issues(manifest: &ExtensionManifest) -> Vec<ManifestIssue> {
             ),
         ));
     }
-    if !matches!(manifest.schema_version, 1 | 2 | 3) {
+    if !matches!(manifest.schema_version, 1 | 2 | 3 | 4) {
         issues.push(manifest_error(
             "schemaVersion",
             format!(
-                "schemaVersion {:?} 不受支持（只接受 1|2|3）",
+                "schemaVersion {:?} 不受支持（只接受 1|2|3|4）",
                 manifest.schema_version
             ),
         ));
     }
-    // E2 预留空槽：v>=3 正式解析，非空拒收（锁住命名空间）。
-    if manifest.schema_version >= 3 {
+    // E2 预留空槽：仅 v3 锁命名空间（非空拒收）；v4 起正式解析（票 1.3 接管）。
+    if manifest.schema_version == 3 {
         for (path, list) in [
             ("skills", &manifest.skills),
             ("commands", &manifest.commands),
@@ -594,7 +594,7 @@ pub fn manifest_json_schema() -> serde_json::Value {
             "version": {"type": "string"},
             "description": {"type": "string"},
             "source": {"type": "string", "enum": ["builtin", "ai", "user"]},
-            "schemaVersion": {"type": "integer", "enum": [1, 2, 3], "default": 1},
+            "schemaVersion": {"type": "integer", "enum": [1, 2, 3, 4], "default": 1},
             "kind": {"type": "string", "enum": ["config", "registry", "skill", "theme", "effect", "asset", "content"], "default": "skill"},
             "contributes": {"type": "object"},
             "permissions": {"type": "array", "items": {"type": "string"}},
@@ -1333,8 +1333,11 @@ pub fn active_theme_tokens_at(
 ///
 /// E2 未知字段（设计 D8）：`schemaVersion < 3` 的包若携带 `execution` / `skills` /
 /// `commands` 键，按未知字段处理——聚合一条告警并忽略其值（`execution` 置 None、
-/// `skills`/`commands` 清空），不拒绝整包。v>=3 正常使用这些字段。检测读原始
-/// JSON 键（serde 缺省会填上默认值，无法区分「没写」与「写了」）。
+/// `skills`/`commands` 清空），不拒绝整包。v3 要求 skills/commands 为空数组。
+/// 检测读原始 JSON 键（serde 缺省会填上默认值，无法区分「没写」与「写了」）。
+///
+/// 票 1.1（设计 D1）：v4 包携带的 `commands` / `skills` 已正式解析（不再当空槽），
+/// 但**本票只接受不投影**——投影进快照归票 1.3。
 fn read_package_dir(dir: &Path) -> Result<(ExtensionManifest, String, Vec<String>), AppError> {
     let manifest_path = dir.join(MANIFEST_FILE);
     let raw = std::fs::read_to_string(&manifest_path)
@@ -5030,7 +5033,7 @@ mod tests {
 
     #[test]
     fn validate_manifest_rejects_unsupported_schema_version() {
-        let manifest = v2_manifest("skill", 4);
+        let manifest = v2_manifest("skill", 5);
         let err = validate_manifest(&manifest).expect_err("不支持的 schemaVersion 应被拒绝");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
     }
@@ -6138,6 +6141,37 @@ mod tests {
     }
 
     #[test]
+    fn v1_包携带execution与skills与commands_清空并聚合未知字段告警() {
+        let dir = temp_base("legacy-v1-all");
+        let base = dir.path().to_path_buf();
+        let pkg = write_manifest_package(
+            &base,
+            "legacy-v1-all",
+            serde_json::json!({
+                "id": "legacy-v1-all",
+                "name": "v1 未知字段包",
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 1,
+                "execution": "code",
+                "skills": [{"name": "x"}],
+                "commands": [{"id": "y"}]
+            }),
+        );
+
+        let (manifest, _, warnings) = read_package_dir(&pkg).expect("v1 包应可读");
+        assert!(manifest.execution.is_none(), "v1 execution 应被清空");
+        assert!(manifest.skills.is_empty(), "v1 skills 应被清空");
+        assert!(manifest.commands.is_empty(), "v1 commands 应被清空");
+        assert_eq!(warnings.len(), 1, "聚合成一条告警：{warnings:?}");
+        assert!(warnings[0].contains("未知字段"), "got {warnings:?}");
+        for key in ["execution", "skills", "commands"] {
+            assert!(warnings[0].contains(key), "缺少 {key}：{warnings:?}");
+        }
+    }
+
+    #[test]
     fn 旧包无新字段_无告警() {
         let dir = temp_base("legacy-clean");
         let base = dir.path().to_path_buf();
@@ -6155,6 +6189,109 @@ mod tests {
         );
         let (_, _, warnings) = read_package_dir(&pkg).expect("旧包应可读");
         assert!(warnings.is_empty(), "无新字段不应有告警：{warnings:?}");
+    }
+
+    #[test]
+    fn v4_schema_接受且commands与skills不再当空槽() {
+        let manifest = v2_manifest("skill", 4);
+        validate_manifest(&manifest).expect("v4 空槽应通过校验");
+
+        // D1：v4 起 commands/skills 正式解析（校验归票 1.3），不再是「预留空槽」。
+        let mut manifest = v2_manifest("skill", 4);
+        manifest.skills = vec![serde_json::json!({"name": "x"})];
+        manifest.commands = vec![serde_json::json!({"id": "y"})];
+        validate_manifest(&manifest).expect("v4 携带 commands/skills 应被接受");
+    }
+
+    #[test]
+    fn v4_manifest_json_schema_enum_含4() {
+        let schema = manifest_json_schema();
+        let values: Vec<u64> = schema
+            .get("properties")
+            .and_then(|p| p.get("schemaVersion"))
+            .and_then(|k| k.get("enum"))
+            .and_then(|e| e.as_array())
+            .expect("schemaVersion enum 应存在")
+            .iter()
+            .filter_map(|v| v.as_u64())
+            .collect();
+        assert_eq!(values, vec![1, 2, 3, 4], "schemaVersion enum 应为 1|2|3|4");
+    }
+
+    #[test]
+    fn v4_包被接受且不当高版本跳过() {
+        // 设计 D1 / A-1.4：v4 在支持它的宿主下正常接受（不崩溃、不半装）。
+        let dir = temp_base("v4-accepted");
+        let base = dir.path().to_path_buf();
+        let pkg = write_manifest_package(
+            &base,
+            "v4-ext",
+            serde_json::json!({
+                "id": "v4-ext",
+                "name": "v4 包",
+                "version": "4.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 4,
+                "kind": "skill",
+                "skills": [],
+                "commands": []
+            }),
+        );
+        let packages = list_extension_packages_at(&base).unwrap();
+        let listed = packages
+            .iter()
+            .find(|p| p.id == "v4-ext")
+            .expect("v4 包应列出");
+        assert!(
+            !listed
+                .warnings
+                .iter()
+                .any(|w| w.contains("跳过贡献但保留包")),
+            "v4 包不应被当高版本跳过：{:?}",
+            listed.warnings
+        );
+        assert!(pkg.join(MANIFEST_FILE).is_file());
+    }
+
+    #[test]
+    fn 高于宿主的schema版本仍走跳过贡献保留包() {
+        // A-1.4 的降级语义：>MAX（当前 4）的包跳过贡献但保留，不崩溃。
+        let _guard = MIGRATION_TEST_LOCK.lock().unwrap();
+        let base = import_source_base("above_max_ext");
+        let inbox = setup_inbox("above_max_ext");
+        inject_inbox(&inbox);
+        let manifest = serde_json::json!({"schemaVersion": 1, "hostVersion": "0.4.0"});
+        let files: Vec<(&str, &[u8])> = vec![
+            (
+                "extensions/future-ext/manifest.json",
+                r#"{"id":"future-ext","name":"未来扩展","version":"1.0.0","description":"d","source":"user","schemaVersion":9}"#
+                    .as_bytes(),
+            ),
+            (
+                "extensions/future-ext/SKILL.md",
+                "# 未来扩展\n".as_bytes(),
+            ),
+        ];
+        let zip_path = base.join("pkg.zip");
+        write_migration_zip_at(&zip_path, &manifest, &files);
+
+        let report = import_migration_package_at(&base, &zip_path).unwrap();
+        assert!(
+            base.join("extensions/future-ext/manifest.json").is_file(),
+            "高 schemaVersion 扩展应保留"
+        );
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("future-ext") && w.contains("跳过贡献但保留包")),
+            "应有扩展版本告警：{:?}",
+            report.warnings
+        );
+        assert!(report.skipped.iter().any(|p| p == "extensions/future-ext"));
+
+        let _ = std::fs::remove_dir_all(inbox);
     }
 
     #[test]
@@ -6510,7 +6647,7 @@ mod tests {
                 "version": "1.0.0",
                 "description": "d",
                 "source": "user",
-                "schemaVersion": 4,
+                "schemaVersion": 5,
                 "kind": "plugin",
                 "contributes": {"menus": [{"id": "m", "group": "nope", "label": "l", "icon": "i", "action": "nope"}]},
                 "permissions": [],

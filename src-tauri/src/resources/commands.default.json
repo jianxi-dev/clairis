@@ -5,613 +5,723 @@
       "id": "addField",
       "label": "添加字段",
       "icon": "plus",
-      "scope": "global"
+      "scope": "global",
+      "description": "为当前文档添加属性字段"
     },
     {
       "id": "ai-polish",
       "label": "润色",
       "icon": "sparkle",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "润色选中的文本"
     },
     {
       "id": "ai-rewrite",
       "label": "改写",
       "icon": "edit",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "改写选中的文本"
     },
     {
       "id": "ai-translate",
       "label": "翻译",
       "icon": "globe",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "翻译选中的文本"
     },
     {
       "id": "align-center",
       "label": "居中",
       "icon": "alignCenter",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "将选中内容居中"
     },
     {
       "id": "align-left",
       "label": "左对齐",
       "icon": "alignLeft",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "将选中内容左对齐"
     },
     {
       "id": "align-right",
       "label": "右对齐",
       "icon": "alignRight",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "将选中内容右对齐"
     },
     {
       "id": "capsule-font",
       "label": "颜色",
       "icon": "tune",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "调整选中文字的颜色"
     },
     {
       "id": "clear-format",
       "label": "清除格式",
       "icon": "brush",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "清除选中文字的格式"
     },
     {
       "id": "closeOthers",
       "label": "关闭其他",
       "icon": "closeOthers",
-      "scope": "global"
+      "scope": "global",
+      "description": "关闭其余全部页签"
     },
     {
       "id": "closePreview",
       "label": "关闭预览",
       "icon": "close",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "关闭当前预览页签"
     },
     {
       "id": "closeTab",
       "label": "关闭",
       "icon": "close",
-      "scope": "global"
+      "scope": "global",
+      "description": "关闭当前页签"
     },
     {
       "id": "copyPath",
       "label": "复制路径",
       "icon": "copyPath",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "复制文件路径到剪贴板"
     },
     {
       "id": "copyFile",
       "label": "复制文件",
       "icon": "copyFile",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "复制文件到剪贴板"
     },
     {
       "id": "export",
       "label": "导出",
       "icon": "export",
-      "scope": "global"
+      "scope": "global",
+      "description": "导出当前文档，选择目标格式"
     },
     {
       "id": "exportDocx",
       "label": "Word",
       "icon": "exportWord",
-      "scope": "global"
+      "scope": "global",
+      "description": "导出为 Word 文档"
     },
     {
       "id": "exportHtml",
       "label": "HTML",
       "icon": "html",
-      "scope": "global"
+      "scope": "global",
+      "description": "导出为 HTML 文件"
     },
     {
       "id": "exportMdpkg",
       "label": ".mdpkg",
       "icon": "exportMdpkg",
-      "scope": "global"
+      "scope": "global",
+      "description": "导出为 .mdpkg 包"
     },
     {
       "id": "exportPdf",
       "label": "PDF",
       "icon": "pdf",
-      "scope": "global"
+      "scope": "global",
+      "description": "导出为 PDF 文件"
     },
     {
       "id": "exportPng",
       "label": "图片",
       "icon": "image",
-      "scope": "global"
+      "scope": "global",
+      "description": "导出为 PNG 图片"
     },
     {
       "id": "exportZip",
       "label": "ZIP",
       "icon": "exportZip",
-      "scope": "global"
+      "scope": "global",
+      "description": "导出为 ZIP 压缩包"
     },
     {
       "id": "format-bold",
       "label": "粗体",
       "icon": "bold",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "为选中文本加粗"
     },
     {
       "id": "format-code",
       "label": "行内代码",
       "icon": "code",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "将选中文本变为行内代码"
     },
     {
       "id": "format-italic",
       "label": "斜体",
       "icon": "italic",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "为选中文本加斜体"
     },
     {
       "id": "format-link",
       "label": "链接",
       "icon": "link",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "为选中文本插入链接"
     },
     {
       "id": "format-strike",
       "label": "删除线",
       "icon": "strike",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "为选中文本加删除线"
     },
     {
       "id": "format-underline",
       "label": "下划线",
       "icon": "underline",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "为选中文本加下划线"
     },
     {
       "id": "insert-snippet",
       "label": "插入片段",
       "icon": "quote",
-      "scope": "editor"
+      "scope": "editor",
+      "description": "把选区替换为引用片段"
     },
     {
       "id": "locate",
       "label": "定位",
       "icon": "locate",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "在访达中定位文件"
     },
     {
       "id": "moveTo",
       "label": "移动到…",
       "icon": "moveTo",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "把文件移动到其他文件夹"
     },
     {
       "id": "new-file",
       "label": "新建文件",
       "icon": "file",
-      "scope": "global"
+      "scope": "global",
+      "description": "新建一个空白文档"
     },
     {
       "id": "openFolder",
       "label": "打开所在文件夹",
       "icon": "folder",
-      "scope": "global"
+      "scope": "global",
+      "description": "在访达中打开所在文件夹"
     },
     {
       "id": "previewTab",
       "label": "悬浮小窗",
       "icon": "pip",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "以悬浮小窗预览该页签"
     },
     {
       "id": "presentation",
       "label": "演示",
       "icon": "play",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "进入演示模式"
     },
     {
       "id": "print",
       "label": "打印",
       "icon": "print",
-      "scope": "global"
+      "scope": "global",
+      "description": "打印当前文档"
     },
     {
       "id": "reload",
       "label": "刷新",
       "icon": "refresh",
-      "scope": "global"
+      "scope": "global",
+      "description": "从磁盘重新加载当前页签"
     },
     {
       "id": "reveal",
       "label": "打开文件位置",
       "icon": "locate",
-      "scope": "global"
+      "scope": "global",
+      "description": "在访达中显示文件位置"
     },
     {
       "id": "saveAs",
       "label": "另存为…",
       "icon": "export",
-      "scope": "global"
+      "scope": "global",
+      "description": "把当前内容另存为其他文件"
     },
     {
       "id": "share",
       "label": "分享",
       "icon": "share",
-      "scope": "global"
+      "scope": "global",
+      "description": "复制文档内容用于分享"
     },
     {
       "id": "source",
       "label": "源码模式",
       "icon": "code",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "切换到源码模式"
     },
     {
       "id": "splitDown",
       "label": "下分",
       "icon": "splitDown",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "向下拆分当前格"
     },
     {
       "id": "splitRight",
       "label": "右分",
       "icon": "splitRight",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "向右拆分当前格"
     },
     {
       "id": "splitLeft",
       "label": "左分",
       "icon": "splitLeft",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "向左拆分当前格"
     },
     {
       "id": "splitUp",
       "label": "上分",
       "icon": "splitUp",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "向上拆分当前格"
     },
     {
       "id": "moveTabSubmenu",
       "label": "页签迁移",
       "icon": "moveTo",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "把页签迁移到其他分栏"
     },
     {
       "id": "moveTabLeft",
       "label": "左分栏",
       "icon": "splitLeft",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "把页签移到左侧分栏"
     },
     {
       "id": "moveTabRight",
       "label": "右分栏",
       "icon": "splitRight",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "把页签移到右侧分栏"
     },
     {
       "id": "moveTabUp",
       "label": "上分栏",
       "icon": "splitUp",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "把页签移到上方分栏"
     },
     {
       "id": "moveTabDown",
       "label": "下分栏",
       "icon": "splitDown",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "把页签移到下方分栏"
     },
     {
       "id": "quick-open",
       "label": "快速打开",
       "icon": "search",
-      "scope": "global"
+      "scope": "global",
+      "description": "快速打开文档或命令"
     },
     {
       "id": "toggle-reading-rail",
       "label": "阅读空间",
       "icon": "chevronLeft",
-      "scope": "global"
+      "scope": "global",
+      "description": "切换阅读空间侧栏"
     },
     {
       "id": "toggle-rail-pin",
       "label": "固定 / 取消固定左边栏",
       "icon": "pin",
-      "scope": "global"
+      "scope": "global",
+      "description": "固定或取消固定左侧边栏"
     },
     {
       "id": "open-grid",
       "label": "网格概览",
       "icon": "grid",
-      "scope": "global"
+      "scope": "global",
+      "description": "打开网格概览，浏览全部文档",
+      "keywords": ["网格", "概览", "grid"],
+      "surfaces": ["palette"]
     },
     {
       "id": "toggle-ai-overlay",
       "label": "AI 快捷浮层",
       "icon": "sparkle",
-      "scope": "global"
+      "scope": "global",
+      "description": "打开 AI 快捷浮层"
     },
     {
       "id": "toggle-agent-sidebar",
       "label": "切换右侧 Agent 边栏",
       "icon": "sparkle",
-      "scope": "global"
+      "scope": "global",
+      "description": "展开或收起右侧 Agent 边栏面板"
     },
     {
       "id": "open-settings",
       "label": "设置",
       "icon": "settings",
-      "scope": "global"
+      "scope": "global",
+      "description": "打开应用设置",
+      "keywords": ["设置", "偏好", "settings"],
+      "surfaces": ["palette"]
     },
     {
       "id": "toggle-preview",
       "label": "悬浮预览开关",
       "icon": "eye",
-      "scope": "global"
+      "scope": "global",
+      "description": "开启或关闭悬浮预览"
     },
     {
       "id": "toggle-property-bar",
       "label": "属性面板显隐",
       "icon": "docPropertyVariant",
-      "scope": "global"
+      "scope": "global",
+      "description": "显示或隐藏文档属性面板"
     },
     {
       "id": "toggle-shortcuts",
       "label": "快捷键总览",
       "icon": "keyboardHints",
-      "scope": "global"
+      "scope": "global",
+      "description": "打开快捷键总览"
     },
     {
       "id": "dismiss-layer",
       "label": "层级关闭",
       "icon": "close",
-      "scope": "global"
+      "scope": "global",
+      "description": "逐层关闭当前浮层"
     },
     {
       "id": "open-browser-history",
       "label": "全局历史",
       "icon": "clock",
-      "scope": "global"
+      "scope": "global",
+      "description": "查看浏览器全局历史记录",
+      "keywords": ["历史", "history", "浏览器"],
+      "surfaces": ["palette"]
     },
     {
       "id": "filter-type",
       "label": "类型过滤",
       "icon": "search",
-      "scope": "global"
+      "scope": "global",
+      "description": "按文档类型过滤列表"
     },
     {
       "id": "cycle-editor-mode",
       "label": "循环预览 / 编辑 / 源码",
       "icon": "code",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "在预览、编辑、源码间循环切换"
     },
     {
       "id": "toggle-pdf-toolbar",
       "label": "PDF 按钮栏固定显示 / 隐藏",
       "icon": "pin",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "固定或隐藏 PDF 按钮栏"
     },
     {
       "id": "open-file",
       "label": "打开",
       "icon": "folder",
-      "scope": "global"
+      "scope": "global",
+      "description": "打开本地文件"
     },
     {
       "id": "save-file",
       "label": "保存",
       "icon": "file",
-      "scope": "global"
+      "scope": "global",
+      "description": "保存当前文档"
     },
     {
       "id": "new-tab",
       "label": "新页签",
       "icon": "plus",
-      "scope": "global"
+      "scope": "global",
+      "description": "新建一个空白页签"
     },
     {
       "id": "new-browser-tab",
       "label": "新建浏览器页签",
       "icon": "globe",
-      "scope": "global"
+      "scope": "global",
+      "description": "新建一个浏览器页签",
+      "keywords": ["浏览器", "页签", "browser"],
+      "surfaces": ["palette"]
     },
     {
       "id": "toggle-pin-file",
       "label": "收藏",
       "icon": "heart",
-      "scope": "global"
+      "scope": "global",
+      "description": "收藏或取消收藏当前文档"
     },
     {
       "id": "open-selected",
       "label": "打开选中",
       "icon": "enterKey",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "打开当前选中的文档"
     },
     {
       "id": "toggle-fullscreen-pane",
       "label": "全屏当前格",
       "icon": "expand",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "全屏显示当前格"
     },
     {
       "id": "toggle-reading-mode",
       "label": "沉浸",
       "icon": "immersive",
-      "scope": "global"
+      "scope": "global",
+      "description": "切换沉浸阅读模式"
     },
     {
       "id": "grid-move-vertical",
       "label": "上下整行",
       "icon": "arrowUp",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "在网格中上下移动整行"
     },
     {
       "id": "grid-move-horizontal",
       "label": "行内左右",
       "icon": "width",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "在网格中左右移动选择"
     },
     {
       "id": "grid-page",
       "label": "整页",
       "icon": "chevronDown",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "在网格中整页翻动"
     },
     {
       "id": "grid-edge",
       "label": "首尾",
       "icon": "home",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "跳到网格首项或末项"
     },
     {
       "id": "grid-open",
       "label": "打开",
       "icon": "enterKey",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "打开网格中选中的文档"
     },
     {
       "id": "grid-search",
       "label": "搜索",
       "icon": "search",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "聚焦网格搜索框以筛选"
     },
     {
       "id": "show-card-numbers",
       "label": "显示编号",
       "icon": "keyboardHints",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "显示卡片编号"
     },
     {
       "id": "open-card",
       "label": "当前格打开",
       "icon": "enterKey",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "按编号打开对应卡片"
     },
     {
       "id": "split-card-right",
       "label": "右分打开",
       "icon": "splitRight",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "按编号向右分栏打开卡片"
     },
     {
       "id": "split-card-down",
       "label": "下分打开",
       "icon": "splitDown",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "按编号向下分栏打开卡片"
     },
     {
       "id": "ai-study-page",
       "label": "生成学习页",
       "icon": "sparkle",
-      "scope": "global"
+      "scope": "global",
+      "description": "把文档整理成学习页"
     },
     {
       "id": "ai-quick-capture",
       "label": "快速捕获",
       "icon": "sparkle",
-      "scope": "global"
+      "scope": "global",
+      "description": "打开快速捕获浮层"
     },
     {
       "id": "media-toggle-play",
       "label": "播放 / 暂停",
       "icon": "play",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "播放或暂停视频"
     },
     {
       "id": "media-seek-back",
       "label": "快退 5s",
       "icon": "prev",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "后退 5 秒"
     },
     {
       "id": "media-seek-forward",
       "label": "快进 5s",
       "icon": "next",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "前进 5 秒"
     },
     {
       "id": "media-volume-up",
       "label": "音量 +",
       "icon": "volume",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "调高播放音量"
     },
     {
       "id": "media-volume-down",
       "label": "音量 −",
       "icon": "volume",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "调低播放音量"
     },
     {
       "id": "media-toggle-fullscreen",
       "label": "全屏",
       "icon": "fullscreen",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "切换视频全屏显示"
     },
     {
       "id": "media-toggle-mute",
       "label": "静音",
       "icon": "volumeMute",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "切换静音状态"
     },
     {
       "id": "media-prev-next",
       "label": "上一集 / 下一集",
       "icon": "playlist",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "切换到上一集或下一集"
     },
     {
       "id": "media-cycle-loop",
       "label": "循环模式",
       "icon": "loopPlaylist",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "切换循环播放模式"
     },
     {
       "id": "media-next-subtitle",
       "label": "字幕轨道",
       "icon": "subtitle",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "切换字幕轨道"
     },
     {
       "id": "media-toggle-subtitle-position",
       "label": "字幕上 / 下",
       "icon": "subtitle",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "切换字幕显示在上方或下方"
     },
     {
       "id": "media-timestamp-note",
       "label": "时间戳笔记",
       "icon": "timestampNote",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "在当前位置插入时间戳笔记"
     },
     {
       "id": "doc-menu-pick",
       "label": "文档链接菜单直选",
       "icon": "enterKey",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "用数字键直选文档链接菜单项"
     },
     {
       "id": "tag-menu-pick",
       "label": "标签建议菜单直选",
       "icon": "enterKey",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "用数字键直选标签建议菜单项"
     },
     {
       "id": "search-row-pick",
       "label": "搜索结果直选",
       "icon": "enterKey",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "用数字键直选搜索结果"
     },
     {
       "id": "search-arrow",
       "label": "搜索结果换选",
       "icon": "arrowUp",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "在搜索结果间上下换选"
     },
     {
       "id": "toggleMode",
       "label": "预览/编辑",
       "icon": "eye",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "在预览与编辑间切换"
     },
     {
       "id": "closePane",
       "label": "关闭此格",
       "icon": "close",
-      "scope": "pane"
+      "scope": "pane",
+      "description": "关闭当前分栏格"
     }
   ]
 }

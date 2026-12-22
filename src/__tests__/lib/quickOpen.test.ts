@@ -100,4 +100,82 @@ describe("buildQuickItems", () => {
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: "command", key: "cmd:settings" });
   });
+
+  it("> 前缀只搜命令，不含文件/页签条目", () => {
+    const items = buildQuickItems(
+      { t1: tab("t1", "甲.md", "/lib/甲.md") },
+      [{ path: "/lib/乙.md", title: "乙.md", openedAt: "", excerpt: "" }],
+      COMMANDS,
+      ">设置",
+    );
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.every((item) => item.kind === "command")).toBe(true);
+  });
+
+  it("> 单独前缀只返回命令，不含页签与最近文件", () => {
+    const items = buildQuickItems(
+      { t1: tab("t1", "甲.md", "/lib/甲.md") },
+      [{ path: "/lib/乙.md", title: "乙.md", openedAt: "", excerpt: "" }],
+      COMMANDS,
+      ">",
+    );
+    expect(items).toHaveLength(COMMANDS.length);
+    expect(items.every((item) => item.kind === "command")).toBe(true);
+  });
+
+  it("> 前缀剥离后按命令 label 过滤", () => {
+    const items = buildQuickItems({}, [], COMMANDS, ">网格");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: "command", key: "cmd:grid" });
+  });
+
+  it("命令副标题缺省回落 label", () => {
+    const items = buildQuickItems(
+      {},
+      [],
+      [{ key: "cmd:x", label: "无描述", hint: "", icon: "grid", run: vi.fn() }],
+      "",
+    );
+    expect(items[0]).toMatchObject({ kind: "command", subtitle: "无描述" });
+  });
+
+  it("命令副标题取 description", () => {
+    const items = buildQuickItems(
+      {},
+      [],
+      [
+        {
+          key: "cmd:x",
+          label: "有描述",
+          description: "描述文本",
+          hint: "",
+          icon: "grid",
+          run: vi.fn(),
+        },
+      ],
+      "",
+    );
+    expect(items[0]).toMatchObject({ subtitle: "描述文本" });
+  });
+
+  it("命令匹配覆盖 description 与 keywords", () => {
+    const items = buildQuickItems(
+      {},
+      [],
+      [
+        {
+          key: "cmd:x",
+          label: "网格概览",
+          description: "打开网格",
+          keywords: ["overview"],
+          hint: "",
+          icon: "grid",
+          run: vi.fn(),
+        },
+      ],
+      "overview",
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: "command", key: "cmd:x" });
+  });
 });
