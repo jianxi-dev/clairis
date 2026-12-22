@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "slice0-first-frame",
+      "screenshot": ".artifacts/3116/slice-progression.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T14:56:01Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "slice-scroll-patch",
+      "screenshot": ".artifacts/3116/slice-scroll-patch.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T14:56:01Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "slice-full-mount",
+      "screenshot": ".artifacts/3116/slice-full-mount.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T14:56:01Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "slice-single-fail",
+      "screenshot": ".artifacts/3116/slice-single-fail.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T14:56:02Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

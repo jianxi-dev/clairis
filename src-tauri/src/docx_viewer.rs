@@ -9,6 +9,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -653,7 +654,11 @@ fn parse_document_structure_full(
 
 /// 组合：从 docx 路径受限解包 `word/document.xml` 并解析为结构单元。
 pub fn read_docx_structure(path: &Path) -> Result<Vec<DocxStructureUnit>, AppError> {
-    let xml = extract_docx_document_xml(path)?;
+    // 复用流式缓存的已解压 XML（仅省掉重复解压；结构解析仍独立进行）。
+    let xml = match load_stream_doc(path) {
+        Ok(doc) => doc.xml.as_ref().clone(),
+        Err(_) => extract_docx_document_xml(path)?,
+    };
     let style_xml = extract_docx_styles(path);
     let names = style_xml
         .as_deref()
@@ -766,8 +771,11 @@ struct TopLevelBlock {
 }
 
 pub fn scan_docx_stream_manifest(xml: &str) -> Result<DocxStreamManifest, AppError> {
-    let bytes = xml.as_bytes();
     let blocks = scan_top_level_blocks(xml)?;
+    Ok(manifest_from_blocks(xml, &blocks))
+}
+
+fn manifest_from_blocks(xml: &str, blocks: &[TopLevelBlock]) -> DocxStreamManifest {
     let mut slices: Vec<DocxStreamSlice> = Vec::new();
     let mut iter = blocks.iter().peekable();
     while let Some(first) = iter.next() {
@@ -792,48 +800,9 @@ pub fn scan_docx_stream_manifest(xml: &str) -> Result<DocxStreamManifest, AppErr
         });
     }
 
-    Ok(DocxStreamManifest {
-        total_xml_bytes: bytes.len() as u64,
+    DocxStreamManifest {
+        total_xml_bytes: xml.len() as u64,
         slices,
-    })
-}
-
-/// 从已读到 Start 的位置跳到匹配 End，返回 End 之后的字节偏移。
-///
-/// 深度配平；遇到 EOF 视为畸形（返回错误，由调用方转成可回退错误）。
-fn skip_top_level_element(reader: &mut quick_xml::Reader<&[u8]>) -> Result<usize, AppError> {
-    use quick_xml::events::Event;
-
-    let mut depth = 1usize;
-    loop {
-        match reader.read_event() {
-            Ok(Event::Eof) => {
-                return Err(validation(
-                    "docx 流式切片",
-                    format!(
-                        "document.xml 顶层块未闭合（位置 {}）",
-                        reader.error_position()
-                    ),
-                ));
-            }
-            Ok(Event::Start(_)) => depth += 1,
-            Ok(Event::End(_)) => {
-                depth -= 1;
-                if depth == 0 {
-                    return Ok(reader.buffer_position() as usize);
-                }
-            }
-            Ok(_) => {}
-            Err(e) => {
-                return Err(validation(
-                    "docx 流式切片",
-                    format!(
-                        "document.xml 顶层块解析失败（位置 {}）：{e}",
-                        reader.error_position()
-                    ),
-                ));
-            }
-        }
     }
 }
 
@@ -1004,6 +973,17 @@ pub fn build_docx_stream_slice(
     manifest: &DocxStreamManifest,
     index: u32,
 ) -> Result<Vec<u8>, AppError> {
+    let blocks = scan_top_level_blocks(xml)?;
+    build_docx_stream_slice_with_blocks(path, xml, &blocks, manifest, index)
+}
+
+fn build_docx_stream_slice_with_blocks(
+    path: &Path,
+    xml: &str,
+    blocks: &[TopLevelBlock],
+    manifest: &DocxStreamManifest,
+    index: u32,
+) -> Result<Vec<u8>, AppError> {
     let slice = manifest.slices.get(index as usize).ok_or_else(|| {
         validation(
             "docx 流式切片",
@@ -1011,7 +991,6 @@ pub fn build_docx_stream_slice(
         )
     })?;
 
-    let blocks = scan_top_level_blocks(xml)?;
     let start_block = slice.block_index_start as usize;
     if start_block >= blocks.len() {
         return Err(validation(
@@ -1060,6 +1039,11 @@ pub fn build_docx_stream_slice(
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut out));
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
+        // 片 ZIP 只用于浏览器内即时渲染、不落盘：用最快 deflate 级别（默认级别在
+        // debug 构建下对 3MB 级 document.xml 需数百 ms）；已压缩媒体直接 STORED。
+        let fast_options = options.compression_level(Some(1));
+        let stored_options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
 
         // 包级 rels：指向 word/document.xml（docx-preview 顶层 rels 兜底同此目标）。
         write_entry(
@@ -1078,7 +1062,7 @@ pub fn build_docx_stream_slice(
             &mut writer,
             "word/document.xml",
             document_xml.as_bytes(),
-            options,
+            fast_options,
         )?;
         write_entry(
             &mut writer,
@@ -1094,7 +1078,7 @@ pub fn build_docx_stream_slice(
             "word/fontTable.xml",
         ] {
             if let Some(bytes) = read_zip_entry_bytes(&mut archive, name)? {
-                write_entry(&mut writer, name, &bytes, options)?;
+                write_entry(&mut writer, name, &bytes, fast_options)?;
             }
         }
         // theme/*：整体复用（存在时）。
@@ -1107,12 +1091,17 @@ pub fn build_docx_stream_slice(
                 continue;
             }
             if let Some(bytes) = read_zip_entry_bytes(&mut archive, &entry_name)? {
-                write_entry(&mut writer, &entry_name, &bytes, options)?;
+                write_entry(&mut writer, &entry_name, &bytes, fast_options)?;
             }
         }
         for entry in &media {
             if let Some(bytes) = read_zip_entry_bytes(&mut archive, entry)? {
-                write_entry(&mut writer, entry, &bytes, options)?;
+                let opts = if media_already_compressed(entry) {
+                    stored_options
+                } else {
+                    fast_options
+                };
+                write_entry(&mut writer, entry, &bytes, opts)?;
             }
         }
         writer.finish().map_err(|e| zip_err("写出片 zip", e))?;
@@ -1135,110 +1124,139 @@ fn write_entry<W: std::io::Write + std::io::Seek>(
     Ok(())
 }
 
+/// 媒体条目是否本身已是压缩格式（PNG/JPEG/GIF/WebP/BMP/TIFF/常见音视频）：
+/// 片 ZIP 对这类条目直接 STORED，不再消耗 CPU 重复 deflate。
+fn media_already_compressed(entry: &str) -> bool {
+    let ext = entry
+        .rsplit('.')
+        .next()
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "tif"
+            | "tiff"
+            | "mp4"
+            | "webm"
+            | "mov"
+            | "mp3"
+            | "m4a"
+            | "aac"
+            | "ogg"
+    )
+}
+
 /// 扫描 `w:body` 顶层块区间（manifest 与 slice 共用，口径一致）。
 fn scan_top_level_blocks(xml: &str) -> Result<Vec<TopLevelBlock>, AppError> {
-    use quick_xml::events::Event;
-
-    let mut reader = quick_xml::Reader::from_str(xml);
-    reader.config_mut().trim_text(false);
-    let mut blocks: Vec<TopLevelBlock> = Vec::new();
+    let bytes = xml.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
     let mut in_body = false;
+    let mut blocks: Vec<TopLevelBlock> = Vec::new();
     let mut block_index: u32 = 0;
-    loop {
-        match reader.read_event() {
-            Ok(Event::Eof) => break,
-            Ok(Event::Start(e)) => {
-                let name = e.local_name();
-                if !in_body {
-                    if name.as_ref() == b"body" {
-                        in_body = true;
-                    }
-                    continue;
-                }
-                match name.as_ref() {
-                    b"p" => {
-                        let start = reader.buffer_position() as usize - e.len() - 2;
-                        let end = skip_top_level_element(&mut reader)?;
-                        if end > start {
-                            let len = (end - start) as u64;
-                            if len > DOCX_STREAM_BLOCK_MAX_BYTES {
-                                return Err(validation(
-                                    "docx 流式切片",
-                                    format!(
-                                        "单个顶层块 {len} 字节超过上限 {}",
-                                        DOCX_STREAM_BLOCK_MAX_BYTES
-                                    ),
-                                ));
-                            }
-                            blocks.push(TopLevelBlock {
-                                start,
-                                end,
-                                block_index,
-                            });
-                            block_index += 1;
-                        }
-                    }
-                    b"tbl" => {
-                        let start = reader.buffer_position() as usize - e.len() - 2;
-                        let end = skip_top_level_element(&mut reader)?;
-                        if end > start {
-                            let len = (end - start) as u64;
-                            if len > DOCX_STREAM_BLOCK_MAX_BYTES {
-                                return Err(validation(
-                                    "docx 流式切片",
-                                    format!(
-                                        "单个顶层块 {len} 字节超过上限 {}",
-                                        DOCX_STREAM_BLOCK_MAX_BYTES
-                                    ),
-                                ));
-                            }
-                            let raw = &xml.as_bytes()[start..end];
-                            if raw.windows(5).any(|w| w == b"<w:tr") {
-                                blocks.push(TopLevelBlock {
-                                    start,
-                                    end,
-                                    block_index,
-                                });
-                                block_index += 1;
-                            }
-                        }
-                    }
-                    _ => {
-                        skip_top_level_element(&mut reader)?;
-                    }
-                }
+
+    while i < n {
+        let Some(rel) = bytes[i..].iter().position(|&b| b == b'<') else {
+            break;
+        };
+        let pos = i + rel;
+
+        if bytes[pos..].starts_with(b"<!--") {
+            i = skip_until(bytes, pos + 4, b"-->").ok_or_else(|| {
+                validation(
+                    "docx 流式切片",
+                    format!("document.xml 注释未闭合（位置 {pos}）"),
+                )
+            })? + 3;
+            continue;
+        }
+        if bytes[pos..].starts_with(b"<![CDATA[") {
+            i = skip_until(bytes, pos + 9, b"]]>").ok_or_else(|| {
+                validation(
+                    "docx 流式切片",
+                    format!("document.xml CDATA 未闭合（位置 {pos}）"),
+                )
+            })? + 3;
+            continue;
+        }
+        if bytes[pos..].starts_with(b"<?") {
+            i = skip_until(bytes, pos + 2, b"?>").ok_or_else(|| {
+                validation(
+                    "docx 流式切片",
+                    format!("document.xml 处理指令未闭合（位置 {pos}）"),
+                )
+            })? + 2;
+            continue;
+        }
+
+        if bytes[pos..].starts_with(b"</") {
+            let Some(gt_rel) = bytes[pos..].iter().position(|&b| b == b'>') else {
+                break;
+            };
+            let tag_end = pos + gt_rel + 1;
+            let name = tag_local_name(&bytes[pos + 2..pos + gt_rel]);
+            if in_body && name == b"body" {
+                break;
             }
-            Ok(Event::Empty(e)) => {
-                if in_body && e.local_name().as_ref() == b"p" {
-                    let end = reader.buffer_position() as usize;
-                    let start = end - e.len() - 3;
-                    if end > start {
-                        blocks.push(TopLevelBlock {
-                            start,
-                            end,
-                            block_index,
-                        });
-                        block_index += 1;
-                    }
-                }
+            i = tag_end;
+            continue;
+        }
+
+        let Some(tag) = parse_start_tag(bytes, pos) else {
+            i = pos + 1;
+            continue;
+        };
+        let name = tag_local_name(tag.name);
+        if !in_body {
+            if name == b"body" && !tag.self_closing {
+                in_body = true;
             }
-            Ok(Event::End(e)) => {
-                if in_body && e.local_name().as_ref() == b"body" {
-                    break;
-                }
-            }
-            Ok(_) => {}
-            Err(e) => {
+            i = tag.end;
+            continue;
+        }
+
+        let end = if tag.self_closing {
+            tag.end
+        } else {
+            find_element_end(bytes, tag.end, pos)?
+        };
+
+        if name == b"p" || name == b"tbl" {
+            let start = pos;
+            let len = (end - start) as u64;
+            if len > DOCX_STREAM_BLOCK_MAX_BYTES {
                 return Err(validation(
                     "docx 流式切片",
                     format!(
-                        "document.xml 解析失败（位置 {}）：{e}",
-                        reader.error_position()
+                        "单个顶层块 {len} 字节超过上限 {}",
+                        DOCX_STREAM_BLOCK_MAX_BYTES
                     ),
                 ));
             }
+            // 空表（无 w:tr）与结构层同口径不计块（#3087）。
+            let counted = if name == b"p" {
+                true
+            } else {
+                bytes[start..end].windows(5).any(|w| w == b"<w:tr")
+            };
+            if counted {
+                blocks.push(TopLevelBlock {
+                    start,
+                    end,
+                    block_index,
+                });
+                block_index += 1;
+            }
         }
+        i = end;
     }
+
     if !in_body {
         return Err(validation(
             "docx 流式切片",
@@ -1246,6 +1264,138 @@ fn scan_top_level_blocks(xml: &str) -> Result<Vec<TopLevelBlock>, AppError> {
         ));
     }
     Ok(blocks)
+}
+
+struct StartTagInfo<'a> {
+    name: &'a [u8],
+    end: usize,
+    self_closing: bool,
+}
+
+fn tag_local_name(raw: &[u8]) -> &[u8] {
+    match raw.iter().position(|&b| b == b':') {
+        Some(idx) => &raw[idx + 1..],
+        None => raw,
+    }
+}
+
+fn skip_until(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    if from > bytes.len() || needle.is_empty() {
+        return None;
+    }
+    bytes[from..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|rel| from + rel)
+}
+
+/// 解析 `pos`（指向 `<`）处的起始标签：名字、引号感知的标签结束位置、是否自闭合。
+fn parse_start_tag(bytes: &[u8], pos: usize) -> Option<StartTagInfo<'_>> {
+    let n = bytes.len();
+    if pos >= n || bytes[pos] != b'<' {
+        return None;
+    }
+    let mut i = pos + 1;
+    let name_start = i;
+    while i < n && !matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>') {
+        i += 1;
+    }
+    if i == name_start {
+        return None;
+    }
+    let name = &bytes[name_start..i];
+    let mut quote: Option<u8> = None;
+    while i < n {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == q {
+                    quote = None;
+                }
+            }
+            None => match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'>' => {
+                    let mut j = i;
+                    while j > name_start && matches!(bytes[j - 1], b' ' | b'\t' | b'\r' | b'\n') {
+                        j -= 1;
+                    }
+                    let self_closing = j > name_start && bytes[j - 1] == b'/';
+                    return Some(StartTagInfo {
+                        name,
+                        end: i + 1,
+                        self_closing,
+                    });
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 从顶层元素开标签之后（`from`）按嵌套深度找到匹配的闭合标签，返回闭合 `>` 之后的位置。
+fn find_element_end(bytes: &[u8], from: usize, block_start: usize) -> Result<usize, AppError> {
+    let n = bytes.len();
+    let mut i = from;
+    let mut depth = 1usize;
+    while i < n {
+        let Some(rel) = bytes[i..].iter().position(|&b| b == b'<') else {
+            break;
+        };
+        let pos = i + rel;
+        if bytes[pos..].starts_with(b"<!--") {
+            i = skip_until(bytes, pos + 4, b"-->").ok_or_else(|| {
+                validation(
+                    "docx 流式切片",
+                    format!("document.xml 注释未闭合（位置 {pos}）"),
+                )
+            })? + 3;
+            continue;
+        }
+        if bytes[pos..].starts_with(b"<![CDATA[") {
+            i = skip_until(bytes, pos + 9, b"]]>").ok_or_else(|| {
+                validation(
+                    "docx 流式切片",
+                    format!("document.xml CDATA 未闭合（位置 {pos}）"),
+                )
+            })? + 3;
+            continue;
+        }
+        if bytes[pos..].starts_with(b"<?") {
+            i = skip_until(bytes, pos + 2, b"?>").ok_or_else(|| {
+                validation(
+                    "docx 流式切片",
+                    format!("document.xml 处理指令未闭合（位置 {pos}）"),
+                )
+            })? + 2;
+            continue;
+        }
+        if bytes[pos..].starts_with(b"</") {
+            let Some(gt_rel) = bytes[pos..].iter().position(|&b| b == b'>') else {
+                break;
+            };
+            depth -= 1;
+            if depth == 0 {
+                return Ok(pos + gt_rel + 1);
+            }
+            i = pos + gt_rel + 1;
+            continue;
+        }
+        let Some(tag) = parse_start_tag(bytes, pos) else {
+            i = pos + 1;
+            continue;
+        };
+        if !tag.self_closing {
+            depth += 1;
+        }
+        i = tag.end;
+    }
+    Err(validation(
+        "docx 流式切片",
+        format!("document.xml 顶层块未闭合（位置 {block_start}）"),
+    ))
 }
 
 /// 取文档最后一个 `<w:sectPr>…</w:sectPr>` 原始片段（无则 None）。
@@ -1345,10 +1495,71 @@ const ROOT_RELS_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone
 <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\r\n\
 </Relationships>";
 
-/// 流式切片清单入口：受限解包 `word/document.xml` 后扫描顶层块切片。
+/// 会话级流式文档缓存：同一文件（path + mtime + len 未变）的已解压 XML、块边界、
+/// manifest 供结构解析 / manifest / 各片组装共用，避免 45MB 级 document.xml
+/// 被重复解压与全量扫描（真机首开 10s 的主因之一）。
+#[derive(Clone)]
+struct StreamDocCacheEntry {
+    path: String,
+    mtime: u128,
+    len: u64,
+    xml: Arc<String>,
+    blocks: Arc<Vec<TopLevelBlock>>,
+    manifest: DocxStreamManifest,
+}
+
+static STREAM_DOC_CACHE: OnceLock<Mutex<Vec<StreamDocCacheEntry>>> = OnceLock::new();
+const STREAM_DOC_CACHE_CAP: usize = 2;
+
+fn file_version_key(path: &Path) -> Option<(String, u128, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((path.to_string_lossy().into_owned(), mtime, meta.len()))
+}
+
+fn load_stream_doc(path: &Path) -> Result<StreamDocCacheEntry, AppError> {
+    let key = file_version_key(path);
+    if let Some((p, mtime, len)) = &key {
+        if let Some(lock) = STREAM_DOC_CACHE.get() {
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(hit) = guard
+                .iter()
+                .find(|e| &e.path == p && e.mtime == *mtime && e.len == *len)
+            {
+                return Ok(hit.clone());
+            }
+        }
+    }
+    let xml = Arc::new(extract_docx_document_xml(path)?);
+    let blocks = Arc::new(scan_top_level_blocks(&xml)?);
+    let manifest = manifest_from_blocks(&xml, &blocks);
+    let (p, mtime, len) = key.unwrap_or_else(|| (path.to_string_lossy().into_owned(), 0, 0));
+    let entry = StreamDocCacheEntry {
+        path: p,
+        mtime,
+        len,
+        xml,
+        blocks,
+        manifest,
+    };
+    let lock = STREAM_DOC_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    {
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|e| !(e.path == entry.path && e.mtime == entry.mtime && e.len == entry.len));
+        guard.insert(0, entry.clone());
+        guard.truncate(STREAM_DOC_CACHE_CAP);
+    }
+    Ok(entry)
+}
+
+/// 流式切片清单入口：受限解包 `word/document.xml` 后扫描顶层块切片（会话缓存复用）。
 pub fn read_docx_stream_manifest(path: &Path) -> Result<DocxStreamManifest, AppError> {
-    let xml = extract_docx_document_xml(path)?;
-    scan_docx_stream_manifest(&xml)
+    Ok(load_stream_doc(path)?.manifest.clone())
 }
 
 pub fn read_docx_stream_slice(
@@ -1357,24 +1568,19 @@ pub fn read_docx_stream_slice(
     block_index_start: Option<u32>,
     block_count: Option<u32>,
 ) -> Result<DocxStreamSliceBytes, AppError> {
-    let xml = extract_docx_document_xml(path)?;
-    let bytes = match (block_index_start, block_count) {
-        (Some(start), Some(count)) => {
-            let manifest = DocxStreamManifest {
-                total_xml_bytes: xml.len() as u64,
-                slices: vec![DocxStreamSlice {
-                    index,
-                    block_count: count,
-                    block_index_start: start,
-                }],
-            };
-            build_docx_stream_slice(path, &xml, &manifest, index)?
-        }
-        _ => {
-            let manifest = scan_docx_stream_manifest(&xml)?;
-            build_docx_stream_slice(path, &xml, &manifest, index)?
-        }
+    let doc = load_stream_doc(path)?;
+    let manifest = match (block_index_start, block_count) {
+        (Some(start), Some(count)) => DocxStreamManifest {
+            total_xml_bytes: doc.xml.len() as u64,
+            slices: vec![DocxStreamSlice {
+                index,
+                block_count: count,
+                block_index_start: start,
+            }],
+        },
+        _ => doc.manifest.clone(),
     };
+    let bytes = build_docx_stream_slice_with_blocks(path, &doc.xml, &doc.blocks, &manifest, index)?;
     Ok(DocxStreamSliceBytes { bytes })
 }
 

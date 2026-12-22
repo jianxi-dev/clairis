@@ -6095,6 +6095,15 @@ function mockInvoke(cmd, args) {
     ) {
       return Promise.reject("docx 流式切片不可用");
     }
+    // 损坏/不可读文件：流式首帧不再先 fetch 整份字节，损坏判定要在 manifest
+    // 阶段就失败（与真实 Rust 解析 zip 失败一致）→ 走回退 → fetch 失败 → 错误态。
+    var assetFetchFail = window.__biaoyue_asset_fetch_fail__;
+    if (
+      Array.isArray(assetFetchFail) &&
+      assetFetchFail.indexOf(args.path) >= 0
+    ) {
+      return Promise.reject("无法读取文件");
+    }
     // 1.2 渐现 / 滚动补片：显式注入 __biaoyue_docx_stream_manifest_override__
     // 时按注入分片；否则保持 1.1 单片段 0 行为（既有 docx 用例依赖单容器）。
     var overrideSlices = window.__biaoyue_docx_stream_manifest_override__;
