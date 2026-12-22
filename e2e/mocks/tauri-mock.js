@@ -4671,6 +4671,147 @@ function mockBrowserTaskCancel(id) {
   return task;
 }
 
+// 浏览器动作待确认队列 mock（票 2.2）：localStorage 存数组，模拟
+// user-state/browser-actions/<id>.json；确认 / 拒绝分别记录执行与状态。
+var BROWSER_ACTIONS_STORAGE_KEY = "biaoyue.mock.browser_actions";
+var browserActionsLoaded = false;
+
+function mockBrowserActions() {
+  if (!browserActionsLoaded) {
+    browserActionsLoaded = true;
+    var loaded = [];
+    try {
+      var raw = window.localStorage.getItem(BROWSER_ACTIONS_STORAGE_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      loaded = Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      loaded = [];
+    }
+    if (
+      Array.isArray(window.__biaoyue_browser_pending_actions__) &&
+      window.__biaoyue_browser_pending_actions__.length === 0 &&
+      loaded.length > 0
+    ) {
+      window.__biaoyue_browser_pending_actions__ = loaded;
+    }
+  }
+  if (!Array.isArray(window.__biaoyue_browser_pending_actions__)) {
+    window.__biaoyue_browser_pending_actions__ = [];
+  }
+  return window.__biaoyue_browser_pending_actions__;
+}
+
+function mockBrowserActionsWrite() {
+  try {
+    window.localStorage.setItem(
+      BROWSER_ACTIONS_STORAGE_KEY,
+      JSON.stringify(mockBrowserActions()),
+    );
+  } catch (e) {
+    /* 存储不可用时仅在内存里保留 */
+  }
+}
+
+function mockBrowserPendingList() {
+  return mockBrowserActions()
+    .filter(function (a) {
+      return a && a.status === "pending";
+    })
+    .slice()
+    .sort(function (a, b) {
+      return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+    });
+}
+
+function mockBrowserPendingCreate(action, extra) {
+  var actions = mockBrowserActions();
+  var seq = actions.length + 1;
+  var id = "ba-" + seq;
+  var now = new Date().toISOString();
+  var ex = extra || {};
+  var rec = {
+    id: id,
+    turnId: ex.turnId || "turn-mock",
+    action: action,
+    tabId: ex.tabId || "",
+    pageUrl: ex.pageUrl || "https://example.com/",
+    selector: ex.selector || "",
+    targetText: ex.targetText || "",
+    targetUrl: ex.targetUrl || "",
+    payloadSummary: ex.payloadSummary || "",
+    status: "pending",
+    createdAt: now,
+    updatedAt: now,
+  };
+  if (ex.text) rec.text = ex.text;
+  if (ex.fields) rec.fields = ex.fields;
+  if (ex.url) rec.url = ex.url;
+  if (ex.suggestedName) rec.suggestedName = ex.suggestedName;
+  actions.push(rec);
+  mockBrowserActionsWrite();
+  return rec;
+}
+
+function mockBrowserPendingConfirm(id, destination) {
+  var actions = mockBrowserActions();
+  for (var i = 0; i < actions.length; i += 1) {
+    var a = actions[i];
+    if (!a || a.id !== id) continue;
+    if (a.status !== "pending") return null;
+    var now = new Date().toISOString();
+    a.status = "confirmed";
+    a.decidedAt = now;
+    a.updatedAt = now;
+    var res = { ok: true, action: a.action };
+    if (a.action === "download") {
+      var dest = destination || "downloads";
+      a.destination = dest;
+      res.destination = dest;
+      res.path =
+        dest === "inbox"
+          ? "<app_config_dir>/inbox/" + (a.suggestedName || "download")
+          : "<downloads>/" + (a.suggestedName || "download");
+    }
+    a.result = res;
+    window.__biaoyue_browser_action_execs__ =
+      window.__biaoyue_browser_action_execs__ || [];
+    window.__biaoyue_browser_action_execs__.push({
+      id: id,
+      action: a.action,
+      destination: destination || "",
+      decision: "confirmed",
+    });
+    mockBrowserActionsWrite();
+    return a;
+  }
+  return null;
+}
+
+function mockBrowserPendingReject(id) {
+  var actions = mockBrowserActions();
+  for (var i = 0; i < actions.length; i += 1) {
+    var a = actions[i];
+    if (!a || a.id !== id) continue;
+    if (a.status !== "pending") return null;
+    var now = new Date().toISOString();
+    a.status = "rejected";
+    a.decidedAt = now;
+    a.updatedAt = now;
+    window.__biaoyue_browser_action_execs__ =
+      window.__biaoyue_browser_action_execs__ || [];
+    window.__biaoyue_browser_action_execs__.push({
+      id: id,
+      action: a.action,
+      decision: "rejected",
+    });
+    mockBrowserActionsWrite();
+    return a;
+  }
+  return null;
+}
+
+
+
 var SUGGESTION_STORAGE_KEY = "biaoyue.mock.suggestions";
 
 function mockSuggestionsRead() {
@@ -5105,6 +5246,62 @@ function aiRunAgentTurn(args) {
     var um = text.match(/https?:\/\/[^\s]+/);
     var bUrl = um ? um[0] : "";
     var bTabId = args && args.activeBrowserTabId ? args.activeBrowserTabId : "";
+    if (bAct === "click" || bAct === "type" || bAct === "download") {
+      // 确认档动作（票 2.2）：只落待确认记录，不执行。
+      var pendingAction;
+      if (bAct === "click") {
+        pendingAction = mockBrowserPendingCreate("click", {
+          turnId: turnId,
+          tabId: bTabId,
+          pageUrl: "https://p0.example/",
+          selector: "#buy",
+          targetText: "立即购买",
+          targetUrl: "https://example.com/checkout",
+          payloadSummary: "点击目标「立即购买」（#buy）→ https://example.com/checkout",
+        });
+      } else if (bAct === "type") {
+        pendingAction = mockBrowserPendingCreate("type", {
+          turnId: turnId,
+          tabId: bTabId,
+          pageUrl: "https://p0.example/",
+          selector: "#email",
+          targetText: "邮箱",
+          targetUrl: "https://p0.example/",
+          payloadSummary: "将向 #email（input）输入 14 字：me@example.com",
+          text: "me@example.com",
+          fields: [{ selector: "#email", fieldType: "input", summary: "输入 14 字" }],
+        });
+      } else {
+        var dlUrl = bUrl || "https://example.com/report.xlsx";
+        pendingAction = mockBrowserPendingCreate("download", {
+          turnId: turnId,
+          tabId: bTabId,
+          pageUrl: "https://p0.example/",
+          selector: "",
+          targetText: "report.xlsx",
+          targetUrl: dlUrl,
+          payloadSummary:
+            "下载 report.xlsx（" + dlUrl + "）；目的地由下方选择（默认下载目录）",
+          url: dlUrl,
+          suggestedName: "report.xlsx",
+        });
+      }
+      mockBrowserTaskUpsert(turnId, text, text, "done", {
+        tool: "browser_action",
+        action: bAct,
+        status: "ok",
+        elapsedMs: 1,
+        tabId: bTabId,
+        url: bUrl,
+      });
+      return Promise.resolve(
+        aiReply(
+          "需要确认：browser_action " + bAct + "（" + pendingAction.id + "）",
+          ["browser_action"],
+          1,
+        ),
+      );
+    }
     window.__biaoyue_browser_action_calls__ =
       window.__biaoyue_browser_action_calls__ || [];
     window.__biaoyue_browser_action_calls__.push({
@@ -6437,6 +6634,11 @@ function mockInvoke(cmd, args) {
     return mockBrowserTaskFind(args.id);
   if (cmd === "browser_task_cancel" && args && args.id)
     return mockBrowserTaskCancel(args.id);
+  if (cmd === "browser_pending_action_list") return mockBrowserPendingList();
+  if (cmd === "browser_pending_action_confirm" && args && args.id)
+    return mockBrowserPendingConfirm(args.id, args.destination);
+  if (cmd === "browser_pending_action_reject" && args && args.id)
+    return mockBrowserPendingReject(args.id);
   if (cmd === "suggestions_list") return mockSuggestionsList();
   if (cmd === "suggestion_reject" && args && args.turnId)
     return mockSuggestionReject(args.turnId, args.hunkId);

@@ -128,3 +128,155 @@ test("低风险动作 browser_action navigate 免确认执行：地址栏更新 
   expect(actionStep!.action).toBe("navigate");
   expect(actionStep!.url).toBe("https://example.com/next");
 });
+
+// ── 票 2.2：浏览器动作确认卡（确认 / 拒绝 / Esc / 无残留）──────────────
+const ART_3066 = path.join(process.cwd(), ".artifacts/3066");
+
+function shot3066(page: Page, name: string) {
+  mkdirSync(ART_3066, { recursive: true });
+  return page.screenshot({ path: path.join(ART_3066, `${name}.png`) });
+}
+
+async function actionExecs(
+  page: Page,
+): Promise<Array<{ action: string; decision: string; destination?: string }>> {
+  return page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_browser_action_execs__?: Array<{
+        action: string;
+        decision: string;
+        destination?: string;
+      }>;
+    };
+    return w.__biaoyue_browser_action_execs__ ?? [];
+  });
+}
+
+async function pendingActions(
+  page: Page,
+): Promise<Array<{ id: string; action: string; status: string }>> {
+  return page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_browser_pending_actions__?: Array<{
+        id: string;
+        action: string;
+        status: string;
+      }>;
+    };
+    return (w.__biaoyue_browser_pending_actions__ ?? []).map((a) => ({
+      id: a.id,
+      action: a.action,
+      status: a.status,
+    }));
+  });
+}
+
+test("确认卡展示目标字段并确认后执行：卡片移除 + 执行次数 1（票 2.2）", async ({
+  page,
+}) => {
+  await boot(page);
+  await createBrowserTab(page, "https://p0.example/");
+  await submitTurn(page, "browser_action click");
+
+  const cards = page.locator("[data-browser-confirm-card]");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAttribute("data-browser-confirm-action", "click");
+  await expect(page.locator("[data-browser-confirm-selector]")).toHaveText("#buy");
+  await expect(page.locator("[data-browser-confirm-target-text]")).toHaveText(
+    "立即购买",
+  );
+  await expect(page.locator("[data-browser-confirm-url]")).toHaveText(
+    "https://example.com/checkout",
+  );
+  const payload = await page
+    .locator("[data-browser-confirm-payload]")
+    .innerText();
+  expect(payload).toContain("立即购买");
+  expect(payload).toContain("https://example.com/checkout");
+  await shot3066(page, "01-confirm-card-visible");
+
+  const before = (await actionExecs(page)).filter(
+    (e) => e.decision === "confirmed",
+  ).length;
+  await page.locator("[data-browser-confirm-ok]").click();
+  await expect(cards).toHaveCount(0);
+  await expect
+    .poll(
+      async () =>
+        (await actionExecs(page)).filter((e) => e.decision === "confirmed")
+          .length,
+    )
+    .toBe(before + 1);
+  const execs = (await actionExecs(page)).filter(
+    (e) => e.decision === "confirmed",
+  );
+  expect(execs[execs.length - 1].action).toBe("click");
+  const pending = await pendingActions(page);
+  expect(pending.filter((a) => a.status === "pending").length).toBe(0);
+  await expect(page.locator("[data-browser-confirm-card]")).toHaveCount(0);
+  await shot3066(page, "02-confirm-card-confirmed");
+});
+
+test("拒绝后零执行无残留；type 摘要含字数；Esc 先关确认卡不关 ⌘K（票 2.2）", async ({
+  page,
+}) => {
+  await boot(page);
+  await createBrowserTab(page, "https://p0.example/");
+  await submitTurn(page, "browser_action type");
+
+  const cards = page.locator("[data-browser-confirm-card]");
+  await expect(cards).toHaveCount(1);
+  await expect(page.locator("[data-browser-confirm-selector]")).toHaveText(
+    "#email",
+  );
+  const payload = await page
+    .locator("[data-browser-confirm-payload]")
+    .innerText();
+  expect(payload).toContain("输入 14 字");
+  expect(payload).toContain("me@example.com");
+  await shot3066(page, "03-type-card-visible");
+
+  const confirmedBefore = (await actionExecs(page)).filter(
+    (e) => e.decision === "confirmed",
+  ).length;
+  await page.locator("[data-browser-confirm-cancel]").click();
+  await expect(cards).toHaveCount(0);
+  const afterReject = await actionExecs(page);
+  expect(
+    afterReject.filter((e) => e.decision === "confirmed").length,
+  ).toBe(confirmedBefore);
+  const rejected = (await pendingActions(page)).filter(
+    (a) => a.status === "rejected",
+  );
+  expect(rejected.length).toBeGreaterThanOrEqual(1);
+
+  // Esc：确认卡与 ⌘K 浮层同时打开 → Esc 只关闭确认卡
+  await submitTurn(page, "browser_action click");
+  await expect(cards).toHaveCount(1);
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_ai_store__: { getState: () => { openOverlay: () => void } };
+    };
+    w.__biaoyue_ai_store__.getState().openOverlay();
+  });
+  await expect(page.locator("[data-ai-overlay]")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(cards).toHaveCount(0);
+  await expect(page.locator("[data-ai-overlay]")).toHaveCount(1);
+  await shot3066(page, "04-esc-card-closed");
+  // 再次 Esc 关闭 ⌘K 浮层
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-ai-overlay]")).toHaveCount(0);
+  const finalExecs = await actionExecs(page);
+  expect(
+    finalExecs.filter((e) => e.decision === "confirmed").length,
+  ).toBe(confirmedBefore);
+  await expect(page.locator("[data-browser-confirm-card]")).toHaveCount(0);
+});
+
+test("无待确认动作时无确认卡节点（空态无残留，票 2.2）", async ({ page }) => {
+  await boot(page);
+  await expect(page.locator("[data-browser-confirm-card]")).toHaveCount(0);
+  await expect(page.locator("[data-browser-confirm-list]")).toHaveCount(0);
+  await shot3066(page, "05-no-confirm-card");
+});

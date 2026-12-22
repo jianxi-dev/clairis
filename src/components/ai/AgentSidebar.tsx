@@ -520,6 +520,156 @@ function EvidenceCardList() {
   );
 }
 
+/** 浏览器动作中文标签（确认卡展示）。 */
+const BROWSER_CONFIRM_ACTION_LABELS: Record<string, string> = {
+  click: "点击",
+  type: "输入",
+  download: "下载",
+};
+
+/**
+ * 待确认浏览器动作确认卡（票 2.2 / design D4）：
+ * 展示目标 selector / 元素文本 / 目标 URL / 数据外发摘要；确认调
+ * `browser_pending_action_confirm`，拒绝调 `browser_pending_action_reject`；
+ * download 另含目的地选择（默认 downloads，可选 inbox）。
+ * Esc：有确认卡时先拒绝 / 关闭最上方卡片（不继续触发 ⌘K 浮层 / 侧栏关闭）。
+ */
+function BrowserConfirmPanel() {
+  const actions = useAiEntryStore((s) => s.pendingBrowserActions);
+  const [destinations, setDestinations] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    void useAiEntryStore.getState().loadBrowserActions();
+  }, []);
+
+  useEffect(() => {
+    if (actions.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const first = actions[0];
+      if (!first) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void useAiEntryStore.getState().rejectBrowserAction(first.id);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [actions]);
+
+  if (actions.length === 0) return null;
+
+  return (
+    <div
+      data-browser-confirm-list
+      className="flex shrink-0 flex-col gap-1 border-b border-[var(--app-border)] px-2 py-1"
+    >
+      <div className="text-xs text-[var(--app-text-3)]">待确认浏览器动作</div>
+      {actions.map((a) => {
+        const destination = destinations[a.id] ?? "downloads";
+        return (
+          <div
+            key={a.id}
+            data-browser-confirm-card
+            data-browser-confirm-id={a.id}
+            data-browser-confirm-action={a.action}
+            className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5"
+          >
+            <div className="flex items-center gap-1">
+              <span
+                data-browser-confirm-action
+                className="text-xs font-medium text-[var(--app-text)]"
+              >
+                {BROWSER_CONFIRM_ACTION_LABELS[a.action] ?? a.action}
+              </span>
+              <span className="truncate text-[10px] text-[var(--app-text-3)]">
+                {a.id}
+              </span>
+            </div>
+            <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[11px] leading-snug">
+              <dt className="text-[var(--app-text-3)]">目标</dt>
+              <dd
+                data-browser-confirm-selector
+                className="min-w-0 break-all text-[var(--app-text-2)]"
+              >
+                {a.selector || "—"}
+              </dd>
+              <dt className="text-[var(--app-text-3)]">元素文本</dt>
+              <dd
+                data-browser-confirm-target-text
+                className="min-w-0 break-words text-[var(--app-text-2)]"
+              >
+                {a.targetText || "—"}
+              </dd>
+              <dt className="text-[var(--app-text-3)]">目标 URL</dt>
+              <dd
+                data-browser-confirm-url
+                className="min-w-0 break-all text-[var(--app-text-2)]"
+              >
+                {a.targetUrl || a.url || "—"}
+              </dd>
+              <dt className="text-[var(--app-text-3)]">数据外发</dt>
+              <dd
+                data-browser-confirm-payload
+                className="min-w-0 break-words text-[var(--app-text-2)]"
+              >
+                {a.payloadSummary || "—"}
+              </dd>
+            </dl>
+            {a.action === "download" && (
+              <label className="mt-1 flex items-center gap-1 text-[11px] text-[var(--app-text-2)]">
+                目的地
+                <select
+                  data-browser-confirm-destination
+                  value={destination}
+                  onChange={(e) =>
+                    setDestinations((prev) => ({
+                      ...prev,
+                      [a.id]: e.target.value,
+                    }))
+                  }
+                  className="rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-1 py-0.5 text-[11px] text-[var(--app-text)]"
+                >
+                  <option value="downloads">下载目录</option>
+                  <option value="inbox">inbox 暂存</option>
+                </select>
+              </label>
+            )}
+            <div className="mt-1.5 flex gap-2">
+              <button
+                type="button"
+                data-browser-confirm-ok
+                onClick={() =>
+                  void useAiEntryStore
+                    .getState()
+                    .confirmBrowserAction(
+                      a.id,
+                      a.action === "download" ? destination : undefined,
+                    )
+                }
+                className="rounded-md bg-[var(--app-accent-fill)] px-2.5 py-1 text-xs font-medium text-[var(--app-on-accent)]"
+              >
+                确认
+              </button>
+              <button
+                type="button"
+                data-browser-confirm-cancel
+                onClick={() =>
+                  void useAiEntryStore
+                    .getState()
+                    .rejectBrowserAction(a.id)
+                }
+                className="rounded-md bg-[var(--app-sunken)] px-2.5 py-1 text-xs text-[var(--app-text-2)]"
+              >
+                拒绝
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** 浏览器任务面板（票 3.1 / design §D6）：列表 + 步骤日志展开 + 取消；无自动重放。 */
 function BrowserTaskPanel() {
   const tasks = useAiEntryStore((s) => s.browserTasks);
@@ -918,6 +1068,7 @@ export default function AgentSidebar() {
       </div>
       <ContextChips />
       <SuggestionCards />
+      <BrowserConfirmPanel />
       <BrowserTaskPanel />
       <EvidenceCardList />
       <div className="min-h-0 flex-1">
