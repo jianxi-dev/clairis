@@ -120,7 +120,18 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
         return Promise.resolve({
           text: "已切换到深色主题。",
           turns: 2,
-          toolCalls: [{ name: "patch_config", argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false }], citations: [], warnings: [], turnId: "turn-test",
+          toolCalls: [
+            {
+              name: "patch_config",
+              argsSummary: "",
+              durationMs: 1,
+              resultBytes: 0,
+              truncated: false,
+            },
+          ],
+          citations: [],
+          warnings: [],
+          turnId: "turn-test",
         });
       return Promise.resolve(null);
     });
@@ -153,7 +164,18 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
         return Promise.resolve({
           text: "已切换到深色主题。",
           turns: 2,
-          toolCalls: [{ name: "patch_config", argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false }], citations: [], warnings: [], turnId: "turn-test",
+          toolCalls: [
+            {
+              name: "patch_config",
+              argsSummary: "",
+              durationMs: 1,
+              resultBytes: 0,
+              truncated: false,
+            },
+          ],
+          citations: [],
+          warnings: [],
+          turnId: "turn-test",
         });
       return Promise.resolve(rustConfig("system"));
     });
@@ -191,7 +213,9 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
     submitConfirmed("字号调到 200");
 
     await vi.waitFor(() => {
-      expect(selectActiveSessionMessages(useAiEntryStore.getState()).length).toBe(2);
+      expect(
+        selectActiveSessionMessages(useAiEntryStore.getState()).length,
+      ).toBe(2);
     });
     const last = selectActiveSessionMessages(useAiEntryStore.getState()).at(-1);
     expect(last?.isError).toBe(true);
@@ -213,7 +237,18 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
         return Promise.resolve({
           text: "已调整配置。",
           turns: 2,
-          toolCalls: [{ name: "patch_config", argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false }], citations: [], warnings: [], turnId: "turn-test",
+          toolCalls: [
+            {
+              name: "patch_config",
+              argsSummary: "",
+              durationMs: 1,
+              resultBytes: 0,
+              truncated: false,
+            },
+          ],
+          citations: [],
+          warnings: [],
+          turnId: "turn-test",
         });
       return Promise.resolve(null);
     });
@@ -235,7 +270,18 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
         return Promise.resolve({
           text: "写入失败。",
           turns: 1,
-          toolCalls: [{ name: "patch_config", argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false }], citations: [], warnings: [], turnId: "turn-test",
+          toolCalls: [
+            {
+              name: "patch_config",
+              argsSummary: "",
+              durationMs: 1,
+              resultBytes: 0,
+              truncated: false,
+            },
+          ],
+          citations: [],
+          warnings: [],
+          turnId: "turn-test",
         });
       return Promise.resolve(null);
     });
@@ -260,7 +306,18 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
         return Promise.resolve({
           text: "当前是浅色主题。",
           turns: 1,
-          toolCalls: [{ name: "read_config", argsSummary: "", durationMs: 1, resultBytes: 0, truncated: false }], citations: [], warnings: [], turnId: "turn-test",
+          toolCalls: [
+            {
+              name: "read_config",
+              argsSummary: "",
+              durationMs: 1,
+              resultBytes: 0,
+              truncated: false,
+            },
+          ],
+          citations: [],
+          warnings: [],
+          turnId: "turn-test",
         });
       return Promise.resolve(null);
     });
@@ -301,9 +358,9 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
 
     submitConfirmed("当前源讲了什么？");
     await vi.waitFor(() => {
-      expect(
-        invokeMock.mock.calls.some((c) => c[0] === "run_agent_turn"),
-      ).toBe(true);
+      expect(invokeMock.mock.calls.some((c) => c[0] === "run_agent_turn")).toBe(
+        true,
+      );
     });
     const call = invokeMock.mock.calls.find((c) => c[0] === "run_agent_turn");
     const args = call?.[1] as { sourceId?: string; allSources?: boolean };
@@ -330,9 +387,9 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
 
     submitConfirmed("全部源里找什么？");
     await vi.waitFor(() => {
-      expect(
-        invokeMock.mock.calls.some((c) => c[0] === "run_agent_turn"),
-      ).toBe(true);
+      expect(invokeMock.mock.calls.some((c) => c[0] === "run_agent_turn")).toBe(
+        true,
+      );
     });
     const call = invokeMock.mock.calls.find((c) => c[0] === "run_agent_turn");
     const args = call?.[1] as { sourceId?: string; allSources?: boolean };
@@ -359,14 +416,84 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
 
     submitConfirmed("随便问问");
     await vi.waitFor(() => {
-      expect(
-        invokeMock.mock.calls.some((c) => c[0] === "run_agent_turn"),
-      ).toBe(true);
+      expect(invokeMock.mock.calls.some((c) => c[0] === "run_agent_turn")).toBe(
+        true,
+      );
     });
     const call = invokeMock.mock.calls.find((c) => c[0] === "run_agent_turn");
     const args = call?.[1] as { sourceId?: string; allSources?: boolean };
     expect(args.sourceId).toBeUndefined();
     expect(args.allSources).toBeUndefined();
+  });
+
+  it("技能回合：透传 explicitSkill 到 run_agent_turn 并在消息上标注来源", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_config_snapshots") return Promise.resolve([]);
+      if (cmd === "load_config") return Promise.resolve(rustConfig("light"));
+      if (cmd === "run_agent_turn")
+        return Promise.resolve({
+          text: "已按技能执行。",
+          turns: 1,
+          toolCalls: [],
+          citations: [],
+          warnings: [],
+          turnId: "turn-skill",
+        });
+      return Promise.resolve(null);
+    });
+    useAiEntryStore.getState().setPendingSkill({
+      pluginId: "demo-pack",
+      pluginName: "演示包",
+      name: "演示技能",
+      permissions: ["doc:write"],
+    });
+    submitConfirmed("帮我改文档");
+
+    await vi.waitFor(() => {
+      expect(useAiEntryStore.getState().submitting).toBe(false);
+    });
+    const call = invokeMock.mock.calls.find((c) => c[0] === "run_agent_turn");
+    const args = call?.[1] as {
+      explicitSkill?: { pluginId: string; name: string };
+    };
+    expect(args.explicitSkill).toEqual({
+      pluginId: "demo-pack",
+      name: "演示技能",
+    });
+    const messages = selectActiveSessionMessages(useAiEntryStore.getState());
+    const assistant = messages.find((m) => m.role === "assistant");
+    expect(assistant?.skill?.name).toBe("演示技能");
+    expect(assistant?.skill?.pluginName).toBe("演示包");
+    expect(assistant?.skill?.permissions).toEqual(["doc:write"]);
+    expect(useAiEntryStore.getState().pendingSkill).toBeNull();
+  });
+
+  it("普通回合不传 explicitSkill 且消息无技能标注", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_config_snapshots") return Promise.resolve([]);
+      if (cmd === "load_config") return Promise.resolve(rustConfig("light"));
+      if (cmd === "run_agent_turn")
+        return Promise.resolve({
+          text: "好的。",
+          turns: 1,
+          toolCalls: [],
+          citations: [],
+          warnings: [],
+          turnId: "turn-plain",
+        });
+      return Promise.resolve(null);
+    });
+    submitConfirmed("随便问问");
+    await vi.waitFor(() => {
+      expect(useAiEntryStore.getState().submitting).toBe(false);
+    });
+    const call = invokeMock.mock.calls.find((c) => c[0] === "run_agent_turn");
+    const args = call?.[1] as { explicitSkill?: unknown };
+    expect(args.explicitSkill).toBeUndefined();
+    const messages = selectActiveSessionMessages(useAiEntryStore.getState());
+    expect(
+      messages.find((m) => m.role === "assistant")?.skill ?? null,
+    ).toBeNull();
   });
 
   it("humanizeAgentError 覆盖 provider / turnLimit", () => {
@@ -391,5 +518,28 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
     expect(humanizeAgentError({ kind: "turnLimit", turns: 8 })).toBe(
       "这次改动太绕，已停下，请拆小一点",
     );
+  });
+});
+
+describe("useAiEntry — 技能标注与待确认提交（票 2.2 / nit #9）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    reloadAppConfigMock.mockReset();
+    resetState();
+  });
+
+  it("取消待确认提交时一并清掉技能标注", () => {
+    useAiEntryStore.getState().setPendingSkill({
+      pluginId: "demo-pack",
+      pluginName: "演示包",
+      name: "演示技能",
+      permissions: ["doc:write"],
+    });
+    // session-silent 下首次同类提交会弹确认卡。
+    useAiEntryStore.getState().requestSubmit("帮我改文档");
+    expect(useAiEntryStore.getState().pendingConfirm).not.toBeNull();
+    useAiEntryStore.getState().cancelPendingSubmit();
+    expect(useAiEntryStore.getState().pendingConfirm).toBeNull();
+    expect(useAiEntryStore.getState().pendingSkill).toBeNull();
   });
 });

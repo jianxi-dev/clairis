@@ -2172,13 +2172,11 @@ window.FIDELITY_DOCX_STRUCTURE = [
   },
   {
     kind: "table",
-    headingPath: [
-      "Sample Fidelity Document",
-      "Table and merges"
-    ],
+    headingPath: ["Sample Fidelity Document", "Table and merges"],
     blockIndex: 7,
     contentHash: "65abd133ba10d5ca",
-    blockKey: "table:Sample Fidelity Document/Table and merges:7:65abd133ba10d5ca",
+    blockKey:
+      "table:Sample Fidelity Document/Table and merges:7:65abd133ba10d5ca",
     rows: [
       [
         {
@@ -2190,15 +2188,15 @@ window.FIDELITY_DOCX_STRUCTURE = [
                   {
                     text: "Merged header across three columns",
                     bold: true,
-                    italic: false
-                  }
-                ]
-              }
-            }
+                    italic: false,
+                  },
+                ],
+              },
+            },
           ],
           colspan: 3,
-          rowspan: null
-        }
+          rowspan: null,
+        },
       ],
       [
         {
@@ -2210,14 +2208,14 @@ window.FIDELITY_DOCX_STRUCTURE = [
                   {
                     text: "Vertical merged cell",
                     bold: false,
-                    italic: false
-                  }
-                ]
-              }
-            }
+                    italic: false,
+                  },
+                ],
+              },
+            },
           ],
           colspan: null,
-          rowspan: 2
+          rowspan: 2,
         },
         {
           blocks: [
@@ -2228,14 +2226,14 @@ window.FIDELITY_DOCX_STRUCTURE = [
                   {
                     text: "B2",
                     bold: false,
-                    italic: false
-                  }
-                ]
-              }
-            }
+                    italic: false,
+                  },
+                ],
+              },
+            },
           ],
           colspan: null,
-          rowspan: null
+          rowspan: null,
         },
         {
           blocks: [
@@ -2246,15 +2244,15 @@ window.FIDELITY_DOCX_STRUCTURE = [
                   {
                     text: "C2",
                     bold: false,
-                    italic: false
-                  }
-                ]
-              }
-            }
+                    italic: false,
+                  },
+                ],
+              },
+            },
           ],
           colspan: null,
-          rowspan: null
-        }
+          rowspan: null,
+        },
       ],
       [
         {
@@ -2266,14 +2264,14 @@ window.FIDELITY_DOCX_STRUCTURE = [
                   {
                     text: "B3",
                     bold: false,
-                    italic: false
-                  }
-                ]
-              }
-            }
+                    italic: false,
+                  },
+                ],
+              },
+            },
           ],
           colspan: null,
-          rowspan: null
+          rowspan: null,
         },
         {
           blocks: [
@@ -2284,16 +2282,16 @@ window.FIDELITY_DOCX_STRUCTURE = [
                   {
                     text: "C3",
                     bold: false,
-                    italic: false
-                  }
-                ]
-              }
-            }
+                    italic: false,
+                  },
+                ],
+              },
+            },
           ],
           colspan: null,
-          rowspan: null
-        }
-      ]
+          rowspan: null,
+        },
+      ],
     ],
     table: {
       autoWidth: true,
@@ -2302,35 +2300,35 @@ window.FIDELITY_DOCX_STRUCTURE = [
         top: {
           none: false,
           css: "0.5pt solid #000000",
-          color: "#000000"
+          color: "#000000",
         },
         left: {
           none: false,
           css: "0.5pt solid #000000",
-          color: "#000000"
+          color: "#000000",
         },
         bottom: {
           none: false,
           css: "0.5pt solid #000000",
-          color: "#000000"
+          color: "#000000",
         },
         right: {
           none: false,
           css: "0.5pt solid #000000",
-          color: "#000000"
+          color: "#000000",
         },
         insideH: {
           none: false,
           css: "0.5pt solid #000000",
-          color: "#000000"
+          color: "#000000",
         },
         insideV: {
           none: false,
           css: "0.5pt solid #000000",
-          color: "#000000"
-        }
-      }
-    }
+          color: "#000000",
+        },
+      },
+    },
   },
   {
     kind: "heading",
@@ -4779,7 +4777,11 @@ function mockBrowserTaskUpsert(turnId, title, goal, status, step) {
       task.tabs.push(step.tabId);
     }
   }
-  if (step && step.evidenceId && task.evidenceRefs.indexOf(step.evidenceId) < 0) {
+  if (
+    step &&
+    step.evidenceId &&
+    task.evidenceRefs.indexOf(step.evidenceId) < 0
+  ) {
     task.evidenceRefs.push(step.evidenceId);
   }
   task.updatedAt = now;
@@ -4839,8 +4841,6 @@ function mockBrowserTaskResume(id) {
   }
   return null;
 }
-
-
 
 // 浏览器动作待确认队列 mock（票 2.2）：localStorage 存数组，模拟
 // user-state/browser-actions/<id>.json；确认 / 拒绝分别记录执行与状态。
@@ -4981,8 +4981,6 @@ function mockBrowserPendingReject(id) {
   }
   return null;
 }
-
-
 
 var SUGGESTION_STORAGE_KEY = "biaoyue.mock.suggestions";
 
@@ -5404,6 +5402,56 @@ function aiRunAgentTurn(args) {
   var messages = args && args.messages ? args.messages : [];
   var turnId = args && args.turnId ? args.turnId : "turn-mock";
   window.__biaoyue_agent_calls__.push(JSON.parse(JSON.stringify(args)));
+  // 票 2.2 / A-4.4：显式技能回合时，把技能全文注入当轮 system context 并回显，
+  // 供 e2e 断言「技能全文出现 1 次」与显式参数透传。
+  window.__biaoyue_last_agent_args__ = JSON.parse(JSON.stringify(args));
+  if (args && args.explicitSkill && args.messages) {
+    var skillRef = args.explicitSkill;
+    var skillEntry = null;
+    for (var ei = 0; ei < extensionPackages.length; ei++) {
+      var ep = extensionPackages[ei];
+      if (!ep || ep.id !== skillRef.pluginId) continue;
+      if (!Array.isArray(ep.skills)) continue;
+      for (var si = 0; si < ep.skills.length; si++) {
+        if (ep.skills[si] && ep.skills[si].name === skillRef.name) {
+          skillEntry = ep.skills[si];
+          break;
+        }
+      }
+      if (skillEntry) break;
+    }
+    if (skillEntry) {
+      var marker = "__EXPLICIT_SKILL_BODY__";
+      var body = (skillEntry.skillText || "") + "\n" + marker;
+      var sysIdx = -1;
+      for (var mi = 0; mi < args.messages.length; mi++) {
+        if (args.messages[mi] && args.messages[mi].role === "system") {
+          sysIdx = mi;
+          break;
+        }
+      }
+      var sysMsg;
+      if (sysIdx >= 0) {
+        sysMsg = args.messages[sysIdx];
+      } else {
+        sysMsg = { role: "system", content: "" };
+        args.messages.unshift(sysMsg);
+        sysIdx = 0;
+      }
+      sysMsg.content =
+        (sysMsg.content || "") +
+        "\n\n## 技能调用：" +
+        skillEntry.name +
+        "\n\n" +
+        body;
+      window.__biaoyue_explicit_skill__ = {
+        pluginId: skillRef.pluginId,
+        name: skillRef.name,
+        marker: marker,
+        systemContext: sysMsg.content,
+      };
+    }
+  }
   var text = messages
     .map(function (m) {
       return (m && m.content) || "";
@@ -5429,7 +5477,8 @@ function aiRunAgentTurn(args) {
           selector: "#buy",
           targetText: "立即购买",
           targetUrl: "https://example.com/checkout",
-          payloadSummary: "点击目标「立即购买」（#buy）→ https://example.com/checkout",
+          payloadSummary:
+            "点击目标「立即购买」（#buy）→ https://example.com/checkout",
         });
       } else if (bAct === "type") {
         pendingAction = mockBrowserPendingCreate("type", {
@@ -5441,7 +5490,9 @@ function aiRunAgentTurn(args) {
           targetUrl: "https://p0.example/",
           payloadSummary: "将向 #email（input）输入 14 字：me@example.com",
           text: "me@example.com",
-          fields: [{ selector: "#email", fieldType: "input", summary: "输入 14 字" }],
+          fields: [
+            { selector: "#email", fieldType: "input", summary: "输入 14 字" },
+          ],
         });
       } else {
         var dlUrl = bUrl || "https://example.com/report.xlsx";
@@ -5453,7 +5504,9 @@ function aiRunAgentTurn(args) {
           targetText: "report.xlsx",
           targetUrl: dlUrl,
           payloadSummary:
-            "下载 report.xlsx（" + dlUrl + "）；目的地由下方选择（默认下载目录）",
+            "下载 report.xlsx（" +
+            dlUrl +
+            "）；目的地由下方选择（默认下载目录）",
           url: dlUrl,
           suggestedName: "report.xlsx",
         });
@@ -5506,7 +5559,11 @@ function aiRunAgentTurn(args) {
       window.__mock_emit__("browser://action-open", { url: bUrl });
     }
     return Promise.resolve(
-      aiReply("已执行 browser_action " + bAct + (bUrl ? " → " + bUrl : ""), ["browser_action"], 1),
+      aiReply(
+        "已执行 browser_action " + bAct + (bUrl ? " → " + bUrl : ""),
+        ["browser_action"],
+        1,
+      ),
     );
   }
 
@@ -5613,16 +5670,22 @@ function aiRunAgentTurn(args) {
       },
     ];
     var readRunning = text.indexOf("进行中") >= 0;
-    mockBrowserTaskUpsert(turnId, text, text, readRunning ? "running" : "done", {
-      tool: "browser_read",
-      status: "ok",
-      elapsedMs: 1,
-      tabId: readTabId,
-      mode: readMode,
-      url: readUrl,
-      title: readTitle,
-      evidenceId: "ev-1",
-    });
+    mockBrowserTaskUpsert(
+      turnId,
+      text,
+      text,
+      readRunning ? "running" : "done",
+      {
+        tool: "browser_read",
+        status: "ok",
+        elapsedMs: 1,
+        tabId: readTabId,
+        mode: readMode,
+        url: readUrl,
+        title: readTitle,
+        evidenceId: "ev-1",
+      },
+    );
     return Promise.resolve(readReply);
   }
 
@@ -5631,7 +5694,10 @@ function aiRunAgentTurn(args) {
   if (text.indexOf("对照取消") >= 0) {
     aiProgressPayload(turnId, "prepare");
     aiProgressPayload(turnId, "model");
-    aiProgressPayload(turnId, "tool", { toolName: "browser_read", callIndex: 0 });
+    aiProgressPayload(turnId, "tool", {
+      toolName: "browser_read",
+      callIndex: 0,
+    });
     return new Promise(function (resolve, reject) {
       aiPendingCancels[turnId] = { resolve: resolve, reject: reject };
     });
@@ -5642,8 +5708,10 @@ function aiRunAgentTurn(args) {
       args && Array.isArray(args.attachedBrowserTabIds)
         ? args.attachedBrowserTabIds
         : [];
-    var cmpActive = args && args.activeBrowserTabId ? args.activeBrowserTabId : "";
-    var cmpTabs = args && Array.isArray(args.browserTabs) ? args.browserTabs : [];
+    var cmpActive =
+      args && args.activeBrowserTabId ? args.activeBrowserTabId : "";
+    var cmpTabs =
+      args && Array.isArray(args.browserTabs) ? args.browserTabs : [];
     if (cmpActive || cmpAttached.length > 0) {
       var cmpWebId = cmpActive || cmpAttached[0];
       var cmpWeb = null;
@@ -5654,11 +5722,13 @@ function aiRunAgentTurn(args) {
         }
       }
       if (!cmpWeb && cmpTabs.length > 0) cmpWeb = cmpTabs[0];
-      var cmpWebUrl = cmpWeb && cmpWeb.url
-        ? String(cmpWeb.url).split("#")[0]
-        : "https://p1.example/plan";
+      var cmpWebUrl =
+        cmpWeb && cmpWeb.url
+          ? String(cmpWeb.url).split("#")[0]
+          : "https://p1.example/plan";
       var cmpWebTitle = cmpWeb && cmpWeb.title ? cmpWeb.title : "网页";
-      var cmpHandle = (window.__biaoyue_issued_handles__ || {})[args.handleId] || {};
+      var cmpHandle =
+        (window.__biaoyue_issued_handles__ || {})[args.handleId] || {};
       var cmpDocPath = cmpHandle.canonicalPath || "";
       var cmpDocTitle = cmpDocPath.split("/").pop() || "本地文档";
       var cmpWebSourceRef = {
@@ -5726,7 +5796,11 @@ function aiRunAgentTurn(args) {
     savedEvidence.forEach(function (u) {
       if (!u || !u.evidenceId || !u.sourceRef) return;
       savedParts.push(
-        "[" + (u.sourceRef.title || u.evidenceId) + "] [[ev:" + u.evidenceId + "]]",
+        "[" +
+          (u.sourceRef.title || u.evidenceId) +
+          "] [[ev:" +
+          u.evidenceId +
+          "]]",
       );
       savedCitations.push({ evidenceId: u.evidenceId, sourceRef: u.sourceRef });
     });
@@ -6188,7 +6262,9 @@ function mockInvoke(cmd, args) {
       return Promise.reject("片 zip 组装失败");
     }
     // 可选每片延迟：模拟真实片渲染耗时，使 idle 渐现在 e2e 中可观测。
-    var sliceDelayMs = Number(window.__biaoyue_docx_stream_slice_delay_ms__ || 0);
+    var sliceDelayMs = Number(
+      window.__biaoyue_docx_stream_slice_delay_ms__ || 0,
+    );
     if (sliceDelayMs > 0 && args.index > 0) {
       return new Promise(function (resolve) {
         setTimeout(function () {
@@ -6202,10 +6278,7 @@ function mockInvoke(cmd, args) {
       });
     }
     return Promise.resolve(
-      bytes.buffer.slice(
-        bytes.byteOffset,
-        bytes.byteOffset + bytes.byteLength,
-      ),
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
     );
   }
   if (cmd === "read_docx_document" && args && args.path) {
@@ -6913,7 +6986,10 @@ function mockInvoke(cmd, args) {
   if (cmd === "save_surface_override" && args) {
     // 票 1.4：键位面写边界。仅支持 keybindings（本票范围），其余面原样忽略。
     if (args.id === "keybindings") {
-      writeMockJson("__mock_keybindings__", Array.isArray(args.items) ? args.items : []);
+      writeMockJson(
+        "__mock_keybindings__",
+        Array.isArray(args.items) ? args.items : [],
+      );
     }
     return null;
   }
@@ -7022,6 +7098,17 @@ function mockInvoke(cmd, args) {
         });
       }
     }
+    // 票 2.2：已启用包的 skills 槽投影（停用/内置不含）。
+    var skills = [];
+    for (var ki = 0; ki < extensionPackages.length; ki++) {
+      var skillPkg = extensionPackages[ki];
+      if (skillPkg.verifiedSource === "builtin" || !skillPkg.enabled) continue;
+      if (Array.isArray(skillPkg.skills)) {
+        skillPkg.skills.forEach(function (entry) {
+          if (entry && typeof entry === "object") skills.push(cloneJson(entry));
+        });
+      }
+    }
     var activeId = window.__biaoyue_active_theme__;
     var activePkg = activeId ? findExtensionPackage(activeId) : null;
     if (activeId && !activePkg) {
@@ -7072,6 +7159,7 @@ function mockInvoke(cmd, args) {
       theme: { tokens: tokens, warnings: themeWarnings },
       commands: commands,
       slash: slash,
+      skills: skills,
       warnings: warnings,
     };
   }
@@ -7305,7 +7393,9 @@ function mockInvoke(cmd, args) {
                 icon: typeof entry.icon === "string" ? entry.icon : "sparkle",
                 scope: "global",
                 description:
-                  typeof entry.description === "string" ? entry.description : "",
+                  typeof entry.description === "string"
+                    ? entry.description
+                    : "",
                 keywords: Array.isArray(entry.keywords)
                   ? entry.keywords.filter(function (k) {
                       return typeof k === "string";
@@ -7416,6 +7506,57 @@ function mockInvoke(cmd, args) {
         }
       }
     }
+    // 票 2.2：v4 skills 槽投影（与 Rust 同语义：commands:declare 门控 + 逐项校验 +
+    // 包内 SKILL.md 文本，截断 8000 字）。
+    var skills = [];
+    var skillText = "# " + base + "\n\n用户导入的扩展。";
+    if (Array.isArray(meta.skills) && meta.skills.length > 0) {
+      if (permissions.indexOf("commands:declare") < 0) {
+        warnings.push(base + ": 缺少 commands:declare 权限，已跳过 skills 槽");
+      } else {
+        var skillRejected = 0;
+        var skillFirst = "";
+        meta.skills.forEach(function (entry) {
+          if (!entry || typeof entry !== "object") {
+            skillRejected += 1;
+            if (!skillFirst) skillFirst = "技能项必须是对象";
+            return;
+          }
+          if (typeof entry.name !== "string" || entry.name.length === 0) {
+            skillRejected += 1;
+            if (!skillFirst) skillFirst = "技能缺少 name";
+            return;
+          }
+          skills.push({
+            name: entry.name,
+            description:
+              typeof entry.description === "string" &&
+              entry.description.length > 0
+                ? entry.description
+                : undefined,
+            triggers: Array.isArray(entry.triggers)
+              ? entry.triggers.filter(function (t) {
+                  return typeof t === "string";
+                })
+              : [],
+            pluginId: base,
+            pluginName: typeof meta.name === "string" ? meta.name : base,
+            permissions: permissions.slice(),
+            skillText: skillText,
+          });
+        });
+        if (skillRejected > 0) {
+          warnings.push(
+            base +
+              ": skills 贡献有 " +
+              skillRejected +
+              " 项被拒（" +
+              skillFirst +
+              "）",
+          );
+        }
+      }
+    }
     var markerFlags = window.__biaoyue_extension_disabled_markers__ || {};
     window.__biaoyue_extension_files__ =
       window.__biaoyue_extension_files__ || {};
@@ -7442,6 +7583,7 @@ function mockInvoke(cmd, args) {
           skill: "# " + base + "\n\n用户导入的扩展。",
           commands: commands,
           slash: slash,
+          skills: skills,
           priority: typeof meta.priority === "number" ? meta.priority : 0,
         };
     if (existing) {

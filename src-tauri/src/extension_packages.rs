@@ -28,7 +28,7 @@ pub(crate) const SKILL_FILE: &str = "SKILL.md";
 const DISABLED_MARKER: &str = ".disabled";
 /// 宿主盖章的信任标签 sidecar：内容为 `user` / `ai`。不写进 manifest，也不随导出
 /// 带走（导出排除该文件），再导入时由宿主重新盖章为 `user`。
-const VERIFIED_SOURCE_MARKER: &str = ".verified-source";
+pub(crate) const VERIFIED_SOURCE_MARKER: &str = ".verified-source";
 
 // ── zip 解压资源上限（防 zip bomb）─────────────────────────────
 /// 单个 zip 最多条目数。
@@ -187,6 +187,10 @@ pub struct ExtensionPackage {
     /// `ExtensionsSnapshot.commands`。旧包 / 无 commands 槽为空。
     #[serde(default)]
     pub commands: Vec<crate::surfaces::CommandCatalogEntry>,
+    /// v4 技能槽投影（票 2.2 / 设计 D8）：合法 skills 条目（含包内 SKILL.md
+    /// 截断文本），供快照合并进 `ExtensionsSnapshot.skills`。旧包 / 无 skills 槽为空。
+    #[serde(default)]
+    pub skills: Vec<SkillContribution>,
 }
 
 /// `contributes` 的形状（schemaVersion 2）：
@@ -220,6 +224,34 @@ pub struct AcceptedContributions {
     /// v4 斜杠贡献投影（票 2.1 / 设计 D7）：已启用包的合法 `contributes.slash`
     /// 条目，投影进编辑器斜杠菜单「插件」分组。
     pub slash: Vec<SlashContribution>,
+    /// v4 技能投影（票 2.2 / 设计 D8）：已启用包的合法 `skills[]` 条目，
+    /// 投影进 `ExtensionsSnapshot.skills` 供右侧 Agent 边栏 `/` 技能目录渲染。
+    pub skills: Vec<SkillContribution>,
+}
+
+/// v4 技能贡献条目（票 2.2 / 设计 D8）。
+///
+/// 每条对应 manifest `skills[]` 的一项 `{name, description?, triggers?}`，
+/// 附带来源包信息与包内 SKILL.md 全文（截断至 `MAX_SKILL_CONTEXT_CHARS`）。
+/// `skill_text` 是**截断后**文本，与注入背景（`enabled_skill_context_at`）
+/// 共用同一上限与截断标记。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillContribution {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub triggers: Vec<String>,
+    /// 来源包 id（浮层徽标与回合标注用）。
+    pub plugin_id: String,
+    /// 来源包显示名（浮层徽标）。
+    pub plugin_name: String,
+    /// 所需权限 scope（来自包 `permissions`，回合标注用）。
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    /// 包内 SKILL.md 全文，截断至 8000 字（与注入门同上限）。
+    pub skill_text: String,
 }
 
 /// v4 斜杠贡献条目（票 2.1 / 设计 D7）。
@@ -268,6 +300,7 @@ struct MergePriorities {
     snippets: BTreeMap<String, i64>,
     commands: BTreeMap<String, i64>,
     slash: BTreeMap<String, i64>,
+    skills: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1062,7 +1095,7 @@ const MAX_SKILL_CONTEXT_CHARS: usize = 8000;
 /// SKILL 注入门（EXT-V2-2 / 设计 D3）：默认关闭——只有 `kind == "skill"` 或包
 /// 显式声明 `skill:inject` scope 的**启用**非内置包才注入。返回 `(是否注入, 原因)`，
 /// 注入门与设置页注入清单共用此判定，避免两处漂移。
-fn inject_decision(package: &ExtensionPackage) -> (bool, &'static str) {
+pub(crate) fn inject_decision_for(package: &ExtensionPackage) -> (bool, &'static str) {
     if package.verified_source == "builtin" {
         return (false, "内置不注入");
     }
@@ -1077,7 +1110,7 @@ fn inject_decision(package: &ExtensionPackage) -> (bool, &'static str) {
 
 /// 超长 SKILL 截断到 `MAX_SKILL_CONTEXT_CHARS`（按字符边界，避免切断多字节），
 /// 并追加截断标记。返回 `(截断后文本, 是否发生截断)`。
-fn truncate_skill(skill: &str) -> (String, bool) {
+pub(crate) fn truncate_skill(skill: &str) -> (String, bool) {
     if skill.chars().count() <= MAX_SKILL_CONTEXT_CHARS {
         return (skill.to_string(), false);
     }
@@ -1100,11 +1133,11 @@ pub struct SkillInjectionStatus {
 }
 
 /// 逐包列出注入状态，供设置页渲染。与 `enabled_skill_context_at` 共用
-/// `inject_decision`，保证清单与真实注入一致。
+/// `inject_decision_for`，保证清单与真实注入一致。
 pub fn skill_injection_summary_at(base: &Path) -> Result<Vec<SkillInjectionStatus>, AppError> {
     let mut rows = Vec::new();
     for package in list_extension_packages_at(base)? {
-        let (injected, reason) = inject_decision(&package);
+        let (injected, reason) = inject_decision_for(&package);
         let reason = if injected && package.skill.chars().count() > MAX_SKILL_CONTEXT_CHARS {
             "超长已截断".to_string()
         } else {
@@ -1448,22 +1481,118 @@ fn parse_skill_entry(raw: &serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
+enum SkillSlot {
+    Accepted(Vec<SkillContribution>),
+    Partial {
+        accepted: Vec<SkillContribution>,
+        warning: String,
+    },
+    Rejected(String),
+}
+
+/// 解析 v4 `skills[]` 槽（票 2.2 / A-4.1）：逐条校验 `{name, description?,
+/// triggers?}`，合法条目投影为 `SkillContribution`（含包内 SKILL.md 截断文本）。
+/// 缺 `commands:declare` scope 整槽拒收（与 commands 同门控）；非法条目跳过并
+/// 聚合告警，包本身不拒、合法兄弟条目不受影响。`skill_text` 为空（无 SKILL.md）
+/// 时该条拒收。
+#[allow(clippy::too_many_arguments)]
+fn parse_skill_slot(
+    skills: &[serde_json::Value],
+    permissions: &[String],
+    package_id: &str,
+    package_name: &str,
+    package_permissions: &[String],
+    skill_text: &str,
+) -> Option<SkillSlot> {
+    if skills.is_empty() {
+        return None;
+    }
+    if !has_scope(permissions, "commands:declare") {
+        return Some(SkillSlot::Rejected(
+            "缺少 commands:declare 权限，已跳过 skills 槽".into(),
+        ));
+    }
+    let (skill_text, _) = truncate_skill(skill_text);
+    let mut accepted = Vec::new();
+    let mut rejected = 0usize;
+    let mut first = String::new();
+    for entry in skills {
+        match parse_skill_entry(entry) {
+            Ok(()) => {}
+            Err(reason) => {
+                if rejected == 0 {
+                    first = reason;
+                }
+                rejected += 1;
+                continue;
+            }
+        }
+        let obj = entry.as_object().expect("校验已通过，必为对象");
+        let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let description = obj
+            .get("description")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let triggers = obj
+            .get("triggers")
+            .and_then(|v| v.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        accepted.push(SkillContribution {
+            name: name.to_string(),
+            description,
+            triggers,
+            plugin_id: package_id.to_string(),
+            plugin_name: package_name.to_string(),
+            permissions: package_permissions.to_vec(),
+            skill_text: skill_text.clone(),
+        });
+    }
+    if rejected > 0 {
+        return Some(SkillSlot::Partial {
+            accepted,
+            warning: format!("skills 贡献有 {rejected} 项被拒（{first}）"),
+        });
+    }
+    Some(SkillSlot::Accepted(accepted))
+}
+
 fn accept_parts(
     contributes: &serde_json::Value,
     permissions: &[String],
     package_id: &str,
 ) -> (AcceptedContributions, Vec<String>) {
-    accept_parts_with_slots(contributes, permissions, package_id, &[], &[], 0, true)
+    accept_parts_with_slots(
+        contributes,
+        permissions,
+        package_id,
+        package_id,
+        permissions,
+        "",
+        &[],
+        &[],
+        0,
+        true,
+    )
 }
 
 /// `accept_parts` 全量版：额外接收 manifest 顶层 `commands` / `skills` 槽与包
 /// `priority`（票 1.3）。`commands` 经 `commands:declare` scope 门控，合法条目
 /// 投影为 `CommandCatalogEntry`；`skills` 条目要求包内有 SKILL.md（由调用方在
 /// 加载期判定，此处只校验形状）。
+#[allow(clippy::too_many_arguments)]
 fn accept_parts_with_slots(
     contributes: &serde_json::Value,
     permissions: &[String],
     package_id: &str,
+    package_name: &str,
+    package_permissions: &[String],
+    skill_text: &str,
     commands: &[serde_json::Value],
     skills: &[serde_json::Value],
     priority: i64,
@@ -1509,16 +1638,25 @@ fn accept_parts_with_slots(
         if !has_skill_file {
             rejected = skills.len();
             first = "缺少 SKILL.md".to_string();
-        } else {
-            for entry in skills {
-                match parse_skill_entry(entry) {
-                    Ok(_) => {}
-                    Err(reason) => {
-                        if rejected == 0 {
-                            first = reason;
-                        }
-                        rejected += 1;
-                    }
+        } else if let Some(slot) = parse_skill_slot(
+            skills,
+            permissions,
+            package_id,
+            package_name,
+            package_permissions,
+            skill_text,
+        ) {
+            match slot {
+                SkillSlot::Accepted(items) => accepted.skills = items,
+                SkillSlot::Partial {
+                    accepted: items,
+                    warning,
+                } => {
+                    accepted.skills = items;
+                    warnings.push(format!("{package_id}: {warning}"));
+                }
+                SkillSlot::Rejected(reason) => {
+                    warnings.push(format!("{package_id}: {reason}"));
                 }
             }
         }
@@ -1758,7 +1896,7 @@ fn effect_id(entry: &serde_json::Value) -> Option<&str> {
 
 /// 校验 manifest 的 `contributes`：按权限 scope 放行四类贡献，逐项校验并聚合告警。
 pub fn accept_contributions(manifest: &ExtensionManifest) -> (AcceptedContributions, Vec<String>) {
-    accept_contributions_with_skill(manifest, true)
+    accept_contributions_with_skill(manifest, true, "")
 }
 
 /// `has_skill_file` 供加载期判定 v4 skills 条目是否引用了包内 SKILL.md（A-1.3）：
@@ -1766,6 +1904,7 @@ pub fn accept_contributions(manifest: &ExtensionManifest) -> (AcceptedContributi
 pub fn accept_contributions_with_skill(
     manifest: &ExtensionManifest,
     has_skill_file: bool,
+    skill_text: &str,
 ) -> (AcceptedContributions, Vec<String>) {
     if min_version_too_high(&manifest.min_app_version) {
         return (
@@ -1789,6 +1928,9 @@ pub fn accept_contributions_with_skill(
         &manifest.contributes,
         &manifest.permissions,
         &manifest.id,
+        &manifest.name,
+        &manifest.permissions,
+        skill_text,
         commands,
         skills,
         manifest.priority,
@@ -1841,6 +1983,16 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
             merge_slash(
                 &mut merged.slash,
                 &mut priorities.slash,
+                entry,
+                package.priority,
+                &package.id,
+                &mut warnings,
+            );
+        }
+        for entry in package.skills {
+            merge_skill(
+                &mut merged.skills,
+                &mut priorities.skills,
                 entry,
                 package.priority,
                 &package.id,
@@ -2073,6 +2225,44 @@ fn merge_slash(
     ));
 }
 
+/// 技能贡献冲突裁决（票 2.2 / D4）：以 `(plugin_id, name)` 为键；`priority` 高者胜；
+/// 同 `priority` 内容相同静默去重；同 `priority` 内容不同保留先扫到的并聚合告警。
+fn merge_skill(
+    merged: &mut Vec<SkillContribution>,
+    priorities: &mut BTreeMap<String, i64>,
+    entry: SkillContribution,
+    priority: i64,
+    package_id: &str,
+    warnings: &mut Vec<String>,
+) {
+    let key = format!("{}::{}", entry.plugin_id, entry.name);
+    let Some(index) = merged
+        .iter()
+        .position(|e| e.plugin_id == entry.plugin_id && e.name == entry.name)
+    else {
+        priorities.insert(key, priority);
+        merged.push(entry);
+        return;
+    };
+    if merged[index] == entry {
+        return;
+    }
+    let existing_priority = priorities.get(&key).copied().unwrap_or(0);
+    if priority > existing_priority {
+        priorities.insert(key.clone(), priority);
+        merged[index] = entry;
+        warnings.push(format!(
+            "{}: 技能 {} 覆盖了低优先级包的同名贡献",
+            package_id, key
+        ));
+        return;
+    }
+    warnings.push(format!(
+        "{}: 技能 {} 与已合并的同名贡献冲突（priority 未分胜负），保留先扫到的值，冲突未决",
+        package_id, key
+    ));
+}
+
 /// 激活主题包的 token 贡献（theme-activation-model §3.2）：只取 `activeThemeId`
 /// 指向的 `kind=theme` 已启用包；未选 / 未知 / 未启用 / 非主题包 → 空 + 告警。
 pub fn active_theme_tokens_at(
@@ -2208,7 +2398,7 @@ fn to_package(
     mut warnings: Vec<String>,
 ) -> ExtensionPackage {
     let (accepted, mut package_warnings) =
-        accept_contributions_with_skill(&manifest, !skill.is_empty());
+        accept_contributions_with_skill(&manifest, !skill.is_empty(), &skill);
     warnings.append(&mut package_warnings);
     let contributes = manifest.contributes.clone();
     let verified_source = verified_source_for(dir, &manifest.id);
@@ -2231,6 +2421,7 @@ fn to_package(
         skill,
         priority: manifest.priority,
         commands: accepted.commands,
+        skills: accepted.skills,
     }
 }
 
@@ -2256,6 +2447,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             skill: BUILTIN_READING_SKILL.into(),
             priority: 0,
             commands: Vec::new(),
+            skills: Vec::new(),
         },
         ExtensionPackage {
             id: BUILTIN_OUTLINE.into(),
@@ -2275,6 +2467,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             skill: BUILTIN_OUTLINE_SKILL.into(),
             priority: 0,
             commands: Vec::new(),
+            skills: Vec::new(),
         },
         ExtensionPackage {
             id: BUILTIN_THEME.into(),
@@ -2294,6 +2487,7 @@ fn builtin_packages() -> Vec<ExtensionPackage> {
             skill: String::new(),
             priority: 0,
             commands: Vec::new(),
+            skills: Vec::new(),
         },
     ]
 }
@@ -2580,7 +2774,7 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
     drop(_temp);
 
     let (accepted, mut package_warnings) =
-        accept_contributions_with_skill(&manifest, !skill.is_empty());
+        accept_contributions_with_skill(&manifest, !skill.is_empty(), &skill);
     warnings.append(&mut package_warnings);
     let contributes = manifest.contributes.clone();
     let execution = derive_execution(&manifest).to_string();
@@ -2605,6 +2799,7 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
         skill,
         priority: manifest.priority,
         commands: accepted.commands,
+        skills: accepted.skills,
     })
 }
 
@@ -4354,6 +4549,7 @@ pub fn generate_extension_package_at(
         skill,
         priority: 0,
         commands: Vec::new(),
+        skills: Vec::new(),
     })
 }
 
@@ -4366,15 +4562,25 @@ pub fn read_extension_skill_at(base: &Path, id: &str) -> Result<String, AppError
     Ok(skill)
 }
 
-/// 汇总当前启用中的用户 / AI 扩展，拼成一段给 AI agent 的背景知识。
+/// 汇总启用中的用户 / AI 扩展背景知识，`exclude_plugin_id` 非空时跳过该包。
+///
 /// 内置扩展（`verifiedSource == "builtin"`）不注入；停用的扩展不注入；
 /// `kind != skill` 且未声明 `skill:inject` 的包不注入（EXT-V2-2）；
 /// 超上限的 SKILL 截断并聚合一条告警。无注入内容时返回空串。
-pub fn enabled_skill_context_at(base: &Path) -> Result<String, AppError> {
+/// 显式技能调用（票 2.2 / A-4.4）用 `exclude_plugin_id` 排除来源包背景，
+/// 保证技能全文当轮只出现一次（不双份）。
+pub fn enabled_skill_context_excluding_at(
+    base: &Path,
+    exclude_plugin_id: &str,
+) -> Result<String, AppError> {
+    let exclude = exclude_plugin_id.trim();
     let mut sections = Vec::new();
     let mut truncated = 0usize;
     for package in list_extension_packages_at(base)? {
-        let (injected, _) = inject_decision(&package);
+        if package.id == exclude {
+            continue;
+        }
+        let (injected, _) = inject_decision_for(&package);
         if !injected {
             continue;
         }
@@ -4388,6 +4594,14 @@ pub fn enabled_skill_context_at(base: &Path) -> Result<String, AppError> {
         warn!("{truncated} 个 SKILL 超长被截断");
     }
     Ok(sections.join("\n\n---\n\n"))
+}
+
+/// 汇总当前启用中的用户 / AI 扩展，拼成一段给 AI agent 的背景知识。
+/// 内置扩展（`verifiedSource == "builtin"`）不注入；停用的扩展不注入；
+/// `kind != skill` 且未声明 `skill:inject` 的包不注入（EXT-V2-2）；
+/// 超上限的 SKILL 截断并聚合一条告警。无注入内容时返回空串。
+pub fn enabled_skill_context_at(base: &Path) -> Result<String, AppError> {
+    enabled_skill_context_excluding_at(base, "")
 }
 
 #[tauri::command]
@@ -5900,8 +6114,9 @@ mod tests {
             skill: "# 主题包\n\n不该被注入\n".into(),
             priority: 0,
             commands: Vec::new(),
+            skills: Vec::new(),
         };
-        let (injected, reason) = inject_decision(&package);
+        let (injected, reason) = inject_decision_for(&package);
         assert!(!injected, "kind=theme 不应注入 SKILL");
         assert_eq!(reason, "非 skill 且未声明 skill:inject");
     }
@@ -7223,6 +7438,175 @@ mod tests {
         dir
     }
 
+    // ── 票 2.2：skills[] 投影（A-4.1 / A-4.4 / A-4.5）──────────────────────
+
+    fn write_v4_skill_package(
+        base: &Path,
+        id: &str,
+        name: &str,
+        skills: serde_json::Value,
+        permissions: &[&str],
+        skill_text: &str,
+    ) -> PathBuf {
+        let dir = base.join("extensions").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "name": name,
+            "version": "4.0.0",
+            "description": "d",
+            "source": "user",
+            "schemaVersion": 4,
+            "kind": "skill",
+            "contributes": {},
+            "permissions": permissions,
+            "commands": [],
+            "skills": skills,
+        });
+        std::fs::write(
+            dir.join(MANIFEST_FILE),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.join(SKILL_FILE), skill_text).unwrap();
+        std::fs::write(dir.join(VERIFIED_SOURCE_MARKER), "user").unwrap();
+        dir
+    }
+
+    #[test]
+    fn v4_skills_投影进包与快照且含截断文本与权限() {
+        let dir = temp_base("v4-skill-project");
+        let base = dir.path().to_path_buf();
+        let long = "字".repeat(MAX_SKILL_CONTEXT_CHARS + 200);
+        write_v4_skill_package(
+            &base,
+            "demo-pack",
+            "演示包",
+            serde_json::json!([{
+                "name": "演示技能",
+                "description": "技能描述",
+                "triggers": ["演示", "demo"]
+            }]),
+            &["commands:declare", "doc:write"],
+            &long,
+        );
+
+        let packages = list_extension_packages_at(&base).unwrap();
+        let listed = packages.iter().find(|p| p.id == "demo-pack").unwrap();
+        assert_eq!(listed.skills.len(), 1, "应投影 1 条技能");
+        let skill = &listed.skills[0];
+        assert_eq!(skill.name, "演示技能");
+        assert_eq!(skill.description.as_deref(), Some("技能描述"));
+        assert_eq!(skill.triggers, vec!["演示", "demo"]);
+        assert_eq!(skill.plugin_id, "demo-pack");
+        assert_eq!(skill.plugin_name, "演示包");
+        assert_eq!(skill.permissions, vec!["commands:declare", "doc:write"]);
+        assert_eq!(
+            skill.skill_text.chars().count(),
+            MAX_SKILL_CONTEXT_CHARS + "…（已截断）".chars().count(),
+            "技能全文应按 8000 上限截断"
+        );
+
+        let snapshot = crate::extensions::scan_extensions(&base);
+        assert_eq!(snapshot.skills.len(), 1, "快照应含 1 条技能");
+        assert_eq!(snapshot.skills[0].name, "演示技能");
+    }
+
+    #[test]
+    fn v4_skills_缺commands_declare_scope整槽拒收() {
+        let dir = temp_base("v4-skill-scope");
+        let base = dir.path().to_path_buf();
+        write_v4_skill_package(
+            &base,
+            "demo-pack",
+            "演示包",
+            serde_json::json!([{"name": "演示技能"}]),
+            &[],
+            "# 包\n",
+        );
+        let packages = list_extension_packages_at(&base).unwrap();
+        let listed = packages.iter().find(|p| p.id == "demo-pack").unwrap();
+        assert!(listed.skills.is_empty(), "缺 scope 不应投影技能");
+        assert!(
+            listed
+                .warnings
+                .iter()
+                .any(|w| w.contains("commands:declare") && w.contains("skills")),
+            "应告警 skills 槽被跳过：{:?}",
+            listed.warnings
+        );
+    }
+
+    #[test]
+    fn v4_skills_停用后快照不含该技能() {
+        let dir = temp_base("v4-skill-disabled");
+        let base = dir.path().to_path_buf();
+        write_v4_skill_package(
+            &base,
+            "demo-pack",
+            "演示包",
+            serde_json::json!([{"name": "演示技能"}]),
+            &["commands:declare"],
+            "# 包\n",
+        );
+        assert_eq!(crate::extensions::scan_extensions(&base).skills.len(), 1);
+        set_extension_package_enabled_at(&base, "demo-pack", false).unwrap();
+        assert!(
+            crate::extensions::scan_extensions(&base).skills.is_empty(),
+            "停用后快照不应含该技能"
+        );
+        set_extension_package_enabled_at(&base, "demo-pack", true).unwrap();
+        assert_eq!(crate::extensions::scan_extensions(&base).skills.len(), 1);
+    }
+
+    #[test]
+    fn v4_skills_无skills槽不产生条目且不破坏注入() {
+        let dir = temp_base("v4-skill-empty");
+        let base = dir.path().to_path_buf();
+        write_v4_skill_package(
+            &base,
+            "demo-pack",
+            "演示包",
+            serde_json::json!([]),
+            &["commands:declare"],
+            "# 包\n",
+        );
+        let packages = list_extension_packages_at(&base).unwrap();
+        assert!(packages
+            .iter()
+            .find(|p| p.id == "demo-pack")
+            .unwrap()
+            .skills
+            .is_empty());
+        assert!(
+            crate::extensions::scan_extensions(&base).skills.is_empty(),
+            "无 skills 槽快照应为空"
+        );
+        // 注入门不变：kind=skill 仍注入背景。
+        assert!(
+            enabled_skill_context_at(&base).unwrap().contains("演示包"),
+            "注入门不应被技能投影影响"
+        );
+    }
+
+    #[test]
+    fn v4_skills_注入清单不变() {
+        let dir = temp_base("v4-skill-summary");
+        let base = dir.path().to_path_buf();
+        write_v4_skill_package(
+            &base,
+            "demo-pack",
+            "演示包",
+            serde_json::json!([{"name": "演示技能"}]),
+            &["commands:declare"],
+            "# 包\n",
+        );
+        let rows = skill_injection_summary_at(&base).unwrap();
+        let row = rows.iter().find(|r| r.id == "demo-pack").unwrap();
+        assert!(row.injected, "kind=skill 仍应注入：{:?}", row);
+        assert_eq!(row.reason, "已注入");
+    }
+
     // ── 票 2.1：contributes.slash 贡献点（A-3.1 / A-3.3 / A-3.4 / A-1.6）─────
 
     fn v4_slash_entry(id: &str, execution: &str) -> serde_json::Value {
@@ -7791,7 +8175,7 @@ mod tests {
         let mut manifest = v2_manifest("skill", 4);
         manifest.id = "demo-pack".into();
         manifest.skills = vec![serde_json::json!({"name": "缺失技能"})];
-        let (accepted, warnings) = accept_contributions_with_skill(&manifest, false);
+        let (accepted, warnings) = accept_contributions_with_skill(&manifest, false, "");
         assert!(accepted.commands.is_empty());
         assert!(
             warnings
@@ -7800,7 +8184,7 @@ mod tests {
             "应告警 skills 条目被拒：{warnings:?}"
         );
 
-        let (_, ok_warnings) = accept_contributions_with_skill(&manifest, true);
+        let (_, ok_warnings) = accept_contributions_with_skill(&manifest, true, "");
         assert!(
             !ok_warnings.iter().any(|w| w.contains("SKILL.md")),
             "有 SKILL.md 不应告警：{ok_warnings:?}"
@@ -7865,7 +8249,7 @@ mod tests {
             "surfaces": ["palette"],
             "hostCommand": "open-settings"
         })];
-        let (accepted, warnings) = accept_contributions_with_skill(&manifest, true);
+        let (accepted, warnings) = accept_contributions_with_skill(&manifest, true, "");
         assert!(
             accepted.commands.is_empty(),
             "v3 不得投影 commands：{:?}",
@@ -7955,7 +8339,7 @@ mod tests {
             ..v2_manifest("skill", 4)
         };
         validate_manifest(&manifest).expect("合法 hostCommand 应通过校验");
-        let (accepted, warnings) = accept_contributions_with_skill(&manifest, true);
+        let (accepted, warnings) = accept_contributions_with_skill(&manifest, true, "");
         assert_eq!(accepted.commands.len(), 1, "应投影 1 条：{warnings:?}");
         assert_eq!(
             accepted.commands[0].host_command.as_deref(),

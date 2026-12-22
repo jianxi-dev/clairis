@@ -13,6 +13,7 @@ export default defineConfig({
     "**/rail-two-state.spec.ts",
     "**/pane-toggles.spec.ts",
     "**/command-palette.spec.ts",
+    "**/agent-skill-catalog.spec.ts",
   ],
   timeout: 30000,
   retries: 1,

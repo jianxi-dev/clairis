@@ -24,6 +24,7 @@ import {
 } from "../../editors/slash";
 import { filterSlashCommands } from "../../editors/slash-filter";
 import { getAppNotice, resetAppNotice } from "../../lib/appNotice";
+import { useAiEntryStore } from "../../hooks/useAiEntry";
 import * as registry from "../../lib/commands/registry";
 import { formatKeyChord } from "../../editors/key-chord";
 import { createTestEditor } from "./testEditor";
@@ -1359,15 +1360,28 @@ describe("斜杠插件分组（票 2.1 / A-3.1 / A-3.4）", () => {
     spy.mockRestore();
   });
 
-  it("skill 型条目给出占位提示且不静默 no-op", () => {
+  it("skill 型条目打开右侧边栏并进入该技能回合（A-3.4 收口）", () => {
     setSlashPluginCommands([
-      pluginEntry({ id: "plugin:demo-pack:run-skill", execution: "skill" }),
+      pluginEntry({
+        id: "plugin:demo-pack:run-skill",
+        execution: "skill",
+        skillName: "演示技能",
+        permissions: ["doc:write"],
+      }),
     ]);
     insertSlashChar(view);
     for (let i = 0; i < 20; i++) slashMenuSelectNext(view);
     expect(slashMenuApply(view)).toBe(true);
     expect(isSlashMenuOpen(view)).toBe(false);
-    expect(getAppNotice()?.text ?? "").toContain("技能调用");
+    const state = useAiEntryStore.getState();
+    expect(state.agentSidebarOpen).toBe(true);
+    expect(state.pendingSkill).toEqual({
+      pluginId: "demo-pack",
+      pluginName: "demo-pack",
+      name: "演示技能",
+      permissions: ["doc:write"],
+    });
+    expect(getAppNotice()).toBeNull();
   });
 
   it("过滤沿用 filterSlashCommands：插件条目的 keywords 作为别名可命中", () => {

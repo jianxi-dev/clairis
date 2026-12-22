@@ -42,6 +42,16 @@ export interface AiEntryMessage {
   /** 结构化引用（票 2.8）；仅在 assistant 消息上有值。 */
   citations?: AgentCitation[];
   warnings?: string[];
+  /** 显式技能调用标注（票 2.2 / A-4.2）：仅技能回合有值。 */
+  skill?: AgentSkillRef | null;
+}
+
+/** 显式技能调用引用（票 2.2 / 与 Rust `ExplicitSkillRef` 同形，camelCase）。 */
+export interface AgentSkillRef {
+  pluginId: string;
+  pluginName: string;
+  name: string;
+  permissions: string[];
 }
 
 export interface AiSnapshotInfo {
@@ -222,8 +232,7 @@ type UnlistenFnLike = () => void;
 
 /** 测试钩子：最近一次注册的进度回调（供 vitest 触发事件）。 */
 export let progressHandlerForTest:
-  | ((event: { payload: Record<string, unknown> }) => void)
-  | null = null;
+  ((event: { payload: Record<string, unknown> }) => void) | null = null;
 
 function applyProgressEvent(event: { payload: Record<string, unknown> }): void {
   const payload = event.payload ?? {};
@@ -231,9 +240,12 @@ function applyProgressEvent(event: { payload: Record<string, unknown> }): void {
   if (!store.turnId || payload.turnId !== store.turnId) return;
   store.setTurnProgress({
     phase: typeof payload.phase === "string" ? payload.phase : "",
-    toolName: typeof payload.toolName === "string" ? payload.toolName : undefined,
-    callIndex: typeof payload.callIndex === "number" ? payload.callIndex : undefined,
-    elapsedMs: typeof payload.elapsedMs === "number" ? payload.elapsedMs : undefined,
+    toolName:
+      typeof payload.toolName === "string" ? payload.toolName : undefined,
+    callIndex:
+      typeof payload.callIndex === "number" ? payload.callIndex : undefined,
+    elapsedMs:
+      typeof payload.elapsedMs === "number" ? payload.elapsedMs : undefined,
   });
 }
 
@@ -265,6 +277,7 @@ export function __resetAiSession(): void {
     attachedBrowserTabIds: [],
     browserTasks: [],
     pendingBrowserActions: [],
+    pendingSkill: null,
   });
 }
 
@@ -390,6 +403,9 @@ interface AiEntryState {
   closeOverlay: () => void;
   toggleOverlay: () => void;
   setInput: (value: string) => void;
+  /** 当前待发送的显式技能（票 2.2 / A-4.2）；null 表示普通回合。 */
+  pendingSkill: AgentSkillRef | null;
+  setPendingSkill: (skill: AgentSkillRef | null) => void;
   requestSubmit: (text: string, kind?: string) => void;
   confirmPendingSubmit: () => void;
   cancelPendingSubmit: () => void;
@@ -484,7 +500,9 @@ function nextId(): string {
 
 function newTurnId(): string {
   const cryptoObj =
-    typeof globalThis !== "undefined" ? (globalThis.crypto as Crypto | undefined) : undefined;
+    typeof globalThis !== "undefined"
+      ? (globalThis.crypto as Crypto | undefined)
+      : undefined;
   if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
     return cryptoObj.randomUUID();
   }
@@ -551,12 +569,14 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     const sessionId = get().activeSessionId;
     const turnId = newTurnId();
     const snapshot = get().captureSnapshot();
+    const skill = get().pendingSkill;
     set({
       input: "",
       submitting: true,
       runningSessionId: sessionId,
       turnId,
       turnProgress: { phase: "prepare" },
+      pendingSkill: null,
     });
     appendMessage(
       { id: nextId(), role: "user", content: trimmed, snapshot },
@@ -574,7 +594,12 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
     void ensureProgressListener();
 
     if (!isTauriEnv()) {
-      set({ submitting: false, runningSessionId: null, turnId: null, turnProgress: null });
+      set({
+        submitting: false,
+        runningSessionId: null,
+        turnId: null,
+        turnProgress: null,
+      });
       appendMessage(
         {
           id: nextId(),
@@ -643,6 +668,14 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           browserTabs: browserTurn.browserTabs,
           activeBrowserTabId: browserTurn.activeBrowserTabId,
           attachedBrowserTabIds: browserTurn.attachedBrowserTabIds,
+          ...(skill
+            ? {
+                explicitSkill: {
+                  pluginId: skill.pluginId,
+                  name: skill.name,
+                },
+              }
+            : {}),
         });
         const after = await invoke<string[]>("list_config_snapshots");
         const changed = after.length > before.length;
@@ -670,7 +703,12 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           );
         }
 
-        set({ submitting: false, runningSessionId: null, turnId: null, turnProgress: null });
+        set({
+          submitting: false,
+          runningSessionId: null,
+          turnId: null,
+          turnProgress: null,
+        });
         appendMessage(
           {
             id: nextId(),
@@ -679,6 +717,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
             changed,
             citations: reply.citations ?? [],
             warnings: reply.warnings ?? [],
+            skill,
           },
           sessionId,
         );
@@ -686,7 +725,12 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         void get().loadBrowserTasks();
         void get().loadBrowserActions();
       } catch (err) {
-        set({ submitting: false, runningSessionId: null, turnId: null, turnProgress: null });
+        set({
+          submitting: false,
+          runningSessionId: null,
+          turnId: null,
+          turnProgress: null,
+        });
         appendMessage(
           {
             id: nextId(),
@@ -705,6 +749,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
   return {
     overlayOpen: false,
     input: "",
+    pendingSkill: null,
     submitting: false,
     runningSessionId: null,
     turnId: null,
@@ -733,7 +778,9 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       if (!id) return { ok: false, reason: "无效的浏览器页签" };
       const state = useStore.getState();
       const leaf = findLeaf(state.paneRoot, state.focusedPaneId);
-      const activeTab = leaf?.activeTabId ? state.tabs[leaf.activeTabId] : undefined;
+      const activeTab = leaf?.activeTabId
+        ? state.tabs[leaf.activeTabId]
+        : undefined;
       if (
         activeTab &&
         isBrowserKind(activeTab.fileKind) &&
@@ -755,7 +802,9 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
 
     detachBrowserTab: (tabId) => {
       set((s) => ({
-        attachedBrowserTabIds: s.attachedBrowserTabIds.filter((id) => id !== tabId),
+        attachedBrowserTabIds: s.attachedBrowserTabIds.filter(
+          (id) => id !== tabId,
+        ),
       }));
     },
 
@@ -789,9 +838,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         return Promise.resolve();
       }
       set({ evidenceLoading: true });
-      return Promise.resolve(
-        invoke<EvidenceCard[]>("evidence_list"),
-      )
+      return Promise.resolve(invoke<EvidenceCard[]>("evidence_list"))
         .then((list) => {
           set({
             evidenceCards: Array.isArray(list) ? list : [],
@@ -941,13 +988,9 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       }
 
       const live = view.state.doc.toString();
-      const locate = (h: {
-        anchor?: unknown;
-        beforeText: string;
-      }): number => {
+      const locate = (h: { anchor?: unknown; beforeText: string }): number => {
         const anchor = (h.anchor ?? rec.anchor) as
-          | { kind?: string; from?: unknown; to?: unknown }
-          | undefined;
+          { kind?: string; from?: unknown; to?: unknown } | undefined;
         const hasRange =
           anchor &&
           typeof anchor.from === "number" &&
@@ -1015,6 +1058,8 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
 
     setInput: (value) => set({ input: value }),
 
+    setPendingSkill: (skill) => set({ pendingSkill: skill }),
+
     requestSubmit: (text, kind = "view") => {
       const trimmed = text.trim();
       if (!trimmed || get().submitting) return;
@@ -1040,9 +1085,11 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       submitCore(pending.text);
     },
 
+    // 取消确认时一并清技能标注（票 2.2 / nit #9）：否则「选技能 → 提交需确认的
+    // 指令 → 取消」会让 `pendingSkill` 残留，下一回合意外带上该技能。
     cancelPendingSubmit: () => {
       pendingViewPatch = null;
-      set({ pendingConfirm: null });
+      set({ pendingConfirm: null, pendingSkill: null });
     },
 
     cancelTurn: () => {
@@ -1245,7 +1292,11 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       const trimmed = title.trim();
       const session = get().sessions[id];
       if (!session || !trimmed || session.title === trimmed) return;
-      const next: AgentSession = { ...session, title: trimmed, updatedAt: nowIso() };
+      const next: AgentSession = {
+        ...session,
+        title: trimmed,
+        updatedAt: nowIso(),
+      };
       set((s) => ({ sessions: { ...s.sessions, [id]: next } }));
       persistSession(next);
     },
@@ -1294,10 +1345,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
           const list = await invoke<AgentSession[]>("sessions_list");
           const valid = Array.isArray(list)
             ? list.filter(
-                (s) =>
-                  s &&
-                  isSafeSessionId(s.id) &&
-                  Array.isArray(s.messages),
+                (s) => s && isSafeSessionId(s.id) && Array.isArray(s.messages),
               )
             : [];
           if (valid.length === 0) {
@@ -1313,7 +1361,8 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
             const at = nowIso();
             sessions[s.id] = {
               id: s.id,
-              title: typeof s.title === "string" && s.title ? s.title : "新对话",
+              title:
+                typeof s.title === "string" && s.title ? s.title : "新对话",
               createdAt:
                 typeof s.createdAt === "string" && s.createdAt
                   ? s.createdAt
@@ -1351,6 +1400,7 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
   };
 });
 
+// e2e 桥：与 `__biaoyue_store__` 同构（既有用例与技能回合共用此句柄）。
 if (typeof window !== "undefined") {
   (window as unknown as Record<string, unknown>).__biaoyue_ai_store__ =
     useAiEntryStore;
