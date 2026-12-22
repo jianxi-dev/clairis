@@ -80,6 +80,9 @@ test("低风险动作 browser_action navigate 免确认执行：地址栏更新 
   await createBrowserTab(page, "https://p0.example/");
   const address = page.getByTestId("browser-address");
   await expect(address).toBeVisible();
+  await expect(address).toHaveValue("p0.example/");
+  // 等 browser_open 首屏 finished 事件落完，避免与导航态断言竞态。
+  await page.waitForTimeout(150);
 
   await submitTurn(page, "browser_action navigate https://example.com/next");
   // 地址栏展示去掉协议头；store 中保存完整 URL。

@@ -5122,6 +5122,8 @@ function aiRunAgentTurn(args) {
       url: bUrl,
     });
     if (bAct === "navigate" && bUrl) {
+      // 阻止 browser_open 的延迟 finished 事件把地址栏覆写回初始 URL。
+      window.__biaoyue_browser_state_touched__ = true;
       window.__mock_emit__("browser://state", {
         tabId: bTabId,
         url: bUrl,
