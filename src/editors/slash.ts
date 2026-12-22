@@ -1532,10 +1532,10 @@ function applyCommand(view: EditorView, cmd: SlashCommand): void {
   const trigger = state?.trigger ?? "slash";
   // 插件斜杠条目（票 2.1 / A-3.4）：host 型经统一注册表执行被引用的宿主命令
   // （不往文档插入文本）；skill 型本票落占位提示（技能回合归 2.2）。
-  if (cmd.pluginName && cmd.execution) {
+  if (cmd.execution) {
     closeMenu(view);
-    if (cmd.execution === "host" && cmd.hostCommand) {
-      executeCommand(cmd.hostCommand, {});
+    if (cmd.execution === "host") {
+      if (cmd.hostCommand) executeCommand(cmd.hostCommand, {});
       return;
     }
     notifyApp("技能调用将在后续版本提供");

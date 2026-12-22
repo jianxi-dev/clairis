@@ -19,9 +19,11 @@ import {
   updateSlashMenuQuery,
   setUserSlashCommands,
   setSlashPluginCommands,
+  getSlashCommands,
   type SlashCommand,
 } from "../../editors/slash";
 import { filterSlashCommands } from "../../editors/slash-filter";
+import { getAppNotice, resetAppNotice } from "../../lib/appNotice";
 import * as registry from "../../lib/commands/registry";
 import { formatKeyChord } from "../../editors/key-chord";
 import { createTestEditor } from "./testEditor";
@@ -1284,6 +1286,7 @@ describe("斜杠插件分组（票 2.1 / A-3.1 / A-3.4）", () => {
 
   beforeEach(() => {
     installPolyfills();
+    resetAppNotice();
     view = createTestEditor().view;
     parent = view.dom.parentElement as HTMLElement;
   });
@@ -1293,6 +1296,7 @@ describe("斜杠插件分组（票 2.1 / A-3.1 / A-3.4）", () => {
     parent.remove();
     setSlashKeyChordResolver(null);
     setSlashPluginCommands([]);
+    resetAppNotice();
   });
 
   function pluginEntry(overrides: Partial<SlashCommand> = {}): SlashCommand {
@@ -1363,5 +1367,12 @@ describe("斜杠插件分组（票 2.1 / A-3.1 / A-3.4）", () => {
     for (let i = 0; i < 20; i++) slashMenuSelectNext(view);
     expect(slashMenuApply(view)).toBe(true);
     expect(isSlashMenuOpen(view)).toBe(false);
+    expect(getAppNotice()?.text ?? "").toContain("技能调用");
+  });
+
+  it("过滤沿用 filterSlashCommands：插件条目的 keywords 作为别名可命中", () => {
+    setSlashPluginCommands([pluginEntry({ aliases: ["demo"] })]);
+    const hits = filterSlashCommands(getSlashCommands(), "demo");
+    expect(hits.map((cmd) => cmd.id)).toEqual(["plugin:demo-pack:open-panel"]);
   });
 });

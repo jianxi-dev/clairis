@@ -834,19 +834,18 @@ fn contributes_issues(
     if let Some(slash) = obj.get("slash") {
         match slash.as_array() {
             Some(list) => {
-                // slash 是 v4 起正式解析的贡献面（D1/D7）；v3 及更早按未知字段处理。
+                // slash 是 v4 起正式解析的贡献面（D1/D7）；v3 及更早按未知字段处理
+                // （空槽容忍，非空拒收，与顶层 skills/commands 预留空槽同口径）。
                 if schema_version < 4 {
-                    issues.push(manifest_error(
-                        "contributes.slash",
-                        "slash 贡献需 schemaVersion 4 起支持".into(),
-                    ));
-                } else {
-                    if !has_scope(permissions, "slash:add") {
+                    if !list.is_empty() {
                         issues.push(manifest_error(
-                            "permissions",
-                            "slash 贡献缺少 slash:add 权限".into(),
+                            "contributes.slash",
+                            "slash 贡献需 schemaVersion 4 起支持".into(),
                         ));
                     }
+                } else {
+                    // 缺 slash:add scope 不构成整包拒收（与 commands:declare 同口径）：
+                    // 加载期 `parse_slash_slot` 整槽拒收并汇总 1 条聚合告警，包仍列出。
                     let expected_prefix = format!("plugin:{package_id}:");
                     for (index, entry) in list.iter().enumerate() {
                         if let Err((path, reason)) =
@@ -7247,6 +7246,11 @@ mod tests {
         dir
     }
 
+    fn read_manifest(dir: &Path) -> ExtensionManifest {
+        let raw = std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap();
+        serde_json::from_str(&raw).unwrap()
+    }
+
     #[test]
     fn v4_slash_合法条目投影进快照() {
         // A-3.1：装含 slash 贡献的 v4 包 → 快照 slash 段含其条目（带插件名）。
@@ -7277,7 +7281,7 @@ mod tests {
         // A-1.6：缺 slash:add → 整槽拒收 + 聚合告警，包仍列出。
         let dir = temp_base("v4-slash-noscope");
         let base = dir.path().to_path_buf();
-        write_v4_package_with_contributes(
+        let pkg_dir = write_v4_package_with_contributes(
             &base,
             "demo-pack",
             serde_json::json!({
@@ -7285,6 +7289,17 @@ mod tests {
             }),
             &[],
             0,
+        );
+        let manifest = read_manifest(&pkg_dir);
+        assert!(
+            validate_manifest(&manifest).is_ok(),
+            "缺 slash:add 不得整包拒收（包仍列出）"
+        );
+        assert!(
+            !manifest_issues(&manifest)
+                .iter()
+                .any(|i| i.path == "permissions"),
+            "缺 scope 走加载期槽级告警，不得进入 manifest 硬门"
         );
         let packages = list_extension_packages_at(&base).unwrap();
         let listed = packages
@@ -7298,6 +7313,9 @@ mod tests {
         );
         let (accepted, _) = accept_parts(&listed.contributes, &listed.permissions, &listed.id);
         assert!(accepted.slash.is_empty(), "缺 scope 时 slash 槽应为空");
+        let snapshot = crate::extensions::scan_extensions(&base);
+        assert!(snapshot.slash.is_empty());
+        assert!(snapshot.warnings.iter().any(|w| w.contains("slash:add")));
     }
 
     #[test]
@@ -7331,7 +7349,7 @@ mod tests {
         no_host.as_object_mut().unwrap().remove("hostCommand");
         let mut bad_host = v4_slash_entry("plugin:demo-pack:bad-host", "host");
         bad_host["hostCommand"] = serde_json::json!("not-in-catalog");
-        write_v4_package_with_contributes(
+        let pkg_dir = write_v4_package_with_contributes(
             &base,
             "demo-pack",
             serde_json::json!({
@@ -7344,6 +7362,28 @@ mod tests {
             }),
             &["slash:add"],
             0,
+        );
+        let manifest = read_manifest(&pkg_dir);
+        assert!(
+            validate_manifest(&manifest).is_ok(),
+            "非法 slash 条目不得整包拒收"
+        );
+        let messages: Vec<String> = manifest_issues(&manifest)
+            .into_iter()
+            .map(|i| i.message)
+            .collect();
+        let joined = messages.join(" | ");
+        assert!(
+            joined.contains("execution"),
+            "应报 execution 非法：{messages:?}"
+        );
+        assert!(
+            joined.contains("host 斜杠项缺少 hostCommand"),
+            "应报 host 缺 hostCommand：{messages:?}"
+        );
+        assert!(
+            joined.contains("不在命令目录"),
+            "应报 hostCommand 不在目录：{messages:?}"
         );
         let packages = list_extension_packages_at(&base).unwrap();
         let listed = packages.iter().find(|p| p.id == "demo-pack").unwrap();
@@ -7444,11 +7484,14 @@ mod tests {
             &["slash:add"],
             0,
         );
+        std::fs::create_dir_all(base.join("user")).unwrap();
         let menus_path = base.join("user/menus.json");
-        let before = std::fs::read_to_string(&menus_path).unwrap_or_default();
+        let sentinel = r#"{"menus":[{"id":"keep-me"}],"sentinel":true}"#;
+        std::fs::write(&menus_path, sentinel).unwrap();
         let _ = crate::extensions::scan_extensions(&base);
-        let after = std::fs::read_to_string(&menus_path).unwrap_or_default();
-        assert_eq!(before, after, "投影不得写 user/menus.json");
+        let _ = list_extension_packages_at(&base).unwrap();
+        let after = std::fs::read_to_string(&menus_path).unwrap();
+        assert_eq!(after, sentinel, "投影不得改写 user/menus.json");
         assert!(
             !base.join("menus.default.json").exists(),
             "不得新增 menus.default.json"

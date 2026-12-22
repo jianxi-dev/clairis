@@ -85,11 +85,14 @@ const DEMO_PLUGIN_COMMANDS = [
 
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
-  await page.addInitScript((commands) => {
-    (
-      window as unknown as { __biaoyue_command_catalog__?: unknown }
-    ).__biaoyue_command_catalog__ = commands;
-  }, [...COMMANDS_DEFAULT.commands, ...DEMO_PLUGIN_COMMANDS]);
+  await page.addInitScript(
+    (commands) => {
+      (
+        window as unknown as { __biaoyue_command_catalog__?: unknown }
+      ).__biaoyue_command_catalog__ = commands;
+    },
+    [...COMMANDS_DEFAULT.commands, ...DEMO_PLUGIN_COMMANDS],
+  );
   await page.goto(APP_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
   await seedWorkspace(page);
@@ -163,8 +166,9 @@ test("命令分组内不重复（目录与回退不重复；id 唯一）", async
       (els, l) =>
         els.filter(
           (row) =>
-            (row.querySelector("span.min-w-0")?.firstChild?.textContent ?? "")
-              .trim() === l,
+            (
+              row.querySelector("span.min-w-0")?.firstChild?.textContent ?? ""
+            ).trim() === l,
         ).length,
       label,
     );
@@ -232,11 +236,13 @@ test("selection 命令无选中文本时禁用并显示原因，选中后恢复"
   const input = page.getByTestId("quick-open-input");
   await input.fill("演示选区命令");
 
-  const row = page.locator('[data-quick-id="plugin:demo-pack:needs-selection"]');
-  await expect(row).toHaveAttribute("data-disabled", "true");
-  await expect(row.locator('[data-testid="quick-open-subtitle"]')).toContainText(
-    "先选中文本",
+  const row = page.locator(
+    '[data-quick-id="plugin:demo-pack:needs-selection"]',
   );
+  await expect(row).toHaveAttribute("data-disabled", "true");
+  await expect(
+    row.locator('[data-testid="quick-open-subtitle"]'),
+  ).toContainText("先选中文本");
 
   // 面板关闭后切编辑模式，点正文全选，再开面板：此时已有选中文本 → 恢复可用。
   await page.keyboard.press("Escape");
@@ -247,7 +253,9 @@ test("selection 命令无选中文本时禁用并显示原因，选中后恢复"
           getState: () => { setEditorMode: (mode: string) => void };
         };
       }
-    ).__biaoyue_store__.getState().setEditorMode("edit");
+    ).__biaoyue_store__
+      .getState()
+      .setEditorMode("edit");
   });
   await page.locator(".cm-content").click();
   await page.keyboard.press(`${MOD}+a`);
@@ -265,7 +273,9 @@ test("禁用命令 Enter 不执行（面板不关闭）", async ({ page }) => {
 
   const input = page.getByTestId("quick-open-input");
   await input.fill("演示选区命令");
-  const row = page.locator('[data-quick-id="plugin:demo-pack:needs-selection"]');
+  const row = page.locator(
+    '[data-quick-id="plugin:demo-pack:needs-selection"]',
+  );
   await expect(row).toHaveAttribute("data-disabled", "true");
 
   await page.keyboard.press("Enter");
@@ -311,15 +321,21 @@ test("新建浏览器页签 / 浏览器设置 / 全局历史 经注册表执行�
   await openPalette(page);
   await page.getByTestId("quick-open-input").fill("新建浏览器页签");
   await page.locator('[data-quick-id="new-browser-tab"]').click();
-  await expect(page.locator('[data-testid="browser-start-page"]')).toBeVisible();
+  await expect(
+    page.locator('[data-testid="browser-start-page"]'),
+  ).toBeVisible();
   await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
 
   await openPalette(page);
   await page.getByTestId("quick-open-input").fill("浏览器设置");
   await page.locator('[data-quick-id="cmd:browser-settings"]').click();
-  await expect(page.locator('[data-testid="browser-settings-panel"]')).toBeVisible();
+  await expect(
+    page.locator('[data-testid="browser-settings-panel"]'),
+  ).toBeVisible();
   await page.getByTestId("browser-settings-cancel").click();
-  await expect(page.locator('[data-testid="browser-settings-panel"]')).toHaveCount(0);
+  await expect(
+    page.locator('[data-testid="browser-settings-panel"]'),
+  ).toHaveCount(0);
 
   await openPalette(page);
   await page.getByTestId("quick-open-input").fill("全局历史");
@@ -519,20 +535,17 @@ async function importV4Package(
     [id, manifest] as const,
   );
   // 直接驱动 mock 导入（与扩展管理页同路径），避免依赖设置页导航。
-  await page.evaluate(
-    (target) => {
-      (
-        window as unknown as {
-          __TAURI_INTERNALS__: {
-            invoke: (cmd: string, args: unknown) => Promise<unknown>;
-          };
-        }
-      ).__TAURI_INTERNALS__.invoke("import_extension_package", {
-        path: `/tmp/extensions-import/${target}`,
-      });
-    },
-    id,
-  );
+  await page.evaluate((target) => {
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__.invoke("import_extension_package", {
+      path: `/tmp/extensions-import/${target}`,
+    });
+  }, id);
   // QuickOpen 在 mount 时拉一次 list_extensions；导入后 reload 让快照刷新。
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
@@ -598,9 +611,7 @@ test("v4 确认卡：取消执行 0 次、确认执行 1 次、Esc 无残留", a
   await expect(page.locator('[data-testid="quick-open"]')).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
-  expect(
-    await page.locator("[data-quick-confirm-card]").count(),
-  ).toBe(0);
+  expect(await page.locator("[data-quick-confirm-card]").count()).toBe(0);
 });
 
 test("v4 停用后命令从面板消失，重新启用恢复", async ({ page }) => {
@@ -708,13 +719,12 @@ test("v4 拒收回归：id 非法 / execution 非法 / 缺 scope 各 1 条告警
     await expect(page.locator(`[data-quick-id="${id}"]`)).toHaveCount(0);
   }
   // 包仍列出（list_extension_packages 含 demo-pack）。
-  const listed = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          __biaoyue_extension_packages__: { id: string }[];
-        }
-      ).__biaoyue_extension_packages__.some((p) => p.id === "demo-pack"),
+  const listed = await page.evaluate(() =>
+    (
+      window as unknown as {
+        __biaoyue_extension_packages__: { id: string }[];
+      }
+    ).__biaoyue_extension_packages__.some((p) => p.id === "demo-pack"),
   );
   expect(listed).toBe(true);
 
@@ -1113,16 +1123,23 @@ test("v4 斜杠：无插件包时不出现「插件」分组（空态）", async
 test("v4 斜杠：内置分组条目数与装包前一致（内置不迁移）", async ({ page }) => {
   await boot(page);
   await openEditorSlashMenu(page);
-  const before = await page
+  const builtinBefore = await page
+    .locator('.mdb-slash-grid-menu .mdb-slash-item:not([data-cmd^="plugin:"])')
+    .count();
+  const totalBefore = await page
     .locator(".mdb-slash-grid-menu .mdb-slash-item")
     .count();
   await page.keyboard.press("Escape");
   await importV4Package(page, "demo-pack", V4_SLASH_MANIFEST);
   await openEditorSlashMenu(page);
-  const after = await page
+  const builtinAfter = await page
+    .locator('.mdb-slash-grid-menu .mdb-slash-item:not([data-cmd^="plugin:"])')
+    .count();
+  const totalAfter = await page
     .locator(".mdb-slash-grid-menu .mdb-slash-item")
     .count();
-  expect(after).toBe(before + 2);
+  expect(builtinAfter).toBe(builtinBefore);
+  expect(totalAfter).toBe(totalBefore + 2);
 });
 
 test("v4 斜杠：缺 scope / 非法 execution 各拒收 1 条告警且包仍列出", async ({
