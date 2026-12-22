@@ -8,22 +8,22 @@
 
 ## 1. 基准与验收基建
 
-- [ ] 1.1 建立真实文件性能基准脚本（`.artifacts/perf-baseline/`）+ longtask/内存探针，产出优化前基线
+- [x] 1.1 建立真实文件性能基准脚本（`.artifacts/perf-baseline/`）+ longtask/内存探针，产出优化前基线
 
 ## 2. 传输层
 
-- [ ] 2.1 docx/pdf 改 asset URL + fetch（ArrayBuffer），移除 base64 逐字节解码
-- [ ] 2.2 xlsx/pptx 模型 JSON 瘦身（样式 ID 引用 + 字段裁剪），JSON ≤ 文件字节 8 倍
+- [x] 2.1 docx/pdf 改 asset URL + fetch（ArrayBuffer），移除 base64 逐字节解码
+- [x] 2.2 xlsx/pptx 模型 JSON 瘦身（样式 ID 引用 + 字段裁剪），JSON ≤ 文件字节 8 倍
 
 ## 3. docx 大文件
 
-- [ ] 3.1 Rust 单文件上限 16MB→64MB + 首屏优先渲染（可视区/前 N 页先渲染，滚动到再渲染后续）
-- [ ] 3.2 复用 Rust 结构层表格信息，去掉前端 `parseDocxTableInfo` 二次解析
+- [x] 3.1 Rust 单文件上限 16MB→64MB + 首屏优先渲染（可视区/前 N 页先渲染，滚动到再渲染后续）
+- [x] 3.2 复用 Rust 结构层表格信息，去掉前端 `parseDocxTableInfo` 二次解析
 
 ## 4. HTML 外链
 
-- [ ] 4.1 外链 2s 超时降级 + srcdoc 先渲染（不改变脚本安全模型）
+- [x] 4.1 外链 2s 超时降级 + srcdoc 先渲染（不改变脚本安全模型）
 
 ## 5. 回归与真机
 
-- [ ] 5.1 全格式回归 + WKWebView 真机首屏/内存验证
+- [x] 5.1 全格式回归 + WKWebView 真机首屏/内存验证
