@@ -78,6 +78,8 @@ export interface DocxStructureUnit {
 
 /** docx-preview 渲染选项（与 spike #2791 一致，另加安全项）。 */
 const RENDER_OPTIONS = {
+  // 编号跨片连续依赖 inWrapper:false：docx-preview 的编号 reset 写在 `:root`（全文档共享
+  // html 级 counter）；若改回 wrapper，reset 会落到每片容器 → 跨片编号重启（#3089 实验）。
   inWrapper: false,
   experimental: true,
   useBase64URL: true,

@@ -6106,6 +6106,19 @@ function mockInvoke(cmd, args) {
       return Promise.reject("片 zip 组装失败");
     }
     var bytes = window.FIDELITY_DOCX_BASE64_BYTES;
+    // 1.3 跨片编号实验（#3089）：__biaoyue_docx_stream_slice_bytes__ 按片号注入
+    // 自定义 docx 字节（base64），供合成跨片编号夹具使用；未注入时保持默认行为。
+    var sliceBytesMap = window.__biaoyue_docx_stream_slice_bytes__;
+    if (
+      sliceBytesMap &&
+      typeof sliceBytesMap === "object" &&
+      typeof sliceBytesMap[args.index] === "string"
+    ) {
+      var bin = atob(sliceBytesMap[args.index]);
+      var out = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      bytes = out;
+    }
     // 单片失败（按片号）：验证单片失败不中断后续片。
     var failIndexes = window.__biaoyue_docx_stream_slice_fail_indexes__;
     if (Array.isArray(failIndexes) && failIndexes.indexOf(args.index) >= 0) {
