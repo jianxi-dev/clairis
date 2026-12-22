@@ -25,7 +25,8 @@ export type ShortcutFamily =
   | "card"
   | "ai"
   | "media"
-  | "local";
+  | "local"
+  | "plugin";
 
 export type ShortcutScope = "global" | "local";
 
@@ -59,6 +60,7 @@ export const SHORTCUT_FAMILY_LABELS: Record<ShortcutFamily, string> = {
   ai: "AI / 其他",
   media: "媒体",
   local: "局部（上下文）",
+  plugin: "插件命令",
 };
 
 /** 家族展示顺序（总览浮层与设置完整列表按此顺序分组）。 */
@@ -73,6 +75,7 @@ export const SHORTCUT_FAMILY_ORDER: readonly ShortcutFamily[] = [
   "ai",
   "media",
   "local",
+  "plugin",
 ];
 
 /** 代码默认集（迁面前的唯一真相源；面未加载时回落此表，DS-12 expand 期保留）。 */
@@ -629,7 +632,8 @@ export function getShortcuts(): readonly ShortcutDef[] {
     const shortcut = fromKeybindingSpec(item);
     if (shortcut !== null) derived.push(shortcut);
   }
-  return derived.length === 0 ? FALLBACK_SHORTCUTS : derived;
+  if (derived.length === 0) return FALLBACK_SHORTCUTS;
+  return derived;
 }
 
 /**

@@ -40,7 +40,7 @@ use commands::config_cmd::{
     clear_data, create_migration_snapshot, delete_api_key, get_api_key, list_config_snapshots,
     list_extensions, list_migration_snapshots, list_system_fonts, load_config,
     restore_config_snapshot, restore_migration_snapshot, restore_surface_snapshot, save_config,
-    set_api_key,
+    save_surface_override, set_api_key,
 };
 use commands::directory::{flatten_files, get_file_info, list_media_in_dir, read_directory};
 use commands::file::{
@@ -661,6 +661,7 @@ pub fn run() {
             restore_migration_snapshot,
             list_migration_snapshots,
             restore_surface_snapshot,
+            save_surface_override,
             list_system_fonts,
             list_extensions,
             list_extension_packages,

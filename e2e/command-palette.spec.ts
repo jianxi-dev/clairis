@@ -453,17 +453,20 @@ async function importV4Package(
     [id, manifest] as const,
   );
   // 直接驱动 mock 导入（与扩展管理页同路径），避免依赖设置页导航。
-  await page.evaluate(() => {
-    (
-      window as unknown as {
-        __TAURI_INTERNALS__: {
-          invoke: (cmd: string, args: unknown) => Promise<unknown>;
-        };
-      }
-    ).__TAURI_INTERNALS__.invoke("import_extension_package", {
-      path: `/tmp/extensions-import/demo-pack`,
-    });
-  });
+  await page.evaluate(
+    (target) => {
+      (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (cmd: string, args: unknown) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__.invoke("import_extension_package", {
+        path: `/tmp/extensions-import/${target}`,
+      });
+    },
+    id,
+  );
   // QuickOpen 在 mount 时拉一次 list_extensions；导入后 reload 让快照刷新。
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
@@ -677,3 +680,214 @@ test("v4 拒收回归：id 非法 / execution 非法 / 缺 scope 各 1 条告警
     page.locator('[data-quick-id="plugin:demo-pack:open-panel"]'),
   ).toHaveCount(0);
 });
+
+// ── 票 1.4：键位面接受插件命令（A-5.4 / 设计 D5）──────────────────────
+
+test("v4 插件命令：键位设置出现插件段且无默认键位行（空态）", async ({
+  page,
+}) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_DEMO_MANIFEST);
+  await openSettings(page);
+
+  const section = page.getByTestId("plugin-shortcuts");
+  await expect(section).toBeVisible();
+  const row = section.locator('[data-command="plugin:demo-pack:open-panel"]');
+  await expect(row).toBeVisible();
+  await expect(row.locator("kbd")).toHaveText("未分配");
+  const bindings = await page.evaluate(() =>
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args?: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__.invoke("load_surfaces"),
+  );
+  const keybindings = (
+    bindings as { id: string; items: { command: string }[] }[]
+  ).find((surface) => surface.id === "keybindings");
+  expect(
+    (keybindings?.items ?? []).some(
+      (b) => b.command === "plugin:demo-pack:open-panel",
+    ),
+  ).toBe(false);
+});
+
+test("v4 插件命令：⌘P 提示为「未分配」，分配后显示绑定", async ({ page }) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_DEMO_MANIFEST);
+  await openPalette(page);
+  const row = page.locator('[data-quick-id="plugin:demo-pack:open-panel"]');
+  await expect(row.locator("kbd")).toHaveText("未分配");
+
+  await assignPluginShortcut(page, "plugin:demo-pack:open-panel", "⌘J");
+  await openPalette(page);
+  await expect(row.locator("kbd")).toHaveText("⌘J");
+});
+
+test("v4 插件命令：键位触发执行（hostCommand 打开设置）", async ({ page }) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_DEMO_MANIFEST);
+  await assignPluginShortcut(page, "plugin:demo-pack:open-panel", "⌘J");
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.press(`${MOD}+j`);
+  await expect(page.locator("[data-quick-confirm-card]")).toBeVisible();
+  await page.locator("[data-quick-confirm-ok]").click();
+  await expect(page.locator("[data-quick-confirm-card]")).toHaveCount(0);
+  await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
+});
+
+test("v4 插件命令：停用后键位失效告警 1 条且不再触发，启用恢复", async ({
+  page,
+}) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_DEMO_MANIFEST);
+  await assignPluginShortcut(page, "plugin:demo-pack:open-panel", "⌘J");
+
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => void };
+      }
+    ).__TAURI_INTERNALS__.invoke("set_extension_package_enabled", {
+      id: "demo-pack",
+      enabled: false,
+    });
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openSettings(page);
+
+  const warning = page.getByTestId("plugin-shortcuts-warning");
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText("plugin:demo-pack:open-panel");
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+  await page.keyboard.press(`${MOD}+j`);
+  await expect(page.locator("[data-quick-confirm-card]")).toHaveCount(0);
+
+  // 重开设置页复核：失效行仍在，告警持续可见（不 reload 也能读到）。
+  await openSettings(page);
+  await expect(page.getByTestId("plugin-shortcuts-warning")).toBeVisible();
+
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => void };
+      }
+    ).__TAURI_INTERNALS__.invoke("set_extension_package_enabled", {
+      id: "demo-pack",
+      enabled: true,
+    });
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await page.keyboard.press(`${MOD}+j`);
+  await expect(page.locator("[data-quick-confirm-card]")).toBeVisible();
+});
+
+test("v4 插件命令：`?` 总览按内置家族 + 插件命令分组列出", async ({ page }) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_DEMO_MANIFEST);
+  await assignPluginShortcut(page, "plugin:demo-pack:open-panel", "⌘J");
+
+  await page.keyboard.press("?");
+  const overlay = page.getByTestId("shortcut-overlay");
+  await expect(overlay).toBeVisible();
+  await expect(
+    overlay.locator('[data-shortcut-family="plugin"]'),
+  ).toBeVisible();
+  const row = overlay.locator(
+    '[data-shortcut-family="plugin"] [data-shortcut-id="plugin:demo-pack:open-panel"]',
+  );
+  await expect(row).toBeVisible();
+  await expect(row.locator("kbd")).toHaveText("⌘J");
+  await expect(
+    overlay.locator('[data-shortcut-family="global"]'),
+  ).toBeVisible();
+});
+
+async function openSettings(page: Page): Promise<void> {
+  await page.keyboard.press(`${MOD}+,`);
+  await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
+  await page.locator('[data-settings-nav="shortcuts"]').click();
+}
+
+test("v4 插件命令：失效行存在时给另一插件分配并保存成功（S3 / SP2）", async ({
+  page,
+}) => {
+  await boot(page);
+  // 插件 A（停用后留下失效行）+ 插件 B（启用，待分配）。
+  await importV4Package(page, "pack-a", {
+    kind: "skill",
+    permissions: ["commands:declare"],
+    commands: [
+      {
+        id: "plugin:pack-a:stale",
+        title: "失效命令",
+        contexts: ["always"],
+        execution: "host",
+        surfaces: ["palette"],
+        hostCommand: "open-settings",
+      },
+    ],
+  });
+  await importV4Package(page, "pack-b", {
+    kind: "skill",
+    permissions: ["commands:declare"],
+    commands: [
+      {
+        id: "plugin:pack-b:live",
+        title: "存活命令",
+        contexts: ["always"],
+        execution: "host",
+        surfaces: ["palette"],
+        hostCommand: "open-settings",
+      },
+    ],
+  });
+  await assignPluginShortcut(page, "plugin:pack-a:stale", "⌘J");
+
+  // 停用 A → 失效行保留。
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => void };
+      }
+    ).__TAURI_INTERNALS__.invoke("set_extension_package_enabled", {
+      id: "pack-a",
+      enabled: false,
+    });
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openSettings(page);
+  await expect(page.getByTestId("plugin-shortcuts-warning")).toContainText(
+    "plugin:pack-a:stale",
+  );
+
+  // 给 B 分配 → 保存成功，不因失效行被整单拒绝。
+  const row = page.locator('[data-command="plugin:pack-b:live"]');
+  await row.locator('[data-testid="plugin-shortcut-assign"]').click();
+  await row.locator('[data-testid="plugin-shortcut-input"]').fill("⌘L");
+  await row.locator('[data-testid="plugin-shortcut-save"]').click();
+  await expect(row.locator("kbd")).toHaveText("⌘L");
+  await expect(page.getByTestId("plugin-shortcuts-error")).toHaveCount(0);
+});
+
+async function assignPluginShortcut(
+  page: Page,
+  commandId: string,
+  chord: string,
+): Promise<void> {
+  await page.keyboard.press("Escape");
+  await openSettings(page);
+  const row = page.locator(`[data-command="${commandId}"]`);
+  await row.locator('[data-testid="plugin-shortcut-assign"]').click();
+  await row.locator('[data-testid="plugin-shortcut-input"]').fill(chord);
+  await row.locator('[data-testid="plugin-shortcut-save"]').click();
+  await expect(row.locator("kbd")).toHaveText(chord);
+}

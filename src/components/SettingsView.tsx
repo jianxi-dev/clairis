@@ -97,6 +97,7 @@ import {
   SHORTCUT_FAMILY_ORDER,
   useShortcuts,
 } from "../lib/shortcuts";
+import PluginCommandShortcuts from "./PluginCommandShortcuts";
 import pkg from "../../package.json";
 
 interface SettingsViewProps {
@@ -5007,6 +5008,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                   })}
                 </div>
               )}
+              <PluginCommandShortcuts />
             </section>
           )}
         </div>

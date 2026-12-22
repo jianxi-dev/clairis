@@ -119,11 +119,22 @@ export interface BuildResult {
  * 展开。同一 chord 被多个全局项占用即冲突：返回 `map: null` + 含双方 id
  * 与 chord 的告警。无法解析的键位串同样判非法。
  */
-export function buildAppBindingMap(items: KeybindingSpec[]): BuildResult {
+export function buildAppBindingMap(
+  items: KeybindingSpec[],
+  enabledPluginCommands?: ReadonlySet<string>,
+): BuildResult {
   const warnings: string[] = [];
   const byChord = new Map<string, KeybindingSpec>();
   for (const spec of items) {
     if (spec.kind === "hold") continue;
+    if (
+      spec.command.startsWith("plugin:") &&
+      enabledPluginCommands &&
+      !enabledPluginCommands.has(spec.command)
+    ) {
+      warnings.push(`${spec.id}: 插件命令已失效（${spec.command}）`);
+      continue;
+    }
     const raw = spec.keys.global;
     if (raw === undefined) continue;
     const chords = chordsOf(spec);
@@ -182,8 +193,10 @@ function sameMap(
 export function syncAppBindings(
   items: KeybindingSpec[],
   version: number,
+  enabledPluginCommands?: ReadonlySet<string>,
+  force = false,
 ): { warnings: string[] } {
-  if (version === currentVersion) return { warnings: [] };
+  if (version === currentVersion && !force) return { warnings: [] };
   const previous = currentMap;
   // 空面视为「面未加载」：回落代码默认集，保证纯浏览器下快捷键可用。
   if (items.length === 0) {
@@ -191,7 +204,7 @@ export function syncAppBindings(
     currentVersion = version;
     return { warnings: [] };
   }
-  const built = buildAppBindingMap(items);
+  const built = buildAppBindingMap(items, enabledPluginCommands);
   if (built.map === null) {
     // 非法面：保留旧表（D4：失败不留下任何改动），告警由调用方推给 UI。
     currentVersion = version;

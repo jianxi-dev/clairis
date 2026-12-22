@@ -32,6 +32,13 @@ import PortalView from "./components/PortalView";
 import GridView from "./components/GridView";
 import ShortcutOverlay from "./components/ShortcutOverlay";
 import QuickOpen from "./components/QuickOpen";
+import CommandConfirmCard from "./components/CommandConfirmCard";
+import {
+  useCommandCatalogStore,
+  enabledPluginCommandIds,
+} from "./stores/commandCatalog";
+import { useCommandConfirmStore } from "./stores/commandConfirm";
+import { executeCommand } from "./lib/commands/registry";
 import CaptureOverlay from "./components/CaptureOverlay";
 import CommandOverlay from "./components/ai/CommandOverlay";
 import UndoBar from "./components/ai/UndoBar";
@@ -809,6 +816,32 @@ function App() {
     void invoke("browser_show_history_window");
   }, []);
 
+  // 插件命令键位触发（票 1.4 / X-5）：经统一注册表执行；带 confirmation 的
+  // host 命令先弹共享确认卡，确认后才派发 hostCommand。
+  const dispatchPluginCommand = useCallback((id: string) => {
+    const command = useCommandCatalogStore
+      .getState()
+      .catalog.find((c) => c.id === id);
+    if (!command) return;
+    const run = () => {
+      const dispatchId =
+        command.execution === "host" && command.hostCommand
+          ? command.hostCommand
+          : command.id;
+      executeCommand(dispatchId, {});
+    };
+    if (command.execution === "host" && command.confirmation) {
+      useCommandConfirmStore.getState().ask({
+        label: command.label,
+        pluginLabel: command.pluginId ?? "插件",
+        confirmation: command.confirmation,
+        run,
+      });
+      return;
+    }
+    run();
+  }, []);
+
   // macOS 原生菜单（Cmd+=/-/0）拦截键盘，由 Rust 侧菜单项转发为 preview-scale 事件
   useEffect(() => {
     if (!isTauri) return;
@@ -951,6 +984,7 @@ function App() {
       const { warnings } = syncAppBindings(
         getSurfaceItems<KeybindingSpec>("keybindings"),
         getSurfacesVersion(),
+        enabledPluginCommandIds(),
       );
       reportBindingWarnings(warnings, getSurfacesVersion(), notifyApp);
 
@@ -1072,6 +1106,15 @@ function App() {
 
       if (spec === null) return;
       const command = spec.command;
+
+      // 插件命令（票 1.4）：键位引用 `plugin:<pkg>:<cmd>` → 经统一注册表执行；
+      // 带 confirmation 的 host 命令先弹共享确认卡（X-5）。插件命令的可用性由
+      // manifest contexts 声明，不受覆盖层场景白名单限制。
+      if (command.startsWith("plugin:")) {
+        e.preventDefault();
+        dispatchPluginCommand(command);
+        return;
+      }
 
       // 门户/网格是覆盖层：底下的编辑器不可见，只放行不触碰隐藏状态的命令。
       if (store.scene !== "workspace") {
@@ -1307,7 +1350,6 @@ function App() {
           return;
       }
     };
-
     window.addEventListener("keydown", handler);
 
     // Capture-phase listener：⌘I / ⌘B / ⌘Z / ⌘± 走 CM6 既有语义，仅把
@@ -1318,6 +1360,7 @@ function App() {
       const { warnings } = syncAppBindings(
         getSurfaceItems<KeybindingSpec>("keybindings"),
         getSurfacesVersion(),
+        enabledPluginCommandIds(),
       );
       reportBindingWarnings(warnings, getSurfacesVersion(), notifyApp);
       if ((e.metaKey || e.ctrlKey) && e.key === "i") {
@@ -1746,6 +1789,7 @@ function App() {
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
       />
+      <CommandConfirmCard />
       <QuickOpen
         open={quickOpenOpen}
         query={quickOpenQuery}

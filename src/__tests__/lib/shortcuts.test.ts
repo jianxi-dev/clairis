@@ -107,6 +107,8 @@ describe("shortcuts registry", () => {
   it("family order covers every family present in the registry", () => {
     const families = new Set(SHORTCUTS.map((s) => s.family));
     for (const family of SHORTCUT_FAMILY_ORDER) {
+      // plugin 家族由用户分配产生，默认集为空（插件命令不默认占键，票 1.4）。
+      if (family === "plugin") continue;
       expect(families.has(family)).toBe(true);
     }
   });

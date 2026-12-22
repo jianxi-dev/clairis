@@ -1627,6 +1627,17 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
     (merged, warnings)
 }
 
+/// 已启用插件命令 id 集合（票 1.4 / 设计 D5）：键位校验的合成目录来源。
+/// 停用 / 卸载 / 版本门控未过的包不在此集合——引用其命令的键位项即失效。
+pub fn enabled_plugin_command_ids_at(base: &Path) -> std::collections::HashSet<String> {
+    let (contributions, _) = enabled_contributions(base);
+    contributions
+        .commands
+        .iter()
+        .map(|command| command.id.clone())
+        .collect()
+}
+
 /// 同 key 冲突裁决（P1-8）：`priority` 高者胜；同 `priority` 内容相同静默去重；
 /// 同 `priority` 内容不同保留先扫到的并聚合一条显式告警。
 fn merge_token(
@@ -6880,6 +6891,55 @@ mod tests {
         .unwrap();
         std::fs::write(dir.join(SKILL_FILE), "# 包\n").unwrap();
         dir
+    }
+
+    #[test]
+    fn enabled_plugin_command_ids_at_仅含启用包命令() {
+        let dir = temp_base("plugin_cmd_ids");
+        let base = dir.path().to_path_buf();
+        write_v4_package(
+            &base,
+            "demo-pack",
+            serde_json::json!([
+                {
+                    "id": "plugin:demo-pack:open-panel",
+                    "title": "打开演示面板",
+                    "contexts": ["always"],
+                    "execution": "host",
+                    "surfaces": ["palette"],
+                    "hostCommand": "open-settings"
+                }
+            ]),
+            serde_json::json!([]),
+            &["commands:declare"],
+        );
+        write_v4_package(
+            &base,
+            "off-pack",
+            serde_json::json!([
+                {
+                    "id": "plugin:off-pack:noop",
+                    "title": "停用包命令",
+                    "contexts": ["always"],
+                    "execution": "host",
+                    "surfaces": ["palette"],
+                    "hostCommand": "open-settings"
+                }
+            ]),
+            serde_json::json!([]),
+            &["commands:declare"],
+        );
+        set_extension_package_enabled_at(&base, "off-pack", false).unwrap();
+
+        let ids = enabled_plugin_command_ids_at(&base);
+        assert!(
+            ids.contains("plugin:demo-pack:open-panel"),
+            "启用包命令应在合成目录：{ids:?}"
+        );
+        assert!(
+            !ids.contains("plugin:off-pack:noop"),
+            "停用包命令不应在合成目录：{ids:?}"
+        );
     }
 
     #[test]

@@ -56,6 +56,7 @@ commands.allow = [
   "restore_migration_snapshot",
   "list_migration_snapshots",
   "restore_surface_snapshot",
+  "save_surface_override",
   "list_system_fonts",
   "list_extensions",
   "list_extension_packages",
