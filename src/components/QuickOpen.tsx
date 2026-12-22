@@ -849,7 +849,7 @@ export default function QuickOpen({
                 type="button"
                 data-testid="data-quick-confirm-ok"
                 onClick={confirmPendingCommand}
-                className="rounded-[var(--radius-6)] bg-[var(--app-accent)] px-3 py-1.5 text-[13px] text-white"
+                className="rounded-[var(--radius-6)] bg-[var(--app-accent-fill)] px-3 py-1.5 text-[13px] text-[var(--app-on-accent)]"
               >
                 确认
               </button>
