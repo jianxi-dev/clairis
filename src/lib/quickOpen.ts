@@ -1,5 +1,6 @@
 import type { RecentFile, Tab } from "../types";
 import type { IconName } from "../ui/icons";
+import type { CommandContextKind } from "./commands/registry";
 
 /**
  * 快速打开的条目模型与纯过滤逻辑（reading-surface-refine 6.1；plugin-invocation 1.1）。
@@ -28,11 +29,15 @@ export type QuickItem =
       kind: "command";
       key: string;
       label: string;
-      /** 副标题：description 缺省回落 label（设计 D6）。 */
+      /** 副标题：description 缺省回落 label；上下文不满足时改为原因文案（设计 D6）。 */
       subtitle: string;
       hint: string;
       icon: IconName;
       run: () => void;
+      /** 来源徽标文案：内置 → "内置"；插件 → pluginId。 */
+      sourceLabel: string;
+      /** 上下文不满足时禁用（副标题即原因）。 */
+      disabled: boolean;
     };
 
 export interface QuickCommandSpec {
@@ -43,6 +48,75 @@ export interface QuickCommandSpec {
   hint: string;
   icon: IconName;
   run: () => void;
+  /** 来源徽标：内置 → "内置"；插件 → pluginId（设计 D6）。 */
+  source?: "builtin" | "plugin";
+  pluginId?: string;
+  /** 上下文可用性声明（受控枚举）；缺省恒可用。 */
+  contexts?: CommandContextKind[];
+}
+
+/** when 求值的场景快照（QuickOpen 从 store 取，纯函数可单测）。 */
+export interface QuickContextSnapshot {
+  scene: string;
+  hasSelection: boolean;
+  /** 活动页签类型；null = 无活动页签。 */
+  activeTabKind: string | null;
+  editorMode: string;
+}
+
+export interface ContextEvaluation {
+  enabled: boolean;
+  /** 不满足时的原因文案（满足时为空串）。 */
+  reason: string;
+}
+
+const CONTEXT_REASONS: Record<CommandContextKind, string> = {
+  document: "需打开文档",
+  selection: "先选中文本",
+  editor: "需在编辑器页签",
+  workspace: "需在工作中",
+  browser: "需在浏览器页签",
+  always: "",
+};
+
+/**
+ * 统一 when 求值（设计 D6）：contexts 为受控枚举，全部满足才可用；
+ * 任一不满足返回先声明者的原因。未知 context 字符串视为不满足。
+ */
+export function evaluateContexts(
+  contexts: readonly CommandContextKind[] | undefined,
+  snapshot: QuickContextSnapshot,
+): ContextEvaluation {
+  if (!contexts || contexts.length === 0) return { enabled: true, reason: "" };
+  for (const context of contexts) {
+    const reason = CONTEXT_REASONS[context];
+    if (reason === undefined) return { enabled: false, reason: "上下文不可用" };
+    if (reason === "") continue;
+    if (!contextSatisfied(context, snapshot)) {
+      return { enabled: false, reason };
+    }
+  }
+  return { enabled: true, reason: "" };
+}
+
+function contextSatisfied(
+  context: CommandContextKind,
+  snapshot: QuickContextSnapshot,
+): boolean {
+  switch (context) {
+    case "always":
+      return true;
+    case "document":
+      return snapshot.activeTabKind !== null && snapshot.activeTabKind !== "browser";
+    case "selection":
+      return snapshot.hasSelection;
+    case "editor":
+      return snapshot.activeTabKind !== null && snapshot.activeTabKind !== "browser";
+    case "workspace":
+      return snapshot.scene === "workspace";
+    case "browser":
+      return snapshot.activeTabKind === "browser";
+  }
 }
 
 /** `>` 前缀：只搜命令（设计 D6）。 */
@@ -59,6 +133,7 @@ export function buildQuickItems(
   recentFiles: RecentFile[],
   commands: QuickCommandSpec[],
   query: string,
+  context?: QuickContextSnapshot,
 ): QuickItem[] {
   const commandOnly = isCommandOnlyQuery(query);
   const needle = query.trimStart().replace(/^>/, "").trim().toLowerCase();
@@ -100,17 +175,32 @@ export function buildQuickItems(
       const hit =
         match(command.label) ||
         (command.description ? match(command.description) : false) ||
-        (command.keywords ?? []).some(match);
+        (command.keywords ?? []).some(match) ||
+        (command.pluginId ? match(command.pluginId) : false);
       if (!hit) continue;
     }
+    const evaluation = evaluateContexts(command.contexts, context ?? {
+      scene: "workspace",
+      hasSelection: false,
+      activeTabKind: null,
+      editorMode: "preview",
+    });
+    const sourceLabel =
+      command.source === "plugin" && command.pluginId
+        ? command.pluginId
+        : "内置";
     out.push({
       kind: "command",
       key: command.key,
       label: command.label,
-      subtitle: command.description || command.label,
+      subtitle: evaluation.enabled
+        ? command.description || command.label
+        : evaluation.reason,
       hint: command.hint,
       icon: command.icon,
       run: command.run,
+      sourceLabel,
+      disabled: !evaluation.enabled,
     });
   }
 

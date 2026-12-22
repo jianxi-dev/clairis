@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildQuickItems } from "../../lib/quickOpen";
+import {
+  buildQuickItems,
+  evaluateContexts,
+  type QuickContextSnapshot,
+} from "../../lib/quickOpen";
 import type { Tab } from "../../types";
 
 function tab(id: string, title: string, path: string): Tab {
@@ -177,5 +181,110 @@ describe("buildQuickItems", () => {
     );
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: "command", key: "cmd:x" });
+  });
+});
+
+describe("evaluateContexts —— when 求值（票 1.2 / 设计 D6）", () => {
+  const base: QuickContextSnapshot = {
+    scene: "workspace",
+    hasSelection: false,
+    activeTabKind: "markdown",
+    editorMode: "edit",
+  };
+
+  it("always 恒可用且无原因", () => {
+    expect(evaluateContexts(["always"], base)).toEqual({
+      enabled: true,
+      reason: "",
+    });
+  });
+
+  it("缺省 contexts 视为恒可用", () => {
+    expect(evaluateContexts(undefined, base)).toEqual({
+      enabled: true,
+      reason: "",
+    });
+    expect(evaluateContexts([], base)).toEqual({ enabled: true, reason: "" });
+  });
+
+  it("selection：无选中文本禁用并给出原因", () => {
+    expect(evaluateContexts(["selection"], base)).toEqual({
+      enabled: false,
+      reason: "先选中文本",
+    });
+  });
+
+  it("selection：有选中文本可用", () => {
+    expect(
+      evaluateContexts(["selection"], { ...base, hasSelection: true }),
+    ).toEqual({ enabled: true, reason: "" });
+  });
+
+  it("editor：活动页签是浏览器时禁用并给出原因", () => {
+    expect(
+      evaluateContexts(["editor"], { ...base, activeTabKind: "browser" }),
+    ).toEqual({ enabled: false, reason: "需在编辑器页签" });
+  });
+
+  it("editor：活动页签是文档时可用", () => {
+    expect(evaluateContexts(["editor"], base)).toEqual({
+      enabled: true,
+      reason: "",
+    });
+  });
+
+  it("browser：活动页签是浏览器时可用，否则禁用并给出原因", () => {
+    expect(
+      evaluateContexts(["browser"], { ...base, activeTabKind: "browser" }),
+    ).toEqual({ enabled: true, reason: "" });
+    expect(evaluateContexts(["browser"], base)).toEqual({
+      enabled: false,
+      reason: "需在浏览器页签",
+    });
+  });
+
+  it("workspace：scene 为 workspace 时可用，否则禁用并给出原因", () => {
+    expect(evaluateContexts(["workspace"], base)).toEqual({
+      enabled: true,
+      reason: "",
+    });
+    expect(
+      evaluateContexts(["workspace"], { ...base, scene: "settings" }),
+    ).toEqual({ enabled: false, reason: "需在工作中" });
+  });
+
+  it("document：有活动文档页签时可用，无页签或浏览器页签时禁用", () => {
+    expect(evaluateContexts(["document"], base)).toEqual({
+      enabled: true,
+      reason: "",
+    });
+    expect(
+      evaluateContexts(["document"], { ...base, activeTabKind: null }),
+    ).toEqual({ enabled: false, reason: "需打开文档" });
+    expect(
+      evaluateContexts(["document"], { ...base, activeTabKind: "browser" }),
+    ).toEqual({ enabled: false, reason: "需打开文档" });
+  });
+
+  it("未知 context 字符串视为不满足", () => {
+    expect(
+      evaluateContexts(["nonsense" as never], base).enabled,
+    ).toBe(false);
+    expect(evaluateContexts(["nonsense" as never], base).reason).not.toBe("");
+  });
+
+  it("多 contexts 全部满足才可用；任一不满足取先声明者的原因", () => {
+    expect(
+      evaluateContexts(["always", "selection"], base).enabled,
+    ).toBe(false);
+    expect(
+      evaluateContexts(["selection", "always"], base).reason,
+    ).toBe("先选中文本");
+    expect(
+      evaluateContexts(["editor", "selection"], {
+        ...base,
+        hasSelection: true,
+      }),
+    ).toEqual({ enabled: true, reason: "" });
   });
 });

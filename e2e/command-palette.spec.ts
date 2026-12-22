@@ -27,13 +27,68 @@ const COMMANDS_DEFAULT = JSON.parse(
   ),
 ) as { commands: unknown[] };
 
+const DEMO_PLUGIN_COMMANDS = [
+  {
+    id: "plugin:demo-pack:sample",
+    label: "演示插件命令",
+    icon: "sparkle",
+    scope: "global",
+    description: "来自 demo-pack 的演示命令",
+    keywords: ["demo", "演示"],
+    surfaces: ["palette"],
+    pluginId: "demo-pack",
+    source: "plugin",
+    contexts: ["always"],
+    priority: 5,
+  },
+  {
+    id: "plugin:demo-pack:needs-selection",
+    label: "演示选区命令",
+    icon: "sparkle",
+    scope: "global",
+    description: "对选中文本生效",
+    keywords: ["demo", "选区"],
+    surfaces: ["palette"],
+    pluginId: "demo-pack",
+    source: "plugin",
+    contexts: ["selection"],
+    priority: 5,
+  },
+  {
+    id: "plugin:demo-pack:conflict",
+    label: "低优先冲突命令",
+    icon: "sparkle",
+    scope: "global",
+    description: "冲突演示",
+    keywords: ["冲突演示"],
+    surfaces: ["palette"],
+    pluginId: "pack-low",
+    source: "plugin",
+    contexts: ["always"],
+    priority: 1,
+  },
+  {
+    id: "plugin:demo-pack:conflict",
+    label: "高优先冲突命令",
+    icon: "sparkle",
+    scope: "global",
+    description: "冲突演示",
+    keywords: ["冲突演示"],
+    surfaces: ["palette"],
+    pluginId: "pack-high",
+    source: "plugin",
+    contexts: ["always"],
+    priority: 9,
+  },
+];
+
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.addInitScript((commands) => {
     (
       window as unknown as { __biaoyue_command_catalog__?: unknown }
     ).__biaoyue_command_catalog__ = commands;
-  }, COMMANDS_DEFAULT.commands);
+  }, [...COMMANDS_DEFAULT.commands, ...DEMO_PLUGIN_COMMANDS]);
   await page.goto(APP_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
   await page.evaluate(() => {
@@ -82,6 +137,37 @@ test("⌘P 打开：命令分组条目数 ≥ 1 且带描述副标题", async ({
   expect((await subtitles.first().textContent())?.trim()).not.toBe("");
 });
 
+test("命令分组内不重复（目录与回退不重复；id 唯一）", async ({ page }) => {
+  await boot(page);
+  await openPalette(page);
+
+  const rows = page.locator(
+    '[data-quick-group="command"] [data-testid="quick-open-row"]',
+  );
+  const count = await rows.count();
+  expect(count).toBeGreaterThan(0);
+  // 同一命令（按 id）不得出现两次——1.1 回归守卫：目录覆盖后回退项不得重复追加。
+  const ids = await rows.evaluateAll((els) =>
+    els.map((row) => row.getAttribute("data-quick-id")),
+  );
+  expect(new Set(ids).size).toBe(ids.length);
+  // 曾被回退重复追加的四个命令，各自 label 恰好出现一次。
+  for (const label of ["网格概览", "设置", "新建浏览器页签", "全局历史"]) {
+    const same = await rows.evaluateAll(
+      (els, l) =>
+        els.filter(
+          (row) =>
+            (row.querySelector("span.min-w-0")?.firstChild?.textContent ?? "")
+              .trim() === l,
+        ).length,
+      label,
+    );
+    expect(same).toBe(1);
+  }
+  await expect(page.locator('[data-quick-id="cmd:grid"]')).toHaveCount(0);
+  await expect(page.locator('[data-quick-id="cmd:settings"]')).toHaveCount(0);
+});
+
 test("`>` 前缀只搜命令：结果不含文件 / 页签条目", async ({ page }) => {
   await boot(page);
   await openPalette(page);
@@ -107,6 +193,177 @@ test("Esc 关闭后面板残留节点数 = 0", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
   expect(await page.locator('[data-testid="quick-open-row"]').count()).toBe(0);
+});
+
+test("插件命令条目带插件名徽标", async ({ page }) => {
+  await boot(page);
+  await openPalette(page);
+
+  const row = page.locator('[data-quick-id="plugin:demo-pack:sample"]');
+  await expect(row).toBeVisible();
+  await expect(
+    row.locator('[data-testid="quick-open-source-badge"]'),
+  ).toHaveText("demo-pack");
+});
+
+test("内置命令条目带「内置」徽标", async ({ page }) => {
+  await boot(page);
+  await openPalette(page);
+
+  const row = page.locator('[data-quick-id="open-grid"]');
+  await expect(row).toBeVisible();
+  await expect(
+    row.locator('[data-testid="quick-open-source-badge"]'),
+  ).toHaveText("内置");
+});
+
+test("selection 命令无选中文本时禁用并显示原因，选中后恢复", async ({
+  page,
+}) => {
+  await boot(page);
+  await openPalette(page);
+
+  const input = page.getByTestId("quick-open-input");
+  await input.fill("演示选区命令");
+
+  const row = page.locator('[data-quick-id="plugin:demo-pack:needs-selection"]');
+  await expect(row).toHaveAttribute("data-disabled", "true");
+  await expect(row.locator('[data-testid="quick-open-subtitle"]')).toContainText(
+    "先选中文本",
+  );
+
+  // 面板关闭后切编辑模式，点正文全选，再开面板：此时已有选中文本 → 恢复可用。
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_store__: {
+          getState: () => { setEditorMode: (mode: string) => void };
+        };
+      }
+    ).__biaoyue_store__.getState().setEditorMode("edit");
+  });
+  await page.locator(".cm-content").click();
+  await page.keyboard.press(`${MOD}+a`);
+  await openPalette(page);
+  await page.getByTestId("quick-open-input").fill("演示选区命令");
+  await expect(row).toHaveAttribute("data-disabled", "false");
+  await expect(
+    row.locator('[data-testid="quick-open-subtitle"]'),
+  ).not.toContainText("先选中文本");
+});
+
+test("禁用命令 Enter 不执行（面板不关闭）", async ({ page }) => {
+  await boot(page);
+  await openPalette(page);
+
+  const input = page.getByTestId("quick-open-input");
+  await input.fill("演示选区命令");
+  const row = page.locator('[data-quick-id="plugin:demo-pack:needs-selection"]');
+  await expect(row).toHaveAttribute("data-disabled", "true");
+
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-testid="quick-open"]')).toBeVisible();
+});
+
+test("既有 6 条命令经注册表执行行为不变（设置 / 网格）", async ({ page }) => {
+  await boot(page);
+  await openPalette(page);
+
+  const input = page.getByTestId("quick-open-input");
+  await input.fill("设置");
+  await page.locator('[data-quick-id="open-settings"]').click();
+  await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
+
+  await openPalette(page);
+  await page.getByTestId("quick-open-input").fill("网格");
+  await page.locator('[data-quick-id="open-grid"]').click();
+  await expect(page.locator('[data-testid="grid"]')).toBeVisible();
+});
+
+test("同 id 冲突按 priority 裁决：面板只出现高优先条目", async ({ page }) => {
+  await boot(page);
+  await openPalette(page);
+
+  await page.getByTestId("quick-open-input").fill("冲突演示");
+  const rows = page.locator('[data-quick-id="plugin:demo-pack:conflict"]');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("高优先冲突命令");
+  await expect(
+    rows.first().locator('[data-testid="quick-open-source-badge"]'),
+  ).toHaveText("pack-high");
+  await expect(page.getByText("低优先冲突命令")).toHaveCount(0);
+});
+
+test("新建浏览器页签 / 浏览器设置 / 全局历史 经注册表执行行为不变", async ({
+  page,
+}) => {
+  await boot(page);
+  await openPalette(page);
+  await page.getByTestId("quick-open-input").fill("新建浏览器页签");
+  await page.locator('[data-quick-id="new-browser-tab"]').click();
+  await expect(page.locator('[data-testid="browser-start-page"]')).toBeVisible();
+  await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
+
+  await openPalette(page);
+  await page.getByTestId("quick-open-input").fill("浏览器设置");
+  await page.locator('[data-quick-id="cmd:browser-settings"]').click();
+  await expect(page.locator('[data-testid="browser-settings-panel"]')).toBeVisible();
+  await page.getByTestId("browser-settings-cancel").click();
+  await expect(page.locator('[data-testid="browser-settings-panel"]')).toHaveCount(0);
+
+  await openPalette(page);
+  await page.getByTestId("quick-open-input").fill("全局历史");
+  await page.locator('[data-quick-id="open-browser-history"]').click();
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __biaoyue_history_window_calls__?: number })
+            .__biaoyue_history_window_calls__ ?? 0,
+      ),
+    )
+    .toBeGreaterThan(0);
+});
+
+test("清空浏览器站点数据经注册表执行：两步确认后清空", async ({ page }) => {
+  await boot(page);
+  await openPalette(page);
+  await page.getByTestId("quick-open-input").fill("清空浏览器站点数据");
+  const row = page.locator('[data-quick-id="cmd:browser-clear-data"]');
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId("quick-open-confirm-clear")).toBeVisible();
+  const clearedBefore = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __biaoyue_browser_calls__?: { cmd: string }[];
+        }
+      ).__biaoyue_browser_calls__?.some(
+        (c) => c.cmd === "browser_clear_site_data",
+      ) ?? false,
+  );
+  expect(clearedBefore).toBe(false);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __biaoyue_browser_calls__?: { cmd: string }[];
+            }
+          ).__biaoyue_browser_calls__?.some(
+            (c) => c.cmd === "browser_clear_site_data",
+          ) ?? false,
+      ),
+    )
+    .toBe(true);
+  await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
 });
 
 test("面板浮层几何用浮层级 token（圆角 12 / 行圆角 6 / --shadow-panel）", async ({
