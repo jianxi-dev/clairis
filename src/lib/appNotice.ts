@@ -7,10 +7,18 @@
 
 import { useSyncExternalStore } from "react";
 
+/** 通知附带的动作（browser-agent-actions-6b D6）：如下载完成的「用标月打开」。 */
+export interface AppNoticeAction {
+  label: string;
+  path: string;
+}
+
 export interface AppNotice {
   text: string;
   /** 单调序号，供组件重置自动消失计时。 */
   seq: number;
+  /** 可选动作；存在时通知渲染可点击按钮（`[data-app-notice-action]`）。 */
+  action?: AppNoticeAction;
 }
 
 let current: AppNotice | null = null;
@@ -26,13 +34,13 @@ function emit(): void {
  * 发出一条应用提示。相同文本重复调用被去重（不产生新通知、不重置计时），
  * 因此坏面每次 keydown 重放也不会刷屏。
  */
-export function notifyApp(text: string): void {
+export function notifyApp(text: string, action?: AppNoticeAction): void {
   const trimmed = text.trim();
   if (trimmed === "") return;
   if (trimmed === lastText) return;
   lastText = trimmed;
   seq += 1;
-  current = { text: trimmed, seq };
+  current = { text: trimmed, seq, ...(action ? { action } : {}) };
   emit();
 }
 
