@@ -716,6 +716,67 @@ fn command_catalog_ids() -> &'static std::collections::HashSet<String> {
     })
 }
 
+/// 内置命令目录条目（票 1.1 / 设计 D4）：`id/label/icon/scope` + 可选
+/// `description/keywords/surfaces`，缺省容错（缺字段回落空串 / 空数组）。
+/// 与 `command_catalog_ids()` 同一 OnceLock 语义，供 `ExtensionsSnapshot` 投影。
+pub(crate) fn command_catalog_entries() -> &'static [CommandCatalogEntry] {
+    static ENTRIES: std::sync::OnceLock<Vec<CommandCatalogEntry>> = std::sync::OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        let value: Value = serde_json::from_str(COMMANDS_DEFAULT).unwrap_or(Value::Null);
+        value
+            .get("commands")
+            .and_then(|v| v.as_array())
+            .map(|commands| commands.iter().map(CommandCatalogEntry::from_json).collect())
+            .unwrap_or_default()
+    })
+}
+
+/// 命令目录单条投影（序列化字段名与前端 `QuickCommandSpec` 对齐：camelCase）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommandCatalogEntry {
+    pub id: String,
+    pub label: String,
+    pub icon: String,
+    pub scope: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
+    pub surfaces: Vec<String>,
+}
+
+impl CommandCatalogEntry {
+    fn from_json(item: &Value) -> Self {
+        let str_field = |key: &str| {
+            item.get(key)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let list_field = |key: &str| {
+            item.get(key)
+                .and_then(|v| v.as_array())
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Self {
+            id: str_field("id"),
+            label: str_field("label"),
+            icon: str_field("icon"),
+            scope: str_field("scope"),
+            description: str_field("description"),
+            keywords: list_field("keywords"),
+            surfaces: list_field("surfaces"),
+        }
+    }
+}
+
 pub(crate) fn command_id_allowed(id: &str) -> bool {
     command_catalog_ids().contains(id)
 }
@@ -5748,6 +5809,29 @@ mod tests {
         assert_eq!(actual.id, expected.id);
         assert_eq!(actual.items, expected.items);
         assert_eq!(actual.warnings, expected.warnings);
+    }
+
+    #[test]
+    fn 命令目录_投影条目含可选字段且缺省容错() {
+        let entries = command_catalog_entries();
+        assert!(!entries.is_empty(), "目录不应为空");
+        let grid = entries
+            .iter()
+            .find(|entry| entry.id == "open-grid")
+            .expect("应有 open-grid");
+        assert_eq!(grid.label, "网格概览");
+        assert!(!grid.description.is_empty(), "open-grid 应有 description");
+        assert!(!grid.keywords.is_empty(), "open-grid 应有 keywords");
+        assert!(grid.surfaces.iter().any(|s| s == "palette"));
+
+        // 未补可选字段的条目缺省容错（空串 / 空数组），不 panic。
+        let bare = entries
+            .iter()
+            .find(|entry| entry.id == "addField")
+            .expect("应有 addField");
+        assert!(bare.description.is_empty());
+        assert!(bare.keywords.is_empty());
+        assert!(bare.surfaces.is_empty());
     }
 
     #[test]

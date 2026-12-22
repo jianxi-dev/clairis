@@ -317,7 +317,10 @@
       "id": "open-grid",
       "label": "网格概览",
       "icon": "grid",
-      "scope": "global"
+      "scope": "global",
+      "description": "打开网格概览，浏览全部文档",
+      "keywords": ["网格", "概览", "grid"],
+      "surfaces": ["palette"]
     },
     {
       "id": "toggle-ai-overlay",
@@ -335,7 +338,10 @@
       "id": "open-settings",
       "label": "设置",
       "icon": "settings",
-      "scope": "global"
+      "scope": "global",
+      "description": "打开应用设置",
+      "keywords": ["设置", "偏好", "settings"],
+      "surfaces": ["palette"]
     },
     {
       "id": "toggle-preview",
@@ -365,7 +371,10 @@
       "id": "open-browser-history",
       "label": "全局历史",
       "icon": "clock",
-      "scope": "global"
+      "scope": "global",
+      "description": "查看浏览器全局历史记录",
+      "keywords": ["历史", "history", "浏览器"],
+      "surfaces": ["palette"]
     },
     {
       "id": "filter-type",
@@ -407,7 +416,10 @@
       "id": "new-browser-tab",
       "label": "新建浏览器页签",
       "icon": "globe",
-      "scope": "global"
+      "scope": "global",
+      "description": "新建一个浏览器页签",
+      "keywords": ["浏览器", "页签", "browser"],
+      "surfaces": ["palette"]
     },
     {
       "id": "toggle-pin-file",

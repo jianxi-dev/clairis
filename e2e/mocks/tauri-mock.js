@@ -3670,6 +3670,48 @@ function keybindingItems() {
   return Array.isArray(override) ? cloneJson(override) : [];
 }
 
+// 内置命令目录投影（票 1.1）：与 Rust `command_catalog_entries()` 同形状。
+// 真值由 e2e 用例在 node 侧读 commands.default.json 注入 __biaoyue_command_catalog__；
+// 此常量仅作未注入时的兜底，避免 mock 与目录真值漂移。
+var BUILTIN_COMMAND_CATALOG = [
+  {
+    id: "open-grid",
+    label: "网格概览",
+    icon: "grid",
+    scope: "global",
+    description: "打开网格概览，浏览全部文档",
+    keywords: ["网格", "概览", "grid"],
+    surfaces: ["palette"],
+  },
+  {
+    id: "open-settings",
+    label: "设置",
+    icon: "settings",
+    scope: "global",
+    description: "打开应用设置",
+    keywords: ["设置", "偏好", "settings"],
+    surfaces: ["palette"],
+  },
+  {
+    id: "new-browser-tab",
+    label: "新建浏览器页签",
+    icon: "globe",
+    scope: "global",
+    description: "新建一个浏览器页签",
+    keywords: ["浏览器", "页签", "browser"],
+    surfaces: ["palette"],
+  },
+  {
+    id: "open-browser-history",
+    label: "全局历史",
+    icon: "clock",
+    scope: "global",
+    description: "查看浏览器全局历史记录",
+    keywords: ["历史", "history", "浏览器"],
+    surfaces: ["palette"],
+  },
+];
+
 var DEFAULT_NEW_DOC = [
   { filenamePattern: "未命名", templateId: "", initialContent: "" },
 ];
@@ -6761,6 +6803,13 @@ function mockInvoke(cmd, args) {
         : [];
     var warnings =
       ext && Array.isArray(ext.warnings) ? ext.warnings.slice() : [];
+    // 内置命令目录投影（票 1.1）：与真实 IPC 同形状（camelCase），
+    // 未注入时回落内置目录常量，保证 ⌘P 命令分组始终有数据。
+    var commands = Array.isArray(ext && ext.commands)
+      ? cloneJson(ext.commands)
+      : Array.isArray(window.__biaoyue_command_catalog__)
+        ? cloneJson(window.__biaoyue_command_catalog__)
+        : cloneJson(BUILTIN_COMMAND_CATALOG);
     // 基底：内置主题包 token（与后端 default_theme_tokens 同值）。
     var activeId = window.__biaoyue_active_theme__;
     var activePkg = activeId ? findExtensionPackage(activeId) : null;
@@ -6810,6 +6859,7 @@ function mockInvoke(cmd, args) {
       snippets: snippets,
       templates: templates,
       theme: { tokens: tokens, warnings: themeWarnings },
+      commands: commands,
       warnings: warnings,
     };
   }
