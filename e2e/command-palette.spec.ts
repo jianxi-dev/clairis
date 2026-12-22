@@ -15,11 +15,14 @@ import { readFileSync } from "node:fs";
  * 由 node 侧读 `commands.default.json` 真值注入（避免 mock 常量漂移）。
  */
 
+const MOD = process.platform === "darwin" ? "Meta" : "Control";
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
-const ART = path.resolve(process.cwd(), ".artifacts/3094");
 const COMMANDS_DEFAULT = JSON.parse(
   readFileSync(
-    path.resolve(process.cwd(), "src-tauri/src/resources/commands.default.json"),
+    path.resolve(
+      process.cwd(),
+      "src-tauri/src/resources/commands.default.json",
+    ),
     "utf8",
   ),
 ) as { commands: unknown[] };
@@ -38,7 +41,11 @@ async function boot(page: Page): Promise<void> {
       __biaoyue_store__: {
         setState: (patch: Record<string, unknown>) => void;
       };
-      __biaoyue_openFile__: (path: string, content: string, title?: string) => boolean;
+      __biaoyue_openFile__: (
+        path: string,
+        content: string,
+        title?: string,
+      ) => boolean;
     };
     w.__biaoyue_store__.setState({
       scene: "workspace",
@@ -57,7 +64,7 @@ async function boot(page: Page): Promise<void> {
 }
 
 async function openPalette(page: Page): Promise<void> {
-  await page.keyboard.press("Meta+p");
+  await page.keyboard.press(`${MOD}+p`);
   await expect(page.locator('[data-testid="quick-open"]')).toBeVisible();
 }
 
@@ -69,9 +76,10 @@ test("⌘P 打开：命令分组条目数 ≥ 1 且带描述副标题", async ({
   await expect(commandGroup).toBeVisible();
   const rows = commandGroup.locator('[data-testid="quick-open-row"]');
   expect(await rows.count()).toBeGreaterThanOrEqual(1);
-  await expect(
-    commandGroup.locator('[data-testid="quick-open-subtitle"]').first(),
-  ).toBeVisible();
+  const subtitles = commandGroup.locator('[data-testid="quick-open-subtitle"]');
+  await expect(subtitles.first()).toBeVisible();
+  expect(await subtitles.count()).toBe(await rows.count());
+  expect((await subtitles.first().textContent())?.trim()).not.toBe("");
 });
 
 test("`>` 前缀只搜命令：结果不含文件 / 页签条目", async ({ page }) => {
@@ -88,12 +96,8 @@ test("`>` 前缀只搜命令：结果不含文件 / 页签条目", async ({ page
   for (let i = 0; i < count; i++) {
     await expect(items.nth(i)).toHaveAttribute("data-quick-kind", "command");
   }
-  await expect(
-    page.locator('[data-quick-group="tab"]'),
-  ).toHaveCount(0);
-  await expect(
-    page.locator('[data-quick-group="recent"]'),
-  ).toHaveCount(0);
+  await expect(page.locator('[data-quick-group="tab"]')).toHaveCount(0);
+  await expect(page.locator('[data-quick-group="recent"]')).toHaveCount(0);
 });
 
 test("Esc 关闭后面板残留节点数 = 0", async ({ page }) => {
@@ -102,9 +106,7 @@ test("Esc 关闭后面板残留节点数 = 0", async ({ page }) => {
 
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
-  expect(
-    await page.locator('[data-testid="quick-open-row"]').count(),
-  ).toBe(0);
+  expect(await page.locator('[data-testid="quick-open-row"]').count()).toBe(0);
 });
 
 test("面板浮层几何用浮层级 token（圆角 12 / 行圆角 6 / --shadow-panel）", async ({

@@ -67,7 +67,8 @@ export function buildQuickItems(
 
   if (!commandOnly) {
     for (const tab of Object.values(tabs)) {
-      if (needle && !match(tab.title) && !(tab.path && match(tab.path))) continue;
+      if (needle && !match(tab.title) && !(tab.path && match(tab.path)))
+        continue;
       out.push({
         kind: "tab",
         key: `tab:${tab.id}`,

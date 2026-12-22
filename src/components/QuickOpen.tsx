@@ -4,8 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { closeBrowser, setSinkPopupExempt } from "../lib/browserHost";
 import { notifyApp } from "../lib/appNotice";
 import { fileTypeOf, iconOfType, colorOfType } from "../lib/fileType";
-import { buildQuickItems, type QuickItem, type QuickCommandSpec } from "../lib/quickOpen";
-import { menuShortcut } from "../lib/menu-shortcuts";
+import {
+  buildQuickItems,
+  type QuickItem,
+  type QuickCommandSpec,
+} from "../lib/quickOpen";
+import { useShortcuts, type ShortcutDef } from "../lib/shortcuts";
+import { getSurfaceItems } from "../lib/dataSurfaces/store";
 import { executeCommand, hasCommand } from "../lib/commands/registry";
 import type { IconName } from "../ui/icons";
 import Icon from "./Icon";
@@ -22,9 +27,33 @@ interface CatalogCommand {
   keywords: string[];
 }
 
-/** 键位提示从键位面派生（设计 D6）：经 `menuShortcut` 按 id / label 反查 chord，无键位显示「未分配」。 */
-function shortcutForCommand(id: string, label: string): string {
-  return menuShortcut(id, label) || "未分配";
+interface KeybindingRow {
+  id?: unknown;
+  command?: unknown;
+}
+
+/**
+ * 键位提示从键位面派生（设计 D6）：按命令 id 经键位面 `command` 映射找到
+ * keybinding 项，再从 `useShortcuts` 派生表取 chord；面未加载（回落默认表）
+ * 时按展示名查默认表；无键位显示「未分配」。
+ */
+function shortcutForCommand(
+  id: string,
+  label: string,
+  shortcuts: readonly ShortcutDef[],
+): string {
+  const bindings = getSurfaceItems<KeybindingRow>("keybindings");
+  if (bindings.length > 0) {
+    const binding = bindings.find((item) => item && item.command === id);
+    if (binding && typeof binding.id === "string") {
+      const derived = shortcuts.find((shortcut) => shortcut.id === binding.id);
+      if (derived?.keys) return derived.keys;
+    }
+    return "未分配";
+  }
+  return (
+    shortcuts.find((shortcut) => shortcut.label === label)?.keys || "未分配"
+  );
 }
 
 interface CommandSpecContext {
@@ -34,6 +63,7 @@ interface CommandSpecContext {
   onOpenHistory?: () => void;
   onOpenBrowserSettings?: () => void;
   onRunCatalog: (id: string) => void;
+  shortcuts: readonly ShortcutDef[];
 }
 
 /**
@@ -57,7 +87,7 @@ function buildCommandSpecs(
       label: command.label,
       description: command.description,
       keywords: command.keywords,
-      hint: shortcutForCommand(command.id, command.label),
+      hint: shortcutForCommand(command.id, command.label, ctx.shortcuts),
       icon: (command.icon || "sparkle") as IconName,
       run: run ?? (() => ctx.onRunCatalog(command.id)),
     };
@@ -67,7 +97,11 @@ function buildCommandSpecs(
     specs.push({
       key: "cmd:history-fallback",
       label: "全局历史",
-      hint: shortcutForCommand("open-browser-history", "全局历史"),
+      hint: shortcutForCommand(
+        "open-browser-history",
+        "全局历史",
+        ctx.shortcuts,
+      ),
       icon: "clock",
       run: () => ctx.onOpenHistory?.(),
     });
@@ -76,14 +110,18 @@ function buildCommandSpecs(
     {
       key: CLEAR_DATA_KEY,
       label: "清空浏览器站点数据…",
-      hint: "",
+      hint: shortcutForCommand(
+        CLEAR_DATA_KEY,
+        "清空浏览器站点数据…",
+        ctx.shortcuts,
+      ),
       icon: "refresh",
       run: () => {},
     },
     {
       key: "cmd:browser-settings",
       label: "浏览器设置",
-      hint: "",
+      hint: shortcutForCommand("browser-settings", "浏览器设置", ctx.shortcuts),
       icon: "settings",
       run: () => ctx.onOpenBrowserSettings?.(),
     },
@@ -217,53 +255,64 @@ export default function QuickOpen({
     };
   }, []);
 
+  const shortcuts = useShortcuts();
+
   // 目录未覆盖时的回退：旧硬编码 6 条命令（浏览器设置 / 清站点数据保留在此）。
   const fallbackSpecs = useMemo<QuickCommandSpec[]>(
     () => [
       {
         key: "cmd:grid",
         label: "网格概览",
-        hint: shortcutForCommand("open-grid", "网格概览"),
+        hint: shortcutForCommand("open-grid", "网格概览", shortcuts),
         icon: "grid",
         run: onOpenGrid,
       },
       {
         key: "cmd:settings",
         label: "设置",
-        hint: shortcutForCommand("open-settings", "设置"),
+        hint: shortcutForCommand("open-settings", "设置", shortcuts),
         icon: "settings",
         run: onOpenSettings,
       },
       {
         key: "cmd:browser",
         label: "新建浏览器页签",
-        hint: shortcutForCommand("new-browser-tab", "新建浏览器页签"),
+        hint: shortcutForCommand(
+          "new-browser-tab",
+          "新建浏览器页签",
+          shortcuts,
+        ),
         icon: "globe",
         run: () => onOpenBrowser?.(),
       },
       {
         key: CLEAR_DATA_KEY,
         label: "清空浏览器站点数据…",
-        hint: "",
+        hint: shortcutForCommand(
+          CLEAR_DATA_KEY,
+          "清空浏览器站点数据…",
+          shortcuts,
+        ),
         icon: "refresh",
         run: () => {},
       },
       {
         key: "cmd:browser-settings",
         label: "浏览器设置",
-        hint: "",
+        hint: shortcutForCommand("browser-settings", "浏览器设置", shortcuts),
         icon: "settings",
         run: () => onOpenBrowserSettings?.(),
       },
       {
         key: "cmd:history",
         label: "全局历史",
-        hint: shortcutForCommand("open-browser-history", "全局历史"),
+        hint: shortcutForCommand("open-browser-history", "全局历史", shortcuts),
         icon: "clock",
         run: () => onOpenHistory?.(),
       },
     ],
     [
+      shortcuts,
       onOpenGrid,
       onOpenSettings,
       onOpenBrowser,
@@ -274,13 +323,10 @@ export default function QuickOpen({
 
   // 目录命令执行（票 1.1 最小路径）：id 在既有注册表已登记则 executeCommand，
   // 否则维持展示（统一执行归票 1.2，不新建 App 级分发）。
-  const runCatalogCommand = useCallback(
-    (id: string) => {
-      if (!hasCommand(id)) return;
-      executeCommand(id, {});
-    },
-    [],
-  );
+  const runCatalogCommand = useCallback((id: string) => {
+    if (!hasCommand(id)) return;
+    executeCommand(id, {});
+  }, []);
 
   const allCommands = useMemo(
     () =>
@@ -292,12 +338,14 @@ export default function QuickOpen({
             onOpenHistory,
             onOpenBrowserSettings,
             onRunCatalog: runCatalogCommand,
+            shortcuts,
           })
         : fallbackSpecs,
     [
       catalog,
       fallbackSpecs,
       runCatalogCommand,
+      shortcuts,
       onOpenGrid,
       onOpenSettings,
       onOpenBrowser,

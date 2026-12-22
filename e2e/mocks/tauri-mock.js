@@ -3712,6 +3712,32 @@ var BUILTIN_COMMAND_CATALOG = [
   },
 ];
 
+// 与 Rust `CommandCatalogEntry::from_json` 同语义：缺省字段补齐为空串/空数组，
+// 保证 mock 返回形状与真实 `list_extensions` 逐字段一致。
+function normalizeCommandCatalog(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map(function (item) {
+    var src = item && typeof item === "object" ? item : {};
+    return {
+      id: typeof src.id === "string" ? src.id : "",
+      label: typeof src.label === "string" ? src.label : "",
+      icon: typeof src.icon === "string" ? src.icon : "",
+      scope: typeof src.scope === "string" ? src.scope : "",
+      description: typeof src.description === "string" ? src.description : "",
+      keywords: Array.isArray(src.keywords)
+        ? src.keywords.filter(function (k) {
+            return typeof k === "string";
+          })
+        : [],
+      surfaces: Array.isArray(src.surfaces)
+        ? src.surfaces.filter(function (s) {
+            return typeof s === "string";
+          })
+        : [],
+    };
+  });
+}
+
 var DEFAULT_NEW_DOC = [
   { filenamePattern: "未命名", templateId: "", initialContent: "" },
 ];
@@ -6803,13 +6829,15 @@ function mockInvoke(cmd, args) {
         : [];
     var warnings =
       ext && Array.isArray(ext.warnings) ? ext.warnings.slice() : [];
-    // 内置命令目录投影（票 1.1）：与真实 IPC 同形状（camelCase），
+    // 内置命令目录投影（票 1.1）：与真实 IPC 同形状（camelCase + 可选字段补齐），
     // 未注入时回落内置目录常量，保证 ⌘P 命令分组始终有数据。
-    var commands = Array.isArray(ext && ext.commands)
-      ? cloneJson(ext.commands)
-      : Array.isArray(window.__biaoyue_command_catalog__)
-        ? cloneJson(window.__biaoyue_command_catalog__)
-        : cloneJson(BUILTIN_COMMAND_CATALOG);
+    var commands = normalizeCommandCatalog(
+      Array.isArray(ext && ext.commands)
+        ? ext.commands
+        : Array.isArray(window.__biaoyue_command_catalog__)
+          ? window.__biaoyue_command_catalog__
+          : BUILTIN_COMMAND_CATALOG,
+    );
     // 基底：内置主题包 token（与后端 default_theme_tokens 同值）。
     var activeId = window.__biaoyue_active_theme__;
     var activePkg = activeId ? findExtensionPackage(activeId) : null;

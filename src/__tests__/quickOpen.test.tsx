@@ -1,9 +1,20 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, fireEvent, screen, cleanup } from "@testing-library/react";
+import {
+  render,
+  fireEvent,
+  screen,
+  cleanup,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import QuickOpen from "../components/QuickOpen";
+import { resetSurfaces, setSurfaces } from "../lib/dataSurfaces/store";
 import { useStore } from "../stores/index";
 import type { Tab } from "../types";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 function tab(id: string, title: string, path: string): Tab {
   return {
@@ -53,8 +64,16 @@ function setup(query = "") {
   return props;
 }
 
-beforeEach(seed);
-afterEach(cleanup);
+beforeEach(() => {
+  invokeMock.mockReset();
+  invokeMock.mockRejectedValue(new Error("list_extensions unavailable"));
+  resetSurfaces();
+  seed();
+});
+afterEach(() => {
+  cleanup();
+  resetSurfaces();
+});
 
 describe("QuickOpen —— 三类结果与过滤", () => {
   it("空查询时三类分组都渲染", () => {
@@ -124,6 +143,107 @@ describe("QuickOpen —— 三类结果与过滤", () => {
     expect(
       items.find((el) => el.getAttribute("data-quick-kind") === "recent"),
     ).toHaveAttribute("data-quick-id", "recent:/lib/丙报告.md");
+  });
+});
+
+describe("QuickOpen —— 命令目录分组与键位派生", () => {
+  it("> 前缀只展示命令，副标题取描述，快捷键从键位面派生", async () => {
+    invokeMock.mockResolvedValue({
+      commands: [
+        {
+          id: "open-grid",
+          label: "网格概览",
+          icon: "grid",
+          description: "打开网格概览",
+          keywords: ["grid"],
+        },
+        {
+          id: "closeTab",
+          label: "关闭",
+          icon: "close",
+          description: "关闭当前页签",
+          keywords: [],
+        },
+        {
+          id: "addField",
+          label: "添加属性",
+          icon: "plus",
+          description: "",
+          keywords: [],
+        },
+      ],
+    });
+    setSurfaces([
+      {
+        id: "keybindings",
+        warnings: [],
+        items: [
+          {
+            id: "global-grid",
+            keys: { global: "⌘⇧G" },
+            command: "open-grid",
+            kind: "chord",
+            family: "global",
+            label: "网格概览",
+            core: true,
+            implemented: true,
+            remappable: true,
+          },
+          {
+            id: "file-close-tab",
+            keys: { global: "⌘⇧W" },
+            command: "closeTab",
+            kind: "chord",
+            family: "file",
+            label: "关页签 / 格",
+            core: false,
+            implemented: true,
+            remappable: true,
+          },
+        ],
+      },
+    ]);
+
+    setup(">");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="open-grid"]'),
+      ).not.toBeNull(),
+    );
+    expect(screen.queryByText("页签")).toBeNull();
+    expect(screen.queryByText("最近文件")).toBeNull();
+    expect(
+      screen
+        .getAllByTestId("quick-open-row")
+        .every((row) => row.getAttribute("data-quick-kind") === "command"),
+    ).toBe(true);
+
+    const group = document.querySelector(
+      '[data-quick-group="command"]',
+    ) as HTMLElement;
+    const grid = group.querySelector(
+      '[data-quick-id="open-grid"]',
+    ) as HTMLElement;
+    expect(within(grid).getByTestId("quick-open-subtitle")).toHaveTextContent(
+      "打开网格概览",
+    );
+    expect(grid).toHaveTextContent("⌘⇧G");
+
+    const close = group.querySelector(
+      '[data-quick-id="closeTab"]',
+    ) as HTMLElement;
+    expect(within(close).getByTestId("quick-open-subtitle")).toHaveTextContent(
+      "关闭当前页签",
+    );
+    expect(close).toHaveTextContent("⌘⇧W");
+
+    const add = group.querySelector(
+      '[data-quick-id="addField"]',
+    ) as HTMLElement;
+    expect(within(add).getByTestId("quick-open-subtitle")).toHaveTextContent(
+      "添加属性",
+    );
+    expect(add).toHaveTextContent("未分配");
   });
 });
 

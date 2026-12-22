@@ -100,9 +100,9 @@ pub struct ExtensionManifest {
     /// `contributes` 推导（见 `derive_execution`），投影到 `ExtensionPackage.execution`。
     #[serde(default)]
     pub execution: Option<String>,
-    /// 预留空槽（E2 / 设计 D8）：锁住命名空间，字段可出现但必须为空数组。
-    /// `schemaVersion >= 3` 时正式解析；非空拒收。旧版本（1/2）携带时按未知
-    /// 字段告警并忽略。
+    /// 预留空槽（E2 / 设计 D8）：v3 锁住命名空间（可出现但必须为空数组）；
+    /// v4 起正式解析（commands 槽校验与投影归票 1.3）。旧版本（1/2）携带时
+    /// 按未知字段告警并忽略。
     #[serde(default)]
     pub skills: Vec<serde_json::Value>,
     /// 预留空槽（E2 / 设计 D8），语义同 `skills`。
@@ -1333,8 +1333,8 @@ pub fn active_theme_tokens_at(
 ///
 /// E2 未知字段（设计 D8）：`schemaVersion < 3` 的包若携带 `execution` / `skills` /
 /// `commands` 键，按未知字段处理——聚合一条告警并忽略其值（`execution` 置 None、
-/// `skills`/`commands` 清空），不拒绝整包。v>=3 正常使用这些字段。检测读原始
-/// JSON 键（serde 缺省会填上默认值，无法区分「没写」与「写了」）。
+/// `skills`/`commands` 清空），不拒绝整包。v3 要求 skills/commands 为空数组。
+/// 检测读原始 JSON 键（serde 缺省会填上默认值，无法区分「没写」与「写了」）。
 ///
 /// 票 1.1（设计 D1）：v4 包携带的 `commands` / `skills` 已正式解析（不再当空槽），
 /// 但**本票只接受不投影**——投影进快照归票 1.3。
@@ -6141,6 +6141,37 @@ mod tests {
     }
 
     #[test]
+    fn v1_包携带execution与skills与commands_清空并聚合未知字段告警() {
+        let dir = temp_base("legacy-v1-all");
+        let base = dir.path().to_path_buf();
+        let pkg = write_manifest_package(
+            &base,
+            "legacy-v1-all",
+            serde_json::json!({
+                "id": "legacy-v1-all",
+                "name": "v1 未知字段包",
+                "version": "1.0.0",
+                "description": "d",
+                "source": "user",
+                "schemaVersion": 1,
+                "execution": "code",
+                "skills": [{"name": "x"}],
+                "commands": [{"id": "y"}]
+            }),
+        );
+
+        let (manifest, _, warnings) = read_package_dir(&pkg).expect("v1 包应可读");
+        assert!(manifest.execution.is_none(), "v1 execution 应被清空");
+        assert!(manifest.skills.is_empty(), "v1 skills 应被清空");
+        assert!(manifest.commands.is_empty(), "v1 commands 应被清空");
+        assert_eq!(warnings.len(), 1, "聚合成一条告警：{warnings:?}");
+        assert!(warnings[0].contains("未知字段"), "got {warnings:?}");
+        for key in ["execution", "skills", "commands"] {
+            assert!(warnings[0].contains(key), "缺少 {key}：{warnings:?}");
+        }
+    }
+
+    #[test]
     fn 旧包无新字段_无告警() {
         let dir = temp_base("legacy-clean");
         let base = dir.path().to_path_buf();
@@ -6208,7 +6239,10 @@ mod tests {
             }),
         );
         let packages = list_extension_packages_at(&base).unwrap();
-        let listed = packages.iter().find(|p| p.id == "v4-ext").expect("v4 包应列出");
+        let listed = packages
+            .iter()
+            .find(|p| p.id == "v4-ext")
+            .expect("v4 包应列出");
         assert!(
             !listed
                 .warnings

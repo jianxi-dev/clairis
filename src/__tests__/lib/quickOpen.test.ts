@@ -112,6 +112,17 @@ describe("buildQuickItems", () => {
     expect(items.every((item) => item.kind === "command")).toBe(true);
   });
 
+  it("> 单独前缀只返回命令，不含页签与最近文件", () => {
+    const items = buildQuickItems(
+      { t1: tab("t1", "甲.md", "/lib/甲.md") },
+      [{ path: "/lib/乙.md", title: "乙.md", openedAt: "", excerpt: "" }],
+      COMMANDS,
+      ">",
+    );
+    expect(items).toHaveLength(COMMANDS.length);
+    expect(items.every((item) => item.kind === "command")).toBe(true);
+  });
+
   it("> 前缀剥离后按命令 label 过滤", () => {
     const items = buildQuickItems({}, [], COMMANDS, ">网格");
     expect(items).toHaveLength(1);
