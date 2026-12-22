@@ -148,6 +148,8 @@ commands.allow = [
   "suggestion_stale",
   "read_docx_document",
   "read_docx_structure_document",
+  "docx_stream_manifest",
+  "docx_stream_slice",
   "read_xlsx_document",
   "read_xlsx_model",
   "read_pptx_document",

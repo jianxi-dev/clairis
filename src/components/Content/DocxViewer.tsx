@@ -5,7 +5,9 @@ import { log } from "../../utils/log";
 import {
   buildDocxOutline,
   renderDocxToContainer,
+  unitsForSlice,
   type DocxOutlineEntry,
+  type DocxStreamManifest,
   type DocxStructureUnit,
 } from "../../lib/docxRender";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
@@ -36,6 +38,7 @@ interface DocxViewerProps {
 interface DocxCacheEntry {
   bytes: Uint8Array;
   units: DocxStructureUnit[];
+  manifest: DocxStreamManifest | null;
 }
 
 // 会话级只读缓存（#2947）：同一文件二次打开跳过字节 + 结构两次 IPC，
@@ -81,6 +84,7 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const styleRef = useRef<HTMLDivElement | null>(null);
   const pendingBytes = useRef<Uint8Array | null>(null);
+  const slice0UnitsRef = useRef<DocxStructureUnit[] | null>(null);
   const renderChain = useRef<Promise<void>>(Promise.resolve());
   const renderToken = useRef(0);
   const [renderTick, setRenderTick] = useState(0);
@@ -103,7 +107,8 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     if (!container || !styleContainer || !bytes) return;
     pendingBytes.current = null;
     const token = renderToken.current;
-    const unitsForRender = unitsRef.current;
+    const unitsForRender = slice0UnitsRef.current ?? unitsRef.current;
+    const isSlice = slice0UnitsRef.current !== null;
     const task = renderChain.current.then(async () => {
       if (token !== renderToken.current) return;
       try {
@@ -113,6 +118,10 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
           styleContainer,
           unitsForRender,
         );
+        // DOMPurify 白名单 ALLOW_DATA_ATTR:false 会清掉渲染期写入的 data-*，
+        // 片容器契约属性在净化后补回（片 0 首帧即此容器）。回退全量路径不写
+        // data-slice，避免 1.2 调度把全量容器误判为片 0。
+        if (isSlice) container.setAttribute("data-slice", "0");
       } catch (e: unknown) {
         if (token !== renderToken.current) return;
         log.warn("DocxViewer", "渲染 docx 失败", e);
@@ -126,7 +135,7 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
         return;
       }
       try {
-        setOutline(buildDocxOutline(container, unitsForRender));
+        setOutline(buildDocxOutline(container, unitsRef.current));
       } catch (e: unknown) {
         log.warn("DocxViewer", "构建 docx 大纲失败", e);
         setOutline([]);
@@ -147,6 +156,7 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     setOutline([]);
     setActiveOutlineKey(null);
     unitsRef.current = [];
+    slice0UnitsRef.current = null;
 
     if (!filePath) {
       setError(null);
@@ -166,6 +176,9 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     const cached = docxCache.get(filePath);
     if (cached) {
       unitsRef.current = cached.units;
+      slice0UnitsRef.current = cached.manifest
+        ? unitsForSlice(cached.units, cached.manifest.slices[0])
+        : null;
       pendingBytes.current = cached.bytes;
       setRenderTick((t) => t + 1);
       return cleanup;
@@ -197,8 +210,38 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
       if (cancelled) return;
       const nextUnits = structure ?? [];
       unitsRef.current = nextUnits;
-      cacheDocx(filePath, { bytes, units: nextUnits });
-      pendingBytes.current = bytes;
+
+      // 流式首帧（viewer-stream-open #3087）：先取轻量 manifest，成功则取片 0
+      // 独立 zip 字节，片 0 走既有 renderDocxToContainer 管线即首帧（全保真）。
+      // manifest 或片 0 任一失败 → 回退既有全量路径（bytes 已在手，行为与现状
+      // 一致），不重试切片；损坏文件仍走既有错误态。
+      let firstBytes = bytes;
+      let manifest: DocxStreamManifest | null = null;
+      let slice0Units: DocxStructureUnit[] | null = null;
+      try {
+        manifest = await invoke<DocxStreamManifest>("docx_stream_manifest", {
+          path: filePath,
+        });
+        const slice0 = manifest.slices[0];
+        if (!slice0) throw new Error("manifest 无片");
+        const slice = await invoke<ArrayBuffer>("docx_stream_slice", {
+          path: filePath,
+          index: 0,
+          blockIndexStart: slice0.blockIndexStart,
+          blockCount: slice0.blockCount,
+        });
+        firstBytes = new Uint8Array(slice);
+        slice0Units = unitsForSlice(nextUnits, slice0);
+      } catch (e: unknown) {
+        log.warn("DocxViewer", "docx 流式切片不可用，回退全量渲染", e);
+        manifest = null;
+        slice0Units = null;
+      }
+      if (cancelled) return;
+
+      slice0UnitsRef.current = slice0Units;
+      cacheDocx(filePath, { bytes: firstBytes, units: nextUnits, manifest });
+      pendingBytes.current = firstBytes;
       setRenderTick((t) => t + 1);
     })().catch((e: unknown) => {
       if (cancelled) return;
@@ -302,10 +345,12 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
             </aside>
           ) : null}
           <div className="docx-main">
-            {/* docx-preview 把 <section class="docx"> 写进 bodyContainer、<style> 写进 styleContainer。 */}
+            {/* docx-preview 把 <section class="docx"> 写进 bodyContainer、<style> 写进 styleContainer。
+             * 流式首帧（#3087）：片 0 容器 .docx-slice[data-slice="0"]，片内仍是
+             * section.docx > article 结构；片 1+ 由 1.2 挂载。 */}
             <div
               ref={setBodyNode}
-              className="docx-body"
+              className="docx-body docx-slice"
               style={{ zoom: zoom !== 1 ? zoom : undefined }}
             />
           </div>

@@ -31,6 +31,36 @@ import { log } from "../utils/log";
 /** 结构单元种类（与 Rust `DocxStructureKind` camelCase 对齐）。 */
 export type DocxStructureKind = "paragraph" | "heading" | "table" | "list";
 
+/**
+ * 流式切片清单（与 Rust `DocxStreamManifest` / `DocxStreamSlice` camelCase 对齐，
+ * viewer-stream-open #3087）。`blockIndexStart` 与结构层 `blockIndex` 同口径。
+ */
+export interface DocxStreamSliceInfo {
+  index: number;
+  blockCount: number;
+  blockIndexStart: number;
+}
+
+export interface DocxStreamManifest {
+  totalXmlBytes: number;
+  slices: DocxStreamSliceInfo[];
+}
+
+/**
+ * 取某片覆盖的结构单元区间 `[blockIndexStart, +blockCount)`（viewer-stream-open #3087）。
+ *
+ * 片 k 的 `<article>` 直子只含该片的顶层块，故锚点 / 表格版面只对位本区间单元；
+ * 全局 `units` 仍由 `read_docx_structure_document` 一次取全量（大纲需要完整序列）。
+ */
+export function unitsForSlice(
+  units: DocxStructureUnit[],
+  slice: DocxStreamSliceInfo,
+): DocxStructureUnit[] {
+  const start = slice.blockIndexStart;
+  const end = start + slice.blockCount;
+  return units.filter((u) => u.blockIndex >= start && u.blockIndex < end);
+}
+
 /** 顶层结构单元（与 Rust `DocxStructureUnit` camelCase 对齐；body 字段此处不需要）。 */
 export interface DocxStructureUnit {
   kind: DocxStructureKind;
