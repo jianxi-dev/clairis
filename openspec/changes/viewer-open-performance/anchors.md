@@ -20,8 +20,8 @@
 
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
-| A-2.1 | exact | 33MB docx 首屏 ≤12s 且不拒绝 | 打开 33MB docx（`document.xml` 45.7MB），首屏可读 ≤12s；不出现「文档过大」。（`parseAsync` 解析 45.7MB XML 实测 ≈3.0s，是 docx-preview 的硬瓶颈；常规 ≤10MB 文件首屏 ≤1.5s） | 实测:perf-baseline;决策:D2 |
-| A-2.2 | state-machine | 滚动后内容完整 | 33MB docx 打开后滚动到底，正文 DOM 增长到全量（>15 万节点），内容不缺失；渲染期无 >1s 主线程长任务 | 决策:D2 |
+| A-2.1 | exact | 33MB docx 首屏 ≤12s 且不拒绝 | 打开 33MB docx（`document.xml` 45.7MB），首屏可读 ≤12s；不出现「文档过大」。（`parseAsync` 解析 45.7MB XML 实测 ≈3.0s，单条长任务，是 docx-preview 架构硬底；常规 ≤10MB 文件首屏 ≤1.5s 且无 >1s 长任务） | 实测:perf-baseline;决策:D2 |
+| A-2.2 | state-machine | 滚动后内容完整 | 33MB docx 打开后滚动到底，正文 DOM 增长到全量（>15 万节点），内容不缺失 | 决策:D2 |
 | A-2.3 | exact | 超大文件不拒绝且内存 ≤512MB | 打开 `document.xml` ≤64MB 的 docx 不显示「文档过大」拒绝提示（改前 Rust 报 `超过单文件上限 16 777 216`）；内存峰值 ≤512MB | 实测:perf-baseline;决策:D2 |
 
 ## R-3 HTML 预览外链降级（对账 #5）

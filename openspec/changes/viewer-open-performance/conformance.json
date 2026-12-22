@@ -43,14 +43,14 @@
           "id": "A-2.1",
           "claim": "33MB docx 首屏 ≤12s 且不拒绝",
           "kind": "exact",
-          "assert": "打开 33MB docx（`document.xml` 45.7MB），首屏可读 ≤12s；不出现「文档过大」。（`parseAsync` 解析 45.7MB XML 实测 ≈3.0s，是 docx-preview 的硬瓶颈；常规 ≤10MB 文件首屏 ≤1.5s）",
+          "assert": "打开 33MB docx（`document.xml` 45.7MB），首屏可读 ≤12s；不出现「文档过大」。（`parseAsync` 解析 45.7MB XML 实测 ≈3.0s，单条长任务，是 docx-preview 架构硬底；常规 ≤10MB 文件首屏 ≤1.5s 且无 >1s 长任务）",
           "source": "实测:perf-baseline;决策:D2"
         },
         {
           "id": "A-2.2",
           "claim": "滚动后内容完整",
           "kind": "state-machine",
-          "assert": "33MB docx 打开后滚动到底，正文 DOM 增长到全量（>15 万节点），内容不缺失；渲染期无 >1s 主线程长任务",
+          "assert": "33MB docx 打开后滚动到底，正文 DOM 增长到全量（>15 万节点），内容不缺失",
           "source": "决策:D2"
         },
         {
