@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import DocxViewer, {
-  __clearDocxCacheForTests,
+  __docxTestHooks,
 } from "../../components/Content/DocxViewer";
 import {
   __resetDocxOutlineCountersForTests,
@@ -132,7 +132,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   mockAssetFetch();
   vi.stubGlobal("fetch", fetchMock);
-  __clearDocxCacheForTests();
+  __docxTestHooks.clearCache();
   __resetDocxOutlineCountersForTests();
 });
 

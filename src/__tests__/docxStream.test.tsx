@@ -1,13 +1,21 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import DocxViewer, {
-  __clearDocxCacheForTests,
-} from "../components/Content/DocxViewer";
+import DocxViewer, { __docxTestHooks } from "../components/Content/DocxViewer";
 import {
   __resetDocxOutlineCountersForTests,
+  renderDocxSlice,
+  sliceIndexAtScrollRatio,
   type DocxStreamManifest,
   type DocxStructureUnit,
 } from "../lib/docxRender";
@@ -64,21 +72,33 @@ function manifestFor(
   return { totalXmlBytes: 1, slices };
 }
 
-function mockStream(overrides: Record<string, () => unknown>) {
-  invokeMock.mockImplementation((cmd: string) => {
-    if (overrides[cmd]) return overrides[cmd]();
-    if (cmd === "get_file_info")
-      return Promise.resolve({
-        path: "",
-        size: 1024,
-        is_dir: false,
-        modified: 0,
-        created: null,
-      });
-    if (cmd === "read_docx_structure_document")
-      return Promise.resolve(structure);
-    return Promise.reject(new Error(`unexpected command ${cmd}`));
-  });
+function mockStream(
+  overrides: Record<string, (args?: Record<string, unknown>) => unknown>,
+) {
+  invokeMock.mockImplementation(
+    (cmd: string, args?: Record<string, unknown>) => {
+      if (overrides[cmd]) return overrides[cmd](args);
+      if (cmd === "get_file_info")
+        return Promise.resolve({
+          path: "",
+          size: 1024,
+          is_dir: false,
+          modified: 0,
+          created: null,
+        });
+      if (cmd === "read_docx_structure_document")
+        return Promise.resolve(structure);
+      return Promise.reject(new Error(`unexpected command ${cmd}`));
+    },
+  );
+}
+
+function installRequestIdleCallback(): void {
+  const w = window as unknown as Record<string, unknown>;
+  if (typeof w.requestIdleCallback === "function") return;
+  w.requestIdleCallback = (cb: () => void) =>
+    setTimeout(cb, 0) as unknown as number;
+  w.cancelIdleCallback = (handle: number) => clearTimeout(handle);
 }
 
 beforeEach(() => {
@@ -86,7 +106,8 @@ beforeEach(() => {
   fetchMock.mockReset();
   mockAssetFetch();
   vi.stubGlobal("fetch", fetchMock);
-  __clearDocxCacheForTests();
+  installRequestIdleCallback();
+  __docxTestHooks.clearCache();
   __resetDocxOutlineCountersForTests();
 });
 
@@ -94,6 +115,14 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  delete (window as unknown as Record<string, unknown>).requestIdleCallback;
+  delete (window as unknown as Record<string, unknown>).cancelIdleCallback;
+});
+
+afterAll(async () => {
+  // docx-preview experimental tab-stop 刷新带 500ms 延迟定时器；环境销毁前排空，
+  // 否则定时器在 jsdom 卸载后触发会报 computePixelToPoint 异常。
+  await new Promise((resolve) => setTimeout(resolve, 600));
 });
 
 describe("DocxViewer 流式切片首帧（#3087）", () => {
@@ -212,6 +241,560 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     );
   });
 
+  it("sliceIndexAtScrollRatio：按累计块比例估算片序号", () => {
+    const manifest = manifestFor([
+      { index: 0, blockCount: 3, blockIndexStart: 0 },
+      { index: 1, blockCount: 3, blockIndexStart: 3 },
+      { index: 2, blockCount: 3, blockIndexStart: 6 },
+      { index: 3, blockCount: 3, blockIndexStart: 9 },
+      { index: 4, blockCount: 3, blockIndexStart: 12 },
+    ]);
+    expect(sliceIndexAtScrollRatio(manifest, 0)).toBe(0);
+    expect(sliceIndexAtScrollRatio(manifest, 0.19)).toBe(0);
+    expect(sliceIndexAtScrollRatio(manifest, 0.2)).toBe(1);
+    expect(sliceIndexAtScrollRatio(manifest, 0.4)).toBe(2);
+    expect(sliceIndexAtScrollRatio(manifest, 0.5)).toBe(2);
+    expect(sliceIndexAtScrollRatio(manifest, 0.99)).toBe(4);
+    expect(sliceIndexAtScrollRatio(manifest, 1)).toBe(4);
+    expect(sliceIndexAtScrollRatio(manifestFor([]), 0.5)).toBe(0);
+  });
+
+  it("renderDocxSlice：片容器渲染 + data-slice 补回 + 锚点按片区间对位", async () => {
+    const host = document.createElement("div");
+    const style = document.createElement("div");
+    document.body.append(host, style);
+    const slice = { index: 1, blockCount: 3, blockIndexStart: 3 };
+    const anchors = await renderDocxSlice(
+      fixtureBytes,
+      host,
+      style,
+      structure.slice(
+        slice.blockIndexStart,
+        slice.blockIndexStart + slice.blockCount,
+      ),
+      1,
+    );
+    expect(host.getAttribute("data-slice")).toBe("1");
+    // 片 1 只含 3 块，渲染出的 DOM 顶层块是 14 个 → 数量不等，锚点跳过。
+    expect(anchors).toBe(0);
+    host.remove();
+    style.remove();
+  });
+
+  it("锚点全局对位：全量 units 逐块写入 blockKey（跨片同一套键）", async () => {
+    const host = document.createElement("div");
+    const style = document.createElement("div");
+    document.body.append(host, style);
+    const anchors = await renderDocxSlice(
+      fixtureBytes,
+      host,
+      style,
+      structure,
+      0,
+    );
+    const keys = Array.from(
+      host.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
+    ).map((el) => el.getAttribute("data-biaoyue-anchor"));
+    expect(anchors).toBe(structure.length);
+    expect(keys).toEqual(structure.map((u) => u.blockKey));
+    host.remove();
+    style.remove();
+  });
+
+  it("渐现：多片 manifest 全部挂载完成后 DOM 片容器数 == manifest.slices.length", async () => {
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+            { index: 2, blockCount: 3, blockIndexStart: 6 },
+            { index: 3, blockCount: 3, blockIndexStart: 9 },
+            { index: 4, blockCount: 3, blockIndexStart: 12 },
+          ]),
+        ),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(
+      () => {
+        expect(
+          container.querySelectorAll(".docx-slice[data-slice]"),
+        ).toHaveLength(5);
+      },
+      { timeout: 4000 },
+    );
+    const indexes = Array.from(
+      container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+    )
+      .map((el) => el.getAttribute("data-slice"))
+      .sort();
+    expect(indexes).toEqual(["0", "1", "2", "3", "4"]);
+  });
+
+  it("滚动补片：滚到中部时目标片先于队列挂载", async () => {
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+            { index: 2, blockCount: 3, blockIndexStart: 6 },
+            { index: 3, blockCount: 3, blockIndexStart: 9 },
+            { index: 4, blockCount: 3, blockIndexStart: 12 },
+          ]),
+        ),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    expect(body).not.toBeNull();
+    const scroller = body!;
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 5000,
+      configurable: true,
+    });
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 1000,
+      configurable: true,
+    });
+    scroller.scrollTop = 2500;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitFor(
+      () => {
+        expect(container.querySelector('[data-slice="3"]')).not.toBeNull();
+      },
+      { timeout: 4000 },
+    );
+    const order = invokeMock.mock.calls
+      .filter(([c]) => c === "docx_stream_slice")
+      .map(([, a]) => (a as { index?: number } | undefined)?.index);
+    expect(order[0]).toBe(0);
+    expect(order[1]).toBe(3);
+  });
+
+  it("滚动补片：持续滚动期间视口片立即挂载（不等停手恢复）", async () => {
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+            { index: 2, blockCount: 3, blockIndexStart: 6 },
+            { index: 3, blockCount: 3, blockIndexStart: 9 },
+            { index: 4, blockCount: 3, blockIndexStart: 12 },
+          ]),
+        ),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    expect(body).not.toBeNull();
+    const scroller = body!;
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 5000,
+      configurable: true,
+    });
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 1000,
+      configurable: true,
+    });
+    scroller.scrollTop = 2500;
+    scroller.dispatchEvent(new Event("scroll"));
+    // 持续滚动（每 40ms 一次，<250ms resume 宽限）：暂停门禁一直被重置，
+    // 视口片（片 3）仍应在滚动过程中挂载，而不是等停手后才挂。
+    const keepScrolling = setInterval(
+      () => scroller.dispatchEvent(new Event("scroll")),
+      40,
+    );
+    try {
+      await waitFor(
+        () => {
+          expect(container.querySelector('[data-slice="3"]')).not.toBeNull();
+        },
+        { timeout: 1500 },
+      );
+    } finally {
+      clearInterval(keepScrolling);
+    }
+  });
+
+  it("滚动补片：排队片在途时滚动，在途片完成后视口片先挂", async () => {
+    let releaseSlice1: (v: ArrayBuffer) => void = () => {};
+    const slice1Gate = new Promise<ArrayBuffer>((resolve) => {
+      releaseSlice1 = resolve;
+    });
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+            { index: 2, blockCount: 3, blockIndexStart: 6 },
+            { index: 3, blockCount: 3, blockIndexStart: 9 },
+            { index: 4, blockCount: 3, blockIndexStart: 12 },
+          ]),
+        ),
+      docx_stream_slice: (args?: Record<string, unknown>) =>
+        Number(args?.index) === 1
+          ? slice1Gate
+          : Promise.resolve(fixtureBytes.slice().buffer),
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    // 等 idle pump 真正开始取片 1（在途）。
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.filter(([c]) => c === "docx_stream_slice").length,
+      ).toBeGreaterThanOrEqual(2);
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    expect(body).not.toBeNull();
+    const scroller = body!;
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 5000,
+      configurable: true,
+    });
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 1000,
+      configurable: true,
+    });
+    scroller.scrollTop = 2500;
+    scroller.dispatchEvent(new Event("scroll"));
+    const keepScrolling = setInterval(
+      () => scroller.dispatchEvent(new Event("scroll")),
+      40,
+    );
+    try {
+      releaseSlice1(fixtureBytes.slice().buffer);
+      await waitFor(
+        () => {
+          expect(container.querySelector('[data-slice="3"]')).not.toBeNull();
+        },
+        { timeout: 1500 },
+      );
+    } finally {
+      clearInterval(keepScrolling);
+    }
+    const order = invokeMock.mock.calls
+      .filter(([c]) => c === "docx_stream_slice")
+      .map(([, a]) => (a as { index?: number } | undefined)?.index);
+    expect(order.slice(0, 3)).toEqual([0, 1, 3]);
+  });
+
+  it("跳号挂载后片容器仍按片序号串联（DOM 顺序稳定）", async () => {
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+            { index: 2, blockCount: 3, blockIndexStart: 6 },
+            { index: 3, blockCount: 3, blockIndexStart: 9 },
+          ]),
+        ),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    expect(body).not.toBeNull();
+    const scroller = body!;
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 4000,
+      configurable: true,
+    });
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 1000,
+      configurable: true,
+    });
+    scroller.scrollTop = 3000;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitFor(
+      () => {
+        expect(container.querySelector('[data-slice="3"]')).not.toBeNull();
+      },
+      { timeout: 4000 },
+    );
+    scroller.scrollTop = 1000;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitFor(
+      () => {
+        expect(
+          container.querySelectorAll(".docx-slice[data-slice]"),
+        ).toHaveLength(4);
+      },
+      { timeout: 4000 },
+    );
+    const domOrder = Array.from(
+      container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+    ).map((el) => el.getAttribute("data-slice"));
+    expect(domOrder).toEqual(["0", "1", "2", "3"]);
+  });
+
+  it("用户交互暂停批量挂载：wheel 期间不推进队列，停手空闲后恢复", async () => {
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+            { index: 2, blockCount: 3, blockIndexStart: 6 },
+            { index: 3, blockCount: 3, blockIndexStart: 9 },
+          ]),
+        ),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    expect(body).not.toBeNull();
+    const scroller = body!;
+    // 用户持续滚轮交互期间：批量挂载保持暂停（片 1+ 不应挂载）。
+    const wheel = () => scroller.dispatchEvent(new Event("wheel"));
+    wheel();
+    const keepWheeling = setInterval(wheel, 40);
+    try {
+      await waitFor(() => {
+        expect(container.textContent).toContain("Sample Fidelity Document");
+      });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(
+        container.querySelectorAll(".docx-slice[data-slice]"),
+      ).toHaveLength(1);
+    } finally {
+      clearInterval(keepWheeling);
+    }
+    // 停手后恢复，剩余片继续挂载。
+    await waitFor(
+      () => {
+        expect(
+          container.querySelectorAll(".docx-slice[data-slice]"),
+        ).toHaveLength(4);
+      },
+      { timeout: 4000 },
+    );
+  });
+
+  it("滚动暂停批量挂载：停住后空闲恢复", async () => {
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+            { index: 2, blockCount: 3, blockIndexStart: 6 },
+          ]),
+        ),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    expect(body).not.toBeNull();
+    const scroller = body!;
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 4000,
+      configurable: true,
+    });
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 1000,
+      configurable: true,
+    });
+    scroller.scrollTop = 0;
+    const scroll = () => scroller.dispatchEvent(new Event("scroll"));
+    scroll();
+    const keepScrolling = setInterval(scroll, 40);
+    try {
+      await waitFor(() => {
+        expect(container.textContent).toContain("Sample Fidelity Document");
+      });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(
+        Array.from(
+          container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+        ).map((el) => el.getAttribute("data-slice")),
+      ).toEqual(["0"]);
+    } finally {
+      clearInterval(keepScrolling);
+    }
+    await waitFor(
+      () => {
+        expect(
+          container.querySelectorAll(".docx-slice[data-slice]"),
+        ).toHaveLength(3);
+      },
+      { timeout: 4000 },
+    );
+  });
+
+  it("单片渲染失败不中断后续片：失败片容器清理、后续片仍挂载", async () => {
+    const invalidDocx = new Uint8Array([0, 1, 2, 3, 4, 5]);
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+            { index: 2, blockCount: 3, blockIndexStart: 6 },
+          ]),
+        ),
+      docx_stream_slice: (args?: Record<string, unknown>) => {
+        if (Number(args?.index) === 1) {
+          return Promise.resolve(invalidDocx.slice().buffer);
+        }
+        return Promise.resolve(fixtureBytes.slice().buffer);
+      },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(
+      () => {
+        expect(
+          container.querySelectorAll(".docx-slice[data-slice]"),
+        ).toHaveLength(2);
+      },
+      { timeout: 4000 },
+    );
+    expect(container.querySelector(".docx-error")).toBeNull();
+    // 失败片的半成品容器已移除，不留空白 / 残缺区块。
+    expect(container.querySelectorAll(".docx-slice")).toHaveLength(2);
+    const indexes = Array.from(
+      container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+    ).map((el) => el.getAttribute("data-slice"));
+    expect(indexes).toContain("0");
+    expect(indexes).toContain("2");
+    expect(indexes).not.toContain("1");
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("渲染 docx 分片 1 失败，跳过该片"),
+    );
+    warn.mockRestore();
+  });
+
+  it("单片取字节失败不中断后续片：失败片跳过、后续片仍挂载", async () => {
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+            { index: 2, blockCount: 3, blockIndexStart: 6 },
+          ]),
+        ),
+      docx_stream_slice: (args?: Record<string, unknown>) => {
+        if (Number(args?.index) === 1) {
+          return Promise.reject(new Error("片 zip 组装失败"));
+        }
+        return Promise.resolve(fixtureBytes.slice().buffer);
+      },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(
+      () => {
+        expect(
+          container.querySelectorAll(".docx-slice[data-slice]"),
+        ).toHaveLength(2);
+      },
+      { timeout: 4000 },
+    );
+    expect(container.querySelector(".docx-error")).toBeNull();
+    const indexes = Array.from(
+      container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+    ).map((el) => el.getAttribute("data-slice"));
+    expect(indexes).toEqual(["0", "2"]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("渲染 docx 分片 1 失败，跳过该片"),
+    );
+    warn.mockRestore();
+  });
+
+  it("片 0 失败回退后不进入渐现流程：全量态无片容器增长", async () => {
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+          ]),
+        ),
+      docx_stream_slice: () => Promise.reject(new Error("片 zip 组装失败")),
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(container.querySelector(".docx-error")).toBeNull();
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
+      0,
+    );
+    const sliceCalls = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "docx_stream_slice",
+    );
+    expect(sliceCalls).toHaveLength(1);
+  });
+
+  it("内存纪律：片 1+ 字节不进 docxCache（缓存只含片 0）", async () => {
+    const returned: ArrayBuffer[] = [];
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor([
+            { index: 0, blockCount: 3, blockIndexStart: 0 },
+            { index: 1, blockCount: 3, blockIndexStart: 3 },
+            { index: 2, blockCount: 3, blockIndexStart: 6 },
+          ]),
+        ),
+      docx_stream_slice: (args?: Record<string, unknown>) => {
+        const buffer = fixtureBytes.slice().buffer;
+        returned[Number(args?.index)] = buffer;
+        return Promise.resolve(buffer);
+      },
+    });
+    const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(
+      () => {
+        expect(
+          container.querySelectorAll(".docx-slice[data-slice]"),
+        ).toHaveLength(3);
+      },
+      { timeout: 4000 },
+    );
+    const cached = __docxTestHooks.getCacheEntry("/tmp/a.docx");
+    expect(cached?.manifest?.slices).toHaveLength(3);
+    expect(cached?.units).toHaveLength(structure.length);
+    expect(Object.keys(cached ?? {}).sort()).toEqual([
+      "bytes",
+      "manifest",
+      "units",
+    ]);
+    // 缓存只持有片 0 的字节；片 1+ 的字节对象不进入缓存。
+    expect(cached?.bytes.buffer).toBe(returned[0]);
+    expect(cached?.bytes.buffer).not.toBe(returned[1]);
+    expect(cached?.bytes.buffer).not.toBe(returned[2]);
+  });
+
   it("docxCache 含 manifest：二次打开命中缓存，不再取 manifest", async () => {
     mockStream({
       docx_stream_manifest: () =>
@@ -242,5 +825,62 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       ([cmd]) => cmd === "docx_stream_manifest",
     ).length;
     expect(manifestCallsAfterSecond).toBe(1);
+  });
+
+  it("切页签 / 关文件取消挂载调度：旧文件迟到分片不落进新文件容器", async () => {
+    let releaseSlow: (v: ArrayBuffer) => void = () => {};
+    const slowGate = new Promise<ArrayBuffer>((resolve) => {
+      releaseSlow = resolve;
+    });
+    mockStream({
+      docx_stream_manifest: (args?: Record<string, unknown>) =>
+        Promise.resolve(
+          args?.path === "/tmp/b.docx"
+            ? manifestFor([
+                { index: 0, blockCount: 3, blockIndexStart: 0 },
+                { index: 1, blockCount: 3, blockIndexStart: 3 },
+              ])
+            : manifestFor([
+                { index: 0, blockCount: 3, blockIndexStart: 0 },
+                { index: 1, blockCount: 3, blockIndexStart: 3 },
+                { index: 2, blockCount: 3, blockIndexStart: 6 },
+              ]),
+        ),
+      docx_stream_slice: (args?: Record<string, unknown>) =>
+        Number(args?.index) === 0
+          ? Promise.resolve(fixtureBytes.slice().buffer)
+          : args?.path === "/tmp/a.docx"
+            ? slowGate
+            : Promise.resolve(fixtureBytes.slice().buffer),
+    });
+    const view = render(<DocxViewer filePath="/tmp/a.docx" />);
+    await waitFor(() => {
+      expect(view.container.textContent).toContain("Sample Fidelity Document");
+    });
+    expect(view.container.querySelector('[data-slice="0"]')).not.toBeNull();
+
+    view.rerender(<DocxViewer filePath="/tmp/b.docx" />);
+    await waitFor(() => {
+      expect(view.container.textContent).toContain("Sample Fidelity Document");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(
+      Array.from(
+        view.container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+      ).map((el) => el.getAttribute("data-slice")),
+    ).toEqual(["0", "1"]);
+
+    releaseSlow(fixtureBytes.slice().buffer);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(
+      Array.from(
+        view.container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+      ).map((el) => el.getAttribute("data-slice")),
+    ).toEqual(["0", "1"]);
+
+    view.rerender(<DocxViewer filePath={null} />);
+    expect(
+      view.container.querySelector('[data-testid="docx-viewer-content"]'),
+    ).toBeNull();
   });
 });

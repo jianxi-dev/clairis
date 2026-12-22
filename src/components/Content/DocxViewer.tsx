@@ -4,10 +4,13 @@ import { fetchAssetBytes, isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import {
   buildDocxOutline,
+  renderDocxSlice,
   renderDocxToContainer,
+  sliceIndexAtScrollRatio,
   unitsForSlice,
   type DocxOutlineEntry,
   type DocxStreamManifest,
+  type DocxStreamSliceInfo,
   type DocxStructureUnit,
 } from "../../lib/docxRender";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
@@ -36,9 +39,64 @@ interface DocxViewerProps {
 }
 
 interface DocxCacheEntry {
+  /** 片 0 字节（≈0.2MB，二次打开首帧复用）；片 1+ 字节不缓存（D2 内存纪律）。 */
   bytes: Uint8Array;
   units: DocxStructureUnit[];
   manifest: DocxStreamManifest | null;
+}
+
+/**
+ * 取最近的可滚动祖先（docx 正文滚在外层 `.content-scroll`，不在 .docx-body 上）。
+ * 逐片挂载要按视口位置决定优先级，必须读真正滚动的那一层。
+ */
+function scrollAncestorOf(node: HTMLElement): HTMLElement {
+  let cur: HTMLElement | null = node.parentElement;
+  while (cur) {
+    const overflow =
+      typeof window !== "undefined"
+        ? window.getComputedStyle(cur).overflowY
+        : "";
+    if (/(auto|scroll)/.test(overflow)) return cur;
+    cur = cur.parentElement;
+  }
+  if (typeof document !== "undefined" && document.scrollingElement) {
+    const scrolling: Element = document.scrollingElement;
+    if (scrolling instanceof HTMLElement) return scrolling;
+  }
+  return node;
+}
+
+/**
+ * 把片容器按片序号插入 docx-body：片 0 是 body 本体，片 1+ 是子 div。
+ * 滚动补片可能跳号挂载，必须按 data-slice 顺序落位，保证跨片编号接续依赖的
+ * DOM 串联稳定（1.3 编号实验前提）。
+ */
+function insertSliceHost(
+  container: HTMLElement,
+  host: HTMLElement,
+  index: number,
+): void {
+  const slices = Array.from(
+    container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+  );
+  for (const el of slices) {
+    const n = Number(el.getAttribute("data-slice"));
+    if (Number.isInteger(n) && n > index) {
+      container.insertBefore(host, el);
+      return;
+    }
+  }
+  container.appendChild(host);
+}
+
+/** 调度空闲回调：优先 requestIdleCallback，回退 setTimeout 0（jsdom / 老内核）。 */
+function scheduleIdle(callback: () => void): () => void {
+  if (typeof requestIdleCallback === "function") {
+    const handle = requestIdleCallback(() => callback());
+    return () => cancelIdleCallback(handle);
+  }
+  const handle = setTimeout(callback, 0);
+  return () => clearTimeout(handle);
 }
 
 // 会话级只读缓存（#2947）：同一文件二次打开跳过字节 + 结构两次 IPC，
@@ -60,10 +118,11 @@ function errorMessage(e: unknown): string {
   return String(e);
 }
 
-/** 仅测试用：清空会话缓存，避免用例间串味。 */
-export function __clearDocxCacheForTests(): void {
-  docxCache.clear();
-}
+export const __docxTestHooks = {
+  clearCache: () => docxCache.clear(),
+  getCacheEntry: (path: string): DocxCacheEntry | undefined =>
+    docxCache.get(path),
+};
 
 function cacheDocx(path: string, entry: DocxCacheEntry): void {
   docxCache.delete(path);
@@ -88,6 +147,14 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
   const renderChain = useRef<Promise<void>>(Promise.resolve());
   const renderToken = useRef(0);
   const [renderTick, setRenderTick] = useState(0);
+  const manifestRef = useRef<DocxStreamManifest | null>(null);
+  const sliceQueueRef = useRef<number[]>([]);
+  const sliceMountingRef = useRef(false);
+  const idleCancelRef = useRef<(() => void) | null>(null);
+  const interactionPauseRef = useRef(false);
+  const mountedRef = useRef<Set<number>>(new Set());
+  /** 滚动命中的视口片：插到队首且不受交互暂停门禁限制（挂出即清）。 */
+  const prioritySliceRef = useRef<number | null>(null);
   const { zoom, zoomIn, zoomOut, reset, attachContainer } =
     useViewerZoom(sessionKey);
   const setBodyNode = useCallback(
@@ -98,8 +165,111 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     [attachContainer],
   );
 
-  // 第二阶段：容器就位后渲染。渲染任务串行排在 renderChain 上：路径切换时
-  // 旧任务先收尾并清理自己的 DOM，新任务随后才落盘，避免并发渲染互相覆盖。
+  // 片 0 首帧渲染 + 启动后续片渐现（viewer-stream-open #3088，1.2）。
+  // 渲染任务串行排在 renderChain 上：路径切换时旧任务先收尾并清理自己的 DOM，
+  // 新任务随后才落盘，避免并发渲染互相覆盖。
+  const rebuildOutline = useCallback((container: HTMLElement) => {
+    try {
+      setOutline(buildDocxOutline(container, unitsRef.current));
+    } catch (e: unknown) {
+      log.warn("DocxViewer", "构建 docx 大纲失败", e);
+      setOutline([]);
+    }
+  }, []);
+
+  const mountSlice = useCallback(
+    async (index: number) => {
+      const container = containerRef.current;
+      const styleContainer = styleRef.current;
+      const manifest = manifestRef.current;
+      if (!container || !styleContainer || !manifest) return;
+      const slice: DocxStreamSliceInfo | undefined = manifest.slices[index];
+      if (!slice) return;
+      if (mountedRef.current.has(index)) return;
+      const token = renderToken.current;
+      if (token === 0) return;
+      sliceMountingRef.current = true;
+      let bytes: Uint8Array | null = null;
+      let host: HTMLElement | null = null;
+      try {
+        const buffer = await invoke<ArrayBuffer>("docx_stream_slice", {
+          path: filePath,
+          index,
+          blockIndexStart: slice.blockIndexStart,
+          blockCount: slice.blockCount,
+        });
+        if (token !== renderToken.current) return;
+        bytes = new Uint8Array(buffer);
+        host = document.createElement("div");
+        host.className = "docx-slice";
+        insertSliceHost(container, host, index);
+        const sliceUnits = unitsForSlice(unitsRef.current, slice);
+        await renderDocxSlice(bytes, host, styleContainer, sliceUnits, index);
+        if (token !== renderToken.current) {
+          host.remove();
+          return;
+        }
+        mountedRef.current.add(index);
+        rebuildOutline(container);
+      } catch (e: unknown) {
+        // 渲染到一半失败：移除半成品片容器，避免空白 / 残缺区块残留。
+        host?.remove();
+        if (token !== renderToken.current) return;
+        log.warn("DocxViewer", `渲染 docx 分片 ${index} 失败，跳过该片`, e);
+      } finally {
+        bytes = null;
+        // 旧文件的迟到片不得把新文件的挂载状态清掉。
+        if (token === renderToken.current) sliceMountingRef.current = false;
+      }
+    },
+    [filePath, rebuildOutline],
+  );
+
+  const pumpSliceQueueRef = useRef<() => void>(() => {});
+
+  const pumpSliceQueue = useCallback(() => {
+    // 视口补片（prioritySliceRef）不受交互暂停限制；批量挂载在交互期间暂停，
+    // 停手后由 resume 定时器恢复。
+    if (prioritySliceRef.current === null && interactionPauseRef.current)
+      return;
+    if (sliceMountingRef.current) return;
+    const next = sliceQueueRef.current.shift();
+    if (next === undefined) return;
+    if (next === prioritySliceRef.current) prioritySliceRef.current = null;
+    const token = renderToken.current;
+    void mountSlice(next).then(() => {
+      if (token !== renderToken.current) return;
+      if (sliceQueueRef.current.length > 0) {
+        idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
+      }
+    });
+  }, [mountSlice]);
+
+  useEffect(() => {
+    pumpSliceQueueRef.current = pumpSliceQueue;
+  }, [pumpSliceQueue]);
+
+  const startSliceProgression = useCallback(() => {
+    const manifest = manifestRef.current;
+    if (!manifest || manifest.slices.length <= 1) return;
+    const mounted = mountedRef.current;
+    sliceQueueRef.current = manifest.slices
+      .map((s) => s.index)
+      .filter((i) => i !== 0 && !mounted.has(i));
+    if (sliceQueueRef.current.length === 0) return;
+    idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
+  }, []);
+
+  const cancelSliceProgression = useCallback(() => {
+    idleCancelRef.current?.();
+    idleCancelRef.current = null;
+    sliceQueueRef.current = [];
+    sliceMountingRef.current = false;
+    interactionPauseRef.current = false;
+    prioritySliceRef.current = null;
+  }, []);
+
+  // 第二阶段：容器就位后渲染。片 0（或回退全量）走既有管线即首帧。
   const scheduleRender = useCallback(() => {
     const container = containerRef.current;
     const styleContainer = styleRef.current;
@@ -121,7 +291,10 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
         // DOMPurify 白名单 ALLOW_DATA_ATTR:false 会清掉渲染期写入的 data-*，
         // 片容器契约属性在净化后补回（片 0 首帧即此容器）。回退全量路径不写
         // data-slice，避免 1.2 调度把全量容器误判为片 0。
-        if (isSlice) container.setAttribute("data-slice", "0");
+        if (isSlice) {
+          container.setAttribute("data-slice", "0");
+          mountedRef.current.add(0);
+        }
       } catch (e: unknown) {
         if (token !== renderToken.current) return;
         log.warn("DocxViewer", "渲染 docx 失败", e);
@@ -129,20 +302,15 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
         return;
       }
       if (token !== renderToken.current) {
-        // 已被新的路径 / 卸载取代：清掉本次迟到的渲染产物。
         container.replaceChildren();
         styleContainer.replaceChildren();
         return;
       }
-      try {
-        setOutline(buildDocxOutline(container, unitsRef.current));
-      } catch (e: unknown) {
-        log.warn("DocxViewer", "构建 docx 大纲失败", e);
-        setOutline([]);
-      }
+      rebuildOutline(container);
+      if (isSlice) startSliceProgression();
     });
     renderChain.current = task;
-  }, []);
+  }, [rebuildOutline, startSliceProgression]);
 
   // 第一阶段：取字节 + 结构（只读命令，无副作用）。容器此时可能尚未挂载
   // （error 态不渲染内容容器），故结果先入 ref，容器就位后由 renderTick 触发第二阶段。
@@ -157,6 +325,9 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     setActiveOutlineKey(null);
     unitsRef.current = [];
     slice0UnitsRef.current = null;
+    manifestRef.current = null;
+    mountedRef.current = new Set();
+    cancelSliceProgression();
 
     if (!filePath) {
       setError(null);
@@ -171,11 +342,13 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     const cleanup = () => {
       cancelled = true;
       renderToken.current += 1;
+      cancelSliceProgression();
     };
 
     const cached = docxCache.get(filePath);
     if (cached) {
       unitsRef.current = cached.units;
+      manifestRef.current = cached.manifest;
       slice0UnitsRef.current = cached.manifest
         ? unitsForSlice(cached.units, cached.manifest.slices[0])
         : null;
@@ -240,6 +413,7 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
       if (cancelled) return;
 
       slice0UnitsRef.current = slice0Units;
+      manifestRef.current = manifest;
       cacheDocx(filePath, { bytes: firstBytes, units: nextUnits, manifest });
       pendingBytes.current = firstBytes;
       setRenderTick((t) => t + 1);
@@ -250,12 +424,67 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     });
 
     return cleanup;
-  }, [filePath]);
+  }, [filePath, cancelSliceProgression]);
 
   // 第二阶段触发：renderTick 提交、容器就位后再调度渲染。
   useEffect(() => {
     if (pendingBytes.current) scheduleRender();
   }, [renderTick, scheduleRender]);
+
+  // 滚动补片 + 交互暂停（viewer-stream-open #3088）：
+  // - 用户滚到未挂载区：按滚动比例估算视口所在片，插到队列最前优先挂载；
+  // - 滚动 / 输入（wheel / pointerdown / keydown / touchstart）期间暂停批量挂载，
+  //   停手后恢复，避免与滚动抢主线程。
+  useEffect(() => {
+    const body = containerRef.current;
+    if (!body) return;
+    const scroller = scrollAncestorOf(body);
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const pause = () => {
+      interactionPauseRef.current = true;
+      if (resumeTimer) clearTimeout(resumeTimer);
+      resumeTimer = setTimeout(() => {
+        interactionPauseRef.current = false;
+        pumpSliceQueueRef.current();
+      }, 250);
+    };
+
+    const onScroll = () => {
+      // 任何滚动都先暂停批量推进（滚动期间不和主线程抢），停手后恢复。
+      pause();
+      const manifest = manifestRef.current;
+      if (!manifest || manifest.slices.length <= 1) return;
+      if (renderToken.current === 0) return;
+      // 片 0 首帧尚未完成时只暂停，不抢首帧渲染；首帧完成后再按视口补片。
+      if (!mountedRef.current.has(0)) return;
+      const max = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+      const ratio = scroller.scrollTop / max;
+      const target = sliceIndexAtScrollRatio(manifest, ratio);
+      if (target === 0 || mountedRef.current.has(target)) return;
+      const queue = sliceQueueRef.current;
+      const at = queue.indexOf(target);
+      if (at >= 0) queue.splice(at, 1);
+      // 暂停只挡队列后续推进，视口片插队后立即挂载（滚动处 ≤2s 可见）。
+      queue.unshift(target);
+      prioritySliceRef.current = target;
+      pumpSliceQueueRef.current();
+    };
+
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    scroller.addEventListener("wheel", pause, { passive: true });
+    scroller.addEventListener("pointerdown", pause, { passive: true });
+    scroller.addEventListener("keydown", pause, { passive: true });
+    scroller.addEventListener("touchstart", pause, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      scroller.removeEventListener("wheel", pause);
+      scroller.removeEventListener("pointerdown", pause);
+      scroller.removeEventListener("keydown", pause);
+      scroller.removeEventListener("touchstart", pause);
+      if (resumeTimer) clearTimeout(resumeTimer);
+    };
+  }, [renderTick, filePath]);
 
   const jumpToOutline = useCallback((entry: DocxOutlineEntry) => {
     const container = containerRef.current;

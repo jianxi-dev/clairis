@@ -6081,6 +6081,15 @@ function mockInvoke(cmd, args) {
     ) {
       return Promise.reject("docx 流式切片不可用");
     }
+    // 1.2 渐现 / 滚动补片：显式注入 __biaoyue_docx_stream_manifest_override__
+    // 时按注入分片；否则保持 1.1 单片段 0 行为（既有 docx 用例依赖单容器）。
+    var overrideSlices = window.__biaoyue_docx_stream_manifest_override__;
+    if (Array.isArray(overrideSlices) && overrideSlices.length > 0) {
+      return Promise.resolve({
+        totalXmlBytes: 1,
+        slices: cloneJson(overrideSlices),
+      });
+    }
     var struct = window.FIDELITY_DOCX_STRUCTURE || [];
     var total = struct.length;
     var slices = total
@@ -6097,6 +6106,25 @@ function mockInvoke(cmd, args) {
       return Promise.reject("片 zip 组装失败");
     }
     var bytes = window.FIDELITY_DOCX_BASE64_BYTES;
+    // 单片失败（按片号）：验证单片失败不中断后续片。
+    var failIndexes = window.__biaoyue_docx_stream_slice_fail_indexes__;
+    if (Array.isArray(failIndexes) && failIndexes.indexOf(args.index) >= 0) {
+      return Promise.reject("片 zip 组装失败");
+    }
+    // 可选每片延迟：模拟真实片渲染耗时，使 idle 渐现在 e2e 中可观测。
+    var sliceDelayMs = Number(window.__biaoyue_docx_stream_slice_delay_ms__ || 0);
+    if (sliceDelayMs > 0 && args.index > 0) {
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          resolve(
+            bytes.buffer.slice(
+              bytes.byteOffset,
+              bytes.byteOffset + bytes.byteLength,
+            ),
+          );
+        }, sliceDelayMs);
+      });
+    }
     return Promise.resolve(
       bytes.buffer.slice(
         bytes.byteOffset,
