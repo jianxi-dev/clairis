@@ -141,6 +141,12 @@ export interface IndexStatusError {
   message: string;
 }
 
+/** 按扩展名聚合的「不支持格式」跳过明细（#3030）。 */
+export interface UnsupportedExt {
+  ext: string;
+  count: number;
+}
+
 export interface IndexStatusEntry {
   sourceId: string;
   name: string;
@@ -150,6 +156,10 @@ export interface IndexStatusEntry {
   pendingCount: number;
   lastSyncedAt?: string;
   errors: IndexStatusError[];
+  /** 「不支持格式」跳过总数（不计入 failedCount、不触发 partial_failed）。 */
+  unsupportedCount?: number;
+  /** 按扩展名聚合的跳过明细；缺省视为空。 */
+  unsupportedByExt?: UnsupportedExt[];
 }
 
 export interface IndexStatus {

@@ -100,6 +100,13 @@ test("索引状态：设置行显示五态 / 计数 / 失败原因摘要", async
         excludeGlobs: [],
         createdAt: "2026-01-01T00:00:00Z",
       },
+      {
+        id: "gamma",
+        name: "丙",
+        roots: ["/Users/test/丙"],
+        excludeGlobs: [],
+        createdAt: "2026-01-01T00:00:00Z",
+      },
     ],
     status: [
       {
@@ -112,9 +119,9 @@ test("索引状态：设置行显示五态 / 计数 / 失败原因摘要", async
         lastSyncedAt: "2026-12-20T00:00:00Z",
         errors: [
           {
-            relPath: "docs/a.pdf",
-            reason: "unsupported",
-            message: "不支持的文件格式",
+            relPath: "docs/a.md",
+            reason: "too_large",
+            message: "文件超过大小上限",
           },
         ],
       },
@@ -126,6 +133,25 @@ test("索引状态：设置行显示五态 / 计数 / 失败原因摘要", async
         failedCount: 0,
         pendingCount: 0,
         errors: [],
+      },
+      {
+        // 仅 unsupported 跳过：状态就绪，不逐文件列错，只给一行聚合说明。
+        sourceId: "gamma",
+        name: "丙",
+        status: "ready",
+        indexedCount: 1269,
+        failedCount: 0,
+        pendingCount: 0,
+        lastSyncedAt: "2026-12-20T00:00:00Z",
+        errors: [],
+        unsupportedCount: 14,
+        unsupportedByExt: [
+          { ext: ".doc", count: 8 },
+          { ext: ".pptx", count: 2 },
+          { ext: ".zip", count: 2 },
+          { ext: ".html.bak", count: 1 },
+          { ext: ".sfp", count: 1 },
+        ],
       },
     ],
   });
@@ -139,14 +165,35 @@ test("索引状态：设置行显示五态 / 计数 / 失败原因摘要", async
     "失败 1",
   );
   await expect(page.getByTestId("source-errors-alpha")).toContainText(
-    "docs/a.pdf · unsupported · 不支持的文件格式",
+    "docs/a.md · too_large · 文件超过大小上限",
   );
   await expect(page.getByTestId("source-status-beta")).toHaveText("未索引");
   await expect(page.getByTestId("source-counts-beta")).toContainText(
     "已索引 0",
   );
   await expect(page.getByTestId("source-errors-beta")).toHaveCount(0);
+
+  // 仅 unsupported 跳过 → 就绪；计数行带跳过数；聚合说明含扩展名计数；
+  // 不出现逐文件错误行。
+  await expect(page.getByTestId("source-status-gamma")).toHaveText("就绪");
+  await expect(page.getByTestId("source-counts-gamma")).toContainText(
+    "失败 0",
+  );
+  await expect(page.getByTestId("source-counts-gamma")).toContainText(
+    "跳过（不支持格式） 14",
+  );
+  await expect(page.getByTestId("source-unsupported-gamma")).toContainText(
+    "已跳过 14 个不支持的文件",
+  );
+  await expect(page.getByTestId("source-unsupported-gamma")).toContainText(
+    ".doc ×8",
+  );
+  await expect(page.getByTestId("source-unsupported-gamma")).toContainText(
+    ".html.bak ×1",
+  );
+  await expect(page.getByTestId("source-errors-gamma")).toHaveCount(0);
   await record(page, "status-partial-failed");
+  await record(page, "status-unsupported-aggregate");
 });
 
 test("索引状态：重建后未索引 → 就绪且失败原因清空", async ({ page }) => {

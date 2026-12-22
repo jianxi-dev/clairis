@@ -27,10 +27,15 @@ pub struct SourceStatusEntry {
     pub name: String,
     pub status: String,
     pub indexed_count: i64,
+    /// 真实失败数（too_large / corrupt / unreadable）——不含「不支持格式」跳过。
     pub failed_count: i64,
     pub pending_count: i64,
     pub last_synced_at: Option<String>,
     pub errors: Vec<StatusError>,
+    /// 「不支持格式」跳过总数（不计入 failed_count、不触发 partial_failed）。
+    pub unsupported_count: i64,
+    /// 按扩展名聚合的跳过明细（count 降序、ext 升序；全部行、不截断）。
+    pub unsupported_by_ext: Vec<UnsupportedExt>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -39,6 +44,38 @@ pub struct StatusError {
     pub rel_path: Option<String>,
     pub reason: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsupportedExt {
+    pub ext: String,
+    pub count: i64,
+}
+
+/// 判断 `documents.error` 是否为「不支持格式」跳过。
+///
+/// 语义边界（#3030）：`unsupported` 是**跳过**，不是失败——它表示该格式没有解析器，
+/// 索引结果本身是完整且可预期的，因此不计入 `failed_count`、不触发 `partial_failed`，
+/// 只在 `unsupported_count` / `unsupported_by_ext` 中按扩展名聚合展示。
+/// 其余原因（`too_large` / `corrupt` / `unreadable`）才是真实失败。
+fn is_unsupported_error(error: &str) -> bool {
+    error == "unsupported" || error.starts_with("unsupported:")
+}
+
+/// 从 `rel_path` 取用于聚合的扩展名：小写、带点；复合扩展名（`.html.bak`）整体保留；
+/// 无扩展名 → `(无扩展名)`。
+fn unsupported_ext_of(rel_path: &str) -> String {
+    let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    let lower = name.to_ascii_lowercase();
+    const COMPOUND: [&str; 4] = [".html.bak", ".htm.bak", ".md.bak", ".txt.bak"];
+    if let Some(ext) = COMPOUND.iter().find(|ext| lower.ends_with(**ext)) {
+        return (*ext).to_string();
+    }
+    match name.rfind('.') {
+        Some(0) | None => "(无扩展名)".to_string(),
+        Some(i) => lower[i..].to_string(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -323,8 +360,10 @@ fn read_status(
                 pending_count: 0,
                 last_synced_at: None,
                 errors: Vec::new(),
+                unsupported_count: 0,
+                unsupported_by_ext: Vec::new(),
             }
-        } else if let Some((name, status, last, indexed, failed, pending)) =
+        } else if let Some((name, status, last, indexed, _failed, pending)) =
             state_rows.get(&source.id)
         {
             let effective = if status.is_empty() {
@@ -333,6 +372,11 @@ fn read_status(
                 status.as_str()
             };
             let errors = read_error_summaries(conn, &source.id)?;
+            let (unsupported_count, unsupported_by_ext) =
+                read_unsupported_summary(conn, &source.id)?;
+            // failed_count 现算：只数真实失败（排除 unsupported 跳过），避免历史
+            // 数据里「unsupported 计入 failed」的旧值继续把源标成 partial_failed。
+            let failed = read_true_failed_count(conn, &source.id)?;
             SourceStatusEntry {
                 source_id: source.id.clone(),
                 name: if name.is_empty() {
@@ -342,10 +386,12 @@ fn read_status(
                 },
                 status: effective.into(),
                 indexed_count: *indexed,
-                failed_count: *failed,
+                failed_count: failed,
                 pending_count: *pending,
                 last_synced_at: last.clone(),
                 errors,
+                unsupported_count,
+                unsupported_by_ext,
             }
         } else {
             SourceStatusEntry {
@@ -357,6 +403,8 @@ fn read_status(
                 pending_count: 0,
                 last_synced_at: None,
                 errors: Vec::new(),
+                unsupported_count: 0,
+                unsupported_by_ext: Vec::new(),
             }
         };
         entries.push(entry);
@@ -367,10 +415,13 @@ fn read_status(
 }
 
 fn read_error_summaries(conn: &Connection, source_id: &str) -> Result<Vec<StatusError>, IndexStatusError> {
+    // 只列真实失败：unsupported 跳过不进错误摘要（#3030），改由
+    // read_unsupported_summary 按扩展名聚合。
     let mut stmt = conn
         .prepare(
             "SELECT rel_path, error FROM documents
              WHERE source_id = ?1 AND status = 'failed'
+               AND (error IS NULL OR error NOT LIKE 'unsupported%')
              ORDER BY rel_path LIMIT ?2",
         )
         .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
@@ -395,6 +446,49 @@ fn read_error_summaries(conn: &Connection, source_id: &str) -> Result<Vec<Status
         });
     }
     Ok(out)
+}
+
+/// 真实失败数（排除 unsupported 跳过），与 `read_error_summaries` 的过滤条件一致。
+fn read_true_failed_count(conn: &Connection, source_id: &str) -> Result<i64, IndexStatusError> {
+    let count = conn
+        .query_row(
+            "SELECT count(*) FROM documents
+             WHERE source_id = ?1 AND status = 'failed'
+               AND (error IS NULL OR error NOT LIKE 'unsupported%')",
+            [source_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
+    Ok(count)
+}
+
+/// 按扩展名聚合的「不支持格式」跳过明细：全部行、不截断，count 降序 / ext 升序。
+fn read_unsupported_summary(
+    conn: &Connection,
+    source_id: &str,
+) -> Result<(i64, Vec<UnsupportedExt>), IndexStatusError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT rel_path FROM documents
+             WHERE source_id = ?1 AND status = 'failed' AND error LIKE 'unsupported%'",
+        )
+        .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
+    let rows = stmt
+        .query_map([source_id], |row| row.get::<_, String>(0))
+        .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
+    let mut counts: HashMap<String, i64> = HashMap::new();
+    let mut total = 0i64;
+    for row in rows {
+        let rel = row.map_err(|e| IndexStatusError::Internal(e.to_string()))?;
+        *counts.entry(unsupported_ext_of(&rel)).or_insert(0) += 1;
+        total += 1;
+    }
+    let mut by_ext: Vec<UnsupportedExt> = counts
+        .into_iter()
+        .map(|(ext, count)| UnsupportedExt { ext, count })
+        .collect();
+    by_ext.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.ext.cmp(&b.ext)));
+    Ok((total, by_ext))
 }
 
 // ── 同步 / 重建 ──────────────────────────────────────────────
@@ -459,9 +553,13 @@ fn run_sync(
             match index_one(conn, source, file) {
                 Ok(()) => indexed += 1,
                 Err(reason) => {
-                    record_failure(conn, source, file, reason)
+                    // 仍写 failed 行（保留 rescan / rebuild 重试语义），但计数分流：
+                    // unsupported 是跳过，不计 failed、不触发 partial_failed（#3030）。
+                    record_failure(conn, source, file, reason.clone())
                         .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
-                    failed += 1;
+                    if !is_unsupported_error(&reason) {
+                        failed += 1;
+                    }
                 }
             }
         }
@@ -484,6 +582,7 @@ fn run_sync(
             STATUS_READY
         };
         let last = chrono::Utc::now().to_rfc3339();
+        // failed 只写真实失败数；unsupported 不进 sources_state（read_status 现算聚合）。
         update_counts(conn, &source.id, status, &last, indexed, failed, pending)
             .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
     }
@@ -965,7 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_and_large_files_are_counted_as_failed() {
+    fn unsupported_is_skipped_not_failed_and_large_is_failed() {
         let dir = temp_base("failed");
         let base = dir.path().to_path_buf();
         let root = dir.path().join("root");
@@ -981,12 +1080,58 @@ mod tests {
         let status = svc.rescan(None).unwrap();
         let entry = status.sources.iter().find(|s| s.source_id == "s1").unwrap();
         assert_eq!(entry.indexed_count, 1);
-        assert_eq!(entry.failed_count, 2);
+        // unsupported 是跳过：不计 failed、不进 errors，只进聚合。
+        assert_eq!(entry.failed_count, 1, "只有 too_large 计真实失败");
+        assert_eq!(entry.unsupported_count, 1);
+        assert_eq!(entry.unsupported_by_ext.len(), 1);
+        assert_eq!(entry.unsupported_by_ext[0].ext, ".pdf");
+        assert_eq!(entry.unsupported_by_ext[0].count, 1);
         assert_eq!(entry.status, STATUS_PARTIAL_FAILED);
-        assert_eq!(entry.errors.len(), 2);
-        let reasons: Vec<_> = entry.errors.iter().map(|e| e.reason.as_str()).collect();
-        assert!(reasons.contains(&"unsupported"));
-        assert!(reasons.contains(&"too_large"));
+        assert_eq!(entry.errors.len(), 1, "errors 只含真实失败");
+        assert_eq!(entry.errors[0].reason, "too_large");
+    }
+
+    #[test]
+    fn only_unsupported_skips_is_ready_with_aggregate() {
+        let dir = temp_base("only_unsupported");
+        let base = dir.path().to_path_buf();
+        let root = dir.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.doc"), b"doc").unwrap();
+        fs::write(root.join("b.sfp"), b"sfp").unwrap();
+        fs::write(root.join("c.zip"), b"zip").unwrap();
+        fs::write(root.join("d.html.bak"), b"bak").unwrap();
+        fs::write(root.join("e.pptx"), b"pptx").unwrap();
+        fs::write(root.join("f.doc"), b"doc").unwrap();
+        fs::write(root.join("noext"), b"x").unwrap();
+        let source = make_source("s1", &root);
+        write_sources(&base, &[source.clone()]);
+
+        let svc = IndexService::start(base.clone()).unwrap();
+        let status = svc.rescan(None).unwrap();
+        let entry = status.sources.iter().find(|s| s.source_id == "s1").unwrap();
+        assert_eq!(entry.status, STATUS_READY, "仅 unsupported 跳过应为就绪");
+        assert_eq!(entry.failed_count, 0);
+        assert_eq!(entry.indexed_count, 0);
+        assert_eq!(entry.unsupported_count, 7);
+        assert!(entry.errors.is_empty(), "errors 不含 unsupported");
+        // count 降序、ext 升序；复合扩展名整体保留；无扩展名归一。
+        let got: Vec<(String, i64)> = entry
+            .unsupported_by_ext
+            .iter()
+            .map(|e| (e.ext.clone(), e.count))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (".doc".to_string(), 2),
+                ("(无扩展名)".to_string(), 1),
+                (".html.bak".to_string(), 1),
+                (".pptx".to_string(), 1),
+                (".sfp".to_string(), 1),
+                (".zip".to_string(), 1),
+            ]
+        );
     }
 
     #[test]
@@ -995,8 +1140,10 @@ mod tests {
         let base = dir.path().to_path_buf();
         let root = dir.path().join("root");
         fs::create_dir_all(&root).unwrap();
+        // 真实失败夹具：超限文本（too_large），不用 unsupported。
+        let big = vec![b'a'; (extract::MAX_TEXT_BYTES + 10) as usize];
         for i in 0..25 {
-            fs::write(root.join(format!("f{i}.pdf")), b"%PDF").unwrap();
+            fs::write(root.join(format!("f{i}.md")), &big).unwrap();
         }
         let source = make_source("s1", &root);
         write_sources(&base, &[source.clone()]);
@@ -1006,6 +1153,8 @@ mod tests {
         let entry = status.sources.iter().find(|s| s.source_id == "s1").unwrap();
         assert_eq!(entry.failed_count, 25, "失败计数须为真实总数");
         assert_eq!(entry.errors.len(), MAX_STATUS_ERRORS);
+        assert_eq!(entry.unsupported_count, 0);
+        assert!(entry.unsupported_by_ext.is_empty());
     }
 
     #[test]
@@ -1261,7 +1410,8 @@ mod tests {
         let root = dir.path().join("root");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.md"), "隐患").unwrap();
-        fs::write(root.join("b.pdf"), b"%PDF").unwrap();
+        let big = vec![b'a'; (extract::MAX_TEXT_BYTES + 10) as usize];
+        fs::write(root.join("b.md"), big).unwrap();
         let source = make_source("s1", &root);
         write_sources(&base, &[source.clone()]);
 
@@ -1279,7 +1429,42 @@ mod tests {
         assert_eq!(entry.indexed_count, 1);
         assert_eq!(entry.status, STATUS_PARTIAL_FAILED);
         assert_eq!(entry.errors.len(), 1);
-        assert_eq!(entry.errors[0].reason, "unsupported");
+        assert_eq!(entry.errors[0].reason, "too_large");
+    }
+
+    #[test]
+    fn unsupported_doc_retried_but_keeps_source_ready() {
+        let dir = temp_base("unsupported_retry");
+        let base = dir.path().to_path_buf();
+        let root = dir.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.md"), "隐患").unwrap();
+        fs::write(root.join("b.pdf"), b"%PDF").unwrap();
+        let source = make_source("s1", &root);
+        write_sources(&base, &[source.clone()]);
+
+        let svc = IndexService::start(base.clone()).unwrap();
+        let first = svc.rescan(None).unwrap();
+        let entry = first.sources.iter().find(|s| s.source_id == "s1").unwrap();
+        assert_eq!(entry.status, STATUS_READY, "仅 unsupported 跳过应为就绪");
+        assert_eq!(entry.unsupported_count, 1);
+        assert!(entry.errors.is_empty());
+
+        // 二次 rescan 仍重试 unsupported 行（保留 failed 行），但状态保持 ready。
+        let second = svc.rescan(None).unwrap();
+        let entry = second.sources.iter().find(|s| s.source_id == "s1").unwrap();
+        assert_eq!(entry.status, STATUS_READY);
+        assert_eq!(entry.failed_count, 0);
+        assert_eq!(entry.unsupported_count, 1);
+        let conn = Connection::open(db::index_db_path(&base)).unwrap();
+        let rows: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM documents WHERE source_id='s1' AND status='failed'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1, "unsupported 行须保留以便重试");
     }
 
     #[test]

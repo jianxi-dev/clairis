@@ -235,6 +235,59 @@ describe("dataSources 桥（index_* 命令）", () => {
     expect(invokeMock).toHaveBeenCalledWith("index_status", { sourceId: "docs" });
   });
 
+  it("缺省 unsupported 字段的旧 mock 条目不被丢弃", async () => {
+    // 旧 mock / 旧后端无 unsupportedCount、unsupportedByExt：条目须保留。
+    invokeMock.mockResolvedValue({
+      sources: [
+        {
+          sourceId: "legacy",
+          name: "旧",
+          status: "ready",
+          indexedCount: 3,
+          failedCount: 0,
+          pendingCount: 0,
+          errors: [],
+        },
+      ],
+    });
+
+    const got = await getIndexStatus();
+
+    expect(got.sources).toHaveLength(1);
+    expect(got.sources[0]).toMatchObject({ sourceId: "legacy", status: "ready" });
+    expect(got.sources[0].unsupportedCount).toBeUndefined();
+    expect(got.sources[0].unsupportedByExt).toBeUndefined();
+  });
+
+  it("unsupported 聚合字段原样透传", async () => {
+    invokeMock.mockResolvedValue({
+      sources: [
+        {
+          sourceId: "docs",
+          name: "文档",
+          status: "ready",
+          indexedCount: 1269,
+          failedCount: 0,
+          pendingCount: 0,
+          errors: [],
+          unsupportedCount: 14,
+          unsupportedByExt: [
+            { ext: ".doc", count: 8 },
+            { ext: ".html.bak", count: 1 },
+          ],
+        },
+      ],
+    });
+
+    const got = await getIndexStatus();
+
+    expect(got.sources[0].unsupportedCount).toBe(14);
+    expect(got.sources[0].unsupportedByExt).toEqual([
+      { ext: ".doc", count: 8 },
+      { ext: ".html.bak", count: 1 },
+    ]);
+  });
+
   it("rebuildIndex / rescanIndex 命令名与参数正确", async () => {
     invokeMock.mockResolvedValue(STATUS);
     await rebuildIndex("docs");
