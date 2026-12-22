@@ -4629,6 +4629,7 @@ function mockBrowserTaskUpsert(turnId, title, goal, status, step) {
       };
       if (step.tabId) s.tabId = step.tabId;
       if (step.mode) s.mode = step.mode;
+      if (step.action) s.action = step.action;
       if (step.url) s.url = step.url;
       if (step.title) s.title = step.title;
       task.steps.push(s);
@@ -5095,6 +5096,50 @@ function aiRunAgentTurn(args) {
       return (m && m.content) || "";
     })
     .join("\n");
+
+  // browser_action（browser-agent-actions-6b）：低风险动作模拟。
+  // 夹具文本：'browser_action navigate https://…' / 'browser_action open https://…'。
+  if (text.indexOf("browser_action") >= 0) {
+    var bm = text.match(/browser_action\s+(\w+)/);
+    var bAct = bm ? bm[1] : "navigate";
+    var um = text.match(/https?:\/\/[^\s]+/);
+    var bUrl = um ? um[0] : "";
+    var bTabId = args && args.activeBrowserTabId ? args.activeBrowserTabId : "";
+    window.__biaoyue_browser_action_calls__ =
+      window.__biaoyue_browser_action_calls__ || [];
+    window.__biaoyue_browser_action_calls__.push({
+      action: bAct,
+      tabId: bTabId,
+      url: bUrl,
+      turnId: turnId,
+    });
+    mockBrowserTaskUpsert(turnId, text, text, "done", {
+      tool: "browser_action",
+      action: bAct,
+      status: "ok",
+      elapsedMs: 1,
+      tabId: bTabId,
+      url: bUrl,
+    });
+    if (bAct === "navigate" && bUrl) {
+      // 阻止 browser_open 的延迟 finished 事件把地址栏覆写回初始 URL。
+      window.__biaoyue_browser_state_touched__ = true;
+      window.__mock_emit__("browser://state", {
+        tabId: bTabId,
+        url: bUrl,
+        title: "",
+        loading: false,
+        canGoBack: true,
+        canGoForward: false,
+      });
+    }
+    if (bAct === "open" && bUrl) {
+      window.__mock_emit__("browser://action-open", { url: bUrl });
+    }
+    return Promise.resolve(
+      aiReply("已执行 browser_action " + bAct + (bUrl ? " → " + bUrl : ""), ["browser_action"], 1),
+    );
+  }
 
   if (text.indexOf("browser_tabs") >= 0) {
     var activeBrowserTabId =

@@ -3,10 +3,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use tracing::debug;
 
 use crate::ai_agent::{
-    dispatch_browser_read, dispatch_tool_with_scope, generate_turn_id, request_cancel,
-    run_loop_with_options, unregister_turn, AgentError, AgentReply, BrowserTabSummary,
-    BrowserToolScope, LoopOptions, Message, OpenAiCompleter, ProgressEvent, ProgressSink,
-    SessionSourceScope, ToolExecutor,
+    dispatch_browser_action, dispatch_browser_read, dispatch_tool_with_scope, generate_turn_id,
+    request_cancel, run_loop_with_options, unregister_turn, AgentError, AgentReply,
+    BrowserTabSummary, BrowserToolScope, LoopOptions, Message, OpenAiCompleter, ProgressEvent,
+    ProgressSink, SessionSourceScope, ToolExecutor,
 };
 use crate::config::{get_api_key, load_config};
 use crate::evidence::{
@@ -95,7 +95,7 @@ pub(crate) fn current_browser_context(
         ));
     }
     out.push_str(
-        "可调用 `browser_read`（tabId + mode）读取当前/已附加页签的选区或正文；浏览器操作仅限只读提取，无点击/输入/下载/导航工具，不得承诺或建议自动执行这些动作。",
+        "可调用 `browser_read`（tabId + mode）读取当前/已附加页签的选区或正文；可调用 `browser_action` 执行低风险动作（navigate / open / back / forward / reload / find / scroll）；点击 / 输入 / 下载（click / type / download）需用户在确认卡确认后才会执行，未确认前不得声称已执行。不得读取 cookie / 密码 / keyring，不得绕过登录 / CAPTCHA / 付费墙。",
     );
     if !handle_id.trim().is_empty() {
         out.push_str(
@@ -246,6 +246,8 @@ pub async fn run_agent_turn(
                   -> Result<String, AgentError> {
                 if name == "browser_read" {
                     dispatch_browser_read(&exec_app, args, scope)
+                } else if name == "browser_action" {
+                    dispatch_browser_action(&exec_app, args, scope)
                 } else {
                     dispatch_tool_with_scope(base, name, args, scope)
                 }
@@ -422,8 +424,11 @@ mod tests {
         assert!(ctx.contains("https://p2.example/plan"), "got {ctx}");
         assert!(ctx.contains("已附加页签"), "got {ctx}");
         assert!(ctx.contains("browser_read"), "got {ctx}");
-        assert!(ctx.contains("只读提取"), "got {ctx}");
-        assert!(ctx.contains("不得承诺或建议自动执行"), "got {ctx}");
+        assert!(ctx.contains("browser_action"), "got {ctx}");
+        assert!(ctx.contains("确认卡"), "got {ctx}");
+        assert!(ctx.contains("未确认前不得声称已执行"), "got {ctx}");
+        assert!(ctx.contains("cookie"), "got {ctx}");
+        assert!(ctx.contains("CAPTCHA"), "got {ctx}");
         assert!(ctx.contains("doc_outline"), "got {ctx}");
         assert!(ctx.contains("双来源引用"), "got {ctx}");
     }

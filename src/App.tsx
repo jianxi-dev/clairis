@@ -839,6 +839,26 @@ function App() {
     };
   }, []);
 
+  // browser_action 的 open 动作（browser-agent-actions-6b D1）：Rust emit
+  // browser://action-open → 前端新建浏览器页签。
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    listen("browser://action-open", (e) => {
+      const payload = e.payload as { url?: string } | null;
+      const url = typeof payload?.url === "string" ? payload.url.trim() : "";
+      if (!url) return;
+      useStore.getState().newBrowserTab(url);
+    })
+      .then((un) => {
+        unlisten = un;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
   // 下载提示（BR-13，browser-batch3-resources）：开始与完成两条事件，
   // notifyApp 文本提示（macOS 的路径由 Requested 阶段缓存回传）。
   useEffect(() => {
