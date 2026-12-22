@@ -5824,11 +5824,16 @@ mod tests {
         assert!(!grid.keywords.is_empty(), "open-grid 应有 keywords");
         assert!(grid.surfaces.iter().any(|s| s == "palette"));
 
-        // 未补可选字段的条目缺省容错（空串 / 空数组），不 panic。
-        let bare = entries
-            .iter()
-            .find(|entry| entry.id == "addField")
-            .expect("应有 addField");
+        // 票 #3094 SP1 修复后目录 102 条全部含 description（A-2.1 副标题语义）。
+        let bare_count = entries.iter().filter(|e| e.description.is_empty()).count();
+        assert_eq!(bare_count, 0, "目录条目应全部有 description");
+
+        // from_json 缺省容错行为单测（合成最小 JSON，不依赖目录内容）。
+        let bare = CommandCatalogEntry::from_json(&serde_json::json!({
+            "id": "synthetic",
+            "label": "合成条目"
+        }));
+        assert_eq!(bare.id, "synthetic");
         assert!(bare.description.is_empty());
         assert!(bare.keywords.is_empty());
         assert!(bare.surfaces.is_empty());
