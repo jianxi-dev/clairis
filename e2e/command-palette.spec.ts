@@ -1068,6 +1068,8 @@ test("v4 斜杠 host 条目：回车执行 1 次（设置场景出现）且菜�
   await row.click();
   await expect(page.locator('[data-testid="settings-scene"]')).toBeVisible();
   await expect(page.locator(".mdb-slash-menu")).toHaveCount(0);
+  // 执行后文档不留孤立的 `/`（插件条目走 dismissMenu 清掉触发符）。
+  expect(await page.locator(".cm-content").textContent()).not.toContain("/");
 });
 
 test("v4 斜杠：停用后分组条目数 = 0（无残留），启用恢复", async ({ page }) => {
@@ -1142,10 +1144,11 @@ test("v4 斜杠：内置分组条目数与装包前一致（内置不迁移）",
   expect(totalAfter).toBe(totalBefore + 2);
 });
 
-test("v4 斜杠：缺 scope / 非法 execution 各拒收 1 条告警且包仍列出", async ({
+test("v4 斜杠：缺 scope 整槽拒收 + 非法 execution 逐项拒收，各 1 条告警且包仍列出", async ({
   page,
 }) => {
   await boot(page);
+  // 缺 scope：整槽拒收（1 条聚合告警）。
   await importV4Package(page, "demo-pack", {
     kind: "skill",
     permissions: [],
@@ -1161,6 +1164,21 @@ test("v4 斜杠：缺 scope / 非法 execution 各拒收 1 条告警且包仍列
       ],
     },
   });
+  // 非法 execution：scope 合法，逐项拒收（同槽 1 条聚合告警），包仍列出。
+  await importV4Package(page, "demo-bad-exec", {
+    kind: "skill",
+    permissions: ["slash:add"],
+    contributes: {
+      slash: [
+        {
+          id: "plugin:demo-bad-exec:bad",
+          title: "非法 execution",
+          contexts: ["always"],
+          execution: "recipe",
+        },
+      ],
+    },
+  });
   const listed = await page.evaluate(async () => {
     const invoke = (
       window as unknown as {
@@ -1169,14 +1187,21 @@ test("v4 斜杠：缺 scope / 非法 execution 各拒收 1 条告警且包仍列
         };
       }
     ).__TAURI_INTERNALS__.invoke;
-    const packages = (await invoke("list_extension_packages")) as Array<{
+    return (await invoke("list_extension_packages")) as Array<{
       id: string;
       warnings: string[];
     }>;
-    return packages.find((pkg) => pkg.id === "demo-pack");
   });
-  expect(listed).toBeTruthy();
+  const noScope = listed.find((pkg) => pkg.id === "demo-pack");
+  expect(noScope).toBeTruthy();
   expect(
-    listed!.warnings.some((warning) => warning.includes("slash:add")),
+    noScope!.warnings.some((warning) => warning.includes("slash:add")),
+  ).toBe(true);
+  const badExec = listed.find((pkg) => pkg.id === "demo-bad-exec");
+  expect(badExec).toBeTruthy();
+  expect(
+    badExec!.warnings.some((warning) =>
+      warning.includes("slash 贡献有 1 项被拒"),
+    ),
   ).toBe(true);
 });

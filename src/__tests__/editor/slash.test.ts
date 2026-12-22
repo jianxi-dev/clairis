@@ -1345,7 +1345,7 @@ describe("斜杠插件分组（票 2.1 / A-3.1 / A-3.4）", () => {
     expect(defaultCommands).toHaveLength(18);
   });
 
-  it("host 型条目执行经统一注册表 1 次且不插入文档文本", () => {
+  it("host 型条目执行 1 次并清掉触发符（无 `/` 残留）", () => {
     const spy = vi.spyOn(registry, "executeCommand");
     setSlashPluginCommands([pluginEntry()]);
     insertSlashChar(view);
@@ -1354,7 +1354,7 @@ describe("斜杠插件分组（票 2.1 / A-3.1 / A-3.4）", () => {
     expect(slashMenuApply(view)).toBe(true);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith("open-settings", expect.anything());
-    expect(view.state.doc.toString()).toBe("/");
+    expect(view.state.doc.toString()).toBe("");
     expect(isSlashMenuOpen(view)).toBe(false);
     spy.mockRestore();
   });

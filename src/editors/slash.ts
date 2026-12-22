@@ -1531,9 +1531,11 @@ function applyCommand(view: EditorView, cmd: SlashCommand): void {
   const state = menus.get(view);
   const trigger = state?.trigger ?? "slash";
   // 插件斜杠条目（票 2.1 / A-3.4）：host 型经统一注册表执行被引用的宿主命令
-  // （不往文档插入文本）；skill 型本票落占位提示（技能回合归 2.2）。
+  // （不往文档插入文本）；skill 型本票落占位提示（技能回合归 2.2）。执行与取消
+  // 一样不能留下孤立的 `/`：按 trigger 分派——slash 走 dismissMenu 清掉 `/query`，
+  // context 由宿主回滚，锚定/下方菜单只关面板。
   if (cmd.execution) {
-    closeMenu(view);
+    dismissMenu(view);
     if (cmd.execution === "host") {
       if (cmd.hostCommand) executeCommand(cmd.hostCommand, {});
       return;

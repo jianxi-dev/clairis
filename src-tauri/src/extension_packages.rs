@@ -549,6 +549,29 @@ fn validate_slash_entry(
         }
         None => return Err((path("contexts"), "斜杠项缺少 contexts 数组".into())),
     }
+    // keywords/icon 的类型在此校验，与 `parse_slash_entry` 的投影口径一致：
+    // 否则 `validate` 命令判 OK，加载期才被静默丢弃。
+    if let Some(keywords) = obj.get("keywords") {
+        match keywords {
+            serde_json::Value::Null => {}
+            serde_json::Value::Array(list) => {
+                for (ki, keyword) in list.iter().enumerate() {
+                    if !keyword.is_string() {
+                        return Err((
+                            path(&format!("keywords[{ki}]")),
+                            "斜杠项 keywords 只接受字符串数组".into(),
+                        ));
+                    }
+                }
+            }
+            _ => return Err((path("keywords"), "斜杠项 keywords 必须是字符串数组".into())),
+        }
+    }
+    if let Some(icon) = obj.get("icon") {
+        if !icon.is_string() {
+            return Err((path("icon"), "斜杠项 icon 必须是字符串".into()));
+        }
+    }
     Ok(())
 }
 
@@ -1380,15 +1403,16 @@ fn parse_slash_entry(
                 .collect()
         })
         .unwrap_or_default();
-    let keywords = match obj.get("keywords") {
-        None | Some(serde_json::Value::Null) => Vec::new(),
-        Some(serde_json::Value::Array(list)) => list
-            .iter()
-            .map(|v| v.as_str().map(str::to_string))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| format!("斜杠项 {id} 的 keywords 含非字符串"))?,
-        Some(_) => return Err(format!("斜杠项 {id} 的 keywords 类型非法")),
-    };
+    // keywords 类型已由 validate_slash_entry 校验（数组且元素均字符串）。
+    let keywords = obj
+        .get("keywords")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
     Ok(SlashContribution {
         id: id.to_string(),
         label: title.to_string(),
@@ -7397,6 +7421,63 @@ mod tests {
                 .any(|w| w.contains("slash") && w.contains("3 项")),
             "应聚合 3 项拒收告警：{warnings:?}"
         );
+    }
+
+    #[test]
+    fn v4_slash_keywords与icon非法类型校验期即报() {
+        // nit：validate 与 parse 对 keywords/icon 类型口径一致——校验期就报，
+        // 而不是加载期 parse 才静默丢弃该条。
+        let mut manifest = v2_manifest("skill", 4);
+        manifest.id = "demo-pack".into();
+        manifest.permissions = vec!["slash:add".into()];
+        manifest.contributes = serde_json::json!({
+            "slash": [
+                v4_slash_entry("plugin:demo-pack:ok", "host"),
+                {
+                    "id": "plugin:demo-pack:bad-keywords",
+                    "title": "keywords 非数组",
+                    "contexts": ["always"],
+                    "execution": "host",
+                    "hostCommand": "open-settings",
+                    "keywords": "not-an-array"
+                },
+                {
+                    "id": "plugin:demo-pack:bad-keyword-elem",
+                    "title": "keywords 元素非字符串",
+                    "contexts": ["always"],
+                    "execution": "host",
+                    "hostCommand": "open-settings",
+                    "keywords": ["ok", 1]
+                },
+                {
+                    "id": "plugin:demo-pack:bad-icon",
+                    "title": "icon 非字符串",
+                    "contexts": ["always"],
+                    "execution": "host",
+                    "hostCommand": "open-settings",
+                    "icon": 42
+                }
+            ]
+        });
+        let issues: Vec<String> = manifest_issues(&manifest)
+            .into_iter()
+            .filter(|i| i.path.starts_with("contributes.slash["))
+            .map(|i| i.path)
+            .collect();
+        assert_eq!(
+            issues,
+            vec![
+                "contributes.slash[1].keywords",
+                "contributes.slash[2].keywords[1]",
+                "contributes.slash[3].icon",
+            ],
+            "校验期应报 keywords/icon 类型非法：{issues:?}"
+        );
+        // 加载期同口径：只投影合法兄弟。
+        let (accepted, _) =
+            accept_parts(&manifest.contributes, &manifest.permissions, &manifest.id);
+        let ids: Vec<&str> = accepted.slash.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["plugin:demo-pack:ok"]);
     }
 
     #[test]
