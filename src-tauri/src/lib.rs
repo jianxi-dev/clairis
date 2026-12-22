@@ -753,6 +753,8 @@ pub fn run() {
             commands::suggestion_cmd::suggestion_stale,
             docx_viewer::read_docx_document,
             docx_viewer::read_docx_structure_document,
+            docx_viewer::docx_stream_manifest,
+            docx_viewer::docx_stream_slice,
             xlsx_viewer::read_xlsx_document,
             xlsx_viewer::read_xlsx_model,
             pptx_viewer::read_pptx_document,

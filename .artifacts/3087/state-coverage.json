@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "stream-first-frame",
+      "screenshot": ".artifacts/3087/stream-slice-0.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T06:24:41Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "fallback-full-render",
+      "screenshot": ".artifacts/3087/fallback-full-render.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T06:24:41Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "cache-reopen-no-residue",
+      "screenshot": ".artifacts/3087/cache-reopen.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T06:24:41Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "corrupt-error-state",
+      "screenshot": ".artifacts/3087/corrupt-error-state.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T06:24:41Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

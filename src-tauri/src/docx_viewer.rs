@@ -7,11 +7,12 @@
 //! （`src-tauri/src/extension_packages.rs:1685`）：拒绝对路径 / `..` 穿越 /
 //! symlink 条目，条目数 / 单文件 / 总字节三条上限防 zip bomb。
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use tauri::ipc::Response;
 use tauri::AppHandle;
 
 use crate::errors::AppError;
@@ -706,6 +707,718 @@ pub async fn read_docx_structure_document(
             context: "docx".into(),
             message: format!("docx 结构解析任务失败：{e}"),
         })?
+}
+
+// ── 流式切片层（viewer-stream-open / #3087）────────────────────
+//
+// 全量 `renderAsync` 对 45.7MB document.xml 单条 parse ≈3s（主规格 A-21 硬底）。
+// 本层把 `w:body` 顶层块按累计原始 XML 字节切成 ≈3MB 的片，每片组装成**独立
+// 小 zip** 交前端逐片渲染：片 0 即首帧，后续片由 1.2 票渐现挂载。
+//
+// 切片扫描与结构层 `scan_body_structure` 同一游标口径（`w:body` 直子 `w:p` /
+// `w:tbl` / 空 `w:p`），保证 manifest 的 blockIndex 与 `DocxStructureUnit[]`
+// 逐块对齐；片边界只按字节累计，不重写 XML 语义。
+
+/// 每片累计原始 XML 字节上限（design D1：3MB → 每片工作单元 <1s longtask）。
+pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 3_000_000;
+
+/// 片 zip 内单个媒体条目大小上限（与 `MAX_ZIP_FILE_BYTES` 同口径，防 zip bomb）。
+pub(crate) const DOCX_STREAM_MEDIA_MAX_BYTES: u64 = MAX_ZIP_FILE_BYTES;
+
+/// 单个顶层块原始 XML 字节上限：超过则整份切片失败（回退全量路径），
+/// 避免「一个巨型块切不开」时静默产出无法渲染的片。
+pub(crate) const DOCX_STREAM_BLOCK_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// 一个切片：全局块区间 `[block_index_start, +block_count)`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxStreamSlice {
+    /// 片序号（0-based）。
+    pub index: u32,
+    /// 本片顶层块数。
+    pub block_count: u32,
+    /// 本片首个块在全文档的 0-based 全局块序号（与结构层 `blockIndex` 对齐）。
+    pub block_index_start: u32,
+}
+
+/// 切片清单：轻量元数据（<10KB），不含任何大字节。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxStreamManifest {
+    /// `word/document.xml` 解压后原始字节数。
+    pub total_xml_bytes: u64,
+    pub slices: Vec<DocxStreamSlice>,
+}
+
+/// 片 zip 组装结果：独立小 zip 字节。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxStreamSliceBytes {
+    pub bytes: Vec<u8>,
+}
+
+/// 顶层块游标：原始字节区间 + 全局块序号（与结构层 blockIndex 同口径）。
+#[derive(Debug, Clone, Copy)]
+struct TopLevelBlock {
+    start: usize,
+    end: usize,
+    block_index: u32,
+}
+
+pub fn scan_docx_stream_manifest(xml: &str) -> Result<DocxStreamManifest, AppError> {
+    let bytes = xml.as_bytes();
+    let blocks = scan_top_level_blocks(xml)?;
+    let mut slices: Vec<DocxStreamSlice> = Vec::new();
+    let mut iter = blocks.iter().peekable();
+    while let Some(first) = iter.next() {
+        let index = slices.len() as u32;
+        let block_index_start = first.block_index;
+        let mut block_count = 1u32;
+        let mut bytes_end = first.end;
+        while let Some(next) = iter.peek() {
+            let next_len = (next.end - next.start) as u64;
+            let cur_len = (bytes_end - first.start) as u64;
+            if cur_len + next_len > DOCX_STREAM_SLICE_BYTES && block_count > 0 {
+                break;
+            }
+            bytes_end = next.end;
+            block_count += 1;
+            iter.next();
+        }
+        slices.push(DocxStreamSlice {
+            index,
+            block_count,
+            block_index_start,
+        });
+    }
+
+    Ok(DocxStreamManifest {
+        total_xml_bytes: bytes.len() as u64,
+        slices,
+    })
+}
+
+/// 从已读到 Start 的位置跳到匹配 End，返回 End 之后的字节偏移。
+///
+/// 深度配平；遇到 EOF 视为畸形（返回错误，由调用方转成可回退错误）。
+fn skip_top_level_element(reader: &mut quick_xml::Reader<&[u8]>) -> Result<usize, AppError> {
+    use quick_xml::events::Event;
+
+    let mut depth = 1usize;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => {
+                return Err(validation(
+                    "docx 流式切片",
+                    format!(
+                        "document.xml 顶层块未闭合（位置 {}）",
+                        reader.error_position()
+                    ),
+                ));
+            }
+            Ok(Event::Start(_)) => depth += 1,
+            Ok(Event::End(_)) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(reader.buffer_position() as usize);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return Err(validation(
+                    "docx 流式切片",
+                    format!(
+                        "document.xml 顶层块解析失败（位置 {}）：{e}",
+                        reader.error_position()
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+/// 受限读取 zip 内指定条目为字节（条目名安全校验 + 大小上限）。
+fn read_zip_entry_bytes(
+    archive: &mut zip::ZipArchive<std::fs::File>,
+    name: &str,
+) -> Result<Option<Vec<u8>>, AppError> {
+    let mut entry = match archive.by_name(name) {
+        Ok(e) => e,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+        Err(e) => return Err(zip_err(&format!("读取 {name}"), e)),
+    };
+    let raw_name = entry.name().to_string();
+    if !is_safe_entry_name(&raw_name) {
+        return Err(validation(
+            "docx 流式切片",
+            format!("zip 条目包含非法路径：{raw_name}"),
+        ));
+    }
+    if entry.is_symlink() {
+        return Err(validation(
+            "docx 流式切片",
+            format!("zip 条目为符号链接，已拒绝：{raw_name}"),
+        ));
+    }
+    let declared = entry.size();
+    if declared > DOCX_STREAM_MEDIA_MAX_BYTES {
+        return Err(validation(
+            "docx 流式切片",
+            format!("条目 {raw_name} 声明大小 {declared} 超过上限"),
+        ));
+    }
+    let mut buf = Vec::with_capacity(declared as usize);
+    entry
+        .by_ref()
+        .take(DOCX_STREAM_MEDIA_MAX_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| io(&format!("读取 {raw_name}"), e))?;
+    if buf.len() as u64 > DOCX_STREAM_MEDIA_MAX_BYTES {
+        return Err(validation(
+            "docx 流式切片",
+            format!("条目 {raw_name} 实际解压超过上限"),
+        ));
+    }
+    Ok(Some(buf))
+}
+
+/// 解析 `word/_rels/document.xml.rels` 的 `Id` → `Target` 映射（相对 part 路径）。
+fn parse_document_rels(rels_xml: &str) -> std::collections::HashMap<String, String> {
+    use quick_xml::events::Event;
+
+    let mut map = std::collections::HashMap::new();
+    let mut reader = quick_xml::Reader::from_str(rels_xml);
+    reader.config_mut().trim_text(false);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                if e.local_name().as_ref() == b"Relationship" {
+                    let mut id = None;
+                    let mut target = None;
+                    for attr in e.attributes().filter_map(|a| a.ok()) {
+                        let key = attr.key.local_name();
+                        let value = String::from_utf8_lossy(&attr.value).into_owned();
+                        if key.as_ref().eq_ignore_ascii_case(b"Id") {
+                            id = Some(value);
+                        } else if key.as_ref().eq_ignore_ascii_case(b"Target") {
+                            target = Some(value);
+                        }
+                    }
+                    if let (Some(id), Some(target)) = (id, target) {
+                        map.insert(id, target);
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => {
+                tracing::warn!("docx 流式切片 rels 解析失败，按无媒体处理：{e}");
+                break;
+            }
+            Ok(_) => {}
+        }
+    }
+    map
+}
+
+/// 把 rels 里的 `Target`（相对 `word/`）解析为 zip 条目名（`/` 分隔）。
+fn resolve_rel_target(target: &str) -> Option<String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in trimmed.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => return None,
+            s => parts.push(s),
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut name = String::from("word/");
+    name.push_str(&parts.join("/"));
+    Some(name)
+}
+
+/// 收集片内 XML 引用的媒体条目名：`r:embed` / `r:id` / `r:link` 属性 → rels 目标。
+fn collect_slice_media(
+    slice_xml: &str,
+    rels: &std::collections::HashMap<String, String>,
+) -> Vec<String> {
+    use quick_xml::events::Event;
+
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    let mut reader = quick_xml::Reader::from_str(slice_xml);
+    reader.config_mut().trim_text(false);
+    loop {
+        let event = reader.read_event();
+        let Ok(event) = event else {
+            tracing::warn!("docx 流式切片媒体收集：片段解析失败，按无媒体处理");
+            break;
+        };
+        let start = match event {
+            Event::Start(e) | Event::Empty(e) => e,
+            Event::Eof => break,
+            _ => continue,
+        };
+        for attr in start.attributes().filter_map(|a| a.ok()) {
+            let key = attr.key.local_name();
+            if !key.as_ref().eq_ignore_ascii_case(b"embed")
+                && !key.as_ref().eq_ignore_ascii_case(b"id")
+                && !key.as_ref().eq_ignore_ascii_case(b"link")
+            {
+                continue;
+            }
+            let raw = String::from_utf8_lossy(&attr.value);
+            let id = match quick_xml::escape::unescape(&raw) {
+                Ok(c) => c.into_owned(),
+                Err(_) => continue,
+            };
+            let Some(target) = rels.get(&id) else {
+                continue;
+            };
+            let Some(entry) = resolve_rel_target(target) else {
+                continue;
+            };
+            if seen.insert(entry.clone()) {
+                out.push(entry);
+            }
+        }
+    }
+    out
+}
+
+/// 组装片 k 的独立小 zip。
+///
+/// 内容：`[Content_Types].xml`、`_rels/.rels`、`word/document.xml`（该片顶层块
+/// 包进 `<w:document><w:body>`，片尾附文档最终 `<w:sectPr>` 上下文）、
+/// `word/_rels/document.xml.rels`（整体复用）、`word/styles.xml` /
+/// `word/numbering.xml` / `word/settings.xml` / `word/theme/*`（存在时）、
+/// 该片 XML 引用到的媒体（按引用集去重）。
+pub fn build_docx_stream_slice(
+    path: &Path,
+    xml: &str,
+    manifest: &DocxStreamManifest,
+    index: u32,
+) -> Result<Vec<u8>, AppError> {
+    let slice = manifest.slices.get(index as usize).ok_or_else(|| {
+        validation(
+            "docx 流式切片",
+            format!("片序号 {index} 超出 manifest 范围"),
+        )
+    })?;
+
+    let blocks = scan_top_level_blocks(xml)?;
+    let start_block = slice.block_index_start as usize;
+    if start_block >= blocks.len() {
+        return Err(validation(
+            "docx 流式切片",
+            format!(
+                "片 {index} 起始块 {} 超出块总数 {}",
+                start_block,
+                blocks.len()
+            ),
+        ));
+    }
+    let end_block = (start_block + slice.block_count as usize).min(blocks.len());
+    let raw_start = blocks[start_block].start;
+    let raw_end = blocks[end_block - 1].end;
+    let slice_xml = &xml[raw_start..raw_end];
+
+    let file = std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| zip_err("打开 zip", e))?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(validation(
+            "docx 流式切片",
+            format!("zip 条目数 {} 超过上限 {MAX_ZIP_ENTRIES}", archive.len()),
+        ));
+    }
+
+    let rels_xml =
+        read_zip_entry_bytes(&mut archive, "word/_rels/document.xml.rels")?.unwrap_or_default();
+    let rels_text = String::from_utf8_lossy(&rels_xml);
+    let rels = parse_document_rels(&rels_text);
+    let media = collect_slice_media(slice_xml, &rels);
+
+    // 文档最终 sectPr：取最后一次出现的 `<w:sectPr>…</w:sectPr>`（body 直子或段落内）。
+    let final_sect_pr = extract_final_sect_pr(xml);
+    // 原文档根开标签：片根必须原样带入全部 xmlns:* / mc:Ignorable 等声明，
+    // 否则 docx-preview 的 DOMParser 报「Namespace prefix w on document is not defined」。
+    let document_open_tag = extract_document_open_tag(xml);
+
+    let document_xml = assemble_slice_document(
+        slice_xml,
+        final_sect_pr.as_deref(),
+        document_open_tag.as_deref(),
+    );
+
+    let mut out = Vec::new();
+    {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut out));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+
+        // 包级 rels：指向 word/document.xml（docx-preview 顶层 rels 兜底同此目标）。
+        write_entry(
+            &mut writer,
+            "[Content_Types].xml",
+            CONTENT_TYPES_XML.as_bytes(),
+            options,
+        )?;
+        write_entry(
+            &mut writer,
+            "_rels/.rels",
+            ROOT_RELS_XML.as_bytes(),
+            options,
+        )?;
+        write_entry(
+            &mut writer,
+            "word/document.xml",
+            document_xml.as_bytes(),
+            options,
+        )?;
+        write_entry(
+            &mut writer,
+            "word/_rels/document.xml.rels",
+            rels_xml.as_slice(),
+            options,
+        )?;
+
+        for name in [
+            "word/styles.xml",
+            "word/numbering.xml",
+            "word/settings.xml",
+            "word/fontTable.xml",
+        ] {
+            if let Some(bytes) = read_zip_entry_bytes(&mut archive, name)? {
+                write_entry(&mut writer, name, &bytes, options)?;
+            }
+        }
+        // theme/*：整体复用（存在时）。
+        for index_i in 0..archive.len() {
+            let entry_name = match archive.by_index(index_i) {
+                Ok(e) => e.name().to_string(),
+                Err(_) => continue,
+            };
+            if !entry_name.starts_with("word/theme/") || entry_name.ends_with('/') {
+                continue;
+            }
+            if let Some(bytes) = read_zip_entry_bytes(&mut archive, &entry_name)? {
+                write_entry(&mut writer, &entry_name, &bytes, options)?;
+            }
+        }
+        for entry in &media {
+            if let Some(bytes) = read_zip_entry_bytes(&mut archive, entry)? {
+                write_entry(&mut writer, entry, &bytes, options)?;
+            }
+        }
+        writer.finish().map_err(|e| zip_err("写出片 zip", e))?;
+    }
+    Ok(out)
+}
+
+fn write_entry<W: std::io::Write + std::io::Seek>(
+    writer: &mut zip::ZipWriter<W>,
+    name: &str,
+    bytes: &[u8],
+    options: zip::write::SimpleFileOptions,
+) -> Result<(), AppError> {
+    writer
+        .start_file(name, options)
+        .map_err(|e| zip_err(&format!("写入 {name}"), e))?;
+    writer
+        .write_all(bytes)
+        .map_err(|e| io(&format!("写入 {name}"), e))?;
+    Ok(())
+}
+
+/// 扫描 `w:body` 顶层块区间（manifest 与 slice 共用，口径一致）。
+fn scan_top_level_blocks(xml: &str) -> Result<Vec<TopLevelBlock>, AppError> {
+    use quick_xml::events::Event;
+
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    let mut blocks: Vec<TopLevelBlock> = Vec::new();
+    let mut in_body = false;
+    let mut block_index: u32 = 0;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => {
+                let name = e.local_name();
+                if !in_body {
+                    if name.as_ref() == b"body" {
+                        in_body = true;
+                    }
+                    continue;
+                }
+                match name.as_ref() {
+                    b"p" => {
+                        let start = reader.buffer_position() as usize - e.len() - 2;
+                        let end = skip_top_level_element(&mut reader)?;
+                        if end > start {
+                            let len = (end - start) as u64;
+                            if len > DOCX_STREAM_BLOCK_MAX_BYTES {
+                                return Err(validation(
+                                    "docx 流式切片",
+                                    format!(
+                                        "单个顶层块 {len} 字节超过上限 {}",
+                                        DOCX_STREAM_BLOCK_MAX_BYTES
+                                    ),
+                                ));
+                            }
+                            blocks.push(TopLevelBlock {
+                                start,
+                                end,
+                                block_index,
+                            });
+                            block_index += 1;
+                        }
+                    }
+                    b"tbl" => {
+                        let start = reader.buffer_position() as usize - e.len() - 2;
+                        let end = skip_top_level_element(&mut reader)?;
+                        if end > start {
+                            let len = (end - start) as u64;
+                            if len > DOCX_STREAM_BLOCK_MAX_BYTES {
+                                return Err(validation(
+                                    "docx 流式切片",
+                                    format!(
+                                        "单个顶层块 {len} 字节超过上限 {}",
+                                        DOCX_STREAM_BLOCK_MAX_BYTES
+                                    ),
+                                ));
+                            }
+                            let raw = &xml.as_bytes()[start..end];
+                            if raw.windows(5).any(|w| w == b"<w:tr") {
+                                blocks.push(TopLevelBlock {
+                                    start,
+                                    end,
+                                    block_index,
+                                });
+                                block_index += 1;
+                            }
+                        }
+                    }
+                    _ => {
+                        skip_top_level_element(&mut reader)?;
+                    }
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                if in_body && e.local_name().as_ref() == b"p" {
+                    let end = reader.buffer_position() as usize;
+                    let start = end - e.len() - 3;
+                    if end > start {
+                        blocks.push(TopLevelBlock {
+                            start,
+                            end,
+                            block_index,
+                        });
+                        block_index += 1;
+                    }
+                }
+            }
+            Ok(Event::End(e)) => {
+                if in_body && e.local_name().as_ref() == b"body" {
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return Err(validation(
+                    "docx 流式切片",
+                    format!(
+                        "document.xml 解析失败（位置 {}）：{e}",
+                        reader.error_position()
+                    ),
+                ));
+            }
+        }
+    }
+    if !in_body {
+        return Err(validation(
+            "docx 流式切片",
+            "document.xml 缺少 w:body，无法切片",
+        ));
+    }
+    Ok(blocks)
+}
+
+/// 取文档最后一个 `<w:sectPr>…</w:sectPr>` 原始片段（无则 None）。
+fn extract_final_sect_pr(xml: &str) -> Option<String> {
+    let bytes = xml.as_bytes();
+    let needle = b"<w:sectPr";
+    let close = b"</w:sectPr>";
+    let mut last_start = None;
+    let mut i = 0usize;
+    while i + needle.len() <= bytes.len() {
+        if &bytes[i..i + needle.len()] == needle {
+            last_start = Some(i);
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    let start = last_start?;
+    let rel = &bytes[start..];
+    let end_rel = rel.windows(close.len()).position(|w| w == close)? + close.len();
+    Some(String::from_utf8_lossy(&rel[..end_rel]).into_owned())
+}
+
+/// 取原文档根开标签 `<w:document …>`（含全部 xmlns:* 与 mc:Ignorable 等属性，无则 None）。
+fn extract_document_open_tag(xml: &str) -> Option<String> {
+    let bytes = xml.as_bytes();
+    let needle = b"<w:document";
+    let start = xml.find("<w:document")?;
+    let mut i = start + needle.len();
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == q {
+                    quote = None;
+                }
+            }
+            None => match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'>' => return Some(xml[start..=i].to_string()),
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 把片内顶层块包成完整 `word/document.xml`：原文档根开标签 + `<w:body>` + 块 + 片尾 sectPr。
+fn assemble_slice_document(
+    slice_xml: &str,
+    final_sect_pr: Option<&str>,
+    document_open_tag: Option<&str>,
+) -> String {
+    let mut out = String::with_capacity(slice_xml.len() + 256);
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n");
+    match document_open_tag {
+        Some(tag) => out.push_str(tag),
+        None => out.push_str("<w:document>"),
+    }
+    out.push_str("<w:body>");
+    out.push_str(slice_xml);
+    if let Some(sect) = final_sect_pr {
+        out.push_str(sect);
+    }
+    out.push_str("</w:body></w:document>");
+    out
+}
+
+/// 片 zip 的 `[Content_Types].xml`：覆盖 rels / xml / 常见媒体后缀 + 主文档 / 样式 /
+/// 编号 / 设置 / 主题。docx-preview 只读不校验，但保留合法声明避免解析歧义。
+const CONTENT_TYPES_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n\
+<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\r\n\
+<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\r\n\
+<Default Extension=\"xml\" ContentType=\"application/xml\"/>\r\n\
+<Default Extension=\"png\" ContentType=\"image/png\"/>\r\n\
+<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>\r\n\
+<Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>\r\n\
+<Default Extension=\"gif\" ContentType=\"image/gif\"/>\r\n\
+<Default Extension=\"bmp\" ContentType=\"image/bmp\"/>\r\n\
+<Default Extension=\"tiff\" ContentType=\"image/tiff\"/>\r\n\
+<Default Extension=\"emf\" ContentType=\"image/x-emf\"/>\r\n\
+<Default Extension=\"wmf\" ContentType=\"image/x-wmf\"/>\r\n\
+<Default Extension=\"svg\" ContentType=\"image/svg+xml\"/>\r\n\
+<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\r\n\
+<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>\r\n\
+<Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>\r\n\
+<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>\r\n\
+<Override PartName=\"/word/fontTable.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml\"/>\r\n\
+<Override PartName=\"/word/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>\r\n\
+</Types>";
+
+/// 片 zip 的包级 rels：officeDocument → word/document.xml。
+const ROOT_RELS_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n\
+<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\r\n\
+<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\r\n\
+</Relationships>";
+
+/// 流式切片清单入口：受限解包 `word/document.xml` 后扫描顶层块切片。
+pub fn read_docx_stream_manifest(path: &Path) -> Result<DocxStreamManifest, AppError> {
+    let xml = extract_docx_document_xml(path)?;
+    scan_docx_stream_manifest(&xml)
+}
+
+pub fn read_docx_stream_slice(
+    path: &Path,
+    index: u32,
+    block_index_start: Option<u32>,
+    block_count: Option<u32>,
+) -> Result<DocxStreamSliceBytes, AppError> {
+    let xml = extract_docx_document_xml(path)?;
+    let bytes = match (block_index_start, block_count) {
+        (Some(start), Some(count)) => {
+            let manifest = DocxStreamManifest {
+                total_xml_bytes: xml.len() as u64,
+                slices: vec![DocxStreamSlice {
+                    index,
+                    block_count: count,
+                    block_index_start: start,
+                }],
+            };
+            build_docx_stream_slice(path, &xml, &manifest, index)?
+        }
+        _ => {
+            let manifest = scan_docx_stream_manifest(&xml)?;
+            build_docx_stream_slice(path, &xml, &manifest, index)?
+        }
+    };
+    Ok(DocxStreamSliceBytes { bytes })
+}
+
+/// 只读查看入口：流式切片清单（viewer-stream-open #3087）。
+#[tauri::command]
+pub async fn docx_stream_manifest(
+    app: AppHandle,
+    path: String,
+) -> Result<DocxStreamManifest, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || read_docx_stream_manifest(&target))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "docx".into(),
+            message: format!("docx 流式切片任务失败：{e}"),
+        })?
+}
+
+/// 只读查看入口：按需组装片 zip 字节（viewer-stream-open #3087）。
+///
+/// 返回 `tauri::ipc::Response`：Tauri 2 把其载荷作为**原始字节**传给前端
+/// （`invoke<ArrayBuffer>`），而非 `Vec<u8>` 的 serde JSON 数字数组——后者每字节
+/// ~4 字符，0.2MB 片会膨胀到 ~1MB JSON，且前端拿到的是 `number[]`，docx-preview
+/// 的 `parseAsync` 无法识别。
+#[tauri::command]
+pub async fn docx_stream_slice(
+    app: AppHandle,
+    path: String,
+    index: u32,
+    block_index_start: Option<u32>,
+    block_count: Option<u32>,
+) -> Result<Response, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    let bytes = tokio::task::spawn_blocking(move || {
+        read_docx_stream_slice(&target, index, block_index_start, block_count)
+    })
+    .await
+    .map_err(|e| AppError::Validation {
+        context: "docx".into(),
+        message: format!("docx 流式切片任务失败：{e}"),
+    })??;
+    Ok(Response::new(bytes.bytes))
 }
 
 /// 表样式表：`styleId` → （`basedOn`, 边框）；`default` 为 `w:default="1"` 的表格样式 id。
@@ -2759,6 +3472,374 @@ mod tests {
         let headings = count_headings(&units);
         eprintln!("[2999] 真实文档标题数 = {headings}");
         assert!(headings > 100, "真实文档大纲应非空，got {headings}");
+    }
+
+    // ── 流式切片层（viewer-stream-open #3087）────────────────────
+
+    #[test]
+    fn stream_manifest_slice_boundaries_align_with_structure_units() {
+        let units = read_docx_structure(&fidelity_fixture()).expect("结构解析");
+        let xml = extract_docx_document_xml(&fidelity_fixture()).expect("解包");
+        let manifest = scan_docx_stream_manifest(&xml).expect("切片扫描");
+        assert_eq!(manifest.total_xml_bytes as usize, xml.len());
+        let total_blocks: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
+        assert_eq!(
+            total_blocks as usize,
+            units.len(),
+            "分片块数合计应等于结构层单元数"
+        );
+        assert_eq!(manifest.slices[0].block_index_start, 0);
+        for w in manifest.slices.windows(2) {
+            assert_eq!(
+                w[0].block_index_start + w[0].block_count,
+                w[1].block_index_start,
+                "相邻片块区间应首尾相接"
+            );
+        }
+        let last = manifest.slices.last().expect("至少一片");
+        assert_eq!(
+            last.block_index_start + last.block_count,
+            units.len() as u32
+        );
+    }
+
+    #[test]
+    fn stream_manifest_respects_slice_byte_budget() {
+        let mut body = String::from("<w:document><w:body>");
+        for i in 0..40 {
+            body.push_str(&format!(
+                "<w:p><w:r><w:t>{}</w:t></w:r></w:p>",
+                "x".repeat(200_000 + i * 1000)
+            ));
+        }
+        body.push_str("</w:body></w:document>");
+        let manifest = scan_docx_stream_manifest(&body).expect("切片扫描");
+        assert!(manifest.slices.len() > 1, "40 个大段应切成多片");
+        for s in &manifest.slices {
+            assert!(s.block_count >= 1);
+        }
+        let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
+        assert_eq!(total, 40);
+    }
+
+    #[test]
+    fn stream_manifest_rejects_malformed_xml() {
+        let xml = "<w:document><w:body><w:p><w:r><w:t>未闭合</w:t></w:r>";
+        let err = scan_docx_stream_manifest(xml).expect_err("未闭合块应报错");
+        let _ = &err;
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        let no_body = "<w:document><w:other/></w:document>";
+        assert!(
+            scan_docx_stream_manifest(no_body).is_err(),
+            "缺 w:body 应报错"
+        );
+    }
+
+    #[test]
+    fn stream_slice_zip_packs_only_referenced_media() {
+        let dir = temp_dir("stream-slice");
+        let path = dir.path().join("media.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>
+            <w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="rId5"/></wp:inline></w:drawing></w:r></w:p>
+            <w:p><w:r><w:t>乙</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+  <Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image2.png"/>
+</Relationships>"#;
+        build_zip(
+            &path,
+            &[
+                ("word/document.xml", document.as_bytes()),
+                ("word/_rels/document.xml.rels", rels.as_bytes()),
+                ("word/styles.xml", b"<w:styles/>"),
+                ("word/media/image1.png", b"PNG-REFERENCED"),
+                ("word/media/image2.png", b"PNG-UNREFERENCED"),
+            ],
+        );
+
+        let xml = extract_docx_document_xml(&path).expect("解包");
+        let manifest = scan_docx_stream_manifest(&xml).expect("切片扫描");
+        let bytes = build_docx_stream_slice(&path, &xml, &manifest, 0).expect("组装片 0");
+
+        let cursor = std::io::Cursor::new(bytes);
+        let mut zip = zip::ZipArchive::new(cursor).expect("片 zip 应可打开");
+        let names: Vec<String> = (0..zip.len())
+            .filter_map(|i| zip.by_index(i).ok().map(|e| e.name().to_string()))
+            .collect();
+        for required in [
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "word/document.xml",
+            "word/_rels/document.xml.rels",
+            "word/styles.xml",
+            "word/media/image1.png",
+        ] {
+            assert!(
+                names.iter().any(|n| n == required),
+                "缺少 {required}：{names:?}"
+            );
+        }
+        assert!(
+            !names.iter().any(|n| n == "word/media/image2.png"),
+            "未引用的媒体不得打包：{names:?}"
+        );
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        assert!(
+            doc_xml.starts_with("<?xml"),
+            "片 document.xml 应有 XML 声明"
+        );
+        let root_open = doc_xml
+            .find("<w:document")
+            .and_then(|s| doc_xml[s..].find('>').map(|e| &doc_xml[s..s + e + 1]))
+            .expect("片根开标签");
+        assert!(
+            root_open.contains("xmlns:w=") && root_open.contains("xmlns:r="),
+            "片根应带入原文档 xmlns 声明：{root_open}"
+        );
+        assert!(doc_xml.contains("<w:body>"));
+        assert!(doc_xml.contains("r:embed=\"rId5\""));
+        assert!(doc_xml.contains("</w:body></w:document>"));
+    }
+
+    #[test]
+    fn stream_slice_appends_final_sect_pr_context() {
+        let dir = temp_dir("stream-sect");
+        let path = dir.path().join("sect.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:r><w:t>正文</w:t></w:r></w:p>
+            <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1800" w:bottom="1440" w:left="1800"/></w:sectPr>
+        </w:body></w:document>"#;
+        build_zip(&path, &[("word/document.xml", document.as_bytes())]);
+
+        let xml = extract_docx_document_xml(&path).expect("解包");
+        let manifest = scan_docx_stream_manifest(&xml).expect("切片扫描");
+        let bytes = build_docx_stream_slice(&path, &xml, &manifest, 0).expect("组装片 0");
+        let cursor = std::io::Cursor::new(bytes);
+        let mut zip = zip::ZipArchive::new(cursor).expect("片 zip");
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        assert!(
+            doc_xml.contains("<w:sectPr>"),
+            "片 document.xml 片尾应附最终 sectPr 上下文"
+        );
+    }
+
+    #[test]
+    fn stream_slice_out_of_range_index_is_rejected() {
+        let xml = "<w:document><w:body><w:p><w:r><w:t>x</w:t></w:r></w:p></w:body></w:document>";
+        let manifest = scan_docx_stream_manifest(xml).expect("切片扫描");
+        let dir = temp_dir("stream-range");
+        let path = dir.path().join("d.docx");
+        build_zip(&path, &[("word/document.xml", xml.as_bytes())]);
+        let err = build_docx_stream_slice(&path, xml, &manifest, 9).expect_err("越界片应报错");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn stream_slice_real_fixture_roundtrip() {
+        let path = fidelity_fixture();
+        let manifest = read_docx_stream_manifest(&path).expect("真实夹具切片");
+        let xml = extract_docx_document_xml(&path).expect("解包");
+        let units = read_docx_structure(&path).expect("结构解析");
+        let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
+        assert_eq!(total as usize, units.len());
+        let bytes = read_docx_stream_slice(&path, 0, None, None).expect("组装片 0");
+
+        let cursor = std::io::Cursor::new(bytes.bytes);
+        let mut zip = zip::ZipArchive::new(cursor).expect("片 zip");
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        assert!(doc_xml.contains("Sample Fidelity Document"));
+        assert!(zip.by_name("word/media/image1.png").is_ok());
+        let root_open = doc_xml
+            .find("<w:document")
+            .and_then(|s| doc_xml[s..].find('>').map(|e| &doc_xml[s..s + e + 1]))
+            .expect("片根开标签");
+        assert!(
+            root_open.contains("xmlns:w="),
+            "片根应带 xmlns:w：{root_open}"
+        );
+        assert!(
+            root_open.contains("xmlns:r="),
+            "片根应带 xmlns:r：{root_open}"
+        );
+        let body_inner = doc_xml
+            .split_once("<w:body>")
+            .and_then(|(_, rest)| rest.rsplit_once("</w:body>"))
+            .map(|(inner, _)| inner)
+            .expect("片 body 内容");
+        assert!(
+            body_inner.starts_with("<w:p")
+                || body_inner.starts_with("<w:tbl")
+                || body_inner.starts_with("<w:p/>"),
+            "片 document.xml 应以块边界标签开头：{}",
+            &body_inner[..body_inner.len().min(40)]
+        );
+    }
+
+    #[test]
+    fn stream_slice_preserves_root_mc_ignorable() {
+        let dir = temp_dir("stream-root");
+        let path = dir.path().join("mc.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" mc:Ignorable="w14"><w:body>
+            <w:p><w:r><w:t>甲</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        build_zip(&path, &[("word/document.xml", document.as_bytes())]);
+
+        let xml = extract_docx_document_xml(&path).expect("解包");
+        let manifest = scan_docx_stream_manifest(&xml).expect("切片扫描");
+        let bytes = build_docx_stream_slice(&path, &xml, &manifest, 0).expect("组装片 0");
+        let cursor = std::io::Cursor::new(bytes);
+        let mut zip = zip::ZipArchive::new(cursor).expect("片 zip");
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        let root_open = doc_xml
+            .find("<w:document")
+            .and_then(|s| doc_xml[s..].find('>').map(|e| &doc_xml[s..s + e + 1]))
+            .expect("片根开标签");
+        assert!(
+            root_open.contains("mc:Ignorable=\"w14\""),
+            "片根应保留 mc:Ignorable：{root_open}"
+        );
+        assert!(
+            root_open.contains("xmlns:w14="),
+            "片根应保留 xmlns:w14：{root_open}"
+        );
+    }
+
+    #[test]
+    fn stream_slice_first_block_self_closing_paragraph_boundary() {
+        // 回归（#3087 review major-1）：片 0 首块为自闭合 `<w:p/>` 时，Empty 分支
+        // 的 start 偏移必须正好落在 `<`，否则片 document.xml 首字节不是 `<w:p/>`
+        // （差 1 字节 → 片首块被削掉 `<`，docx-preview 解析失败）。
+        let dir = temp_dir("stream-empty-p");
+        let path = dir.path().join("empty-p.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:r><w:t>前</w:t></w:r></w:p>
+            <w:p/>
+            <w:p><w:r><w:t>后</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        build_zip(&path, &[("word/document.xml", document.as_bytes())]);
+
+        let bytes = read_docx_stream_slice(&path, 0, None, None).expect("组装片 0");
+        let cursor = std::io::Cursor::new(bytes.bytes);
+        let mut zip = zip::ZipArchive::new(cursor).expect("片 zip");
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        let body_inner = doc_xml
+            .split_once("<w:body>")
+            .and_then(|(_, rest)| rest.rsplit_once("</w:body>"))
+            .map(|(inner, _)| inner)
+            .expect("片 body 内容");
+        assert!(
+            body_inner.starts_with("<w:p>"),
+            "片首块应为普通段：{}",
+            &body_inner[..body_inner.len().min(60)]
+        );
+        assert!(
+            body_inner.contains("<w:p/>"),
+            "片内应含自闭合空段：{}",
+            &body_inner[..body_inner.len().min(120)]
+        );
+        let manifest = read_docx_stream_manifest(&path).expect("切片扫描");
+        let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
+        assert_eq!(total, 3, "空段与普通段都计块");
+    }
+
+    #[test]
+    fn stream_slice_first_block_self_closing_is_exact() {
+        // 回归（#3087 review major-1）：片 0 首块就是自闭合 `<w:p/>`，
+        // 片 document.xml 的 body 内容必须以 `<w:p/>` 开头（偏移差 1 字节即失败）。
+        let dir = temp_dir("stream-empty-first");
+        let path = dir.path().join("empty-first.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p/><w:p><w:r><w:t>后</w:t></w:r></w:p></w:body></w:document>"#;
+        build_zip(&path, &[("word/document.xml", document.as_bytes())]);
+
+        let bytes = read_docx_stream_slice(&path, 0, None, None).expect("组装片 0");
+        let cursor = std::io::Cursor::new(bytes.bytes);
+        let mut zip = zip::ZipArchive::new(cursor).expect("片 zip");
+        let mut doc_xml = String::new();
+        zip.by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut doc_xml)
+            .unwrap();
+        let body_inner = doc_xml
+            .split_once("<w:body>")
+            .and_then(|(_, rest)| rest.rsplit_once("</w:body>"))
+            .map(|(inner, _)| inner)
+            .expect("片 body 内容");
+        assert!(
+            body_inner.starts_with("<w:p/>"),
+            "片首块必须以 <w:p/> 开头：{}",
+            &body_inner[..body_inner.len().min(40)]
+        );
+    }
+
+    #[test]
+    fn stream_manifest_empty_table_does_not_shift_block_index() {
+        let dir = temp_dir("stream-empty-tbl");
+        let path = dir.path().join("empty-tbl.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:r><w:t>甲</w:t></w:r></w:p>
+            <w:tbl><w:tblPr><w:tblW w:type="auto"/></w:tblPr></w:tbl>
+            <w:p><w:r><w:t>乙</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        build_zip(&path, &[("word/document.xml", document.as_bytes())]);
+
+        let manifest = read_docx_stream_manifest(&path).expect("切片扫描");
+        let units = read_docx_structure(&path).expect("结构解析");
+        let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
+        assert_eq!(
+            total as usize,
+            units.len(),
+            "空表不计块，manifest 块数应等于结构层单元数"
+        );
+        let xml = extract_docx_document_xml(&path).expect("解包");
+        let blocks = scan_top_level_blocks(&xml).expect("扫描顶层块");
+        let raw_start = blocks[0].start;
+        assert_eq!(blocks.len(), 2, "空表不计块：{:?}", blocks);
+        let slice0_xml = &xml[blocks[0].start..blocks[0].end];
+        assert!(slice0_xml.contains("甲") && !slice0_xml.contains("乙"));
+        let slice1_xml = &xml[blocks[1].start..blocks[1].end];
+        assert!(slice1_xml.contains("乙"));
+    }
+
+    #[test]
+    fn stream_slice_falls_back_to_bare_root_when_open_tag_missing() {
+        let doc = assemble_slice_document("<w:p/>", None, None);
+        assert!(
+            doc.contains("<w:document><w:body>"),
+            "无根声明时应回退裸标签：{doc}"
+        );
+    }
+
+    #[test]
+    fn extract_document_open_tag_handles_gt_inside_attribute() {
+        let xml = r#"<w:document xmlns:w="a>b" mc:Ignorable="w14"><w:body/>"#;
+        assert_eq!(
+            extract_document_open_tag(xml).as_deref(),
+            Some(r#"<w:document xmlns:w="a>b" mc:Ignorable="w14">"#)
+        );
+        assert_eq!(extract_document_open_tag("<w:body/>"), None);
     }
 
     #[test]

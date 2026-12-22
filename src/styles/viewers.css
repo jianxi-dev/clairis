@@ -338,6 +338,13 @@
   transition: zoom 120ms ease;
 }
 
+/* 1.2 分片容器预留（viewer-stream-open #3087）：片 0 首帧即此容器，片内结构仍是
+ * section.docx > article；片 1+ 由 1.2 挂载，未挂载区无占位、无白屏。 */
+.docx-slice {
+  width: 100%;
+  max-width: 100%;
+}
+
 .docx-body section.docx {
   /* 纸张不撑破视口：超宽内容由外层滚动容器横向滚动。
    * 页面宽度跟随页面宽度滑块（--type-measure，由状态栏滑块 / 设置页驱动）：
