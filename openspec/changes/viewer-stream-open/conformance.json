@@ -1,0 +1,106 @@
+{
+  "change": "viewer-stream-open",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "超大 docx 流式首帧全保真（对账 #1 / #2 / #5）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "33MB 首帧全保真 ≤1.5s",
+          "kind": "exact",
+          "assert": "打开 33MB docx（`document.xml` 45.7MB），首帧（片 0 渲染完成首帧绘制）≤1.5s，且首屏含真实样式 / 表格 / 图片 / 编号（无简化占位；改前全量管线首屏 6.4–9.8s、3s 白等）",
+          "source": "实测:perf-baseline;决策:D1"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "完整内容 ≤8s",
+          "kind": "exact",
+          "assert": "全部分片挂载完成 ≤8s（15 片 × 每片工作单元 ≈620ms + 开销预算，design D1/Risks）",
+          "source": "决策:D1;决策:D2"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "全程无 >1s 长任务",
+          "kind": "exact",
+          "assert": "打开到完整挂载全程 `PerformanceObserver('longtask')` 无 >1s 记录（每片工作单元 ≈620ms < 1s；改前 parseAsync 3s 单条长任务）",
+          "source": "决策:D1;决策:D5"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "内存峰值 ≤512MB",
+          "kind": "exact",
+          "assert": "打开 33MB docx 全程 `performance.memory` 峰值 ≤512MB（改前负载下 493MB 已贴近；逐片释放纪律见 design D2）",
+          "source": "实测:perf-baseline;决策:D2"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "分片渐现与滚动补片（对账 #3）",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "滚动到底正文完整",
+          "kind": "state-machine",
+          "assert": "打开 33MB docx 滚动到底，正文 DOM 增长到全量（>15 万节点）内容不缺失",
+          "source": "实测:perf-baseline;决策:D2"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "滚动补片 ≤2s",
+          "kind": "state-machine",
+          "assert": "首帧后立即滚动到未挂载中部区，该处内容 ≤2s 出现（滚动处优先跳过队列）",
+          "source": "决策:D2"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "渐现过程可见",
+          "kind": "state-machine",
+          "assert": "首帧后 DOM 随分片挂载单调增长（≥2 次观测节点数递增），无空白死等",
+          "source": "决策:D2"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "编号跨片连续（对账 #4）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "跨片编号连续",
+          "kind": "exact",
+          "assert": "合成测试 docx（编号列表横跨片边界，>3MB）打开完整挂载后，跨片列表编号连续（如片 0 末项 12、片 1 首项 13），无重启",
+          "source": "决策:D3"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "降级回退与全格式定标（对账 #6 / #7）",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "切片失败回退",
+          "kind": "state-machine",
+          "assert": "切片扫描或片 zip 组装失败时状态迁移「流式 → 全量回退」完成打开（不白屏、不拒绝）；损坏文件展示既有错误态文案「无法读取文件」",
+          "source": "决策:D1"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "全格式首帧台账落档",
+          "kind": "exact",
+          "assert": "`.artifacts/perf-baseline/format-first-frame.md` + 原始 JSON 存在，含 pdf 应用内首帧、大 pptx / 大 xlsx 首帧实测数字与逐格式判定（≤1.5s 口径；html 维持 A-22 口径）；缺口处置（达标收档 / 追加票 / 另立 change）有结论",
+          "source": "决策:D4"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "常规文件回归不变",
+          "kind": "exact",
+          "assert": "常规 docx（1.6MB / 9.2MB）打开行为与首屏指标不劣于改前基线（289–500ms 量级）",
+          "source": "实测:perf-baseline;决策:D5"
+        }
+      ]
+    }
+  ]
+}
