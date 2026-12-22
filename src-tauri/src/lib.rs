@@ -745,6 +745,8 @@ pub fn run() {
             commands::browser_task_cmd::browser_task_list,
             commands::browser_task_cmd::browser_task_get,
             commands::browser_task_cmd::browser_task_cancel,
+            commands::browser_task_cmd::browser_task_pause,
+            commands::browser_task_cmd::browser_task_resume,
             commands::suggestion_cmd::suggestions_list,
             commands::suggestion_cmd::suggestion_reject,
             commands::suggestion_cmd::suggestion_accept,

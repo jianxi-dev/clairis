@@ -727,8 +727,34 @@ function BrowserTaskPanel() {
                   {browserTaskStatusLabel(task.status)}
                 </span>
               </button>
-              {running && (
-                <div className="flex justify-end px-1.5 pb-1">
+              {(running || task.status === "paused") && (
+                <div className="flex justify-end gap-1 px-1.5 pb-1">
+                  {running && (
+                    <button
+                      type="button"
+                      data-browser-task-pause
+                      onClick={() =>
+                        void useAiEntryStore.getState().pauseBrowserTask(task.id)
+                      }
+                      className="rounded px-1.5 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                    >
+                      暂停
+                    </button>
+                  )}
+                  {task.status === "paused" && (
+                    <button
+                      type="button"
+                      data-browser-task-resume
+                      onClick={() =>
+                        void useAiEntryStore
+                          .getState()
+                          .resumeBrowserTask(task.id)
+                      }
+                      className="rounded px-1.5 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                    >
+                      继续
+                    </button>
+                  )}
                   <button
                     type="button"
                     data-browser-task-cancel

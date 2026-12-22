@@ -425,9 +425,11 @@ interface AiEntryState {
   loadEvidenceCards: () => Promise<void>;
   saveEvidenceCard: (unit: EvidenceUnit | EvidenceCard) => Promise<void>;
   deleteEvidenceCard: (id: string) => Promise<void>;
-  // 浏览器任务（票 3.1）
+  // 浏览器任务（票 3.1 / 3.3）
   loadBrowserTasks: () => Promise<void>;
   cancelBrowserTask: (id: string) => Promise<void>;
+  pauseBrowserTask: (id: string) => Promise<void>;
+  resumeBrowserTask: (id: string) => Promise<void>;
   // 浏览器动作待确认队列（票 2.2）
   loadBrowserActions: () => Promise<void>;
   confirmBrowserAction: (id: string, destination?: string) => Promise<void>;
@@ -846,6 +848,22 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       if (!isTauriEnv()) return;
       await invoke("browser_task_cancel", { id }).catch(() => {
         // 取消失败不打断界面；下次刷新仍以磁盘状态为准。
+      });
+      await get().loadBrowserTasks();
+    },
+
+    pauseBrowserTask: async (id) => {
+      if (!isTauriEnv()) return;
+      await invoke("browser_task_pause", { id }).catch(() => {
+        // 暂停失败不打断界面；下次刷新仍以磁盘状态为准。
+      });
+      await get().loadBrowserTasks();
+    },
+
+    resumeBrowserTask: async (id) => {
+      if (!isTauriEnv()) return;
+      await invoke("browser_task_resume", { id }).catch(() => {
+        // 继续失败（如已终态）不打断界面；下次刷新仍以磁盘状态为准。
       });
       await get().loadBrowserTasks();
     },
