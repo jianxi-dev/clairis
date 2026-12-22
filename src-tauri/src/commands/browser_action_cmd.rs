@@ -279,6 +279,106 @@ pub fn record_audit_at(base: &Path, line: &AuditLine) -> Result<(), AppError> {
     Ok(())
 }
 
+/// 下载目的地白名单（票 3.1 / D5）：`downloads` 默认，`inbox` 为独立显式 staging。
+pub fn normalize_destination(destination: Option<&str>) -> Result<&'static str, AppError> {
+    match destination.map(str::trim).unwrap_or("") {
+        "" | "downloads" => Ok("downloads"),
+        "inbox" => Ok("inbox"),
+        other => Err(validation(
+            "browser_action_download",
+            format!("不支持的目的地: {other}（仅 downloads / inbox）"),
+        )),
+    }
+}
+
+/// 解析目的地目录（纯函数，便于单测）：`app_config_dir` 是应用配置根（inbox 在其下）；
+/// `downloads_dir` 是系统下载目录（缺省由调用方回退临时目录）。
+pub fn destination_dir_at(
+    app_config_dir: &Path,
+    downloads_dir: &Path,
+    destination: Option<&str>,
+) -> Result<(String, PathBuf), AppError> {
+    let choice = normalize_destination(destination)?;
+    let dir = match choice {
+        "downloads" => downloads_dir.to_path_buf(),
+        _ => app_config_dir.join("inbox"),
+    };
+    Ok((choice.to_string(), dir))
+}
+
+/// URL 路径末段 → 净化后的下载文件名（D5）：百分号解码 + 剥 `/` `\` `..` 与控制字符，
+/// 空 / `.` / `..` 回落 `download`。
+pub fn sanitize_download_name(url: &str) -> String {
+    let raw = url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.path().rsplit('/').next().map(str::to_string))
+        .unwrap_or_default();
+    let decoded = crate::commands::browser_cmd::percent_decode(&raw);
+    let mut out = String::new();
+    for ch in decoded.chars() {
+        if ch.is_control() || ch == '/' || ch == '\\' {
+            continue;
+        }
+        out.push(ch);
+    }
+    while out.contains("..") {
+        out = out.replace("..", "_");
+    }
+    let trimmed = out.trim().trim_matches('.').to_string();
+    if trimmed.is_empty() {
+        "download".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn is_under_root(path: &Path, root: &Path) -> bool {
+    let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let r = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    p.starts_with(&r)
+}
+
+/// source root 防护（D5）：目标目录若落在任一已登记 source root 内 →
+/// `destination_forbidden`；只读 sources.json，绝不写入。
+pub fn ensure_not_source_root(base: &Path, dir: &Path) -> Result<(), AppError> {
+    let sources = match crate::sources::load_sources(base) {
+        Ok(file) => file.sources,
+        Err(_) => Vec::new(),
+    };
+    for source in sources {
+        for root in &source.roots {
+            let root_path = PathBuf::from(root);
+            if is_under_root(dir, &root_path) {
+                return Err(validation(
+                    "browser_action_download",
+                    format!(
+                        "destination_forbidden: 目的地不得位于数据源根目录内（{}）",
+                        source.id
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 计算下载目标文件路径（纯函数，便于单测）：校验目的地、建目录、source root 防护、
+/// 文件名净化 + 重名自增（`unique_path`）。
+pub fn resolve_download_path_at(
+    base: &Path,
+    app_config_dir: &Path,
+    downloads_dir: &Path,
+    url: &str,
+    destination: Option<&str>,
+) -> Result<(String, PathBuf), AppError> {
+    let (choice, dir) = destination_dir_at(app_config_dir, downloads_dir, destination)?;
+    std::fs::create_dir_all(&dir)?;
+    ensure_not_source_root(base, &dir)?;
+    let name = sanitize_download_name(url);
+    let path = crate::commands::browser_cmd::unique_path(&dir, &name);
+    Ok((choice, path))
+}
+
 /// 非 `pending` 的待确认动作返回校验错误（重复 confirm / reject 被拒且执行次数不增）。
 pub fn require_pending(record: &Value, context: &str) -> Result<(), AppError> {
     let status = record
@@ -395,7 +495,49 @@ pub async fn browser_pending_action_confirm(
         )
         .map(|v| v)
         .map_err(|e| e.to_string()),
-        "download" => Err("download 目的地解析尚未启用（3.1 实现）".into()),
+        "download" => {
+            let url_str = url.clone().unwrap_or_default();
+            let base_for_dl = base.clone();
+            let downloads = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
+            match resolve_download_path_at(
+                &base_for_dl,
+                &base_for_dl,
+                &downloads,
+                &url_str,
+                destination.as_deref(),
+            ) {
+                Ok((choice, path)) => {
+                    crate::commands::browser_cmd::start_background_download(
+                        &app,
+                        url_str.clone(),
+                        path.clone(),
+                    );
+                    Ok(json!({
+                        "ok": true,
+                        "action": "download",
+                        "destination": choice,
+                        "path": path.display().to_string(),
+                        "url": url_str,
+                    }))
+                }
+                Err(e) => {
+                    let _ = record_audit_at(
+                        &base,
+                        &AuditLine {
+                            action: "download",
+                            tab_id: Some(&tab_id),
+                            tier: "confirm",
+                            decision: AuditDecision::Denied,
+                            status: "error",
+                            selector: None,
+                            url: url.as_deref(),
+                            confirmation_id: Some(&id),
+                        },
+                    );
+                    return Err(e);
+                }
+            }
+        }
         other => Err(format!("不支持的待确认动作: {other}")),
     };
     let now = now_rfc3339_millis();
@@ -467,6 +609,31 @@ pub async fn browser_pending_action_reject(app: AppHandle, id: String) -> Result
         },
     );
     Ok(record)
+}
+
+/// 直接下载到用户选择的目的地（browser-agent-actions-6b D5 / 3.1）：
+/// url 仅 http/https；destination 仅 `downloads`（默认）/ `inbox`；目标目录
+/// 不得位于任何 source root 内；文件名净化 + 重名自增；不写 sources.json / index/。
+#[tauri::command]
+pub async fn browser_action_download(
+    app: AppHandle,
+    url: String,
+    destination: Option<String>,
+) -> Result<Value, AppError> {
+    let target = crate::commands::browser_cmd::validate_url(&url)
+        .map_err(|e| validation("browser_action_download", e.to_string()))?;
+    let url_str = target.to_string();
+    let base = app_config_base(&app);
+    let downloads = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
+    let (choice, path) =
+        resolve_download_path_at(&base, &base, &downloads, &url_str, destination.as_deref())?;
+    crate::commands::browser_cmd::start_background_download(&app, url_str.clone(), path.clone());
+    Ok(json!({
+        "ok": true,
+        "destination": choice,
+        "path": path.display().to_string(),
+        "url": url_str,
+    }))
 }
 
 #[cfg(test)]
@@ -670,5 +837,101 @@ mod tests {
         mark_decided(&mut failed, "failed", Some(json!({"ok": false, "error": "target_not_found"})), "2026-12-22T00:00:02Z").unwrap();
         assert_eq!(failed["status"], json!("failed"));
         assert!(mark_decided(&mut failed, "pending", None, "x").is_err());
+    }
+    #[test]
+    fn 下载目的地_默认下载目录与inbox与非法值被拒() {
+        let base = temp_base("dl-dest");
+        let appcfg = base.join("cfg");
+        let downloads = base.join("dl-dir");
+        std::fs::create_dir_all(&downloads).unwrap();
+        let (c1, d1) = destination_dir_at(&appcfg, &downloads, None).unwrap();
+        assert_eq!(c1, "downloads");
+        assert_eq!(d1, downloads);
+        let (c2, d2) = destination_dir_at(&appcfg, &downloads, Some("inbox")).unwrap();
+        assert_eq!(c2, "inbox");
+        assert_eq!(d2, appcfg.join("inbox"));
+        let err = destination_dir_at(&appcfg, &downloads, Some("source-root")).unwrap_err();
+        assert!(err.to_string().contains("不支持的目的地"), "{err}");
+    }
+
+    #[test]
+    fn 下载文件名净化与重名自增() {
+        assert_eq!(sanitize_download_name("https://example.com/a/b.xlsx"), "b.xlsx");
+        assert_eq!(sanitize_download_name("https://example.com/"), "download");
+        let evil = sanitize_download_name("https://example.com/..%2F..%2Fevil.xlsx");
+        assert!(!evil.contains('/'), "{evil}");
+        assert!(!evil.contains(".."), "{evil}");
+        assert!(evil.contains("evil.xlsx"), "{evil}");
+
+        let base = temp_base("dl-unique");
+        let appcfg = base.join("cfg");
+        let downloads = base.join("dl-dir");
+        std::fs::create_dir_all(&downloads).unwrap();
+        let (c1, p1) =
+            resolve_download_path_at(&base, &appcfg, &downloads, "https://example.com/a.xlsx", None)
+                .unwrap();
+        assert_eq!(c1, "downloads");
+        assert_eq!(p1.file_name().unwrap().to_string_lossy(), "a.xlsx");
+        std::fs::write(&p1, b"x").unwrap();
+        let (_, p2) =
+            resolve_download_path_at(&base, &appcfg, &downloads, "https://example.com/a.xlsx", None)
+                .unwrap();
+        assert_eq!(p2.file_name().unwrap().to_string_lossy(), "a (1).xlsx");
+        let (c3, p3) = resolve_download_path_at(
+            &base,
+            &appcfg,
+            &downloads,
+            "https://example.com/a.xlsx",
+            Some("inbox"),
+        )
+        .unwrap();
+        assert_eq!(c3, "inbox");
+        assert_eq!(p3.parent().unwrap(), appcfg.join("inbox"));
+    }
+
+    #[test]
+    fn 下载目的地不得位于source_root内() {
+        let base = temp_base("dl-root");
+        let rootdir = base.join("project-root");
+        std::fs::create_dir_all(&rootdir).unwrap();
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        let root_str = rootdir.to_string_lossy().replace('\\', "\\\\");
+        let sources = format!(
+            r#"{{"schemaVersion":1,"sources":[{{"id":"proj","name":"项目","roots":["{root_str}"],"excludeGlobs":[],"createdAt":"2026-12-22T00:00:00Z"}}]}}"#
+        );
+        std::fs::write(base.join("user").join("sources.json"), sources).unwrap();
+        let before = std::fs::read(base.join("user").join("sources.json")).unwrap();
+
+        // inbox 设在 app_config_dir 下：把 app_config_dir 指到 source root 内 → 被拒
+        let err = resolve_download_path_at(
+            &base,
+            &rootdir,
+            &base.join("dl-dir"),
+            "https://example.com/a.xlsx",
+            Some("inbox"),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("destination_forbidden"), "{err}");
+        assert!(
+            !rootdir.join("inbox").join("a.xlsx").exists(),
+            "不得落盘到 source root"
+        );
+
+        // 默认下载目录在 source root 外 → 允许
+        let (c, p) = resolve_download_path_at(
+            &base,
+            &base.join("cfg"),
+            &base.join("dl-dir"),
+            "https://example.com/a.xlsx",
+            None,
+        )
+        .unwrap();
+        assert_eq!(c, "downloads");
+        assert!(p.starts_with(base.join("dl-dir")));
+        // sources.json 字节不变
+        assert_eq!(
+            std::fs::read(base.join("user").join("sources.json")).unwrap(),
+            before
+        );
     }
 }

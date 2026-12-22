@@ -111,6 +111,7 @@ commands.allow = [
   "browser_pending_action_list",
   "browser_pending_action_confirm",
   "browser_pending_action_reject",
+  "browser_action_download",
   "browser_favicon",
   "browser_navigate",
   "browser_back",
