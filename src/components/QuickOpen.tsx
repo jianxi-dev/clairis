@@ -826,7 +826,7 @@ export default function QuickOpen({
             if (e.target === e.currentTarget) cancelPendingCommand();
           }}
         >
-          <div className="w-[420px] max-w-full rounded-[var(--radius-12)] border border-[var(--app-border)] bg-[var(--app-bg)] p-4 [box-shadow:var(--shadow-panel)]">
+          <div className="w-[420px] max-w-full rounded-[var(--radius-12)] border border-[var(--app-border)] bg-[var(--app-bg)] p-4 [box-shadow:var(--shadow-dialog)]">
             <div className="text-sm font-medium text-[var(--app-text)]">
               {pendingCommand.label}
             </div>

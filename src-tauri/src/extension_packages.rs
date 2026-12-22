@@ -223,23 +223,6 @@ pub struct AcceptedContributions {
 ///
 /// `id` 强制 `plugin:<本包 id>:<command-id>` 命名空间；`contexts` / `surfaces`
 /// 为受控枚举；`execution` 仅 `host|skill`；`confirmation` 可选确认文本。
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PluginCommand {
-    pub id: String,
-    pub title: String,
-    pub description: String,
-    pub icon: String,
-    pub keywords: Vec<String>,
-    pub category: String,
-    pub contexts: Vec<String>,
-    pub execution: String,
-    pub permissions: Vec<String>,
-    pub confirmation: Option<String>,
-    pub surfaces: Vec<String>,
-    pub plugin_id: String,
-    pub priority: i64,
-}
 
 const COMMAND_CONTEXTS: &[&str] = &[
     "document",
@@ -357,11 +340,98 @@ fn verified_source_for(dir: &Path, id: &str) -> String {
 pub(crate) fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), AppError> {
     let mut issues = manifest_issues(manifest);
     issues.retain(|issue| issue.path != "minAppVersion");
+    // 票 1.3：v4 commands/skills 槽的逐项违规走「拒收该项 + 聚合告警、包仍列出」
+    // 语义（EXT-V2-2「其余命令不受影响」），不构成整包拒收，故不参与硬门。
+    issues.retain(|issue| !is_slot_item_issue(&issue.path));
     if let Some(issue) = issues.into_iter().next() {
         return Err(validation(
             &format!("manifest.{}", issue.path),
             issue.message,
         ));
+    }
+    Ok(())
+}
+
+/// commands[] / skills[] 的逐项问题（路径形如 `commands[0].id` / `skills[1]`）。
+fn is_slot_item_issue(path: &str) -> bool {
+    path.starts_with("commands[") || path.starts_with("skills[")
+}
+
+/// 单条命令的字段级校验（票 1.3）：`commands_issues` 与 `parse_plugin_command`
+/// 共用同一规则源，避免两处漂移。返回 `Err(字段路径, 原因)`。
+fn validate_command_entry(
+    entry: &serde_json::Value,
+    index: usize,
+    expected_prefix: &str,
+) -> Result<(), (String, String)> {
+    let path = |field: &str| format!("commands[{index}].{field}");
+    let obj = entry
+        .as_object()
+        .ok_or_else(|| (format!("commands[{index}]"), "命令项必须是对象".to_string()))?;
+    let id = obj
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if id.is_empty() {
+        return Err((path("id"), "命令缺少 id".into()));
+    }
+    if !id.starts_with(expected_prefix) {
+        return Err((
+            path("id"),
+            format!("命令 id {id:?} 前缀非法（应为 {expected_prefix:?}）"),
+        ));
+    }
+    if obj
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .is_empty()
+    {
+        return Err((path("title"), "命令缺少 title".into()));
+    }
+    let execution = obj
+        .get("execution")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if !COMMAND_EXECUTIONS.contains(&execution) {
+        return Err((
+            path("execution"),
+            format!(
+                "命令 execution {execution:?} 非法（只接受 {}）",
+                COMMAND_EXECUTIONS.join("|")
+            ),
+        ));
+    }
+    match obj.get("contexts").and_then(|v| v.as_array()) {
+        Some(list) => {
+            for (ci, context) in list.iter().enumerate() {
+                let context = context.as_str().unwrap_or("");
+                if !COMMAND_CONTEXTS.contains(&context) {
+                    return Err((
+                        path(&format!("contexts[{ci}]")),
+                        format!(
+                            "命令 context {context:?} 非法（只接受 {}）",
+                            COMMAND_CONTEXTS.join("|")
+                        ),
+                    ));
+                }
+            }
+        }
+        None => return Err((path("contexts"), "命令缺少 contexts 数组".into())),
+    }
+    if let Some(list) = obj.get("surfaces").and_then(|v| v.as_array()) {
+        for (si, surface) in list.iter().enumerate() {
+            let surface = surface.as_str().unwrap_or("");
+            if !COMMAND_SURFACES.contains(&surface) {
+                return Err((
+                    path(&format!("surfaces[{si}]")),
+                    format!(
+                        "命令 surface {surface:?} 非法（只接受 {}）",
+                        COMMAND_SURFACES.join("|")
+                    ),
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -466,75 +536,8 @@ fn commands_issues(manifest: &ExtensionManifest) -> Vec<ManifestIssue> {
     }
     let expected_prefix = format!("plugin:{}:", manifest.id);
     for (index, entry) in manifest.commands.iter().enumerate() {
-        let Some(obj) = entry.as_object() else {
-            issues.push(manifest_error(
-                &format!("commands[{index}]"),
-                "命令项必须是对象".into(),
-            ));
-            continue;
-        };
-        let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        if id.is_empty() {
-            issues.push(manifest_error(
-                &format!("commands[{index}].id"),
-                "命令缺少 id".into(),
-            ));
-        } else if !id.starts_with(&expected_prefix) {
-            issues.push(manifest_error(
-                &format!("commands[{index}].id"),
-                format!(
-                    "命令 id {id:?} 前缀非法（应为 {expected_prefix:?}）"
-                ),
-            ));
-        }
-        if obj.get("title").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
-            issues.push(manifest_error(
-                &format!("commands[{index}].title"),
-                "命令缺少 title".into(),
-            ));
-        }
-        let execution = obj.get("execution").and_then(|v| v.as_str()).unwrap_or("");
-        if !COMMAND_EXECUTIONS.contains(&execution) {
-            issues.push(manifest_error(
-                &format!("commands[{index}].execution"),
-                format!(
-                    "命令 execution {execution:?} 非法（只接受 {}）",
-                    COMMAND_EXECUTIONS.join("|")
-                ),
-            ));
-        }
-        if let Some(contexts) = obj.get("contexts").and_then(|v| v.as_array()) {
-            for (ci, context) in contexts.iter().enumerate() {
-                let context = context.as_str().unwrap_or("");
-                if !COMMAND_CONTEXTS.contains(&context) {
-                    issues.push(manifest_error(
-                        &format!("commands[{index}].contexts[{ci}]"),
-                        format!(
-                            "命令 context {context:?} 非法（只接受 {}）",
-                            COMMAND_CONTEXTS.join("|")
-                        ),
-                    ));
-                }
-            }
-        } else {
-            issues.push(manifest_error(
-                &format!("commands[{index}].contexts"),
-                "命令缺少 contexts 数组".into(),
-            ));
-        }
-        if let Some(surfaces) = obj.get("surfaces").and_then(|v| v.as_array()) {
-            for (si, surface) in surfaces.iter().enumerate() {
-                let surface = surface.as_str().unwrap_or("");
-                if !COMMAND_SURFACES.contains(&surface) {
-                    issues.push(manifest_error(
-                        &format!("commands[{index}].surfaces[{si}]"),
-                        format!(
-                            "命令 surface {surface:?} 非法（只接受 {}）",
-                            COMMAND_SURFACES.join("|")
-                        ),
-                    ));
-                }
-            }
+        if let Err((path, reason)) = validate_command_entry(entry, index, &expected_prefix) {
+            issues.push(manifest_error(&path, reason));
         }
     }
     issues
@@ -1031,12 +1034,16 @@ fn parse_package_snippet(raw: &serde_json::Value) -> Result<PackageSnippet, Stri
 
 enum CommandSlot {
     Accepted(Vec<crate::surfaces::CommandCatalogEntry>),
+    Partial {
+        accepted: Vec<crate::surfaces::CommandCatalogEntry>,
+        warning: String,
+    },
     Rejected(String),
 }
 
 /// 解析 v4 `commands[]` 槽（票 1.3 / A-1.2）：缺 `commands:declare` scope 整槽
 /// 拒收；逐条校验 id 命名空间 / contexts / surfaces / execution，非法条目跳过
-/// 并聚合告警，包本身不拒。
+/// 并聚合告警，包本身不拒、合法兄弟条目不受影响。
 fn parse_command_slot(
     commands: &[serde_json::Value],
     permissions: &[String],
@@ -1067,9 +1074,10 @@ fn parse_command_slot(
         }
     }
     if rejected > 0 {
-        return Some(CommandSlot::Rejected(format!(
-            "commands 槽有 {rejected} 项被拒（{first}）"
-        )));
+        return Some(CommandSlot::Partial {
+            accepted,
+            warning: format!("commands 槽有 {rejected} 项被拒（{first}）"),
+        });
     }
     Some(CommandSlot::Accepted(accepted))
 }
@@ -1080,61 +1088,29 @@ fn parse_plugin_command(
     package_id: &str,
     priority: i64,
 ) -> Result<crate::surfaces::CommandCatalogEntry, String> {
-    let obj = raw.as_object().ok_or_else(|| "命令项必须是对象".to_string())?;
-    let id = obj
-        .get("id")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "命令缺少 id".to_string())?;
-    if !id.starts_with(expected_prefix) {
-        return Err(format!(
-            "命令 id {id:?} 前缀非法（应为 {expected_prefix:?}）"
-        ));
-    }
-    let title = obj
-        .get("title")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("命令 {id} 缺少 title"))?;
+    validate_command_entry(raw, 0, expected_prefix).map_err(|(_, reason)| reason)?;
+    let obj = raw.as_object().expect("校验已通过，必为对象");
+    let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("");
     let execution = obj
         .get("execution")
         .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("命令 {id} 缺少 execution"))?;
-    if !COMMAND_EXECUTIONS.contains(&execution) {
-        return Err(format!(
-            "命令 {id} execution {execution:?} 非法（只接受 {}）",
-            COMMAND_EXECUTIONS.join("|")
-        ));
-    }
-    let contexts = match obj.get("contexts").and_then(|v| v.as_array()) {
-        Some(list) => {
-            let mut out = Vec::new();
-            for context in list {
-                let context = context.as_str().unwrap_or("");
-                if !COMMAND_CONTEXTS.contains(&context) {
-                    return Err(format!(
-                        "命令 {id} context {context:?} 非法（只接受 {}）",
-                        COMMAND_CONTEXTS.join("|")
-                    ));
-                }
-                out.push(context.to_string());
-            }
-            out
-        }
-        None => return Err(format!("命令 {id} 缺少 contexts 数组")),
-    };
+        .unwrap_or("");
+    let contexts = obj
+        .get("contexts")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut surfaces = Vec::new();
     if let Some(list) = obj.get("surfaces").and_then(|v| v.as_array()) {
         for surface in list {
-            let surface = surface.as_str().unwrap_or("");
-            if !COMMAND_SURFACES.contains(&surface) {
-                return Err(format!(
-                    "命令 {id} surface {surface:?} 非法（只接受 {}）",
-                    COMMAND_SURFACES.join("|")
-                ));
+            if let Some(surface) = surface.as_str() {
+                surfaces.push(surface.to_string());
             }
-            surfaces.push(surface.to_string());
         }
     }
     let keywords = match obj.get("keywords") {
@@ -1194,7 +1170,7 @@ fn accept_parts(
     permissions: &[String],
     package_id: &str,
 ) -> (AcceptedContributions, Vec<String>) {
-    accept_parts_with_slots(contributes, permissions, package_id, &[], &[], 0)
+    accept_parts_with_slots(contributes, permissions, package_id, &[], &[], 0, true)
 }
 
 /// `accept_parts` 全量版：额外接收 manifest 顶层 `commands` / `skills` 槽与包
@@ -1208,27 +1184,39 @@ fn accept_parts_with_slots(
     commands: &[serde_json::Value],
     skills: &[serde_json::Value],
     priority: i64,
+    has_skill_file: bool,
 ) -> (AcceptedContributions, Vec<String>) {
     let mut accepted = AcceptedContributions::default();
     let mut warnings = Vec::new();
 
-    if let Some(entry) = parse_command_slot(commands, permissions, package_id, priority) {
-        match entry {
+    if let Some(slot) = parse_command_slot(commands, permissions, package_id, priority) {
+        match slot {
             CommandSlot::Accepted(items) => accepted.commands = items,
-            CommandSlot::Rejected(reason) => warnings.push(format!("{package_id}: {reason}")),
+            CommandSlot::Partial { accepted: items, warning } => {
+                accepted.commands = items;
+                warnings.push(format!("{package_id}: {warning}"));
+            }
+            CommandSlot::Rejected(reason) => {
+                warnings.push(format!("{package_id}: {reason}"))
+            }
         }
     }
     if !skills.is_empty() {
         let mut rejected = 0usize;
         let mut first = String::new();
-        for entry in skills {
-            match parse_skill_entry(entry) {
-                Ok(_) => {}
-                Err(reason) => {
-                    if rejected == 0 {
-                        first = reason;
+        if !has_skill_file {
+            rejected = skills.len();
+            first = "缺少 SKILL.md".to_string();
+        } else {
+            for entry in skills {
+                match parse_skill_entry(entry) {
+                    Ok(_) => {}
+                    Err(reason) => {
+                        if rejected == 0 {
+                            first = reason;
+                        }
+                        rejected += 1;
                     }
-                    rejected += 1;
                 }
             }
         }
@@ -1468,6 +1456,15 @@ fn effect_id(entry: &serde_json::Value) -> Option<&str> {
 
 /// 校验 manifest 的 `contributes`：按权限 scope 放行四类贡献，逐项校验并聚合告警。
 pub fn accept_contributions(manifest: &ExtensionManifest) -> (AcceptedContributions, Vec<String>) {
+    accept_contributions_with_skill(manifest, true)
+}
+
+/// `has_skill_file` 供加载期判定 v4 skills 条目是否引用了包内 SKILL.md（A-1.3）：
+/// 包内无 SKILL.md 时每个 skills 条目拒收并聚合告警，包本身仍列出。
+pub fn accept_contributions_with_skill(
+    manifest: &ExtensionManifest,
+    has_skill_file: bool,
+) -> (AcceptedContributions, Vec<String>) {
     if min_version_too_high(&manifest.min_app_version) {
         return (
             AcceptedContributions::default(),
@@ -1485,6 +1482,7 @@ pub fn accept_contributions(manifest: &ExtensionManifest) -> (AcceptedContributi
         &manifest.commands,
         &manifest.skills,
         manifest.priority,
+        has_skill_file,
     )
 }
 
@@ -1843,7 +1841,7 @@ fn to_package(
     settings: &HashMap<String, ExtensionState>,
     mut warnings: Vec<String>,
 ) -> ExtensionPackage {
-    let (accepted, mut package_warnings) = accept_contributions(&manifest);
+    let (accepted, mut package_warnings) = accept_contributions_with_skill(&manifest, !skill.is_empty());
     warnings.append(&mut package_warnings);
     let contributes = manifest.contributes.clone();
     let verified_source = verified_source_for(dir, &manifest.id);
@@ -2214,7 +2212,7 @@ pub fn import_extension_package_at(base: &Path, path: &str) -> Result<ExtensionP
     write_verified_source(&target, "user")?;
     drop(_temp);
 
-    let (accepted, mut package_warnings) = accept_contributions(&manifest);
+    let (accepted, mut package_warnings) = accept_contributions_with_skill(&manifest, !skill.is_empty());
     warnings.append(&mut package_warnings);
     let contributes = manifest.contributes.clone();
     let execution = derive_execution(&manifest).to_string();
@@ -6959,6 +6957,68 @@ mod tests {
         );
         let (accepted, _) = accept_parts(&listed.contributes, &listed.permissions, &listed.id);
         assert!(accepted.commands.is_empty(), "缺 scope 时命令槽应为空");
+    }
+
+    #[test]
+    fn v4_commands_非法条目不牵连合法兄弟且包可导入() {
+        // EXT-V2-2「其余命令不受影响」：一条非法只拒该条，合法兄弟仍投影；
+        // 且包本身不被 import 硬门拒收。
+        let dir = temp_base("v4-partial");
+        let base = dir.path().to_path_buf();
+        write_v4_package(
+            &base,
+            "demo-pack",
+            serde_json::json!([
+                v4_command_entry("plugin:demo-pack:ok", "host"),
+                v4_command_entry("plugin:other-pack:bad", "host")
+            ]),
+            serde_json::json!([]),
+            &["commands:declare"],
+        );
+
+        let packages = list_extension_packages_at(&base).unwrap();
+        let listed = packages.iter().find(|p| p.id == "demo-pack").unwrap();
+        assert!(
+            listed.commands.iter().any(|c| c.id == "plugin:demo-pack:ok"),
+            "合法兄弟应保留：{:?}",
+            listed.commands
+        );
+        assert!(
+            listed
+                .warnings
+                .iter()
+                .any(|w| w.contains("commands 槽有 1 项被拒")),
+            "应聚合告警：{:?}",
+            listed.warnings
+        );
+
+        // 导入路径不再因单条非法命令整包拒收。
+        let src = base.join("extensions").join("demo-pack");
+        import_extension_package_at(&base, src.to_str().unwrap())
+            .expect("含非法条目的包应可导入（包本身不拒）");
+    }
+
+    #[test]
+    fn v4_skills_缺SKILL_md条目拒收() {
+        // A-1.3：v4 包声明 skills 条目但包内无 SKILL.md → 该条目拒收 1 条且包仍列出。
+        // 注：import 路径要求 SKILL.md 存在（既有契约），故此场景走 accept 层单测。
+        let mut manifest = v2_manifest("skill", 4);
+        manifest.id = "demo-pack".into();
+        manifest.skills = vec![serde_json::json!({"name": "缺失技能"})];
+        let (accepted, warnings) = accept_contributions_with_skill(&manifest, false);
+        assert!(accepted.commands.is_empty());
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("skills 贡献有 1 项被拒") && w.contains("SKILL.md")),
+            "应告警 skills 条目被拒：{warnings:?}"
+        );
+
+        let (_, ok_warnings) = accept_contributions_with_skill(&manifest, true);
+        assert!(
+            !ok_warnings.iter().any(|w| w.contains("SKILL.md")),
+            "有 SKILL.md 不应告警：{ok_warnings:?}"
+        );
     }
 
     #[test]
