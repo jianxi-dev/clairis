@@ -261,6 +261,69 @@ describe("QuickOpen —— 命令目录分组与键位派生", () => {
   });
 });
 
+describe("QuickOpen —— 目录与回退命令去重（票 1.2 blocker）", () => {
+  it("目录已覆盖的命令不再追加回退项，命令分组内 label 唯一", async () => {
+    invokeMock.mockResolvedValue({
+      commands: [
+        {
+          id: "open-grid",
+          label: "网格概览",
+          icon: "grid",
+          description: "打开网格概览，浏览全部文档",
+          keywords: [],
+        },
+        {
+          id: "open-settings",
+          label: "设置",
+          icon: "settings",
+          description: "打开应用设置",
+          keywords: [],
+        },
+        {
+          id: "new-browser-tab",
+          label: "新建浏览器页签",
+          icon: "globe",
+          description: "新建一个浏览器页签",
+          keywords: [],
+        },
+        {
+          id: "open-browser-history",
+          label: "全局历史",
+          icon: "clock",
+          description: "查看浏览器全局历史记录",
+          keywords: [],
+        },
+      ],
+    });
+    setup();
+    await waitFor(() =>
+      expect(document.querySelector('[data-quick-id="open-grid"]')).not.toBeNull(),
+    );
+    expect(document.querySelector('[data-quick-id="cmd:grid"]')).toBeNull();
+    expect(document.querySelector('[data-quick-id="cmd:settings"]')).toBeNull();
+    expect(document.querySelector('[data-quick-id="cmd:browser"]')).toBeNull();
+    expect(
+      document.querySelector('[data-quick-id="cmd:history-fallback"]'),
+    ).toBeNull();
+    const group = document.querySelector(
+      '[data-quick-group="command"]',
+    ) as HTMLElement;
+    const rows = Array.from(
+      group.querySelectorAll('[data-testid="quick-open-row"]'),
+    );
+    const labels = rows.map(
+      (row) =>
+        row.querySelector("span.min-w-0")?.firstChild?.textContent?.trim() ?? "",
+    );
+    expect(labels.length).toBeGreaterThan(0);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(labels.filter((l) => l === "网格概览")).toHaveLength(1);
+    expect(labels.filter((l) => l === "设置")).toHaveLength(1);
+    expect(labels.filter((l) => l === "全局历史")).toHaveLength(1);
+    expect(labels.filter((l) => l === "新建浏览器页签")).toHaveLength(1);
+  });
+});
+
 describe("QuickOpen —— 来源徽标与 when 禁用态（票 1.2）", () => {
   it("内置命令条目带「内置」来源徽标", () => {
     setup("网格");

@@ -66,7 +66,7 @@ export interface CommandFilter {
 
 const definitions = new Map<string, CommandDef>();
 /** 同 id 冲突的落选者告警（聚合，UI 不重复出现）。 */
-const warnings: string[] = [];
+const warnings = new Set<string>();
 
 function priorityOf(def: CommandDef): number {
   return def.priority ?? 0;
@@ -84,9 +84,8 @@ export function registerCommand(def: CommandDef): void {
   const winner = nextPriority > existingPriority ? def : existing;
   const loser = winner === def ? existing : def;
   definitions.set(def.id, winner);
-  warnings.push(
-    `命令 id 冲突：${def.id} 由 ${loserLabel(loser)} 落选（priority ${priorityOf(loser)} 不高于 ${priorityOf(winner)}）`,
-  );
+  const message = `命令 id 冲突：${def.id} 由 ${loserLabel(loser)} 落选（priority ${priorityOf(loser)} 不高于 ${priorityOf(winner)}）`;
+  warnings.add(message);
 }
 
 function loserLabel(def: CommandDef): string {
@@ -122,17 +121,17 @@ export function listCommands(filter?: CommandFilter): CommandDef[] {
 
 /** 同 id 冲突的落选者告警（票 1.2 A-2.3）。 */
 export function conflictWarnings(): string[] {
-  return warnings.slice();
+  return Array.from(warnings);
 }
 
 export function clearConflictWarnings(): void {
-  warnings.length = 0;
+  warnings.clear();
 }
 
 /** 仅测试用：清空注册表，避免用例间互相污染。 */
 export function clearCommands(): void {
   definitions.clear();
-  warnings.length = 0;
+  warnings.clear();
 }
 
 /**

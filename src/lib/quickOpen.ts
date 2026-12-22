@@ -107,7 +107,7 @@ function contextSatisfied(
     case "always":
       return true;
     case "document":
-      return snapshot.activeTabKind !== null;
+      return snapshot.activeTabKind !== null && snapshot.activeTabKind !== "browser";
     case "selection":
       return snapshot.hasSelection;
     case "editor":

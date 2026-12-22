@@ -137,6 +137,37 @@ test("⌘P 打开：命令分组条目数 ≥ 1 且带描述副标题", async ({
   expect((await subtitles.first().textContent())?.trim()).not.toBe("");
 });
 
+test("命令分组内不重复（目录与回退不重复；id 唯一）", async ({ page }) => {
+  await boot(page);
+  await openPalette(page);
+
+  const rows = page.locator(
+    '[data-quick-group="command"] [data-testid="quick-open-row"]',
+  );
+  const count = await rows.count();
+  expect(count).toBeGreaterThan(0);
+  // 同一命令（按 id）不得出现两次——1.1 回归守卫：目录覆盖后回退项不得重复追加。
+  const ids = await rows.evaluateAll((els) =>
+    els.map((row) => row.getAttribute("data-quick-id")),
+  );
+  expect(new Set(ids).size).toBe(ids.length);
+  // 曾被回退重复追加的四个命令，各自 label 恰好出现一次。
+  for (const label of ["网格概览", "设置", "新建浏览器页签", "全局历史"]) {
+    const same = await rows.evaluateAll(
+      (els, l) =>
+        els.filter(
+          (row) =>
+            (row.querySelector("span.min-w-0")?.firstChild?.textContent ?? "")
+              .trim() === l,
+        ).length,
+      label,
+    );
+    expect(same).toBe(1);
+  }
+  await expect(page.locator('[data-quick-id="cmd:grid"]')).toHaveCount(0);
+  await expect(page.locator('[data-quick-id="cmd:settings"]')).toHaveCount(0);
+});
+
 test("`>` 前缀只搜命令：结果不含文件 / 页签条目", async ({ page }) => {
   await boot(page);
   await openPalette(page);

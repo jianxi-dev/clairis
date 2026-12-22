@@ -149,6 +149,35 @@ describe("统一注册表 —— 聚合 / 冲突 / 路由（票 1.2）", () => {
     expect(warnings[0]).toContain("pack-low");
   });
 
+  it("相同冲突重复发生不重复累积告警（Set 语义）", () => {
+    const low = {
+      id: "dup",
+      label: "低优先",
+      icon: "sparkle",
+      scope: "global" as const,
+      source: "plugin" as const,
+      pluginId: "pack-low",
+      priority: 1,
+      run: () => {},
+    };
+    const high = {
+      id: "dup",
+      label: "高优先",
+      icon: "sparkle",
+      scope: "global" as const,
+      source: "plugin" as const,
+      pluginId: "pack-high",
+      priority: 9,
+      run: () => {},
+    };
+    registerCommand(low);
+    registerCommand(high);
+    registerCommand(low);
+    registerCommand(low);
+    expect(conflictWarnings()).toHaveLength(1);
+    expect(conflictWarnings()[0]).toContain("pack-low");
+  });
+
   it("冲突告警可清空，且不清注册表", () => {
     registerCommand({
       id: "dup",

@@ -253,13 +253,16 @@ describe("evaluateContexts —— when 求值（票 1.2 / 设计 D6）", () => {
     ).toEqual({ enabled: false, reason: "需在工作中" });
   });
 
-  it("document：有活动文档页签时可用", () => {
+  it("document：有活动文档页签时可用，无页签或浏览器页签时禁用", () => {
     expect(evaluateContexts(["document"], base)).toEqual({
       enabled: true,
       reason: "",
     });
     expect(
       evaluateContexts(["document"], { ...base, activeTabKind: null }),
+    ).toEqual({ enabled: false, reason: "需打开文档" });
+    expect(
+      evaluateContexts(["document"], { ...base, activeTabKind: "browser" }),
     ).toEqual({ enabled: false, reason: "需打开文档" });
   });
 

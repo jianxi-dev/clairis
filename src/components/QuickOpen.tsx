@@ -109,57 +109,88 @@ function buildCommandSpecs(
     };
   });
   const covered = new Set(catalog.map((command) => command.id));
-  const pushFallback = (spec: QuickCommandSpec) => {
-    if (!covered.has(spec.key)) specs.push(spec);
+  // 回退去重按「目录命令 id」判重（显示 key 是 cmd:* 命名空间，与目录 id 永不相等）。
+  const pushFallback = (spec: QuickCommandSpec, catalogId: string) => {
+    if (!covered.has(catalogId)) specs.push(spec);
   };
-  pushFallback({
-    key: "cmd:grid",
-    label: "网格概览",
-    hint: shortcutForCommand("open-grid", "网格概览", ctx.shortcuts),
-    icon: "grid",
-    run: () => executeCommand("open-grid", {}),
-    source: "builtin",
-  });
-  pushFallback({
-    key: "cmd:settings",
-    label: "设置",
-    hint: shortcutForCommand("open-settings", "设置", ctx.shortcuts),
-    icon: "settings",
-    run: () => executeCommand("open-settings", {}),
-    source: "builtin",
-  });
-  pushFallback({
-    key: "cmd:browser",
-    label: "新建浏览器页签",
-    hint: shortcutForCommand("new-browser-tab", "新建浏览器页签", ctx.shortcuts),
-    icon: "globe",
-    run: () => executeCommand("new-browser-tab", {}),
-    source: "builtin",
-  });
-  pushFallback({
-    key: "cmd:history-fallback",
-    label: "全局历史",
-    hint: shortcutForCommand("open-browser-history", "全局历史", ctx.shortcuts),
-    icon: "clock",
-    run: () => executeCommand("open-browser-history", {}),
-    source: "builtin",
-  });
-  pushFallback({
-    key: CLEAR_DATA_KEY,
-    label: "清空浏览器站点数据…",
-    hint: shortcutForCommand(CLEAR_DATA_KEY, "清空浏览器站点数据…", ctx.shortcuts),
-    icon: "refresh",
-    run: () => {},
-    source: "builtin",
-  });
-  pushFallback({
-    key: "cmd:browser-settings",
-    label: "浏览器设置",
-    hint: shortcutForCommand("browser-settings", "浏览器设置", ctx.shortcuts),
-    icon: "settings",
-    run: () => executeCommand("browser-settings", {}),
-    source: "builtin",
-  });
+  pushFallback(
+    {
+      key: "cmd:grid",
+      label: "网格概览",
+      hint: shortcutForCommand("open-grid", "网格概览", ctx.shortcuts),
+      icon: "grid",
+      run: () => executeCommand("open-grid", {}),
+      source: "builtin",
+    },
+    "open-grid",
+  );
+  pushFallback(
+    {
+      key: "cmd:settings",
+      label: "设置",
+      hint: shortcutForCommand("open-settings", "设置", ctx.shortcuts),
+      icon: "settings",
+      run: () => executeCommand("open-settings", {}),
+      source: "builtin",
+    },
+    "open-settings",
+  );
+  pushFallback(
+    {
+      key: "cmd:browser",
+      label: "新建浏览器页签",
+      hint: shortcutForCommand(
+        "new-browser-tab",
+        "新建浏览器页签",
+        ctx.shortcuts,
+      ),
+      icon: "globe",
+      run: () => executeCommand("new-browser-tab", {}),
+      source: "builtin",
+    },
+    "new-browser-tab",
+  );
+  pushFallback(
+    {
+      key: "cmd:history-fallback",
+      label: "全局历史",
+      hint: shortcutForCommand(
+        "open-browser-history",
+        "全局历史",
+        ctx.shortcuts,
+      ),
+      icon: "clock",
+      run: () => executeCommand("open-browser-history", {}),
+      source: "builtin",
+    },
+    "open-browser-history",
+  );
+  pushFallback(
+    {
+      key: CLEAR_DATA_KEY,
+      label: "清空浏览器站点数据…",
+      hint: shortcutForCommand(
+        CLEAR_DATA_KEY,
+        "清空浏览器站点数据…",
+        ctx.shortcuts,
+      ),
+      icon: "refresh",
+      run: () => {},
+      source: "builtin",
+    },
+    CLEAR_DATA_KEY,
+  );
+  pushFallback(
+    {
+      key: "cmd:browser-settings",
+      label: "浏览器设置",
+      hint: shortcutForCommand("browser-settings", "浏览器设置", ctx.shortcuts),
+      icon: "settings",
+      run: () => executeCommand("browser-settings", {}),
+      source: "builtin",
+    },
+    "browser-settings",
+  );
   return specs;
 }
 
