@@ -4269,10 +4269,26 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                                     已索引 {entry?.indexedCount ?? 0} · 失败{" "}
                                     {entry?.failedCount ?? 0} · 待处理{" "}
                                     {entry?.pendingCount ?? 0}
+                                    {(entry?.unsupportedCount ?? 0) > 0
+                                      ? ` · 跳过（不支持格式） ${entry?.unsupportedCount ?? 0}`
+                                      : ""}
                                     {entry?.lastSyncedAt
                                       ? ` · 上次同步 ${entry.lastSyncedAt}`
                                       : ""}
                                   </span>
+                                  {(entry?.unsupportedCount ?? 0) > 0 && (
+                                    <span
+                                      data-testid={`source-unsupported-${source.id}`}
+                                      className="mt-0.5 block text-xs text-[var(--app-text-3)]"
+                                    >
+                                      已跳过 {entry?.unsupportedCount ?? 0}{" "}
+                                      个不支持的文件：
+                                      {(entry?.unsupportedByExt ?? [])
+                                        .map((e) => `${e.ext} ×${e.count}`)
+                                        .join("、")}
+                                      （这些格式不参与索引）
+                                    </span>
+                                  )}
                                   {entry && entry.errors.length > 0 && (
                                     <ul
                                       data-testid={`source-errors-${source.id}`}

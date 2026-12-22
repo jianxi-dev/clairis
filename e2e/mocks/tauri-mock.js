@@ -7740,6 +7740,8 @@ function mockInvoke(cmd, args) {
             pendingCount: 0,
             lastSyncedAt: undefined,
             errors: [],
+            unsupportedCount: 0,
+            unsupportedByExt: [],
           },
           s,
           archived ? { status: "archived" } : {},
@@ -7759,12 +7761,16 @@ function mockInvoke(cmd, args) {
           pendingCount: 0,
           lastSyncedAt: undefined,
           errors: [],
+          unsupportedCount: 0,
+          unsupportedByExt: [],
         };
       });
     }
     if (cmd === "index_rebuild") {
       entries = entries.map(function (s) {
         if (wantId && s.sourceId !== wantId) return s;
+        // 真实失败（errors 非空）才保持 partial_failed；仅 unsupported 跳过
+        // 重建后为就绪（#3030）。
         var hadFailure =
           s.status === "partial_failed" && s.errors && s.errors.length;
         return Object.assign({}, s, {
@@ -7774,6 +7780,8 @@ function mockInvoke(cmd, args) {
           pendingCount: 0,
           lastSyncedAt: "2026-12-20T00:00:00Z",
           errors: hadFailure ? s.errors : [],
+          unsupportedCount: hadFailure ? s.unsupportedCount || 0 : 0,
+          unsupportedByExt: hadFailure ? s.unsupportedByExt || [] : [],
         });
       });
       window.__biaoyue_index_status__ = entries;
