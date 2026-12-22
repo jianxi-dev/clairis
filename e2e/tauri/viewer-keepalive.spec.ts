@@ -1,0 +1,211 @@
+import { test, expect, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+
+/**
+ * #3115 查看器页签 keep-alive（真实浏览器 DOM）。
+ * 切走再切回同一页签：查看器 DOM 节点保持同一引用（未重建/未重载/未重新解码），
+ * 非活动页签 display:none，关闭页签才释放。
+ */
+
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
+const ART = path.resolve(process.cwd(), ".artifacts/3115");
+mkdirSync(ART, { recursive: true });
+
+interface StoreWindow {
+  __biaoyue_openFile__: (p: string, c: string, t: string) => void;
+  __biaoyue_store__: {
+    getState: () => {
+      tabs: Record<string, { id: string; path: string | null }>;
+      switchTab: (id: string) => void;
+      closeTab: (id: string) => void;
+      setScene: (s: string) => void;
+    };
+  };
+  __keepAliveNode__?: Element | null;
+}
+
+async function boot(page: Page): Promise<void> {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await page.evaluate(() => {
+    (window as unknown as StoreWindow).__biaoyue_store__
+      .getState()
+      .setScene("workspace");
+  });
+}
+
+async function openFile(
+  page: Page,
+  filePath: string,
+  content = "",
+): Promise<string> {
+  return page.evaluate(
+    ([p, c]) => {
+      const w = window as unknown as StoreWindow;
+      w.__biaoyue_openFile__(p, c, p.split("/").pop() ?? p);
+      const st = w.__biaoyue_store__.getState();
+      const tab = Object.values(st.tabs).find((t) => t.path === p);
+      return tab?.id ?? "";
+    },
+    [filePath, content],
+  );
+}
+
+async function switchTab(page: Page, id: string): Promise<void> {
+  await page.evaluate((tabId) => {
+    (window as unknown as StoreWindow).__biaoyue_store__
+      .getState()
+      .switchTab(tabId);
+  }, id);
+}
+
+async function closeTab(page: Page, id: string): Promise<void> {
+  await page.evaluate((tabId) => {
+    (window as unknown as StoreWindow).__biaoyue_store__
+      .getState()
+      .closeTab(tabId);
+  }, id);
+}
+
+function keepAlive(page: Page, id: string) {
+  return page.locator(`[data-keep-alive-tab="${id}"]`);
+}
+
+test("markdown 切页签保持同一查看器 DOM 节点（不重算）", async ({ page }) => {
+  await boot(page);
+  const idA = await openFile(page, "/Users/test/ka-a.md", "# 甲\n\n正文甲");
+  const idB = await openFile(page, "/Users/test/ka-b.md", "# 乙\n\n正文乙");
+
+  // 先访问 A，再访问 B：两者都应常驻，B 活动 / A 隐藏。
+  await switchTab(page, idA);
+  await expect(keepAlive(page, idA)).toHaveAttribute(
+    "data-keep-alive-active",
+    "true",
+  );
+  await page.evaluate(() => {
+    const w = window as unknown as StoreWindow;
+    w.__keepAliveNode__ = document.querySelector(
+      '[data-keep-alive-tab][data-keep-alive-active="true"] .preview-prose',
+    );
+  });
+  await switchTab(page, idB);
+  await expect(keepAlive(page, idA)).toHaveAttribute(
+    "data-keep-alive-active",
+    "false",
+  );
+  const hiddenDisplay = await keepAlive(page, idA).evaluate(
+    (el) => getComputedStyle(el).display,
+  );
+  expect(hiddenDisplay).toBe("none");
+  await page.screenshot({ path: path.join(ART, "01-keepalive-hidden.png") });
+
+  await switchTab(page, idA);
+  await expect(keepAlive(page, idA)).toHaveAttribute(
+    "data-keep-alive-active",
+    "true",
+  );
+  const same = await page.evaluate(() => {
+    const w = window as unknown as StoreWindow;
+    const now = document.querySelector(
+      '[data-keep-alive-tab][data-keep-alive-active="true"] .preview-prose',
+    );
+    return now !== null && now === w.__keepAliveNode__;
+  });
+  expect(same).toBe(true);
+  await expect(keepAlive(page, idB)).toHaveAttribute(
+    "data-keep-alive-active",
+    "false",
+  );
+  await page.screenshot({ path: path.join(ART, "02-keepalive-restored.png") });
+
+  // 关闭 B → 常驻壳释放。
+  await closeTab(page, idB);
+  await expect(keepAlive(page, idB)).toHaveCount(0);
+  await expect(keepAlive(page, idA)).toHaveCount(1);
+});
+
+test("docx 查看器切走再切回不重建（同一 viewer 节点）", async ({ page }) => {
+  await boot(page);
+  const idDocx = await openFile(page, "/Users/test/ka-docx.docx");
+  await expect(page.getByTestId("docx-viewer-content")).toContainText(
+    "Sample Fidelity Document",
+    { timeout: 20000 },
+  );
+  const idMd = await openFile(page, "/Users/test/ka-other.md", "# 其他");
+  await page.evaluate((tabId) => {
+    (window as unknown as StoreWindow).__keepAliveNode__ =
+      document.querySelector(
+        `[data-keep-alive-tab="${tabId}"] [data-testid="docx-viewer"]`,
+      );
+  }, idDocx);
+
+  await switchTab(page, idMd);
+  await expect(keepAlive(page, idDocx)).toHaveAttribute(
+    "data-keep-alive-active",
+    "false",
+  );
+  await expect(page.getByTestId("docx-viewer")).toHaveCount(1);
+
+  await switchTab(page, idDocx);
+  await expect(keepAlive(page, idDocx)).toHaveAttribute(
+    "data-keep-alive-active",
+    "true",
+  );
+  const same = await page.evaluate((tabId) => {
+    const w = window as unknown as StoreWindow;
+    const now = document.querySelector(
+      `[data-keep-alive-tab="${tabId}"] [data-testid="docx-viewer"]`,
+    );
+    return now !== null && now === w.__keepAliveNode__;
+  }, idDocx);
+  expect(same).toBe(true);
+  await page.screenshot({ path: path.join(ART, "03-docx-keepalive.png") });
+});
+
+test("图片查看器切走再切回复用同一 img 节点；HTML iframe 不重载", async ({
+  page,
+}) => {
+  await boot(page);
+  const idImg = await openFile(page, "/Users/test/ka-pic.png");
+  const img = page.getByTestId("image-preview-img");
+  await expect(img).toHaveCount(1);
+  const idHtml = await openFile(
+    page,
+    "/Users/test/ka-page.html",
+    "<!DOCTYPE html><html><body><p>keep-alive html</p></body></html>",
+  );
+  const frame = page
+    .locator('[data-testid="pane-idle"] iframe, iframe')
+    .first();
+  await expect(frame).toHaveCount(1, { timeout: 10000 });
+  await page.evaluate(() => {
+    (window as unknown as StoreWindow).__keepAliveNode__ =
+      document.querySelector('[data-testid="image-preview-img"]');
+  });
+
+  await switchTab(page, idImg);
+  await expect(keepAlive(page, idImg)).toHaveAttribute(
+    "data-keep-alive-active",
+    "true",
+  );
+  const sameImg = await page.evaluate(() => {
+    const w = window as unknown as StoreWindow;
+    return (
+      document.querySelector('[data-testid="image-preview-img"]') ===
+      w.__keepAliveNode__
+    );
+  });
+  expect(sameImg).toBe(true);
+
+  // 图片页签活动时，HTML 页签帧仍在 DOM（隐藏未卸载）。
+  await expect(keepAlive(page, idHtml)).toHaveCount(1);
+  await expect(keepAlive(page, idHtml)).toHaveAttribute(
+    "data-keep-alive-active",
+    "false",
+  );
+  await page.screenshot({
+    path: path.join(ART, "04-image-html-keepalive.png"),
+  });
+});

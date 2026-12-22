@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "keepalive-hidden",
+      "screenshot": ".artifacts/3115/01-keepalive-hidden.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T16:08:06Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "keepalive-restored",
+      "screenshot": ".artifacts/3115/02-keepalive-restored.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T16:08:06Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "docx-keepalive",
+      "screenshot": ".artifacts/3115/03-docx-keepalive.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T16:08:06Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "image-html-keepalive",
+      "screenshot": ".artifacts/3115/04-image-html-keepalive.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-22T16:08:06Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
