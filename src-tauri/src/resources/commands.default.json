@@ -386,7 +386,7 @@
       "label": "切换右侧 Agent 边栏",
       "icon": "sparkle",
       "scope": "global",
-      "description": "切换右侧 Agent 边栏"
+      "description": "展开或收起右侧 Agent 边栏面板"
     },
     {
       "id": "open-settings",
