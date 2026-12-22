@@ -1,0 +1,291 @@
+{
+  "change": "browser-agent-actions-6b",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "浏览器动作工具与分级",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "工具面 16→17 且含 browser_action",
+          "kind": "exact",
+          "assert": "tool_schemas() 长度 = 17；含 browser_action；schema 中 path 字段数 = 0；低风险枚举含 navigate / open / back / forward / reload / find / scroll 7 项，确认档含 click / type / download 3 项",
+          "source": "策略 §6.2/§7.1;决策 D1"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "拒绝 path 与非 http(s) url",
+          "kind": "exact",
+          "assert": "传 path 或 `file:///etc/passwd` / `javascript:alert(1)` / `data:text/html` 均返回校验错误 1 条且动作执行次数 = 0",
+          "source": "策略 §4.1/§6.2;决策 D1/D8"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "未授权 tabId 被拒且零调用",
+          "kind": "exact",
+          "assert": "未附加或未知 tabId 返回结构化错误 1 条、动作调用次数 = 0",
+          "source": "策略 §4.1;决策 D8"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "低风险动作直达真实命令",
+          "kind": "exact",
+          "assert": "navigate 调 browser_navigate 1 次；open 触发新浏览器页签 1 个；scroll 传入 amount=99999 时钳制 ≤2000",
+          "source": "策略 §6.2;决策 D1/D2"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "低风险动作与任务步骤",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "低风险动作任务步骤含 action 与 url",
+          "kind": "exact",
+          "assert": "步骤 tool = \"browser_action\" 且 action 与 url 非空；status ∈ ok / error",
+          "source": "策略 §6.2;决策 D7"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "导航类动作映射到既有命令",
+          "kind": "exact",
+          "assert": "back / forward / reload / find 各调 browser_back / browser_forward / browser_reload / browser_find 1 次",
+          "source": "策略 §6.2;决策 D1"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "低风险动作不应入待确认队列",
+          "kind": "state-machine",
+          "assert": "低风险动作执行后待确认动作文件新增数 = 0",
+          "source": "策略 §6.2;决策 D1"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "待确认动作队列",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "高副作用动作进入待确认且零执行",
+          "kind": "exact",
+          "assert": "click 首次调用落 user-state/browser-actions/<id>.json 且 status 严格等于 \"pending\"、12 键齐全；工具结果 confirmation_required 且含 confirmationId；执行次数 = 0",
+          "source": "策略 §6.2;决策 D3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "pending → confirmed",
+          "kind": "state-machine",
+          "assert": "confirm 后 status 变为 \"confirmed\"、decidedAt 非空、执行次数 = 1",
+          "source": "策略 §6.2;决策 D3"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "pending → rejected",
+          "kind": "state-machine",
+          "assert": "reject 后 status 变为 \"rejected\"、执行次数 = 0、卡片节点数 = 0",
+          "source": "策略 §6.2;决策 D3/D4"
+        },
+        {
+          "id": "A-3.4",
+          "claim": "重复 confirm / reject 被拒",
+          "kind": "exact",
+          "assert": "已决动作再次 confirm 或 reject 返回校验错误 1 条且执行次数不增",
+          "source": "策略 §6.2;决策 D3"
+        },
+        {
+          "id": "A-3.5",
+          "claim": "待确认记录 12 键齐全",
+          "kind": "exact",
+          "assert": "记录含 id / turnId / action / tabId / pageUrl / selector / targetText / targetUrl / payloadSummary / status / createdAt / updatedAt 共 12 键",
+          "source": "策略 §6.2;决策 D3"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "确认卡与 Esc 顺序",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "确认卡展示目标字段",
+          "kind": "exact",
+          "assert": "待确认动作存在时 `[data-browser-confirm-card]` 数 = 1；`[data-browser-confirm-selector]` / `[data-browser-confirm-target-text]` / `[data-browser-confirm-url]` / `[data-browser-confirm-payload]` 节点各 ≥1",
+          "source": "策略 §6.2;决策 D4"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "数据外发摘要文案",
+          "kind": "exact",
+          "assert": "type 的 payloadSummary 含 \"输入\" 与字数（N 字）；click 的 payloadSummary 含 \"targetUrl\" 与目标文本；download 的 payloadSummary 含文件名与 URL（2 项）",
+          "source": "策略 §6.2;决策 D4"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "确认后卡片移除",
+          "kind": "state-machine",
+          "assert": "点击 `[data-browser-confirm-ok]` 后 `[data-browser-confirm-card]` 节点数变为 0 且确认调用次数 = 1",
+          "source": "策略 §6.2;决策 D4"
+        },
+        {
+          "id": "A-4.4",
+          "claim": "拒绝或 Esc 零执行且无残留",
+          "kind": "state-machine",
+          "assert": "点击 `[data-browser-confirm-cancel]` 或按 Esc 后卡片节点数变为 0、拒绝调用次数 = 1、执行次数 = 0、残留节点数 = 0；⌘K 浮层节点数 ≥1 不被同时关闭",
+          "source": "策略 §5.1.2/§6.2;决策 D4"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "click / type 动作桥",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "probe 返回 4 键摘要",
+          "kind": "exact",
+          "assert": "probe 结果含 targetText / targetUrl / fieldType / pageUrl 4 键且 targetText 长度 ≤80",
+          "source": "策略 §6.2;决策 D2"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "确认 click 执行 1 次",
+          "kind": "exact",
+          "assert": "确认后目标元素点击调用次数 = 1；目标不存在时返回结构化错误 1 条且点击次数 = 0、不落 pending",
+          "source": "策略 §6.2;决策 D2/D3"
+        },
+        {
+          "id": "A-5.3",
+          "claim": "确认 type 写入并派发事件",
+          "kind": "exact",
+          "assert": "元素 value 写入文本 1 次且 input / change 事件各派发 1 次",
+          "source": "策略 §6.2;决策 D2"
+        },
+        {
+          "id": "A-5.4",
+          "claim": "动作桥 5 秒超时",
+          "kind": "exact",
+          "assert": "5 秒无回传返回结构化错误 1 条、执行次数 = 0；审计 status = \"timeout\"",
+          "source": "策略 §8.2;决策 D2/D9"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "下载目的地与 inbox staging",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "默认目的地 downloads",
+          "kind": "exact",
+          "assert": "不传 destination 时返回 path 位于系统下载目录（回退临时目录）且 `[data-browser-confirm-destination]` 默认选中值严格等于 \"downloads\"",
+          "source": "策略 §6.2;决策 D5"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "inbox 落独立 staging",
+          "kind": "exact",
+          "assert": "destination = \"inbox\" 时返回 path 前缀严格等于 `<app_config_dir>/inbox/`；不在任何 source root 内",
+          "source": "策略 §6.2;决策 D5"
+        },
+        {
+          "id": "A-6.3",
+          "claim": "非法目的地被拒",
+          "kind": "exact",
+          "assert": "destination = \"source-root\" 或其他非法值返回校验错误 1 条、落盘文件数 = 0",
+          "source": "策略 §6.2;决策 D5"
+        },
+        {
+          "id": "A-6.4",
+          "claim": "文件名净化与索引隔离",
+          "kind": "exact",
+          "assert": "URL 末段 `..%2F..%2Fevil.xlsx` 净化后不含 \"/\" 与 \"..\"；重名自增 name (1).ext 不覆盖；sources.json 字节变化数 = 0、index/ 新增文件数 = 0",
+          "source": "策略 §6.2/§4.2;决策 D5"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "下载通知与 BrowserTask 暂停继续",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "office 三格式下载通知带用标月打开",
+          "kind": "exact",
+          "assert": "`browser://download` 成功且扩展名 ∈ {docx, xlsx, pptx} 时 `[data-app-notice-action]` 数 = 1、文本「用标月打开」，点击后文件打开次数 = 1",
+          "source": "策略 §6.2;决策 D6"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "其它扩展名 / 失败无按钮",
+          "kind": "exact",
+          "assert": "`.zip` 成功事件与失败事件下 `[data-app-notice-action]` 节点数 = 0",
+          "source": "策略 §6.2;决策 D6"
+        },
+        {
+          "id": "A-7.3",
+          "claim": "暂停与继续状态迁移",
+          "kind": "state-machine",
+          "assert": "browser_task_pause 使 running 变为 \"paused\" 并触发 agent_cancel（后续工具调用次数 = 0）；browser_task_resume 使 paused 变为 \"running\"",
+          "source": "策略 §6.2/§6.1;决策 D7"
+        },
+        {
+          "id": "A-7.4",
+          "claim": "终态不可恢复且无重放",
+          "kind": "exact",
+          "assert": "done / failed / cancelled 调 browser_task_resume 返回校验错误 1 条且状态不变；面板重放按钮数 = 0",
+          "source": "策略 §6.1/§8.2;决策 D7"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "审计、安全边界与验收",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "每条动作决策追加一行审计",
+          "kind": "exact",
+          "assert": "`user-state/browser-actions/audit.jsonl` 每决策 1 行、含 ts / action / tier / decision / status 5 键；首行字节不变（append-only）",
+          "source": "策略 §8.2;决策 D9"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "decision 五值枚举",
+          "kind": "exact",
+          "assert": "decision 枚举严格等于 executed / confirmation_required / confirmed / rejected / denied 5 值；拒绝参数 / 未授权记 denied",
+          "source": "策略 §8.2;决策 D9/D8"
+        },
+        {
+          "id": "A-8.3",
+          "claim": "无 cookie / keyring / 专用写动作",
+          "kind": "exact",
+          "assert": "工具清单中 cookie / keyring / upload / submit / purchase / delete 动作名匹配数 = 0；browser_action schema 中 path 属性数 = 0",
+          "source": "策略 §4.1/§6.2;决策 D8"
+        },
+        {
+          "id": "A-8.4",
+          "claim": "系统上下文声明信任与确认边界",
+          "kind": "exact",
+          "assert": "系统上下文含「不可信数据」≥1 次、含「确认」≥1 次、含「CAPTCHA」≥1 次、含「cookie」≥1 次",
+          "source": "策略 §4.1/§6.2;决策 D8"
+        },
+        {
+          "id": "A-8.5",
+          "claim": "四态 e2e 与状态覆盖与真机清单",
+          "kind": "exact",
+          "assert": "`e2e/tauri/browser-agent-actions.spec.ts` 四态缺失态数 = 0；每张 ui 票 `.artifacts/<票号>/state-coverage.json` 状态数 ≥4；真机确认清单文件数 ≥1 且非空",
+          "source": "策略 §8.3;决策 D10"
+        },
+        {
+          "id": "A-8.6",
+          "claim": "QG-6 集成 checkpoint 次数",
+          "kind": "exact",
+          "assert": "集成 checkpoint 记录次数 ≥2（≤4 票合并后 1 次 + 4.1 完成时 1 次）",
+          "source": "策略 §8.3;决策 D10"
+        }
+      ]
+    }
+  ]
+}
