@@ -92,6 +92,11 @@ async function boot(page: Page): Promise<void> {
   }, [...COMMANDS_DEFAULT.commands, ...DEMO_PLUGIN_COMMANDS]);
   await page.goto(APP_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await seedWorkspace(page);
+}
+
+/** 复位工作区内存态（boot 与 reload 后各一次：reload 会丢 setState）。 */
+async function seedWorkspace(page: Page): Promise<void> {
   await page.evaluate(() => {
     const w = window as unknown as {
       __biaoyue_store__: {
@@ -891,3 +896,71 @@ async function assignPluginShortcut(
   await row.locator('[data-testid="plugin-shortcut-save"]').click();
   await expect(row.locator("kbd")).toHaveText(chord);
 }
+
+test("⌘P 面板全链四态（票 1.5）：打开空态 / 搜索命中文件与命令 / 上下文禁用态 / 执行后关闭无残留 + reload 持久化 + index 写入 = 0", async ({
+  page,
+}) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_DEMO_MANIFEST);
+  await seedWorkspace(page);
+
+  // ① 打开空态：文件分组（页签 / 最近）与命令分组同时存在，命令 ≥ 1。
+  await openPalette(page);
+  const tabGroup = page.locator('[data-quick-group="tab"]');
+  const recentGroup = page.locator('[data-quick-group="recent"]');
+  const commandGroup = page.locator('[data-quick-group="command"]');
+  await expect(tabGroup).toBeVisible();
+  await expect(recentGroup).toBeVisible();
+  await expect(commandGroup).toBeVisible();
+  expect(
+    await commandGroup.locator('[data-testid="quick-open-row"]').count(),
+  ).toBeGreaterThanOrEqual(1);
+
+  // ② 搜索命中文件：输入文件名 → 页签行出现且插件命令被过滤掉。
+  const input = page.getByTestId("quick-open-input");
+  await input.fill("甲文档");
+  await expect(page.locator('[data-quick-id^="tab:"]').first()).toBeVisible();
+  await expect(
+    page.locator('[data-quick-id="plugin:demo-pack:open-panel"]'),
+  ).toHaveCount(0);
+
+  // ② 搜索命中命令：清空后输入命令名 → 插件命令行出现。
+  await input.fill("打开演示面板");
+  await expect(
+    page.locator('[data-quick-id="plugin:demo-pack:open-panel"]'),
+  ).toBeVisible();
+
+  // ③ 上下文禁用态：无选中文本时 selection 命令禁用且副标题给出原因。
+  await input.fill("演示选区命令");
+  const selectionRow = page.locator(
+    '[data-quick-id="plugin:demo-pack:needs-selection"]',
+  );
+  await expect(selectionRow).toHaveAttribute("data-disabled", "true");
+  await expect(
+    selectionRow.locator('[data-testid="quick-open-subtitle"]'),
+  ).toContainText("先选中文本");
+
+  // ④ 执行后关闭无残留：执行内置命令 → 面板 / 确认卡 / 分组节点全部为 0。
+  await input.fill("网格");
+  await page.locator('[data-quick-id="open-grid"]').click();
+  await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
+  expect(await page.locator("[data-quick-confirm-card]").count()).toBe(0);
+  expect(await page.locator("[data-quick-group]").count()).toBe(0);
+
+  // ⑤ reload 持久化：面板重开后插件命令仍在（包已落 localStorage）。
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await seedWorkspace(page);
+  await openPalette(page);
+  await expect(
+    page.locator('[data-quick-id="plugin:demo-pack:open-panel"]'),
+  ).toBeVisible();
+  // 全链不写 index（证据卡与面板均不触发索引写入）。
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __biaoyue_index_writes__?: number })
+          .__biaoyue_index_writes__ ?? 0,
+    ),
+  ).toBe(0);
+});
