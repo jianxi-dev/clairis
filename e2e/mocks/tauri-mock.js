@@ -3740,6 +3740,18 @@ function normalizeCommandCatalog(list) {
             return typeof s === "string";
           })
         : [],
+      // 票 1.2：插件命令字段（camelCase 与 Rust 投影一致）。
+      pluginId: typeof src.pluginId === "string" ? src.pluginId : undefined,
+      source:
+        src.source === "plugin" || src.source === "builtin"
+          ? src.source
+          : undefined,
+      contexts: Array.isArray(src.contexts)
+        ? src.contexts.filter(function (c) {
+            return typeof c === "string";
+          })
+        : undefined,
+      priority: typeof src.priority === "number" ? src.priority : undefined,
     };
   });
 }

@@ -13,8 +13,12 @@ import { resetSurfaces, setSurfaces } from "../lib/dataSurfaces/store";
 import { useStore } from "../stores/index";
 import type { Tab } from "../types";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+const { invokeMock, editorRefMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  editorRefMock: { getActiveEditorView: vi.fn() },
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("../editors/editorRef", () => editorRefMock);
 
 function tab(id: string, title: string, path: string): Tab {
   return {
@@ -67,6 +71,7 @@ function setup(query = "") {
 beforeEach(() => {
   invokeMock.mockReset();
   invokeMock.mockRejectedValue(new Error("list_extensions unavailable"));
+  editorRefMock.getActiveEditorView.mockReturnValue(null);
   resetSurfaces();
   seed();
 });
@@ -244,6 +249,143 @@ describe("QuickOpen —— 命令目录分组与键位派生", () => {
       "添加属性",
     );
     expect(add).toHaveTextContent("未分配");
+  });
+});
+
+describe("QuickOpen —— 来源徽标与 when 禁用态（票 1.2）", () => {
+  it("内置命令条目带「内置」来源徽标", () => {
+    setup("网格");
+    const row = screen.getByTestId("quick-open-row");
+    expect(within(row).getByTestId("quick-open-source-badge")).toHaveTextContent(
+      "内置",
+    );
+  });
+
+  it("插件命令条目带插件名徽标", async () => {
+    invokeMock.mockResolvedValue({
+      commands: [
+        {
+          id: "plugin:demo-pack:sample",
+          label: "演示命令",
+          icon: "sparkle",
+          description: "来自演示插件",
+          keywords: [],
+          pluginId: "demo-pack",
+          source: "plugin",
+        },
+      ],
+    });
+    setup("演示");
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-quick-id="plugin:demo-pack:sample"]'),
+      ).not.toBeNull(),
+    );
+    const row = document.querySelector(
+      '[data-quick-id="plugin:demo-pack:sample"]',
+    ) as HTMLElement;
+    expect(within(row).getByTestId("quick-open-source-badge")).toHaveTextContent(
+      "demo-pack",
+    );
+  });
+
+  it("contexts 含 selection 且无选中文本：条目禁用 + 原因副标题，Enter 不执行", async () => {
+    invokeMock.mockResolvedValue({
+      commands: [
+        {
+          id: "plugin:demo-pack:needs-selection",
+          label: "需要选区",
+          icon: "sparkle",
+          description: "对选中文本生效",
+          keywords: [],
+          pluginId: "demo-pack",
+          source: "plugin",
+          contexts: ["selection"],
+        },
+      ],
+    });
+    const props = setup("需要选区");
+    await waitFor(() =>
+      expect(
+        document.querySelector(
+          '[data-quick-id="plugin:demo-pack:needs-selection"]',
+        ),
+      ).not.toBeNull(),
+    );
+    const row = document.querySelector(
+      '[data-quick-id="plugin:demo-pack:needs-selection"]',
+    ) as HTMLElement;
+    expect(row).toHaveAttribute("data-disabled", "true");
+    expect(within(row).getByTestId("quick-open-subtitle")).toHaveTextContent(
+      "先选中文本",
+    );
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
+  it("选中文本后同一条目恢复可用且原因消失", async () => {
+    invokeMock.mockResolvedValue({
+      commands: [
+        {
+          id: "plugin:demo-pack:needs-selection",
+          label: "需要选区",
+          icon: "sparkle",
+          description: "对选中文本生效",
+          keywords: [],
+          pluginId: "demo-pack",
+          source: "plugin",
+          contexts: ["selection"],
+        },
+      ],
+    });
+    setup("需要选区");
+    await waitFor(() =>
+      expect(
+        document.querySelector(
+          '[data-quick-id="plugin:demo-pack:needs-selection"]',
+        ),
+      ).not.toBeNull(),
+    );
+    const row = document.querySelector(
+      '[data-quick-id="plugin:demo-pack:needs-selection"]',
+    ) as HTMLElement;
+    expect(row).toHaveAttribute("data-disabled", "true");
+
+    editorRefMock.getActiveEditorView.mockReturnValue({
+      state: { selection: { main: { from: 0, to: 5, empty: false } } },
+    });
+    fireEvent(document, new Event("selectionchange"));
+    await waitFor(() =>
+      expect(
+        document.querySelector(
+          '[data-quick-id="plugin:demo-pack:needs-selection"]',
+        ),
+      ).toHaveAttribute("data-disabled", "false"),
+    );
+    const enabled = document.querySelector(
+      '[data-quick-id="plugin:demo-pack:needs-selection"]',
+    ) as HTMLElement;
+    expect(within(enabled).getByTestId("quick-open-subtitle")).not.toHaveTextContent(
+      "先选中文本",
+    );
+  });
+
+  it("既有 6 条命令经注册表执行，行为不变（设置/网格）", () => {
+    const props = setup("设置");
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("BR-19 清站点数据：第一次 Enter 只进确认态不执行", () => {
+    const props = setup("清空浏览器站点数据");
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(screen.getByTestId("quick-open-confirm-clear")).toBeInTheDocument();
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "browser_clear_site_data",
+      expect.anything(),
+    );
   });
 });
 

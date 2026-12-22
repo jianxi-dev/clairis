@@ -6,12 +6,22 @@ import { notifyApp } from "../lib/appNotice";
 import { fileTypeOf, iconOfType, colorOfType } from "../lib/fileType";
 import {
   buildQuickItems,
+  evaluateContexts,
+  type QuickContextSnapshot,
   type QuickItem,
   type QuickCommandSpec,
 } from "../lib/quickOpen";
 import { useShortcuts, type ShortcutDef } from "../lib/shortcuts";
+import { getActiveEditorView } from "../editors/editorRef";
 import { getSurfaceItems } from "../lib/dataSurfaces/store";
-import { executeCommand, hasCommand } from "../lib/commands/registry";
+import {
+  executeCommand,
+  hasCommand,
+  listCommands,
+  registerCommand,
+  unregisterCommand,
+  type CommandContextKind,
+} from "../lib/commands/registry";
 import type { IconName } from "../ui/icons";
 import Icon from "./Icon";
 
@@ -25,6 +35,10 @@ interface CatalogCommand {
   icon: string;
   description: string;
   keywords: string[];
+  pluginId?: string;
+  source?: "builtin" | "plugin";
+  contexts?: CommandContextKind[];
+  priority?: number;
 }
 
 interface KeybindingRow {
@@ -62,13 +76,12 @@ interface CommandSpecContext {
   onOpenBrowser?: () => void;
   onOpenHistory?: () => void;
   onOpenBrowserSettings?: () => void;
-  onRunCatalog: (id: string) => void;
   shortcuts: readonly ShortcutDef[];
 }
 
 /**
- * 命令分组数据源（票 1.1 / 设计 D4/D6）：快照目录条目优先，执行体仍走既有
- * App 回调（行为不变）；目录未覆盖的旧硬编码入口保留为回退。
+ * 命令分组数据源（票 1.1 / 设计 D4/D6）：目录条目 + 回退硬编码入口统一注册进
+ * registry（mount 注册、unmount 注销），执行统一走 executeCommand（票 1.2）。
  */
 function buildCommandSpecs(
   catalog: CatalogCommand[],
@@ -89,43 +102,64 @@ function buildCommandSpecs(
       keywords: command.keywords,
       hint: shortcutForCommand(command.id, command.label, ctx.shortcuts),
       icon: (command.icon || "sparkle") as IconName,
-      run: run ?? (() => ctx.onRunCatalog(command.id)),
+      run: () => executeCommand(command.id, {}),
+      source: command.source ?? "builtin",
+      pluginId: command.pluginId,
+      contexts: command.contexts,
     };
   });
   const covered = new Set(catalog.map((command) => command.id));
-  if (!covered.has("open-browser-history")) {
-    specs.push({
-      key: "cmd:history-fallback",
-      label: "全局历史",
-      hint: shortcutForCommand(
-        "open-browser-history",
-        "全局历史",
-        ctx.shortcuts,
-      ),
-      icon: "clock",
-      run: () => ctx.onOpenHistory?.(),
-    });
-  }
-  specs.push(
-    {
-      key: CLEAR_DATA_KEY,
-      label: "清空浏览器站点数据…",
-      hint: shortcutForCommand(
-        CLEAR_DATA_KEY,
-        "清空浏览器站点数据…",
-        ctx.shortcuts,
-      ),
-      icon: "refresh",
-      run: () => {},
-    },
-    {
-      key: "cmd:browser-settings",
-      label: "浏览器设置",
-      hint: shortcutForCommand("browser-settings", "浏览器设置", ctx.shortcuts),
-      icon: "settings",
-      run: () => ctx.onOpenBrowserSettings?.(),
-    },
-  );
+  const pushFallback = (spec: QuickCommandSpec) => {
+    if (!covered.has(spec.key)) specs.push(spec);
+  };
+  pushFallback({
+    key: "cmd:grid",
+    label: "网格概览",
+    hint: shortcutForCommand("open-grid", "网格概览", ctx.shortcuts),
+    icon: "grid",
+    run: () => executeCommand("open-grid", {}),
+    source: "builtin",
+  });
+  pushFallback({
+    key: "cmd:settings",
+    label: "设置",
+    hint: shortcutForCommand("open-settings", "设置", ctx.shortcuts),
+    icon: "settings",
+    run: () => executeCommand("open-settings", {}),
+    source: "builtin",
+  });
+  pushFallback({
+    key: "cmd:browser",
+    label: "新建浏览器页签",
+    hint: shortcutForCommand("new-browser-tab", "新建浏览器页签", ctx.shortcuts),
+    icon: "globe",
+    run: () => executeCommand("new-browser-tab", {}),
+    source: "builtin",
+  });
+  pushFallback({
+    key: "cmd:history-fallback",
+    label: "全局历史",
+    hint: shortcutForCommand("open-browser-history", "全局历史", ctx.shortcuts),
+    icon: "clock",
+    run: () => executeCommand("open-browser-history", {}),
+    source: "builtin",
+  });
+  pushFallback({
+    key: CLEAR_DATA_KEY,
+    label: "清空浏览器站点数据…",
+    hint: shortcutForCommand(CLEAR_DATA_KEY, "清空浏览器站点数据…", ctx.shortcuts),
+    icon: "refresh",
+    run: () => {},
+    source: "builtin",
+  });
+  pushFallback({
+    key: "cmd:browser-settings",
+    label: "浏览器设置",
+    hint: shortcutForCommand("browser-settings", "浏览器设置", ctx.shortcuts),
+    icon: "settings",
+    run: () => executeCommand("browser-settings", {}),
+    source: "builtin",
+  });
   return specs;
 }
 
@@ -245,6 +279,22 @@ export default function QuickOpen({
             keywords: Array.isArray(item.keywords)
               ? item.keywords.filter((k): k is string => typeof k === "string")
               : [],
+            pluginId: typeof item.pluginId === "string" ? item.pluginId : undefined,
+            source:
+              item.source === "plugin" ? ("plugin" as const) : ("builtin" as const),
+            contexts: Array.isArray(item.contexts)
+              ? (item.contexts.filter((c): c is CommandContextKind => {
+                  return (
+                    c === "document" ||
+                    c === "selection" ||
+                    c === "editor" ||
+                    c === "workspace" ||
+                    c === "browser" ||
+                    c === "always"
+                  );
+                }) as CommandContextKind[])
+              : undefined,
+            priority: typeof item.priority === "number" ? item.priority : undefined,
           });
         }
         setCatalog(next);
@@ -257,94 +307,112 @@ export default function QuickOpen({
 
   const shortcuts = useShortcuts();
 
-  // 目录未覆盖时的回退：旧硬编码 6 条命令（浏览器设置 / 清站点数据保留在此）。
-  const fallbackSpecs = useMemo<QuickCommandSpec[]>(
-    () => [
+  // 既有 6 条命令的执行体（票 1.2 统一执行）：mount 注册进 registry、unmount
+  // 注销，避免全局泄漏；目录命令与插件命令同表注册，执行统一走 executeCommand。
+  useEffect(() => {
+    const defs = [
       {
-        key: "cmd:grid",
+        id: "open-grid",
         label: "网格概览",
-        hint: shortcutForCommand("open-grid", "网格概览", shortcuts),
         icon: "grid",
-        run: onOpenGrid,
+        scope: "global" as const,
+        source: "builtin" as const,
+        run: () => onOpenGrid(),
       },
       {
-        key: "cmd:settings",
+        id: "open-settings",
         label: "设置",
-        hint: shortcutForCommand("open-settings", "设置", shortcuts),
         icon: "settings",
-        run: onOpenSettings,
+        scope: "global" as const,
+        source: "builtin" as const,
+        run: () => onOpenSettings(),
       },
       {
-        key: "cmd:browser",
+        id: "new-browser-tab",
         label: "新建浏览器页签",
-        hint: shortcutForCommand(
-          "new-browser-tab",
-          "新建浏览器页签",
-          shortcuts,
-        ),
         icon: "globe",
+        scope: "global" as const,
+        source: "builtin" as const,
         run: () => onOpenBrowser?.(),
       },
       {
-        key: CLEAR_DATA_KEY,
-        label: "清空浏览器站点数据…",
-        hint: shortcutForCommand(
-          CLEAR_DATA_KEY,
-          "清空浏览器站点数据…",
-          shortcuts,
-        ),
-        icon: "refresh",
-        run: () => {},
+        id: "open-browser-history",
+        label: "全局历史",
+        icon: "clock",
+        scope: "global" as const,
+        source: "builtin" as const,
+        run: () => onOpenHistory?.(),
       },
       {
-        key: "cmd:browser-settings",
+        id: "browser-settings",
         label: "浏览器设置",
-        hint: shortcutForCommand("browser-settings", "浏览器设置", shortcuts),
         icon: "settings",
+        scope: "global" as const,
+        source: "builtin" as const,
         run: () => onOpenBrowserSettings?.(),
       },
       {
-        key: "cmd:history",
-        label: "全局历史",
-        hint: shortcutForCommand("open-browser-history", "全局历史", shortcuts),
-        icon: "clock",
-        run: () => onOpenHistory?.(),
+        id: CLEAR_DATA_KEY,
+        label: "清空浏览器站点数据…",
+        icon: "refresh",
+        scope: "global" as const,
+        source: "builtin" as const,
+        run: () => {},
       },
-    ],
-    [
-      shortcuts,
-      onOpenGrid,
-      onOpenSettings,
-      onOpenBrowser,
-      onOpenHistory,
-      onOpenBrowserSettings,
-    ],
-  );
+    ];
+    for (const def of defs) registerCommand(def);
+    return () => {
+      for (const def of defs) unregisterCommand(def.id);
+    };
+  }, [
+    onOpenGrid,
+    onOpenSettings,
+    onOpenBrowser,
+    onOpenHistory,
+    onOpenBrowserSettings,
+  ]);
 
-  // 目录命令执行（票 1.1 最小路径）：id 在既有注册表已登记则 executeCommand，
-  // 否则维持展示（统一执行归票 1.2，不新建 App 级分发）。
-  const runCatalogCommand = useCallback((id: string) => {
-    if (!hasCommand(id)) return;
-    executeCommand(id, {});
-  }, []);
+  // 目录命令（含插件命令）注册进统一注册表：同 id 冲突由 priority 裁决。
+  // 内置执行体（上面 6 条）优先：已登记的同 id 不覆盖，避免目录投影把
+  // 执行体换成空壳（插件命令 id 带 plugin: 前缀，不会与此冲突）。
+  useEffect(() => {
+    for (const command of catalog) {
+      if (hasCommand(command.id)) continue;
+      registerCommand({
+        id: command.id,
+        label: command.label,
+        icon: command.icon || "sparkle",
+        scope: "global",
+        source: command.source ?? "builtin",
+        pluginId: command.pluginId,
+        description: command.description,
+        keywords: command.keywords,
+        contexts: command.contexts,
+        priority: command.priority,
+        run: () => {},
+      });
+    }
+    return () => {
+      for (const command of catalog) {
+        if (!hasCommand(command.id)) continue;
+        const def = listCommands().find((c) => c.id === command.id);
+        if (def && def.source === "plugin") unregisterCommand(command.id);
+      }
+    };
+  }, [catalog]);
 
   const allCommands = useMemo(
     () =>
-      catalog.length > 0
-        ? buildCommandSpecs(catalog, {
-            onOpenGrid,
-            onOpenSettings,
-            onOpenBrowser,
-            onOpenHistory,
-            onOpenBrowserSettings,
-            onRunCatalog: runCatalogCommand,
-            shortcuts,
-          })
-        : fallbackSpecs,
+      buildCommandSpecs(catalog, {
+        onOpenGrid,
+        onOpenSettings,
+        onOpenBrowser,
+        onOpenHistory,
+        onOpenBrowserSettings,
+        shortcuts,
+      }),
     [
       catalog,
-      fallbackSpecs,
-      runCatalogCommand,
       shortcuts,
       onOpenGrid,
       onOpenSettings,
@@ -354,9 +422,38 @@ export default function QuickOpen({
     ],
   );
 
+  // when 求值快照（设计 D6）：场景 / 选区 / 活动页签类型。
+  // 选区取 CM 状态而非 DOM selection：⌘P 打开后输入框聚焦会清空 DOM 选区，
+  // 但编辑器选区仍在（用户先选中再唤起面板是常见路径）。
+  const scene = useStore((s) => s.scene);
+  const activeTabId = useStore((s) => s.activeTabId);
+  const activeTab = activeTabId ? tabs[activeTabId] : undefined;
+  const [hasSelection, setHasSelection] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const read = () => {
+      const view = getActiveEditorView();
+      const main = view?.state.selection.main;
+      setHasSelection(!!main && !main.empty);
+    };
+    read();
+    document.addEventListener("selectionchange", read);
+    return () => document.removeEventListener("selectionchange", read);
+  }, [open]);
+
+  const contextSnapshot = useMemo<QuickContextSnapshot>(
+    () => ({
+      scene,
+      hasSelection,
+      activeTabKind: activeTab ? activeTab.fileKind : null,
+      editorMode: activeTab?.editorMode ?? "preview",
+    }),
+    [scene, hasSelection, activeTab],
+  );
+
   const items = useMemo(
-    () => buildQuickItems(tabs, recentFiles, allCommands, query),
-    [tabs, recentFiles, allCommands, query],
+    () => buildQuickItems(tabs, recentFiles, allCommands, query, contextSnapshot),
+    [tabs, recentFiles, allCommands, query, contextSnapshot],
   );
 
   const { groups, indexByKey } = useMemo(() => {
@@ -394,6 +491,8 @@ export default function QuickOpen({
   const runItem = useCallback(
     (item: QuickItem | undefined) => {
       if (!item) return;
+      // 上下文不满足的命令禁用：Enter / 点击都不执行（设计 D6）。
+      if (item.kind === "command" && item.disabled) return;
       // BR-19：清站点数据命令两步确认——第一次 Enter 只进确认态不执行。
       if (item.key === CLEAR_DATA_KEY) {
         setConfirming(true);
@@ -547,6 +646,7 @@ export default function QuickOpen({
                   item.kind === "command"
                     ? "var(--app-accent)"
                     : colorOfType(fileTypeOf(item.path));
+                const disabled = item.kind === "command" && item.disabled;
                 return (
                   <button
                     key={item.key}
@@ -555,12 +655,14 @@ export default function QuickOpen({
                     data-quick-kind={item.kind}
                     data-quick-id={item.key}
                     data-active={isActive ? "true" : "false"}
+                    data-disabled={disabled ? "true" : "false"}
                     aria-current={isActive ? "true" : undefined}
+                    aria-disabled={disabled ? true : undefined}
                     onMouseEnter={() => setSelection({ query, index })}
                     onClick={() => runItem(item)}
                     className={`flex w-full items-center gap-2 rounded-[var(--radius-6)] px-3 py-1.5 text-left text-sm text-[var(--app-text)] ${
                       isActive ? "bg-[var(--app-accent-soft)]" : ""
-                    }`}
+                    } ${disabled ? "opacity-60" : ""}`}
                   >
                     <Icon name={icon} size={18} color={color} />
                     <span className="min-w-0 flex-1 truncate">
@@ -577,6 +679,14 @@ export default function QuickOpen({
                         </span>
                       )}
                     </span>
+                    {item.kind === "command" && (
+                      <span
+                        data-testid="quick-open-source-badge"
+                        className="shrink-0 rounded border border-[var(--app-border)] bg-[var(--app-sunken)] px-1.5 py-0.5 text-[10px] text-[var(--app-text-2)]"
+                      >
+                        {item.sourceLabel}
+                      </span>
+                    )}
                     {item.kind === "command" && (
                       <kbd className="shrink-0 rounded border border-[var(--app-border)] bg-[var(--app-sunken)] px-1.5 py-0.5 text-[11px] text-[var(--app-text-3)]">
                         {item.hint}
