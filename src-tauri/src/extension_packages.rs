@@ -224,6 +224,9 @@ pub struct AcceptedContributions {
     /// v4 斜杠贡献投影（票 2.1 / 设计 D7）：已启用包的合法 `contributes.slash`
     /// 条目，投影进编辑器斜杠菜单「插件」分组。
     pub slash: Vec<SlashContribution>,
+    /// v4 选区贡献投影（票 2.3 / 设计 D7）：已启用包的合法 `contributes.selection`
+    /// 条目，投影进选区胶囊动作区（上下文满足才出现）。
+    pub selection: Vec<SelectionContribution>,
     /// v4 技能投影（票 2.2 / 设计 D8）：已启用包的合法 `skills[]` 条目，
     /// 投影进 `ExtensionsSnapshot.skills` 供右侧 Agent 边栏 `/` 技能目录渲染。
     pub skills: Vec<SkillContribution>,
@@ -276,6 +279,32 @@ pub struct SlashContribution {
     pub host_command: Option<String>,
 }
 
+/// v4 选区贡献条目（票 2.3 / 设计 D7）。
+///
+/// 与 `SlashContribution` 同构：`id` 强制 `plugin:<本包 id>:<command-id>`；
+/// `contexts` 受控枚举；`execution` 仅 `host|skill`；host 型必须引用命令目录
+/// 中的既有宿主命令 id。投影进选区胶囊动作区。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionContribution {
+    pub id: String,
+    pub label: String,
+    pub icon: String,
+    #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
+    pub contexts: Vec<String>,
+    pub plugin_id: String,
+    pub plugin_name: String,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    pub execution: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_name: Option<String>,
+}
+
 /// v4 插件命令描述符（票 1.3 / 设计 D2/D3）。
 ///
 /// `id` 强制 `plugin:<本包 id>:<command-id>` 命名空间；`contexts` / `surfaces`
@@ -300,6 +329,7 @@ struct MergePriorities {
     snippets: BTreeMap<String, i64>,
     commands: BTreeMap<String, i64>,
     slash: BTreeMap<String, i64>,
+    selection: BTreeMap<String, i64>,
     skills: BTreeMap<String, i64>,
 }
 
@@ -409,6 +439,7 @@ fn is_slot_item_issue(path: &str) -> bool {
     path.starts_with("commands[")
         || path.starts_with("skills[")
         || path.starts_with("contributes.slash[")
+        || path.starts_with("contributes.selection[")
 }
 
 /// 单条命令的字段级校验（票 1.3）：`commands_issues` 与 `parse_plugin_command`
@@ -499,6 +530,108 @@ fn validate_command_entry(
                     ),
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+/// 单条选区贡献的字段级校验（票 2.3 / A-3.2/A-3.4）：与 `validate_slash_entry`
+/// 同口径——id 命名空间、contexts 受控枚举、execution 两型、host 型必须引用
+/// 命令目录里的既有宿主命令 id。返回 `Err(字段路径, 原因)`。
+fn validate_selection_entry(
+    entry: &serde_json::Value,
+    index: usize,
+    expected_prefix: &str,
+) -> Result<(), (String, String)> {
+    let path = |field: &str| format!("contributes.selection[{index}].{field}");
+    let obj = entry.as_object().ok_or_else(|| {
+        (
+            format!("contributes.selection[{index}]"),
+            "选区项必须是对象".to_string(),
+        )
+    })?;
+    let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    if id.is_empty() {
+        return Err((path("id"), "选区项缺少 id".into()));
+    }
+    if !id.starts_with(expected_prefix) {
+        return Err((
+            path("id"),
+            format!("选区项 id {id:?} 前缀非法（应为 {expected_prefix:?}）"),
+        ));
+    }
+    if obj
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .is_empty()
+    {
+        return Err((path("title"), "选区项缺少 title".into()));
+    }
+    let execution = obj.get("execution").and_then(|v| v.as_str()).unwrap_or("");
+    if !COMMAND_EXECUTIONS.contains(&execution) {
+        return Err((
+            path("execution"),
+            format!(
+                "选区项 execution {execution:?} 非法（只接受 {}）",
+                COMMAND_EXECUTIONS.join("|")
+            ),
+        ));
+    }
+    if execution == "host" {
+        let host_command = obj
+            .get("hostCommand")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if host_command.is_empty() {
+            return Err((
+                path("hostCommand"),
+                "host 选区项缺少 hostCommand（须引用命令目录中的宿主命令 id）".into(),
+            ));
+        }
+        if !crate::surfaces::command_id_allowed(host_command) {
+            return Err((
+                path("hostCommand"),
+                format!("hostCommand {host_command:?} 不在命令目录"),
+            ));
+        }
+    }
+    match obj.get("contexts").and_then(|v| v.as_array()) {
+        Some(list) => {
+            for (ci, context) in list.iter().enumerate() {
+                let context = context.as_str().unwrap_or("");
+                if !COMMAND_CONTEXTS.contains(&context) {
+                    return Err((
+                        path(&format!("contexts[{ci}]")),
+                        format!(
+                            "选区项 context {context:?} 非法（只接受 {}）",
+                            COMMAND_CONTEXTS.join("|")
+                        ),
+                    ));
+                }
+            }
+        }
+        None => return Err((path("contexts"), "选区项缺少 contexts 数组".into())),
+    }
+    if let Some(keywords) = obj.get("keywords") {
+        match keywords {
+            serde_json::Value::Null => {}
+            serde_json::Value::Array(list) => {
+                for (ki, keyword) in list.iter().enumerate() {
+                    if !keyword.is_string() {
+                        return Err((
+                            path(&format!("keywords[{ki}]")),
+                            "选区项 keywords 只接受字符串数组".into(),
+                        ));
+                    }
+                }
+            }
+            _ => return Err((path("keywords"), "选区项 keywords 必须是字符串数组".into())),
+        }
+    }
+    if let Some(icon) = obj.get("icon") {
+        if !icon.is_string() {
+            return Err((path("icon"), "选区项 icon 必须是字符串".into()));
         }
     }
     Ok(())
@@ -915,6 +1048,38 @@ fn contributes_issues(
             None => issues.push(manifest_error(
                 "contributes.slash",
                 "slash 必须是数组".into(),
+            )),
+        }
+    }
+
+    if let Some(selection) = obj.get("selection") {
+        match selection.as_array() {
+            Some(list) => {
+                // selection 与 slash 同口径（D1/D7）：v4 起正式解析，v3 及更早
+                // 按未知字段处理。
+                if schema_version < 4 {
+                    if !list.is_empty() {
+                        issues.push(manifest_error(
+                            "contributes.selection",
+                            "selection 贡献需 schemaVersion 4 起支持".into(),
+                        ));
+                    }
+                } else {
+                    // 缺 selection:add scope 不构成整包拒收：加载期
+                    // `parse_selection_slot` 整槽拒收并汇总 1 条聚合告警。
+                    let expected_prefix = format!("plugin:{package_id}:");
+                    for (index, entry) in list.iter().enumerate() {
+                        if let Err((path, reason)) =
+                            validate_selection_entry(entry, index, &expected_prefix)
+                        {
+                            issues.push(manifest_error(&path, reason));
+                        }
+                    }
+                }
+            }
+            None => issues.push(manifest_error(
+                "contributes.selection",
+                "selection 必须是数组".into(),
             )),
         }
     }
@@ -1466,6 +1631,122 @@ fn parse_slash_entry(
     })
 }
 
+enum SelectionSlot {
+    Accepted(Vec<SelectionContribution>),
+    Partial {
+        accepted: Vec<SelectionContribution>,
+        warning: String,
+    },
+    Rejected(String),
+}
+
+/// 解析 v4 `contributes.selection[]`（票 2.3 / A-3.2）：缺 `selection:add` scope
+/// 整槽拒收；逐条校验 id 命名空间 / contexts / execution，非法条目跳过并聚合
+/// 告警，包本身不拒、合法兄弟条目不受影响。
+fn parse_selection_slot(
+    list: &[serde_json::Value],
+    permissions: &[String],
+    package_id: &str,
+    package_name: &str,
+    package_permissions: &[String],
+) -> Option<SelectionSlot> {
+    if list.is_empty() {
+        return None;
+    }
+    if !has_scope(permissions, "selection:add") {
+        return Some(SelectionSlot::Rejected(
+            "缺少 selection:add 权限，已跳过 selection 贡献".into(),
+        ));
+    }
+    let expected_prefix = format!("plugin:{package_id}:");
+    let mut accepted = Vec::new();
+    let mut rejected = 0usize;
+    let mut first = String::new();
+    for (index, entry) in list.iter().enumerate() {
+        match parse_selection_entry(
+            entry,
+            index,
+            &expected_prefix,
+            package_id,
+            package_name,
+            package_permissions,
+        ) {
+            Ok(item) => accepted.push(item),
+            Err(reason) => {
+                if rejected == 0 {
+                    first = reason;
+                }
+                rejected += 1;
+            }
+        }
+    }
+    if rejected > 0 {
+        return Some(SelectionSlot::Partial {
+            accepted,
+            warning: format!("selection 贡献有 {rejected} 项被拒（{first}）"),
+        });
+    }
+    Some(SelectionSlot::Accepted(accepted))
+}
+
+fn parse_selection_entry(
+    raw: &serde_json::Value,
+    index: usize,
+    expected_prefix: &str,
+    package_id: &str,
+    package_name: &str,
+    package_permissions: &[String],
+) -> Result<SelectionContribution, String> {
+    validate_selection_entry(raw, index, expected_prefix).map_err(|(_, reason)| reason)?;
+    let obj = raw.as_object().expect("校验已通过，必为对象");
+    let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let execution = obj.get("execution").and_then(|v| v.as_str()).unwrap_or("");
+    let contexts = obj
+        .get("contexts")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let keywords = obj
+        .get("keywords")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(SelectionContribution {
+        id: id.to_string(),
+        label: title.to_string(),
+        icon: obj
+            .get("icon")
+            .and_then(|v| v.as_str())
+            .unwrap_or("sparkle")
+            .to_string(),
+        keywords,
+        contexts,
+        plugin_id: package_id.to_string(),
+        plugin_name: package_name.to_string(),
+        permissions: package_permissions.to_vec(),
+        execution: execution.to_string(),
+        host_command: obj
+            .get("hostCommand")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        skill_name: obj
+            .get("skillName")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    })
+}
+
 fn parse_skill_entry(raw: &serde_json::Value) -> Result<(), String> {
     let obj = raw
         .as_object()
@@ -1630,6 +1911,30 @@ fn accept_parts_with_slots(
                 warnings.push(format!("{package_id}: {warning}"));
             }
             SlashSlot::Rejected(reason) => warnings.push(format!("{package_id}: {reason}")),
+        }
+    }
+    let selection_list = contributes
+        .get("selection")
+        .and_then(|v| v.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if let Some(slot) = parse_selection_slot(
+        selection_list,
+        permissions,
+        package_id,
+        package_name,
+        package_permissions,
+    ) {
+        match slot {
+            SelectionSlot::Accepted(items) => accepted.selection = items,
+            SelectionSlot::Partial {
+                accepted: items,
+                warning,
+            } => {
+                accepted.selection = items;
+                warnings.push(format!("{package_id}: {warning}"));
+            }
+            SelectionSlot::Rejected(reason) => warnings.push(format!("{package_id}: {reason}")),
         }
     }
     if !skills.is_empty() {
@@ -1989,6 +2294,16 @@ pub fn enabled_contributions(base: &Path) -> (AcceptedContributions, Vec<String>
                 &mut warnings,
             );
         }
+        for entry in accepted.selection {
+            merge_selection(
+                &mut merged.selection,
+                &mut priorities.selection,
+                entry,
+                package.priority,
+                &package.id,
+                &mut warnings,
+            );
+        }
         for entry in package.skills {
             merge_skill(
                 &mut merged.skills,
@@ -2221,6 +2536,41 @@ fn merge_slash(
     }
     warnings.push(format!(
         "{}: 斜杠项 {} 与已合并的同名贡献冲突（priority 未分胜负），保留先扫到的值，冲突未决",
+        package_id, entry.id
+    ));
+}
+
+/// 选区贡献冲突裁决（票 2.3 / D4）：以 `id` 为键；`priority` 高者胜；同
+/// `priority` 内容相同静默去重；同 `priority` 内容不同保留先扫到的并聚合告警。
+fn merge_selection(
+    merged: &mut Vec<SelectionContribution>,
+    priorities: &mut BTreeMap<String, i64>,
+    entry: SelectionContribution,
+    priority: i64,
+    package_id: &str,
+    warnings: &mut Vec<String>,
+) {
+    let Some(index) = merged.iter().position(|e| e.id == entry.id) else {
+        priorities.insert(entry.id.clone(), priority);
+        merged.push(entry);
+        return;
+    };
+    if merged[index] == entry {
+        return;
+    }
+    let existing_priority = priorities.get(&entry.id).copied().unwrap_or(0);
+    if priority > existing_priority {
+        let id = entry.id.clone();
+        priorities.insert(id.clone(), priority);
+        merged[index] = entry;
+        warnings.push(format!(
+            "{}: 选区项 {} 覆盖了低优先级包的同名贡献",
+            package_id, id
+        ));
+        return;
+    }
+    warnings.push(format!(
+        "{}: 选区项 {} 与已合并的同名贡献冲突（priority 未分胜负），保留先扫到的值，冲突未决",
         package_id, entry.id
     ));
 }
@@ -7960,6 +8310,304 @@ mod tests {
         assert!(
             !base.join("menus.default.json").exists(),
             "不得新增 menus.default.json"
+        );
+    }
+
+    // ── 票 2.3：contributes.selection 贡献点（A-3.2 / A-3.3 / A-3.4 / A-1.6）─────
+
+    fn v4_selection_entry(id: &str, execution: &str) -> serde_json::Value {
+        let mut entry = serde_json::json!({
+            "id": id,
+            "title": "演示选区项",
+            "contexts": ["selection"],
+            "execution": execution,
+        });
+        if execution == "host" {
+            entry["hostCommand"] = serde_json::json!("open-settings");
+        }
+        entry
+    }
+
+    #[test]
+    fn v4_selection_合法条目投影进快照() {
+        // A-3.2：装含 selection 贡献的 v4 包 → 快照 selection 段含其条目（带插件名）。
+        let dir = temp_base("v4-selection-ok");
+        let base = dir.path().to_path_buf();
+        write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({
+                "selection": [v4_selection_entry("plugin:demo-pack:open-panel", "host")]
+            }),
+            &["selection:add"],
+            0,
+        );
+        let snapshot = crate::extensions::scan_extensions(&base);
+        let projected = snapshot
+            .selection
+            .iter()
+            .find(|entry| entry.id == "plugin:demo-pack:open-panel")
+            .expect("selection 条目应投影");
+        assert_eq!(projected.plugin_id, "demo-pack");
+        assert_eq!(projected.plugin_name, "demo-pack");
+        assert_eq!(projected.execution, "host");
+        assert_eq!(projected.host_command.as_deref(), Some("open-settings"));
+        assert_eq!(projected.contexts, vec!["selection"]);
+    }
+
+    #[test]
+    fn v4_selection_skill型投影带skillName() {
+        let dir = temp_base("v4-selection-skill");
+        let base = dir.path().to_path_buf();
+        let mut entry = v4_selection_entry("plugin:demo-pack:run-skill", "skill");
+        entry["skillName"] = serde_json::json!("演示技能");
+        write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({ "selection": [entry] }),
+            &["selection:add", "commands:declare"],
+            0,
+        );
+        let snapshot = crate::extensions::scan_extensions(&base);
+        let projected = snapshot
+            .selection
+            .iter()
+            .find(|entry| entry.id == "plugin:demo-pack:run-skill")
+            .expect("skill 型 selection 条目应投影");
+        assert_eq!(projected.execution, "skill");
+        assert_eq!(projected.skill_name.as_deref(), Some("演示技能"));
+        assert!(projected.host_command.is_none());
+    }
+
+    #[test]
+    fn v4_selection_缺scope整槽拒收且包仍列出() {
+        // A-1.6：缺 selection:add → 整槽拒收 + 聚合告警，包仍列出。
+        let dir = temp_base("v4-selection-noscope");
+        let base = dir.path().to_path_buf();
+        let pkg_dir = write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({
+                "selection": [v4_selection_entry("plugin:demo-pack:open-panel", "host")]
+            }),
+            &[],
+            0,
+        );
+        let manifest = read_manifest(&pkg_dir);
+        assert!(
+            validate_manifest(&manifest).is_ok(),
+            "缺 selection:add 不得整包拒收（包仍列出）"
+        );
+        assert!(
+            !manifest_issues(&manifest)
+                .iter()
+                .any(|i| i.path == "permissions"),
+            "缺 scope 走加载期槽级告警，不得进入 manifest 硬门"
+        );
+        let packages = list_extension_packages_at(&base).unwrap();
+        let listed = packages
+            .iter()
+            .find(|p| p.id == "demo-pack")
+            .expect("缺 scope 也应列出包");
+        assert!(
+            listed.warnings.iter().any(|w| w.contains("selection:add")),
+            "应聚合 selection:add 告警：{:?}",
+            listed.warnings
+        );
+        let (accepted, _) = accept_parts(&listed.contributes, &listed.permissions, &listed.id);
+        assert!(
+            accepted.selection.is_empty(),
+            "缺 scope 时 selection 槽应为空"
+        );
+        let snapshot = crate::extensions::scan_extensions(&base);
+        assert!(snapshot.selection.is_empty());
+        assert!(snapshot
+            .warnings
+            .iter()
+            .any(|w| w.contains("selection:add")));
+    }
+
+    #[test]
+    fn v4_selection_非法条目不牵连合法兄弟() {
+        // A-3.4：execution 非法 / host 缺 hostCommand / hostCommand 不在目录 →
+        // 逐项拒收，合法兄弟仍投影，包可导入。
+        let dir = temp_base("v4-selection-partial");
+        let base = dir.path().to_path_buf();
+        let mut no_host = v4_selection_entry("plugin:demo-pack:no-host", "host");
+        no_host.as_object_mut().unwrap().remove("hostCommand");
+        let mut bad_host = v4_selection_entry("plugin:demo-pack:bad-host", "host");
+        bad_host["hostCommand"] = serde_json::json!("not-in-catalog");
+        let pkg_dir = write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({
+                "selection": [
+                    v4_selection_entry("plugin:demo-pack:ok", "host"),
+                    v4_selection_entry("plugin:demo-pack:recipe", "recipe"),
+                    no_host,
+                    bad_host,
+                ]
+            }),
+            &["selection:add"],
+            0,
+        );
+        let manifest = read_manifest(&pkg_dir);
+        assert!(
+            validate_manifest(&manifest).is_ok(),
+            "非法 selection 条目不得整包拒收"
+        );
+        let messages: Vec<String> = manifest_issues(&manifest)
+            .into_iter()
+            .map(|i| i.message)
+            .collect();
+        let joined = messages.join(" | ");
+        assert!(
+            joined.contains("execution"),
+            "应报 execution 非法：{messages:?}"
+        );
+        assert!(
+            joined.contains("host 选区项缺少 hostCommand"),
+            "应报 host 缺 hostCommand：{messages:?}"
+        );
+        assert!(
+            joined.contains("不在命令目录"),
+            "应报 hostCommand 不在目录：{messages:?}"
+        );
+        let packages = list_extension_packages_at(&base).unwrap();
+        let listed = packages.iter().find(|p| p.id == "demo-pack").unwrap();
+        let (accepted, warnings) =
+            accept_parts(&listed.contributes, &listed.permissions, &listed.id);
+        let ids: Vec<&str> = accepted.selection.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["plugin:demo-pack:ok"], "只有合法兄弟应投影");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("selection") && w.contains("3 项")),
+            "应聚合 3 项拒收告警：{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn v4_selection_非法条目校验期只报一次() {
+        // 回归锁：selection 校验只走 contributes_issues 一条路径（A-1.6「各拒收 1 条」）。
+        let mut manifest = v2_manifest("skill", 4);
+        manifest.id = "demo-pack".into();
+        manifest.permissions = vec!["selection:add".into()];
+        manifest.contributes = serde_json::json!({
+            "selection": [v4_selection_entry("plugin:demo-pack:recipe", "recipe")]
+        });
+        let issues = manifest_issues(&manifest);
+        let selection_issues: Vec<_> = issues
+            .iter()
+            .filter(|i| i.path.starts_with("contributes.selection["))
+            .collect();
+        assert_eq!(
+            selection_issues.len(),
+            1,
+            "同一非法条目只应上报一次：{selection_issues:?}"
+        );
+    }
+
+    #[test]
+    fn v4_selection_停用后快照不含() {
+        // A-3.2：停用后胶囊动作数 = 0（无残留）。
+        let dir = temp_base("v4-selection-disabled");
+        let base = dir.path().to_path_buf();
+        let pkg = write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({
+                "selection": [v4_selection_entry("plugin:demo-pack:open-panel", "host")]
+            }),
+            &["selection:add"],
+            0,
+        );
+        std::fs::write(pkg.join(DISABLED_MARKER), b"").unwrap();
+        let snapshot = crate::extensions::scan_extensions(&base);
+        assert!(
+            snapshot.selection.is_empty(),
+            "停用后 selection 投影应为空：{:?}",
+            snapshot.selection
+        );
+    }
+
+    #[test]
+    fn v4_selection_同id按priority裁决() {
+        // D4：同 id 冲突高 priority 生效，低者聚合告警（直接测合并函数）。
+        let mut merged: Vec<SelectionContribution> = Vec::new();
+        let mut priorities: BTreeMap<String, i64> = BTreeMap::new();
+        let mut warnings = Vec::new();
+        let low = SelectionContribution {
+            id: "plugin:demo:open-panel".into(),
+            label: "低优先".into(),
+            icon: "sparkle".into(),
+            keywords: vec![],
+            contexts: vec!["selection".into()],
+            plugin_id: "pack-low".into(),
+            plugin_name: "低包".into(),
+            permissions: vec![],
+            execution: "host".into(),
+            host_command: Some("open-settings".into()),
+            skill_name: None,
+        };
+        let high = SelectionContribution {
+            label: "高优先".into(),
+            plugin_id: "pack-high".into(),
+            plugin_name: "高包".into(),
+            ..low.clone()
+        };
+        merge_selection(
+            &mut merged,
+            &mut priorities,
+            low,
+            1,
+            "pack-low",
+            &mut warnings,
+        );
+        merge_selection(
+            &mut merged,
+            &mut priorities,
+            high,
+            9,
+            "pack-high",
+            &mut warnings,
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].plugin_id, "pack-high");
+        assert_eq!(merged[0].label, "高优先");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("选区") && w.contains("覆盖")),
+            "应告警低优先级落选：{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn v4_selection_不写用户面文件() {
+        // A-3.3：投影不写 `user/capsules.json` 与 `capsules.default.json`（哨兵不变）。
+        let dir = temp_base("v4-selection-nofile");
+        let base = dir.path().to_path_buf();
+        write_v4_package_with_contributes(
+            &base,
+            "demo-pack",
+            serde_json::json!({
+                "selection": [v4_selection_entry("plugin:demo-pack:open-panel", "host")]
+            }),
+            &["selection:add"],
+            0,
+        );
+        std::fs::create_dir_all(base.join("user")).unwrap();
+        let capsules_path = base.join("user/capsules.json");
+        let sentinel = r#"{"items":[{"id":"format-bold"}],"sentinel":true}"#;
+        std::fs::write(&capsules_path, sentinel).unwrap();
+        let _ = crate::extensions::scan_extensions(&base);
+        let _ = list_extension_packages_at(&base).unwrap();
+        let after = std::fs::read_to_string(&capsules_path).unwrap();
+        assert_eq!(after, sentinel, "投影不得改写 user/capsules.json");
+        assert!(
+            !base.join("capsules.default.json").exists(),
+            "不得新增 capsules.default.json"
         );
     }
 
