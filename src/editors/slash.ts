@@ -45,11 +45,7 @@ import {
 import { placeMenu } from "./orchestration/placement";
 import { MENU_ROW_HEIGHT, MENU_WIDTH } from "./orchestration/menu-metrics";
 import { executeCommand } from "../lib/commands/registry";
-import { notifyApp } from "../lib/appNotice";
-import {
-  openAgentSkillTurn,
-  type AgentSkillTurnRequest,
-} from "../lib/agent/skillTurn";
+import { openAgentSkillTurn } from "../lib/agent/skillTurn";
 
 export interface SlashCommand {
   id: string;

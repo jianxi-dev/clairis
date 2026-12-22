@@ -36,8 +36,9 @@ const V4_SKILL_MANIFEST = {
 };
 
 const V4_SKILL_SLASH_MANIFEST = {
+  name: "演示包",
   kind: "skill",
-  permissions: ["slash:add"],
+  permissions: ["slash:add", "commands:declare"],
   contributes: {
     slash: [
       {
@@ -50,6 +51,13 @@ const V4_SKILL_SLASH_MANIFEST = {
       },
     ],
   },
+  skills: [
+    {
+      name: "运行演示技能",
+      description: "斜杠入口演示技能",
+      triggers: ["演示"],
+    },
+  ],
 };
 
 async function boot(page: Page): Promise<void> {
@@ -366,6 +374,14 @@ test("斜杠 skill 条目触发进入技能回合（A-3.4 收口）", async ({ p
     },
     ["/tmp/slash-skill.md", "正文\n"] as const,
   );
+
+  // 技能目录 store 在 Agent 边栏挂载时加载；斜杠入口的标注补全（票 2.2 /
+  // A-4.2）按 {pluginId,name} 反查它，故先打开边栏并等待技能列出。
+  await openSidebar(page);
+  await sidebarInput(page).fill("/");
+  await expect(page.locator("[data-agent-skill-item]")).toHaveCount(1);
+  await sidebarInput(page).fill("");
+
   await page.locator(".cm-content").waitFor({ timeout: 10000 });
   await page.locator(".cm-content").click();
   await page.keyboard.press("Control+End");
@@ -382,7 +398,12 @@ test("斜杠 skill 条目触发进入技能回合（A-3.4 收口）", async ({ p
         window as unknown as {
           __biaoyue_ai_store__?: {
             getState: () => {
-              pendingSkill: { name: string; pluginId: string } | null;
+              pendingSkill: {
+                name: string;
+                pluginId: string;
+                pluginName: string;
+                permissions: string[];
+              } | null;
               agentSidebarOpen: boolean;
             };
           };
@@ -392,4 +413,7 @@ test("斜杠 skill 条目触发进入技能回合（A-3.4 收口）", async ({ p
   expect(pending).not.toBeNull();
   expect(pending!.name).toBe("运行演示技能");
   expect(pending!.pluginId).toBe("demo-pack");
+  // A-4.2：斜杠入口的标注也含真实插件名与权限（反查技能目录补全）。
+  expect(pending!.pluginName).toBe("演示包");
+  expect(pending!.permissions).toContain("slash:add");
 });

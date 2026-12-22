@@ -520,3 +520,26 @@ describe("useAiEntry — 撤销指向提交前最后一个快照", () => {
     );
   });
 });
+
+describe("useAiEntry — 技能标注与待确认提交（票 2.2 / nit #9）", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    reloadAppConfigMock.mockReset();
+    resetState();
+  });
+
+  it("取消待确认提交时一并清掉技能标注", () => {
+    useAiEntryStore.getState().setPendingSkill({
+      pluginId: "demo-pack",
+      pluginName: "演示包",
+      name: "演示技能",
+      permissions: ["doc:write"],
+    });
+    // session-silent 下首次同类提交会弹确认卡。
+    useAiEntryStore.getState().requestSubmit("帮我改文档");
+    expect(useAiEntryStore.getState().pendingConfirm).not.toBeNull();
+    useAiEntryStore.getState().cancelPendingSubmit();
+    expect(useAiEntryStore.getState().pendingConfirm).toBeNull();
+    expect(useAiEntryStore.getState().pendingSkill).toBeNull();
+  });
+});

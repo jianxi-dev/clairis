@@ -1085,9 +1085,11 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
       submitCore(pending.text);
     },
 
+    // 取消确认时一并清技能标注（票 2.2 / nit #9）：否则「选技能 → 提交需确认的
+    // 指令 → 取消」会让 `pendingSkill` 残留，下一回合意外带上该技能。
     cancelPendingSubmit: () => {
       pendingViewPatch = null;
-      set({ pendingConfirm: null });
+      set({ pendingConfirm: null, pendingSkill: null });
     },
 
     cancelTurn: () => {

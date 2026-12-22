@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, fireEvent, screen, cleanup } from "@testing-library/react";
+import {
+  render,
+  fireEvent,
+  screen,
+  cleanup,
+  act,
+} from "@testing-library/react";
 
 const invokeMock = vi.fn();
 
@@ -194,5 +200,91 @@ describe("Agent 技能目录浮层（票 2.2 / A-4.1）", () => {
     items = document.querySelectorAll("[data-agent-skill-item]");
     expect(items).toHaveLength(1);
     expect(items[0].getAttribute("data-agent-skill-item-name")).toBe("润色");
+  });
+
+  it("外部 pointerdown 关闭浮层，点击浮层内与输入区不关闭（R3）", () => {
+    useAgentSkillsStore.setState({ skills: [skill()], loaded: true });
+    render(<AiConversation />);
+    const input = screen.getByLabelText("告诉 AI 要做什么");
+    fireEvent.change(input, { target: { value: "/" } });
+    const palette = document.querySelector(
+      "[data-agent-skill-palette]",
+    ) as Element;
+    expect(palette).not.toBeNull();
+
+    // 点击浮层内：不关闭。
+    fireEvent.pointerDown(
+      document.querySelector("[data-agent-skill-item]") as Element,
+    );
+    expect(screen.getByRole("menu", { name: "技能目录" })).not.toBeNull();
+
+    // 点击 composer（输入区）：不关闭。
+    fireEvent.pointerDown(input);
+    expect(screen.getByRole("menu", { name: "技能目录" })).not.toBeNull();
+
+    // 点击浮层外：关闭，且输入严格保留。
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("menu", { name: "技能目录" })).toBeNull();
+    expect((input as HTMLTextAreaElement).value).toBe("/");
+  });
+
+  it("页面滚动 / 窗口 resize 关闭浮层（R3）", () => {
+    useAgentSkillsStore.setState({ skills: [skill()], loaded: true });
+    render(<AiConversation />);
+    fireEvent.change(screen.getByLabelText("告诉 AI 要做什么"), {
+      target: { value: "/" },
+    });
+    expect(screen.getByRole("menu", { name: "技能目录" })).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    expect(screen.queryByRole("menu", { name: "技能目录" })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("告诉 AI 要做什么"), {
+      target: { value: "/演" },
+    });
+    expect(screen.getByRole("menu", { name: "技能目录" })).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.queryByRole("menu", { name: "技能目录" })).toBeNull();
+  });
+
+  it("浮层内 ArrowDown/Up 移动高亮、Enter 选中高亮项（R6，焦点在 filter 上）", () => {
+    useAgentSkillsStore.setState({
+      skills: [
+        skill(),
+        skill({ name: "润色", pluginId: "writing", pluginName: "写作包" }),
+      ],
+      loaded: true,
+    });
+    render(<AiConversation />);
+    fireEvent.change(screen.getByLabelText("告诉 AI 要做什么"), {
+      target: { value: "/" },
+    });
+    const filter = screen.getByPlaceholderText(
+      "按名称 / 描述 / 触发词 / 插件名过滤",
+    );
+    const items = () =>
+      Array.from(
+        document.querySelectorAll("[data-agent-skill-item]"),
+      ) as Element[];
+    const active = () =>
+      items().findIndex(
+        (el) => el.getAttribute("data-agent-skill-item-active") === "true",
+      );
+    expect(active()).toBe(0);
+
+    fireEvent.keyDown(filter, { key: "ArrowDown" });
+    expect(active()).toBe(1);
+    fireEvent.keyDown(filter, { key: "ArrowUp" });
+    expect(active()).toBe(0);
+    fireEvent.keyDown(filter, { key: "ArrowUp" });
+    expect(active()).toBe(1);
+
+    // Enter 选中高亮项，且 preventDefault（浮层在 <form> 内，阻止隐式提交）。
+    const notCancelled = fireEvent.keyDown(filter, { key: "Enter" });
+    expect(notCancelled).toBe(false);
+    expect(useAiEntryStore.getState().pendingSkill?.name).toBe("润色");
   });
 });

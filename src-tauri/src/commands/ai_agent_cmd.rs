@@ -157,35 +157,13 @@ pub(crate) fn explicit_skill_context(
 
 /// 从注入背景中排除指定包（票 2.2 / A-4.4）：显式技能调用时，该包若本会被
 /// `enabled_skill_context_at` 注入背景，则当轮不再注入，避免技能全文双份。
+/// 空 id = 不排除；与背景注入共用同一实现（`enabled_skill_context_excluding_at`）。
 pub(crate) fn enabled_skill_context_excluding(
     base: &std::path::Path,
     exclude_plugin_id: &str,
 ) -> Result<String, AgentError> {
-    let exclude = exclude_plugin_id.trim();
-    if exclude.is_empty() {
-        return crate::extension_packages::enabled_skill_context_at(base).map_err(AgentError::from);
-    }
-    let packages = crate::extension_packages::list_extension_packages_at(base)?;
-    let mut sections = Vec::new();
-    let mut truncated = 0usize;
-    for package in packages {
-        if package.id == exclude {
-            continue;
-        }
-        let (injected, _) = crate::extension_packages::inject_decision_for(&package);
-        if !injected {
-            continue;
-        }
-        let (skill, was_truncated) = crate::extension_packages::truncate_skill(&package.skill);
-        if was_truncated {
-            truncated += 1;
-        }
-        sections.push(format!("## 扩展：{}\n\n{skill}", package.name));
-    }
-    if truncated > 0 {
-        tracing::warn!("{truncated} 个 SKILL 超长被截断");
-    }
-    Ok(sections.join("\n\n---\n\n"))
+    crate::extension_packages::enabled_skill_context_excluding_at(base, exclude_plugin_id)
+        .map_err(AgentError::from)
 }
 
 /// 归一化浏览器页签作用域：去空白、去空 id、按当前页签优先去重。

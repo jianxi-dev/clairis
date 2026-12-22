@@ -4562,14 +4562,24 @@ pub fn read_extension_skill_at(base: &Path, id: &str) -> Result<String, AppError
     Ok(skill)
 }
 
-/// 汇总当前启用中的用户 / AI 扩展，拼成一段给 AI agent 的背景知识。
+/// 汇总启用中的用户 / AI 扩展背景知识，`exclude_plugin_id` 非空时跳过该包。
+///
 /// 内置扩展（`verifiedSource == "builtin"`）不注入；停用的扩展不注入；
 /// `kind != skill` 且未声明 `skill:inject` 的包不注入（EXT-V2-2）；
 /// 超上限的 SKILL 截断并聚合一条告警。无注入内容时返回空串。
-pub fn enabled_skill_context_at(base: &Path) -> Result<String, AppError> {
+/// 显式技能调用（票 2.2 / A-4.4）用 `exclude_plugin_id` 排除来源包背景，
+/// 保证技能全文当轮只出现一次（不双份）。
+pub fn enabled_skill_context_excluding_at(
+    base: &Path,
+    exclude_plugin_id: &str,
+) -> Result<String, AppError> {
+    let exclude = exclude_plugin_id.trim();
     let mut sections = Vec::new();
     let mut truncated = 0usize;
     for package in list_extension_packages_at(base)? {
+        if package.id == exclude {
+            continue;
+        }
         let (injected, _) = inject_decision_for(&package);
         if !injected {
             continue;
@@ -4584,6 +4594,14 @@ pub fn enabled_skill_context_at(base: &Path) -> Result<String, AppError> {
         warn!("{truncated} 个 SKILL 超长被截断");
     }
     Ok(sections.join("\n\n---\n\n"))
+}
+
+/// 汇总当前启用中的用户 / AI 扩展，拼成一段给 AI agent 的背景知识。
+/// 内置扩展（`verifiedSource == "builtin"`）不注入；停用的扩展不注入；
+/// `kind != skill` 且未声明 `skill:inject` 的包不注入（EXT-V2-2）；
+/// 超上限的 SKILL 截断并聚合一条告警。无注入内容时返回空串。
+pub fn enabled_skill_context_at(base: &Path) -> Result<String, AppError> {
+    enabled_skill_context_excluding_at(base, "")
 }
 
 #[tauri::command]
