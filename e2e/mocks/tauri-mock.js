@@ -3804,6 +3804,11 @@ function normalizeCommandCatalog(list) {
         typeof src.hostCommand === "string" && src.hostCommand.trim()
           ? src.hostCommand
           : undefined,
+      // 票 2.4：skill 型引用的技能名（camelCase 与 Rust 投影一致）。
+      skillName:
+        typeof src.skillName === "string" && src.skillName.trim()
+          ? src.skillName
+          : undefined,
     };
   });
 }
@@ -7427,6 +7432,11 @@ function mockInvoke(cmd, args) {
                     ? entry.confirmation
                     : undefined,
                 hostCommand: chost || undefined,
+                skillName:
+                  typeof entry.skillName === "string" &&
+                  entry.skillName.length > 0
+                    ? entry.skillName
+                    : undefined,
               },
             ])[0],
           );

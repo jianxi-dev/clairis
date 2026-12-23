@@ -290,6 +290,46 @@ test("skill 试用：右侧栏打开且 pendingSkill 非空", async ({ page }) =
   expect(pending!.name).toBe("演示技能");
 });
 
+test("skill 试用（命令槽）：commands 组 skill 条目渲染试用并打开右侧栏", async ({
+  page,
+}) => {
+  await boot(page);
+  await importV4Package(page, "demo-pack", V4_FULL_MANIFEST);
+  await openSettingsExtensions(page);
+  const row = page.locator(
+    '[data-testid="extension-row"][data-extension-id="demo-pack"]',
+  );
+  await row.locator('[data-testid="extension-preview"]').click();
+
+  const commandsGroup = page.locator(
+    '[data-extension-contribution-type="commands"]',
+  );
+  await expect(commandsGroup).toBeVisible();
+  const commandsSkillTry = commandsGroup.locator(
+    '[data-testid="extension-contribution-try"][data-contribution-try="skill"]',
+  );
+  // S-1：命令槽 skill 型条目必须渲染试用（此前真实后端无 skillName 投影，永不出现）。
+  await expect(commandsSkillTry).toHaveCount(1);
+  await commandsSkillTry.click();
+
+  await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
+  const pending = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __biaoyue_ai_store__?: {
+            getState: () => {
+              pendingSkill: { name: string; pluginId: string } | null;
+            };
+          };
+        }
+      ).__biaoyue_ai_store__?.getState().pendingSkill ?? null,
+  );
+  expect(pending).not.toBeNull();
+  expect(pending!.pluginId).toBe("demo-pack");
+  expect(pending!.name).toBe("演示技能");
+});
+
 test("导入含贡献的包：摘要卡出现并列出入口；关闭后消失、无残留、不再自动弹出", async ({
   page,
 }) => {

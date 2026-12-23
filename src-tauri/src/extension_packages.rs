@@ -517,6 +517,11 @@ fn validate_command_entry(
             ));
         }
     }
+    if let Some(value) = obj.get("skillName") {
+        if !value.is_string() {
+            return Err((path("skillName"), "skillName 必须为字符串".into()));
+        }
+    }
     match obj.get("contexts").and_then(|v| v.as_array()) {
         Some(list) => {
             for (ci, context) in list.iter().enumerate() {
@@ -1542,6 +1547,11 @@ fn parse_plugin_command(
         confirmation,
         host_command: obj
             .get("hostCommand")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        skill_name: obj
+            .get("skillName")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(str::to_string),
@@ -8830,6 +8840,51 @@ mod tests {
         let src = base.join("extensions").join("demo-pack");
         import_extension_package_at(&base, src.to_str().unwrap())
             .expect("含非法条目的包应可导入（包本身不拒）");
+    }
+
+    #[test]
+    fn v4_commands_skill型投影带skillName() {
+        // 票 2.4 / S-1：命令槽 skill 型条目投影出 skillName，供设置详情「试用」路由。
+        let dir = temp_base("v4-commands-skill");
+        let base = dir.path().to_path_buf();
+        let mut entry = v4_command_entry("plugin:demo-pack:run-skill", "skill");
+        entry["skillName"] = serde_json::json!("演示技能");
+        write_v4_package(
+            &base,
+            "demo-pack",
+            serde_json::json!([entry]),
+            serde_json::json!([]),
+            &["commands:declare"],
+        );
+        let packages = list_extension_packages_at(&base).unwrap();
+        let listed = packages.iter().find(|p| p.id == "demo-pack").unwrap();
+        let projected = listed
+            .commands
+            .iter()
+            .find(|c| c.id == "plugin:demo-pack:run-skill")
+            .expect("skill 型命令条目应投影");
+        assert_eq!(projected.execution.as_deref(), Some("skill"));
+        assert_eq!(projected.skill_name.as_deref(), Some("演示技能"));
+        assert!(projected.host_command.is_none());
+    }
+
+    #[test]
+    fn v4_commands_skillName非字符串拒收() {
+        // 票 2.4：skillName 存在但非字符串 → 拒收该条（commands[i].skillName）。
+        let mut entry = v4_command_entry("plugin:v2-ext:run-skill", "skill");
+        entry["skillName"] = serde_json::json!(123);
+        let manifest = ExtensionManifest {
+            schema_version: 4,
+            commands: vec![entry],
+            ..v2_manifest("skill", 4)
+        };
+        let issues = manifest_issues(&manifest);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.path.starts_with("commands[0].skillName")),
+            "应拒收非字符串 skillName：{issues:?}"
+        );
     }
 
     #[test]
