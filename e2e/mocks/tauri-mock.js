@@ -5385,11 +5385,16 @@ function aiSourceQaReply(args) {
       gaps: [],
     };
   });
-  var text = units
-    .map(function (u, i) {
-      return "引用" + (i + 1) + " [[ev:" + u.evidenceId + "]]";
-    })
-    .join(" ");
+  // 夹具可自带 replyText（#3135：助手回答 Markdown 渲染 + 短横线引用标记），
+  // 未给时保持既有「引用N [[ev:ev-N]]」拼接。
+  var text =
+    typeof fixture.replyText === "string"
+      ? fixture.replyText
+      : units
+          .map(function (u, i) {
+            return "引用" + (i + 1) + " [[ev:" + u.evidenceId + "]]";
+          })
+          .join(" ");
   var reply = aiReply(text, ["workspace_search"], 2);
   reply.citations = units.map(function (u) {
     return { evidenceId: u.evidenceId, sourceRef: u.sourceRef };

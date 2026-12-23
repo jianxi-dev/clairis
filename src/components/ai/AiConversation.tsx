@@ -12,7 +12,7 @@ import {
   type AgentSkill,
 } from "../../stores/agentSkills";
 import { getMenuItems } from "../../lib/dataSurfaces/store";
-import { splitCitations } from "../../lib/agent/citations";
+import { renderAssistantMarkdown } from "../../lib/agent/citations";
 import { locateCitation } from "../../lib/agent/citationLocate";
 
 /** 技能回合标注（票 2.2 / A-4.2）：插件名 + 技能名 + 权限 scope。 */
@@ -43,6 +43,14 @@ function SkillBadge({ skill }: { skill: AgentSkillRef }) {
       </span>
     </div>
   );
+}
+
+/** 错误消息保持纯文本：转义后注入，避免把错误串当 HTML 解析。 */
+function escapePlainText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 function describeProgress(progress: AgentTurnProgress | null): string {
@@ -331,38 +339,41 @@ export default function AiConversation() {
                 className={
                   m.role === "user"
                     ? "text-gray-800 dark:text-gray-100 font-medium"
-                    : `whitespace-pre-wrap ${
-                        m.isError
-                          ? "text-red-600 dark:text-red-400"
-                          : "text-gray-600 dark:text-gray-300"
-                      }`
+                    : m.isError
+                      ? "whitespace-pre-wrap text-red-600 dark:text-red-400"
+                      : "text-gray-600 dark:text-gray-300"
                 }
               >
                 {m.skill && <SkillBadge skill={m.skill} />}
                 {m.role === "assistant" ? (
-                  <span>
-                    {splitCitations(m.content, m.citations ?? []).map(
-                      (seg, i) =>
-                        seg.kind === "text" ? (
-                          <span key={i}>{seg.text}</span>
-                        ) : (
-                          <button
-                            key={i}
-                            type="button"
-                            data-citation-chip={seg.citation.evidenceId}
-                            data-citation-source-id={
-                              seg.citation.sourceRef.sourceId
-                            }
-                            title={seg.citation.sourceRef.title}
-                            onClick={() =>
-                              void handleCitationClick(seg.citation)
-                            }
-                            className="mx-0.5 inline-flex items-center rounded-full border border-[var(--app-border)] px-1.5 text-[10px] leading-4 text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
-                          >
-                            {seg.index}
-                          </button>
-                        ),
-                    )}
+                  <>
+                    {/* 助手回答复用预览的 Markdown 管线（#3135）：标题 / 列表 /
+                        表格 / 加粗按阅读排版渲染，引用标记由
+                        renderAssistantMarkdown 换成 chip button。chip 的点击
+                        走下方容器委托，不能写成内联 onclick（会被 DOMPurify
+                        剥掉）。 */}
+                    <div
+                      className="ai-markdown"
+                      onClick={(e) => {
+                        const chip = (e.target as HTMLElement).closest(
+                          "[data-citation-chip]",
+                        ) as HTMLElement | null;
+                        if (!chip) return;
+                        const evidenceId = chip.getAttribute("data-citation-chip");
+                        const citation = (m.citations ?? []).find(
+                          (c) => c.evidenceId === evidenceId,
+                        );
+                        if (citation) void handleCitationClick(citation);
+                      }}
+                      dangerouslySetInnerHTML={{
+                        __html: m.isError
+                          ? escapePlainText(m.content)
+                          : renderAssistantMarkdown(
+                              m.content,
+                              m.citations ?? [],
+                            ),
+                      }}
+                    />
                     {(m.warnings ?? []).length > 0 && (
                       <span
                         data-ai-warnings
@@ -375,7 +386,7 @@ export default function AiConversation() {
                         ))}
                       </span>
                     )}
-                  </span>
+                  </>
                 ) : (
                   m.content
                 )}

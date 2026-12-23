@@ -1,0 +1,33 @@
+{
+  "task": "3135-agent-markdown-render",
+  "states": [
+    {
+      "state": "01-markdown-rendered",
+      "screenshot": ".artifacts/3135/01-markdown-rendered.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-23T02:03:37.715Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "02-chip-open-source",
+      "screenshot": ".artifacts/3135/02-chip-open-source.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-23T02:03:39.382Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "03-unknown-marker-dropped",
+      "screenshot": ".artifacts/3135/03-unknown-marker-dropped.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-23T02:03:41.003Z",
+      "runner": "unknown@unknown"
+    },
+    {
+      "state": "04-colon-forms-still-work",
+      "screenshot": ".artifacts/3135/04-colon-forms-still-work.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-23T02:03:42.084Z",
+      "runner": "unknown@unknown"
+    }
+  ]
+}
