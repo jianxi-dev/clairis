@@ -183,6 +183,15 @@ impl IndexService {
             .map_err(|_| IndexStatusError::Internal("索引 worker 已停止".into()))
     }
 
+    pub fn enqueue<T>(
+        &self,
+        cmd: impl FnOnce(Sender<T>) -> IndexCommand,
+    ) -> Result<Receiver<T>, IndexStatusError> {
+        let (reply, rx) = mpsc::channel();
+        self.send(cmd(reply))?;
+        Ok(rx)
+    }
+
     pub fn rescan(&self, source_id: Option<String>) -> Result<IndexStatus, IndexStatusError> {
         let (reply, rx) = mpsc::channel();
         self.send(IndexCommand::Rescan {
@@ -204,13 +213,9 @@ impl IndexService {
     }
 
     pub fn status(&self, source_id: Option<String>) -> Result<IndexStatus, IndexStatusError> {
-        let (reply, rx) = mpsc::channel();
-        self.send(IndexCommand::Status {
-            source_id,
-            reply,
-        })?;
-        rx.recv()
-            .map_err(|_| IndexStatusError::Internal("索引 worker 无响应".into()))?
+        let conn = open_read_only_index(&db::index_db_path(&self.base))
+            .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
+        read_status(&conn, &self.base, source_id.as_deref())
     }
 
     pub fn drop_source(&self, source_id: &str) -> Result<(), IndexStatusError> {
@@ -318,29 +323,30 @@ fn read_status(
 
     let mut state_rows: HashMap<String, (String, String, Option<String>, i64, i64, i64)> =
         HashMap::new();
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, name, status, last_synced_at, indexed_count, failed_count, pending_count
-             FROM sources_state",
-        )
-        .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, i64>(6)?,
-            ))
-        })
-        .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
-    for row in rows {
-        let (id, name, status, last, indexed, failed, pending) =
-            row.map_err(|e| IndexStatusError::Internal(e.to_string()))?;
-        state_rows.insert(id, (name, status, last, indexed, failed, pending));
+    // 只读连接可能落在尚未初始化的库上（内存空库 / 空文件），此时表不存在：
+    // 视为无 state 行，所有源按 unindexed 呈现，而非报错。
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT id, name, status, last_synced_at, indexed_count, failed_count, pending_count
+         FROM sources_state",
+    ) {
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                ))
+            })
+            .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
+        for row in rows {
+            let (id, name, status, last, indexed, failed, pending) =
+                row.map_err(|e| IndexStatusError::Internal(e.to_string()))?;
+            state_rows.insert(id, (name, status, last, indexed, failed, pending));
+        }
     }
 
     let mut entries = Vec::new();
@@ -899,7 +905,14 @@ pub async fn index_status(
     service: tauri::State<'_, IndexService>,
     source_id: Option<String>,
 ) -> Result<IndexStatus, IndexStatusError> {
-    service.status(source_id)
+    let base = service.base.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = open_read_only_index(&db::index_db_path(&base))
+            .map_err(|e| IndexStatusError::Internal(e.to_string()))?;
+        read_status(&conn, &base, source_id.as_deref())
+    })
+    .await
+    .map_err(|e| IndexStatusError::Internal(e.to_string()))?
 }
 
 #[tauri::command]
@@ -907,7 +920,16 @@ pub async fn index_rebuild(
     service: tauri::State<'_, IndexService>,
     source_id: Option<String>,
 ) -> Result<IndexStatus, IndexStatusError> {
-    service.rebuild(source_id)
+    let rx = service.enqueue(|reply| IndexCommand::Rebuild {
+        source_id,
+        reply,
+    })?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .map_err(|_| IndexStatusError::Internal("索引 worker 无响应".into()))
+    })
+    .await
+    .map_err(|e| IndexStatusError::Internal(e.to_string()))??
 }
 
 #[tauri::command]
@@ -915,7 +937,16 @@ pub async fn index_rescan(
     service: tauri::State<'_, IndexService>,
     source_id: Option<String>,
 ) -> Result<IndexStatus, IndexStatusError> {
-    service.rescan(source_id)
+    let rx = service.enqueue(|reply| IndexCommand::Rescan {
+        source_id,
+        reply,
+    })?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .map_err(|_| IndexStatusError::Internal("索引 worker 无响应".into()))
+    })
+    .await
+    .map_err(|e| IndexStatusError::Internal(e.to_string()))??
 }
 
 #[tauri::command]
@@ -929,7 +960,7 @@ pub async fn workspace_search(
     time: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<search::WorkspaceHit>, search::WorkspaceSearchError> {
-    service.workspace_search(search::WorkspaceSearchRequest {
+    let request = search::WorkspaceSearchRequest {
         query,
         source_id,
         source_ids,
@@ -937,7 +968,19 @@ pub async fn workspace_search(
         kinds,
         time,
         limit,
+    };
+    let rx = service
+        .enqueue(|reply| IndexCommand::WorkspaceSearch {
+            request,
+            reply,
+        })
+        .map_err(|e| search::WorkspaceSearchError::internal(e.to_string()))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .map_err(|_| search::WorkspaceSearchError::internal("索引 worker 无响应"))
     })
+    .await
+    .map_err(|e| search::WorkspaceSearchError::internal(e.to_string()))??
 }
 
 #[cfg(test)]
@@ -1550,6 +1593,72 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(err.kind, "source_validation");
+    }
+
+    #[test]
+    fn status_returns_immediately_while_worker_is_busy_in_long_rescan() {
+        let dir = temp_base("busy_status");
+        let base = dir.path().to_path_buf();
+        let root = dir.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        // 足够多的小文件让 worker 的 run_sync 持续足够久（sha256 + extract + 逐文件事务）。
+        for i in 0..400 {
+            fs::write(root.join(format!("f{i:04}.md")), format!("隐患排查 {i}")).unwrap();
+        }
+        let source = make_source("s1", &root);
+        write_sources(&base, &[source.clone()]);
+
+        let svc = IndexService::start(base.clone()).unwrap();
+        // 入队一个长 rescan 并占用 worker；不回包，worker 随即卡在 run_sync。
+        let rx = svc.enqueue(|reply| IndexCommand::Rescan {
+            source_id: None,
+            reply,
+        });
+        assert!(rx.is_ok());
+
+        let started = std::time::Instant::now();
+        let status = svc.status(None).unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "status 走只读连接须立即返回，实为 {elapsed:?}"
+        );
+        let entry = status
+            .sources
+            .iter()
+            .find(|s| s.source_id == "s1")
+            .expect("应有 s1 状态");
+        // worker 正在长 rescan 中：只读连接看到的是 rescan 起始写入的 indexing
+        // 行（或尚未写入时的 unindexed），但无论哪种都不得等待 worker 回包。
+        assert!(entry.status == STATUS_INDEXING || entry.status == STATUS_UNINDEXED);
+        assert_eq!(entry.indexed_count, 0);
+    }
+
+    #[test]
+    fn status_falls_back_to_unindexed_when_index_db_has_no_schema() {
+        let dir = temp_base("empty_db");
+        let base = dir.path().to_path_buf();
+        let root = dir.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.md"), "隐患").unwrap();
+        let source = make_source("s1", &root);
+        write_sources(&base, &[source.clone()]);
+
+        // 空库文件（无 schema）：只读打开后 sources_state 不存在。
+        let db_path = db::index_db_path(&base);
+        fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        fs::write(&db_path, b"").unwrap();
+
+        let svc = IndexService::start(base.clone()).unwrap();
+        let status = svc.status(None).unwrap();
+        let entry = status
+            .sources
+            .iter()
+            .find(|s| s.source_id == "s1")
+            .expect("应有 s1 状态");
+        assert_eq!(entry.status, STATUS_UNINDEXED);
+        assert_eq!(entry.indexed_count, 0);
+        assert!(entry.errors.is_empty());
     }
 
     #[test]
