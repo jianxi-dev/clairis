@@ -167,6 +167,10 @@ export default function DocxViewer({
   const renderToken = useRef(0);
   const [renderTick, setRenderTick] = useState(0);
   const manifestRef = useRef<DocxStreamManifest | null>(null);
+  // 片 1+ 的样式写入离屏容器（#3160）：docx-preview 每次 renderAsync 都会清空并
+  // 重写传入的 styleContainer；写到活动样式表会让已挂载的全部片做一次全量样式
+  // 重算。各片 styles.xml / numbering / theme 一致，片 0 的样式已覆盖全部片。
+  const sliceStyleHostRef = useRef<HTMLDivElement | null>(null);
   const sliceQueueRef = useRef<number[]>([]);
   const sliceMountingRef = useRef(false);
   const idleCancelRef = useRef<(() => void) | null>(null);
@@ -267,7 +271,12 @@ export default function DocxViewer({
         insertSliceHost(container, host, index);
         const sliceUnits = unitsForSlice(unitsRef.current, slice);
         const renderedWithUnits = sliceUnits.length > 0;
-        await renderDocxSlice(bytes, host, styleContainer, sliceUnits, index);
+        if (!sliceStyleHostRef.current) {
+          sliceStyleHostRef.current = document.createElement("div");
+        }
+        const sliceStyleHost =
+          index === 0 ? styleContainer : sliceStyleHostRef.current;
+        await renderDocxSlice(bytes, host, sliceStyleHost, sliceUnits, index);
         if (token !== renderToken.current) {
           host.remove();
           return;
