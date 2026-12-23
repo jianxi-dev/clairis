@@ -104,6 +104,15 @@ fn file_stem(path: &Path) -> String {
 
 /// 与前端 `FileTypeKind` 对齐的扩展名 → kind 映射（认不出按 text）。
 pub fn kind_of_path(path: &Path) -> &'static str {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.to_ascii_lowercase())
+        .unwrap_or_default();
+    // 复合后缀（`.html.bak` / `.htm.bak`）须整体匹配，`extension()` 只给 `.bak`。
+    if name.ends_with(".html.bak") || name.ends_with(".htm.bak") {
+        return "html";
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -114,6 +123,8 @@ pub fn kind_of_path(path: &Path) -> &'static str {
         "html" | "htm" => "html",
         "txt" | "log" => "text",
         "pdf" => "pdf",
+        "mdpkg" => "mdpkg",
+        "zip" => "zip",
         "mp4" | "webm" | "mov" | "mkv" | "m4v" | "avi" | "wmv" | "mpg" | "mpeg" => "video",
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "avif" | "heif" | "heic" | "bmp"
         | "ico" => "image",
@@ -776,16 +787,23 @@ mod tests {
         let root = base.join("root");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.md"), "隐患").unwrap();
-        fs::write(root.join("b.pdf"), "隐患").unwrap();
+        fs::write(root.join("b.doc"), "隐患").unwrap();
         let a = make_source("a", "A", &root);
         write_sources(base, &[a]);
 
         let conn = open_conn(base);
         let mut r = req("隐患");
         r.kinds = Some(vec!["pdf".into()]);
+        assert!(
+            workspace_search(&conn, base, &r).unwrap().is_empty(),
+            "无 pdf 文件时 pdf 过滤应空"
+        );
+
+        let mut r = req("隐患");
+        r.kinds = Some(vec!["markdown".into()]);
         let hits = workspace_search(&conn, base, &r).unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].kind, "pdf");
+        assert_eq!(hits[0].kind, "markdown");
 
         let mut r = req("隐患");
         r.time = Some("older".into());
@@ -1015,13 +1033,89 @@ mod tests {
     }
 
     #[test]
+    fn indexed_new_format_bodies_are_searchable() {
+        let dir = temp_base("newfmt");
+        let base = dir.path();
+        let root = base.join("root");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("page.html"), "<html><body><p>隐患排查</p></body></html>")
+            .unwrap();
+        fs::write(
+            root.join("board.excalidraw"),
+            r#"{"type":"excalidraw","version":2,"elements":[{"type":"text","id":"t1","x":0,"y":0,"width":10,"height":10,"text":"画板正文"}]}"#,
+        )
+        .unwrap();
+        let source = make_source("s1", "安全源", &root);
+        write_sources(base, &[source.clone()]);
+
+        let conn = open_conn(base);
+        index_source(base, &source);
+
+        let html_hits = workspace_search(&conn, base, &req("隐患排查")).unwrap();
+        assert!(
+            html_hits.iter().any(|h| h.rel_path == "page.html" && h.kind == "html"),
+            "HTML 正文应可命中：{html_hits:?}"
+        );
+        let ex_hits = workspace_search(&conn, base, &req("画板正文")).unwrap();
+        assert!(
+            ex_hits.iter().any(|h| h.rel_path == "board.excalidraw"),
+            "Excalidraw 文本元素应可命中：{ex_hits:?}"
+        );
+    }
+
+    fn build_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut buf = Vec::new();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in entries {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+        buf
+    }
+
+    #[test]
+    fn indexed_xmind_and_zip_bodies_are_searchable() {
+        let dir = temp_base("newfmt2");
+        let base = dir.path();
+        let root = base.join("root");
+        fs::create_dir_all(&root).unwrap();
+        let content = r#"[{"rootTopic":{"title":"根标题","children":{"attached":[
+            {"title":"思维导图子题","children":{"attached":[{"title":"孙题"}]}}
+        ]}}}]"#;
+        let xmind = build_zip_bytes(&[("content.json", content.as_bytes())]);
+        fs::write(root.join("map.xmind"), xmind).unwrap();
+        let zip = build_zip_bytes(&[("inner/doc.md", "包内正文".as_bytes())]);
+        fs::write(root.join("bundle.zip"), zip).unwrap();
+        let source = make_source("s1", "安全源", &root);
+        write_sources(base, &[source.clone()]);
+
+        let conn = open_conn(base);
+        index_source(base, &source);
+
+        let xm_hits = workspace_search(&conn, base, &req("思维导图子题")).unwrap();
+        assert!(
+            xm_hits.iter().any(|h| h.rel_path == "map.xmind" && h.kind == "xmind"),
+            "XMIND 标题树应可命中：{xm_hits:?}"
+        );
+        let zip_hits = workspace_search(&conn, base, &req("包内正文")).unwrap();
+        assert!(
+            zip_hits.iter().any(|h| h.rel_path == "bundle.zip"),
+            "ZIP 穿透正文应可命中：{zip_hits:?}"
+        );
+    }
+
+    #[test]
     fn indexed_kinds_and_limit_filters() {
         let (_dir, base, source) = indexed_setup("indexed_filters");
         let conn = open_conn(&base);
         index_source(&base, &source);
 
         let mut r = req("隐患");
-        r.kinds = Some(vec!["pdf".into()]);
+        r.kinds = Some(vec!["pptx".into()]);
         assert!(workspace_search(&conn, &base, &r).unwrap().is_empty());
 
         let mut r = req("隐患");

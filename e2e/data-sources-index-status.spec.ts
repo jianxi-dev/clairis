@@ -147,10 +147,7 @@ test("索引状态：设置行显示五态 / 计数 / 失败原因摘要", async
         unsupportedCount: 14,
         unsupportedByExt: [
           { ext: ".doc", count: 8 },
-          { ext: ".pptx", count: 2 },
-          { ext: ".zip", count: 2 },
-          { ext: ".html.bak", count: 1 },
-          { ext: ".sfp", count: 1 },
+          { ext: ".sfp", count: 6 },
         ],
       },
     ],
@@ -189,7 +186,7 @@ test("索引状态：设置行显示五态 / 计数 / 失败原因摘要", async
     ".doc ×8",
   );
   await expect(page.getByTestId("source-unsupported-gamma")).toContainText(
-    ".html.bak ×1",
+    ".sfp ×6",
   );
   await expect(page.getByTestId("source-errors-gamma")).toHaveCount(0);
   await record(page, "status-partial-failed");
