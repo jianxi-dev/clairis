@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "tauri": "tauri",
+    "tauri": "bash scripts/tauri-dev.sh",
     "docs:check": "node scripts/docs-governance-check.mjs --gate",
     "acl:check": "node scripts/check-app-acl.mjs --check",
     "acl:fix": "node scripts/check-app-acl.mjs --fix",
