@@ -5,6 +5,7 @@ import PptxViewer, {
   type PptxShape,
   type PptxSlide,
 } from "../../components/Content/PptxViewer";
+import { useStore } from "../../stores/index";
 
 const invokeMock = vi.fn();
 
@@ -490,10 +491,12 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
     expect(texts[0].classList.contains("pptx-nowrap")).toBe(true);
     expect(texts[0].style.paddingLeft).not.toBe("");
     expect(texts[1].classList.contains("pptx-vert-ea")).toBe(true);
-    const fill = container.querySelector(
-      ".pptx-shape-fill",
-    ) as HTMLElement | null;
-    expect(fill?.style.clipPath).toContain("polygon");
+    const geomPath = container.querySelector(
+      ".pptx-shape .pptx-shape-geom path",
+    ) as SVGPathElement | null;
+    expect(geomPath).not.toBeNull();
+    expect(geomPath?.getAttribute("d")?.length).toBeGreaterThan(0);
+    expect(geomPath?.getAttribute("fill")).toBe("#7E0A18");
   });
 
   it("渐变填充：渲染为 CSS linear-gradient 且两色标都出现（#2987）", async () => {
@@ -1056,5 +1059,412 @@ describe("PptxViewer autofit 文本排版（#2988）", () => {
         (el) => el.getAttribute("data-autofit-scale") !== null,
       ),
     ).toBe(true);
+  });
+});
+
+describe("PptxViewer 图表 / SmartArt / OLE 渲染（pptx-element-coverage）", () => {
+  const RICH_SLIDE: PptxSlide = {
+    title: "富元素页",
+    blocks: [],
+    width: 12192000,
+    height: 6858000,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "chart",
+        shapeId: 11,
+        x: 0,
+        y: 0,
+        w: 6000000,
+        h: 3000000,
+        chart: {
+          kind: "bar",
+          title: "季度销售",
+          categories: ["一季度", "二季度"],
+          series: [
+            { name: "华东", values: [120, 150], color: "#4472C4" },
+            { name: "华北", values: [90, 110] },
+          ],
+          barDir: "col",
+        },
+      },
+      {
+        kind: "diagram",
+        shapeId: 12,
+        x: 0,
+        y: 3200000,
+        w: 6000000,
+        h: 2000000,
+        diagram: {
+          nodes: [{ text: "需求" }, { text: "设计\n评审" }, { text: "交付" }],
+        },
+      },
+      {
+        kind: "ole",
+        shapeId: 13,
+        x: 6200000,
+        y: 0,
+        w: 3000000,
+        h: 1500000,
+        ole: {
+          name: "预算表.xlsx",
+          progId: "Excel.Sheet.12",
+          embedEntry: "ppt/embeddings/Workbook1.xlsx",
+        },
+      },
+    ],
+  };
+
+  it("图表渲染标题 / 分类 / 系列名与 SVG", async () => {
+    invokeMock.mockResolvedValue([RICH_SLIDE]);
+    const { container } = render(<PptxViewer filePath="/tmp/rich.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="pptx-chart"]')).not.toBeNull(),
+    );
+    const chart = container.querySelector('[data-testid="pptx-chart"]')!;
+    expect(chart.textContent).toContain("季度销售");
+    expect(chart.textContent).toContain("华东");
+    expect(chart.textContent).toContain("华北");
+    expect(chart.textContent).toContain("一季度");
+    expect(chart.textContent).toContain("二季度");
+    expect(chart.querySelector("svg")).not.toBeNull();
+    expect(chart.querySelectorAll("rect").length).toBeGreaterThan(0);
+  });
+
+  it("SmartArt 节点按顺序全部可见（含换行）", async () => {
+    invokeMock.mockResolvedValue([RICH_SLIDE]);
+    const { container } = render(<PptxViewer filePath="/tmp/rich.pptx" />);
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-testid="pptx-diagram"]'),
+      ).not.toBeNull(),
+    );
+    const nodes = Array.from(
+      container.querySelectorAll(".pptx-diagram-node"),
+    ).map((el) => el.textContent);
+    expect(nodes).toEqual(["需求", "设计\n评审", "交付"]);
+  });
+
+  it("OLE 点击：resolve_pptx_embedding → open_file_external", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([RICH_SLIDE]);
+      if (cmd === "resolve_pptx_embedding")
+        return Promise.resolve("/tmp/Workbook1.xlsx");
+      if (cmd === "open_file_external") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { container } = render(<PptxViewer filePath="/tmp/rich.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="pptx-ole"]')).not.toBeNull(),
+    );
+    const ole = container.querySelector('[data-testid="pptx-ole"]') as HTMLElement;
+    expect(ole.textContent).toContain("预算表.xlsx");
+    expect(ole.textContent).toContain("点击用外部应用打开");
+    ole.click();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("resolve_pptx_embedding", {
+        path: "/tmp/rich.pptx",
+        entry: "ppt/embeddings/Workbook1.xlsx",
+      }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("open_file_external", {
+        path: "/tmp/Workbook1.xlsx",
+      }),
+    );
+  });
+
+  it("OLE 缺内嵌条目：提示且不调用 IPC，且不渲染重复占位卡", async () => {
+    const slide: PptxSlide = {
+      ...RICH_SLIDE,
+      shapes: [
+        {
+          kind: "ole",
+          shapeId: 21,
+          x: 0,
+          y: 0,
+          w: 3000000,
+          h: 1500000,
+          ole: { name: "缺失对象", progId: "Package", embedEntry: null },
+        },
+      ],
+      diagnostics: [{ kind: "ole", shapeId: "21", detail: "缺少内嵌对象" }],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/ole-miss.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="pptx-ole"]')).not.toBeNull(),
+    );
+    const ole = container.querySelector('[data-testid="pptx-ole"]') as HTMLElement;
+    expect(ole.textContent).toContain("缺少内嵌对象");
+    ole.click();
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-media-notice")?.textContent).toContain(
+        "无法打开",
+      ),
+    );
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "resolve_pptx_embedding",
+      expect.anything(),
+    );
+    expect(
+      container.querySelectorAll('[data-testid="pptx-placeholder-card"]'),
+    ).toHaveLength(0);
+    expect(container.querySelector('[data-testid="pptx-diagnostics"]')?.textContent).toContain(
+      "1 项不支持元素",
+    );
+  });
+});
+
+describe("PptxViewer 非演示模式键盘翻页", () => {
+  beforeEach(() => {
+    // 键盘翻页监听读全局 store 的活动页签：其他测试文件可能留下指向别处的
+    // 活动页签，会命中「活动页签不是本文档」守卫。这里清空，保证用例独立。
+    useStore.setState({ tabs: {}, activeTabId: null });
+  });
+
+  const KB_SLIDES: PptxSlide[] = [
+    {
+      title: "第一页",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 6000000,
+          h: 800000,
+          paragraphs: [{ runs: [{ text: "第一页正文", size: 28 }] }],
+        },
+      ],
+    },
+    {
+      title: "第二页",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 6000000,
+          h: 800000,
+          paragraphs: [{ runs: [{ text: "第二页正文", size: 28 }] }],
+        },
+      ],
+    },
+  ];
+
+  it("ArrowRight / PageDown / ArrowLeft / PageUp / Home / End 翻页并夹紧", async () => {
+    invokeMock.mockResolvedValue(KB_SLIDES);
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/kb.pptx" />);
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页"),
+    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 2 页"),
+    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 2 页"),
+    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown" }));
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 2 页"),
+    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp" }));
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页"),
+    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "End" }));
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 2 页"),
+    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Home" }));
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页"),
+    );
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页"),
+    );
+  });
+
+  it("事件来自输入控件时忽略", async () => {
+    invokeMock.mockResolvedValue(KB_SLIDES);
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/kb2.pptx" />);
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页"),
+    );
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await Promise.resolve();
+    expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页");
+    input.remove();
+  });
+
+  it("Ctrl / Meta / Alt 修饰键忽略", async () => {
+    invokeMock.mockResolvedValue(KB_SLIDES);
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/kb3.pptx" />);
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页"),
+    );
+    const modifiers = [
+      { metaKey: true },
+      { ctrlKey: true },
+      { altKey: true },
+    ];
+    for (const mod of modifiers) {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", ...mod }),
+      );
+      await Promise.resolve();
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页");
+    }
+  });
+
+  it("事件来自 contenteditable / CM6 时忽略", async () => {
+    invokeMock.mockResolvedValue(KB_SLIDES);
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/kb4.pptx" />);
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页"),
+    );
+    const targets: HTMLElement[] = [];
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    document.body.appendChild(editable);
+    targets.push(editable);
+    const plain = document.createElement("div");
+    plain.setAttribute("contenteditable", "plaintext-only");
+    document.body.appendChild(plain);
+    targets.push(plain);
+    const cm = document.createElement("div");
+    cm.className = "cm-editor";
+    document.body.appendChild(cm);
+    targets.push(cm);
+    for (const target of targets) {
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      );
+      await Promise.resolve();
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页");
+    }
+    for (const target of targets) target.remove();
+  });
+
+  it("活动页签不是本文档时忽略", async () => {
+    invokeMock.mockResolvedValue(KB_SLIDES);
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/kb5.pptx" />);
+    await waitFor(() =>
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页"),
+    );
+    const prev = {
+      tabs: useStore.getState().tabs,
+      activeTabId: useStore.getState().activeTabId,
+    };
+    useStore.setState({
+      tabs: { t1: { id: "t1", path: "/tmp/other.md" } as never },
+      activeTabId: "t1",
+    });
+    try {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+      await Promise.resolve();
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页");
+    } finally {
+      useStore.setState({ tabs: prev.tabs, activeTabId: prev.activeTabId });
+    }
+  });
+
+  it("已处理按键调用 preventDefault，忽略时不调用", async () => {
+    invokeMock.mockResolvedValue(KB_SLIDES);
+    render(<PptxViewer filePath="/tmp/kb6.pptx" />);
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-testid="pptx-slide-index"]')?.textContent,
+      ).toBe("第 1 / 2 页"),
+    );
+    const handled = new KeyboardEvent("keydown", {
+      key: "ArrowRight",
+      cancelable: true,
+    });
+    window.dispatchEvent(handled);
+    expect(handled.defaultPrevented).toBe(true);
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    const ignored = new KeyboardEvent("keydown", {
+      key: "ArrowRight",
+      bubbles: true,
+      cancelable: true,
+    });
+    input.dispatchEvent(ignored);
+    expect(ignored.defaultPrevented).toBe(false);
+    input.remove();
+    const modified = new KeyboardEvent("keydown", {
+      key: "ArrowRight",
+      metaKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(modified);
+    expect(modified.defaultPrevented).toBe(false);
+  });
+});
+
+describe("PptxViewer 诊断列表富化与定位（pptx-element-coverage）", () => {
+  const DIAG_SLIDE: PptxSlide = {
+    title: "诊断富化",
+    blocks: [],
+    width: 12192000,
+    height: 6858000,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "shape",
+        shapeId: 7,
+        x: 1000000,
+        y: 1000000,
+        w: 6000000,
+        h: 800000,
+        paragraphs: [{ runs: [{ text: "正文", size: 28 }] }],
+      },
+    ],
+    diagnostics: [
+      {
+        kind: "unsupported-geometry",
+        shapeId: "7",
+        shapeName: "箭头 1",
+        tag: "a:prstGeom",
+        detail: "不支持的预设几何",
+      },
+    ],
+  };
+
+  it("列表显示 tag / shapeName / 页码，点击定位加高亮类", async () => {
+    invokeMock.mockResolvedValue([DIAG_SLIDE]);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/diag-rich.pptx" />,
+    );
+    await waitFor(() => expect(getByTestId("pptx-diagnostics")).toBeTruthy());
+    getByTestId("pptx-diagnostics").click();
+    await waitFor(() => expect(getByTestId("pptx-diagnostics-list")).toBeTruthy());
+    const item = container.querySelector(".pptx-diagnostics-list li")!;
+    expect(item.textContent).toContain("第 1 页");
+    expect(item.textContent).toContain("形状 #7");
+    expect(item.textContent).toContain("「箭头 1」");
+    expect(item.textContent).toContain("<a:prstGeom>");
+    const locate = container.querySelector(
+      ".pptx-diagnostic-locate",
+    ) as HTMLButtonElement;
+    locate.click();
+    const mainShape = document.querySelector(
+      '[data-testid="pptx-slide"][data-slide-index="0"] [data-pptx-shape-id="7"]',
+    );
+    await waitFor(() =>
+      expect(mainShape?.classList.contains("pptx-shape-locate")).toBe(true),
+    );
   });
 });

@@ -19,6 +19,7 @@ import {
   type PptxRenderLine,
   type PptxRenderNode,
 } from "../../lib/pptxRenderTree";
+import { presetGeometrySvgPath } from "../../lib/pptxGeom";
 
 /**
  * pptx 只读查看（format-readonly-xlsx-pptx task4）。
@@ -125,6 +126,42 @@ export type PptxFill =
       angle?: number | null;
     };
 
+/** 图表数据系列（`c:ser`）：名称 / 分类值 / 数值 / 单色。 */
+export interface PptxChartSeries {
+  name?: string | null;
+  values: number[];
+  color?: string | null;
+}
+
+/** 图表（`c:chart`）：kind 为 bar | line | pie。 */
+export interface PptxChart {
+  kind: "bar" | "line" | "pie";
+  title?: string | null;
+  categories: string[];
+  series: PptxChartSeries[];
+  stacked?: boolean | null;
+  /** 柱状方向：bar（横）/ col（竖，缺省）。 */
+  barDir?: string | null;
+}
+
+/** SmartArt 节点（`dgm:pt`）的一段文本。 */
+export interface PptxDiagramNode {
+  text: string;
+}
+
+/** SmartArt 图表数据。 */
+export interface PptxDiagram {
+  nodes: PptxDiagramNode[];
+}
+
+/** OLE 嵌入对象（`p:oleObj`）：仅登记元数据与嵌入条目。 */
+export interface PptxOle {
+  name?: string | null;
+  progId?: string | null;
+  /** 嵌入条目（`ppt/embeddings/...`）；供 `resolve_pptx_embedding` 提取。 */
+  embedEntry?: string | null;
+}
+
 export interface PptxShape {
   kind: string;
   x: number;
@@ -139,6 +176,12 @@ export interface PptxShape {
   stroke?: string | null;
   strokeWidth?: number | null;
   paragraphs?: PptxParagraph[];
+  /** 图表数据（仅 kind=chart）。 */
+  chart?: PptxChart | null;
+  /** SmartArt 数据（仅 kind=diagram）。 */
+  diagram?: PptxDiagram | null;
+  /** OLE 元数据（仅 kind=ole）。 */
+  ole?: PptxOle | null;
   /** 旧模型内联图片 data URL；新模型为空，改用 imageEntry 按需加载。 */
   image?: string | null;
   /** 嵌入图片媒体条目（ppt/media/...）；前端调 resolve_pptx_image 换本地路径。 */
@@ -183,6 +226,10 @@ export interface PptxAnimationStep {
 export interface PptxDiagnostic {
   kind: string;
   shapeId?: string | null;
+  /** 关联形状名（p:cNvPr/@name）。 */
+  shapeName?: string | null;
+  /** 触发诊断的原始 XML 标记（如 a:prstGeom / c:chart / p:oleObj）。 */
+  tag?: string | null;
   detail: string;
 }
 
@@ -204,6 +251,10 @@ function diagnosticLabel(kind: string): string {
   switch (kind) {
     case "chart":
       return "图表";
+    case "smartart":
+      return "SmartArt";
+    case "ole":
+      return "OLE";
     case "unknown-element":
       return "未知元素";
     case "unsupported-geometry":
@@ -211,9 +262,16 @@ function diagnosticLabel(kind: string): string {
     case "unsupported-effect":
       return "不支持的效果";
     case "media":
-      return "媒体";
     case "missing-media":
       return "媒体";
+    case "alternate-content":
+      return "兼容内容";
+    case "table":
+      return "表格";
+    case "xml-error":
+      return "XML 错误";
+    case "slide-missing":
+      return "缺少幻灯片";
     default:
       return kind;
   }
@@ -240,7 +298,7 @@ function placeholderAnchors(slide: PptxSlide): PlaceholderAnchor[] {
   const width = slide.width && slide.width > 0 ? slide.width : FALLBACK_W;
   const height = slide.height && slide.height > 0 ? slide.height : FALLBACK_H;
   let stack = 0;
-  return diags.map((diag) => {
+  return diags.flatMap((diag) => {
     const label = diagnosticLabel(diag.kind);
     const matched =
       diag.shapeId != null
@@ -248,14 +306,24 @@ function placeholderAnchors(slide: PptxSlide): PlaceholderAnchor[] {
             (s) => s.shapeId != null && String(s.shapeId) === diag.shapeId,
           )
         : undefined;
-    if (matched) {
-      return {
-        label,
-        x: Math.min(Math.max(matched.x, 0), Math.max(0, width - 1)),
-        y: Math.min(Math.max(matched.y, 0), Math.max(0, height - 1)),
-      };
+    // OLE 形状自渲染卡片，占位 chip 不再重复（仍计入徽标 / 列表）。
+    if (
+      diag.kind === "ole" &&
+      matched?.kind === "ole" &&
+      matched.ole != null
+    ) {
+      return [];
     }
-    return { label, x: 0, y: height, stack: stack++ };
+    if (matched) {
+      return [
+        {
+          label,
+          x: Math.min(Math.max(matched.x, 0), Math.max(0, width - 1)),
+          y: Math.min(Math.max(matched.y, 0), Math.max(0, height - 1)),
+        },
+      ];
+    }
+    return [{ label, x: 0, y: height, stack: stack++ }];
   });
 }
 
@@ -301,32 +369,6 @@ function pctPos(
     width: `${(shape.w / width) * 100}%`,
     height: `${(shape.h / height) * 100}%`,
   };
-}
-
-function geomClipPath(geom: string | null | undefined): string | undefined {
-  switch ((geom ?? "").toLowerCase()) {
-    case "diamond":
-      return "polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)";
-    case "rightarrow":
-      return "polygon(0% 25%, 70% 25%, 70% 0%, 100% 50%, 70% 100%, 70% 75%, 0% 75%)";
-    case "leftarrow":
-      return "polygon(30% 25%, 100% 25%, 100% 75%, 30% 75%, 30% 100%, 0% 50%, 30% 0%)";
-    case "downarrow":
-      return "polygon(25% 0%, 75% 0%, 75% 65%, 100% 65%, 50% 100%, 0% 65%, 25% 65%)";
-    case "uparrow":
-      return "polygon(50% 0%, 100% 35%, 75% 35%, 75% 100%, 25% 100%, 25% 35%, 0% 35%)";
-    case "chevron":
-      return "polygon(0% 0%, 87% 0%, 100% 50%, 87% 100%, 0% 100%, 13% 50%)";
-    case "pentagon":
-    case "homeplate":
-      return "polygon(0% 0%, 85% 0%, 100% 50%, 85% 100%, 0% 100%)";
-    case "hexagon":
-      return "polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%)";
-    case "triangle":
-      return "polygon(50% 0%, 100% 100%, 0% 100%)";
-    default:
-      return undefined;
-  }
 }
 
 interface RenderCtx {
@@ -886,6 +928,304 @@ function fillSolidColor(fill: PptxFill | null | undefined): string | undefined {
   return fill.type === "solid" ? fill.color : fill.stops[0]?.color;
 }
 
+const CHART_PALETTE = [1, 2, 3, 4, 5, 6] as const;
+
+function ChartNode({
+  shape,
+  ctx,
+  testid,
+  thumbnail,
+}: {
+  shape: PptxShape;
+  ctx: RenderCtx;
+  testid?: string;
+  thumbnail?: boolean;
+}) {
+  const chart = shape.chart;
+  if (!chart) return null;
+  const pos = pctPos(shape, ctx.width, ctx.height);
+  const transform = shape.rotation
+    ? `rotate(${shape.rotation}deg)`
+    : undefined;
+  const shapeIdAttr =
+    shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
+  const hasData =
+    chart.series.length > 0 &&
+    chart.series.some((s) => s.values.length > 0) &&
+    chart.categories.length > 0;
+  const colorOf = (i: number, ser?: PptxChartSeries): string =>
+    ser?.color ?? `var(--pptx-chart-${CHART_PALETTE[i % CHART_PALETTE.length]})`;
+
+  let svg: ReactNode = null;
+  if (hasData) {
+    const W = 100;
+    const H = 60;
+    const padL = 6;
+    const padB = 6;
+    const padT = 4;
+    const plotW = W - padL - 2;
+    const plotH = H - padT - padB;
+    const cats = chart.categories;
+    const series = chart.series;
+    const maxV = Math.max(
+      1,
+      ...series.flatMap((s) => s.values.map((v) => Math.abs(v))),
+    );
+    if (chart.kind === "pie") {
+      const ser = series[0];
+      const total = ser.values.reduce((a, b) => a + Math.abs(b), 0) || 1;
+      const cx = W / 2;
+      const cy = H / 2;
+      const r = Math.min(W, H) / 2 - 2;
+      const sectors = ser.values.reduce<{ nodes: ReactNode[]; acc: number }>(
+        (state, v, i) => {
+          const frac = Math.abs(v) / total;
+          const a0 = state.acc;
+          const a1 = state.acc + frac * Math.PI * 2;
+          const x0 = cx + r * Math.cos(a0);
+          const y0 = cy + r * Math.sin(a0);
+          const x1 = cx + r * Math.cos(a1);
+          const y1 = cy + r * Math.sin(a1);
+          const large = frac > 0.5 ? 1 : 0;
+          state.nodes.push(
+            <path
+              key={i}
+              d={`M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`}
+              fill={colorOf(i, ser)}
+            />,
+          );
+          state.acc = a1;
+          return state;
+        },
+        { nodes: [], acc: -Math.PI / 2 },
+      ).nodes;
+      svg = (
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
+          {sectors}
+        </svg>
+      );
+    } else if (chart.kind === "line") {
+      const xAt = (i: number) =>
+        padL + (cats.length <= 1 ? plotW / 2 : (i / (cats.length - 1)) * plotW);
+      const yAt = (v: number) => padT + plotH - (Math.abs(v) / maxV) * plotH;
+      const polylines = series.map((s, si) => (
+        <polyline
+          key={si}
+          points={s.values.map((v, i) => `${xAt(i).toFixed(2)},${yAt(v).toFixed(2)}`).join(" ")}
+          fill="none"
+          stroke={colorOf(si, s)}
+          strokeWidth={1.5}
+        />
+      ));
+      const dots = series.flatMap((s, si) =>
+        s.values.map((v, i) => (
+          <circle
+            key={`${si}-${i}`}
+            cx={xAt(i)}
+            cy={yAt(v)}
+            r={1.2}
+            fill={colorOf(si, s)}
+          />
+        )),
+      );
+      svg = (
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
+          <line
+            x1={padL}
+            y1={padT + plotH}
+            x2={W - 2}
+            y2={padT + plotH}
+            stroke="var(--pptx-fixed-ink)"
+            strokeWidth={0.5}
+          />
+          {polylines}
+          {dots}
+        </svg>
+      );
+    } else {
+      const horizontal = chart.barDir === "bar";
+      const groupW = plotW / Math.max(1, cats.length);
+      const barW = Math.max(1.5, groupW / (series.length + 1));
+      const bars: ReactNode[] = [];
+      cats.forEach((_, ci) => {
+        series.forEach((s, si) => {
+          const v = s.values[ci] ?? 0;
+          const frac = Math.abs(v) / maxV;
+          if (horizontal) {
+            const y = padT + ci * (plotH / cats.length) + (plotH / cats.length - barW) / 2 + si * barW;
+            bars.push(
+              <rect
+                key={`${ci}-${si}`}
+                x={padL}
+                y={y.toFixed(2)}
+                width={(frac * plotW).toFixed(2)}
+                height={barW.toFixed(2)}
+                fill={colorOf(si, s)}
+              />,
+            );
+          } else {
+            const x = padL + ci * groupW + (groupW - series.length * barW) / 2 + si * barW;
+            bars.push(
+              <rect
+                key={`${ci}-${si}`}
+                x={x.toFixed(2)}
+                y={(padT + plotH - frac * plotH).toFixed(2)}
+                width={barW.toFixed(2)}
+                height={(frac * plotH).toFixed(2)}
+                fill={colorOf(si, s)}
+              />,
+            );
+          }
+        });
+      });
+      svg = (
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
+          <line
+            x1={padL}
+            y1={padT + plotH}
+            x2={W - 2}
+            y2={padT + plotH}
+            stroke="var(--pptx-fixed-ink)"
+            strokeWidth={0.5}
+          />
+          {bars}
+        </svg>
+      );
+    }
+  }
+
+  return (
+    <div
+      className={pctClass(thumbnail, "chart")}
+      data-testid={testid}
+      data-kind={shape.kind}
+      {...shapeIdAttr}
+      style={{ ...pos, transform }}
+    >
+      {chart.title ? (
+        <div className={pctClass(thumbnail, "chart-title")}>{chart.title}</div>
+      ) : null}
+      {hasData ? (
+        svg
+      ) : (
+        <div className={pctClass(thumbnail, "chart-empty")}>图表无数据</div>
+      )}
+      <div className={pctClass(thumbnail, "chart-legend")}>
+        {chart.series.map((s, i) => (
+          <span
+            key={i}
+            className={pctClass(thumbnail, "chart-series")}
+            style={{ color: colorOf(i, s) }}
+          >
+            {s.name || "系列"}
+          </span>
+        ))}
+        {chart.categories.map((c, i) => (
+          <span key={i} className={pctClass(thumbnail, "chart-category")}>
+            {c}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function DiagramNode({
+  shape,
+  ctx,
+  testid,
+  thumbnail,
+}: {
+  shape: PptxShape;
+  ctx: RenderCtx;
+  testid?: string;
+  thumbnail?: boolean;
+}) {
+  const diagram = shape.diagram;
+  if (!diagram) return null;
+  const pos = pctPos(shape, ctx.width, ctx.height);
+  const transform = shape.rotation
+    ? `rotate(${shape.rotation}deg)`
+    : undefined;
+  const shapeIdAttr =
+    shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
+  return (
+    <div
+      className={pctClass(thumbnail, "diagram")}
+      data-testid={testid}
+      data-kind={shape.kind}
+      {...shapeIdAttr}
+      style={{ ...pos, transform }}
+    >
+      <ol className={pctClass(thumbnail, "diagram-nodes")}>
+        {diagram.nodes.map((n, i) => (
+          <li key={i} className={pctClass(thumbnail, "diagram-node")}>
+            {n.text}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function OleNode({
+  shape,
+  ctx,
+  testid,
+  thumbnail,
+  onOpenOle,
+}: {
+  shape: PptxShape;
+  ctx: RenderCtx;
+  testid?: string;
+  thumbnail?: boolean;
+  onOpenOle?: (ole: PptxOle) => void;
+}) {
+  const ole = shape.ole;
+  if (!ole) return null;
+  const pos = pctPos(shape, ctx.width, ctx.height);
+  const transform = shape.rotation
+    ? `rotate(${shape.rotation}deg)`
+    : undefined;
+  const shapeIdAttr =
+    shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
+  const label = ole.name || ole.progId || "未命名";
+  const hint = ole.embedEntry ? "点击用外部应用打开" : "缺少内嵌对象";
+  const interactive =
+    !thumbnail && !!onOpenOle
+      ? {
+          role: "button" as const,
+          tabIndex: 0,
+          "aria-label": "用外部应用打开 OLE 对象",
+          onClick: (e: React.MouseEvent) => {
+            e.stopPropagation();
+            onOpenOle?.(ole);
+          },
+          onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.stopPropagation();
+              onOpenOle?.(ole);
+            }
+          },
+        }
+      : {};
+  return (
+    <div
+      className={pctClass(thumbnail, "ole")}
+      data-testid={testid}
+      data-kind={shape.kind}
+      {...shapeIdAttr}
+      style={{ ...pos, transform }}
+      {...interactive}
+    >
+      <div className={pctClass(thumbnail, "ole-title")}>OLE 对象</div>
+      <div className={pctClass(thumbnail, "ole-name")}>{label}</div>
+      <div className={pctClass(thumbnail, "ole-hint")}>{hint}</div>
+    </div>
+  );
+}
+
 function ShapeNode({
   shape,
   ctx,
@@ -895,6 +1235,7 @@ function ShapeNode({
   anim,
   node,
   imageSrc,
+  onOpenOle,
 }: {
   shape: PptxShape;
   ctx: RenderCtx;
@@ -905,6 +1246,7 @@ function ShapeNode({
   node?: PptxRenderNode;
   /** 按 imageEntry 解析出的本地图片路径（新模型按需加载）。 */
   imageSrc?: string | null;
+  onOpenOle?: (ole: PptxOle) => void;
 }) {
   const pos = pctPos(shape, ctx.width, ctx.height);
   const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
@@ -962,6 +1304,40 @@ function ShapeNode({
         style={{ ...pos, transform }}
         thumbnail={thumbnail}
         anim={anim}
+      />
+    );
+  }
+
+  if (shape.kind === "chart" && shape.chart) {
+    return (
+      <ChartNode
+        shape={shape}
+        ctx={ctx}
+        testid={testid}
+        thumbnail={thumbnail}
+      />
+    );
+  }
+
+  if (shape.kind === "diagram" && shape.diagram) {
+    return (
+      <DiagramNode
+        shape={shape}
+        ctx={ctx}
+        testid={testid}
+        thumbnail={thumbnail}
+      />
+    );
+  }
+
+  if (shape.kind === "ole" && shape.ole) {
+    return (
+      <OleNode
+        shape={shape}
+        ctx={ctx}
+        testid={testid}
+        thumbnail={thumbnail}
+        onOpenOle={onOpenOle}
       />
     );
   }
@@ -1043,6 +1419,15 @@ function ShapeNode({
   }
 
   const geom = (shape.geom ?? "").toLowerCase();
+  // 简单几何走 CSS（背景 / 圆角 / 边框）；其余受支持预设走 SVG path。
+  const cssGeom =
+    geom === "rect" ||
+    geom === "roundrect" ||
+    geom === "round2diagrect" ||
+    geom === "round2samerect" ||
+    geom === "flowchartalternateprocess" ||
+    geom === "ellipse" ||
+    geom === "oval";
   const roundedGeom =
     geom === "roundrect" ||
     geom === "round2diagrect" ||
@@ -1052,12 +1437,15 @@ function ShapeNode({
     geom === "roundrect" ? (shape.roundAdj ?? 0.16667) : 0.16667;
   const radius = roundedGeom
     ? emuToCqw(Math.min(shape.w, shape.h) * roundRatio, ctx)
-    : geom === "ellipse"
+    : geom === "ellipse" || geom === "oval"
       ? "50%"
       : undefined;
-  const clip = geomClipPath(geom);
-  const hasClip = !!clip;
   const hasCustom = !!shape.customPath;
+  const presetPath =
+    !cssGeom && !hasCustom
+      ? presetGeometrySvgPath(shape.geom, shape.w, shape.h)
+      : null;
+  const hasPresetGeom = !!presetPath;
   const shadowOf = shape.shadow
     ? (() => {
         const rad = (shape.shadow.dir * Math.PI) / 180;
@@ -1103,13 +1491,15 @@ function ShapeNode({
       style={{
         ...pos,
         transform,
-        background: hasClip || hasCustom ? "transparent" : fillCss,
+        background: hasCustom || hasPresetGeom ? "transparent" : fillCss,
         border:
-          shape.stroke && !hasCustom
+          shape.stroke && !hasCustom && !hasPresetGeom
             ? `${borderWidth} solid ${shape.stroke}`
             : undefined,
-        borderRadius: hasClip || hasCustom ? undefined : radius,
-        boxShadow: !hasClip && !hasCustom && shadowBox ? shadowBox : undefined,
+        borderRadius:
+          hasCustom || hasPresetGeom ? undefined : radius,
+        boxShadow:
+          !hasCustom && !hasPresetGeom && shadowBox ? shadowBox : undefined,
         clipPath: undefined,
       }}
       {...interaction}
@@ -1142,15 +1532,53 @@ function ShapeNode({
             strokeLinejoin="round"
           />
         </svg>
-      ) : hasClip && hasFill ? (
-        <div
-          className={pctClass(thumbnail, "shape-fill")}
+      ) : hasPresetGeom ? (
+        <svg
+          className={pctClass(thumbnail, "shape-geom")}
+          viewBox={`0 0 ${shape.w} ${shape.h}`}
+          preserveAspectRatio="none"
           style={{
-            background: fillCss,
-            clipPath: clip,
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            overflow: "visible",
             filter: shadowFilter,
           }}
-        />
+        >
+          {shape.fill?.type === "linearGradient" ? (
+            <defs>
+              <linearGradient
+                id={`${markerId}-fill`}
+                x1="0"
+                y1="0"
+                x2="1"
+                y2="0"
+                gradientTransform={`rotate(${(shape.fill.angle ?? 90) / 2} 0.5 0.5)`}
+              >
+                {shape.fill.stops.map((s, i) => (
+                  <stop
+                    key={i}
+                    offset={`${(s.pos * 100).toFixed(2)}%`}
+                    stopColor={s.color}
+                  />
+                ))}
+              </linearGradient>
+            </defs>
+          ) : null}
+          <path
+            d={presetPath ?? ""}
+            fill={
+              shape.fill?.type === "linearGradient"
+                ? `url(#${markerId}-fill)`
+                : (fillSolidColor(shape.fill) ?? "none")
+            }
+            fillRule="evenodd"
+            stroke={shape.stroke ?? "none"}
+            strokeWidth={shape.strokeWidth ?? 12700}
+            strokeLinejoin="round"
+          />
+        </svg>
       ) : null}
       {shape.paragraphs && shape.paragraphs.length > 0 ? (
         <div
@@ -1308,12 +1736,14 @@ function SlideCanvas({
   slide,
   thumbnail,
   onOpenMedia,
+  onOpenOle,
   animFor,
   imageSrcMap,
 }: {
   slide: PptxSlide;
   thumbnail?: boolean;
   onOpenMedia?: (shape: PptxShape) => void;
+  onOpenOle?: (ole: PptxOle) => void;
   animFor?: (shape: PptxShape) => PptxShapeAnim | null;
   imageSrcMap?: Map<string, string | null>;
 }) {
@@ -1350,6 +1780,7 @@ function SlideCanvas({
           ctx={ctx}
           thumbnail={thumbnail}
           onOpenMedia={onOpenMedia}
+          onOpenOle={onOpenOle}
           anim={animFor ? animFor(shape) : undefined}
           node={tree?.nodes[i]}
           imageSrc={
@@ -1409,12 +1840,14 @@ function StructuredSlide({
   slide,
   index,
   onOpenMedia,
+  onOpenOle,
   slideRef,
   imageSrcMap,
 }: {
   slide: PptxSlide;
   index: number;
   onOpenMedia?: (shape: PptxShape) => void;
+  onOpenOle?: (ole: PptxOle) => void;
   slideRef: (node: HTMLElement | null) => void;
   imageSrcMap?: Map<string, string | null>;
 }) {
@@ -1431,6 +1864,7 @@ function StructuredSlide({
       <SlideCanvas
         slide={slide}
         onOpenMedia={onOpenMedia}
+        onOpenOle={onOpenOle}
         imageSrcMap={imageSrcMap}
       />
     </section>
@@ -1667,6 +2101,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const pendingScrollRef = useRef<number | null>(null);
+  const locateTimerRef = useRef<number | null>(null);
   const slideRefs = useRef<Map<number, HTMLElement>>(new Map());
   const fullscreenGuardRef = useRef<ReturnType<
     typeof createWindowFullscreenGuard
@@ -1778,6 +2213,9 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
         enteredFullscreenRef.current = false;
         syncWindowFullscreen(false);
       }
+      if (locateTimerRef.current != null) {
+        window.clearTimeout(locateTimerRef.current);
+      }
     },
     [syncWindowFullscreen],
   );
@@ -1829,6 +2267,99 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     },
     [filePath],
   );
+
+  const locateShape = useCallback(
+    (shapeId: string) => {
+      const slide = slideRefs.current.get(activeIndex);
+      if (!slide) return;
+      const el = slide.querySelector(
+        `[data-pptx-shape-id="${CSS.escape(shapeId)}"]`,
+      );
+      if (!el) return;
+      if (typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+      el.classList.add("pptx-shape-locate");
+      if (locateTimerRef.current != null) {
+        window.clearTimeout(locateTimerRef.current);
+      }
+      locateTimerRef.current = window.setTimeout(() => {
+        el.classList.remove("pptx-shape-locate");
+        locateTimerRef.current = null;
+      }, 1200);
+    },
+    [activeIndex],
+  );
+
+  const openOle = useCallback(
+    async (ole: PptxOle) => {
+      if (!filePath || !ole.embedEntry) {
+        setMediaNotice("无法打开：缺少内嵌对象");
+        return;
+      }
+      try {
+        const resolved = await invoke<string>("resolve_pptx_embedding", {
+          path: filePath,
+          entry: ole.embedEntry,
+        });
+        await invoke("open_file_external", { path: resolved });
+      } catch (e: unknown) {
+        const message =
+          typeof e === "string"
+            ? e
+            : e instanceof Error
+              ? e.message
+              : "无法打开 OLE 对象";
+        setMediaNotice(message);
+      }
+    },
+    [filePath],
+  );
+
+  // 非演示模式：方向键 / PageUp·PageDown / Home·End 翻页（夹紧不循环）。
+  useEffect(() => {
+    if (presenting || slides.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        typeof target.closest === "function" &&
+        target.closest(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .cm-editor, [role="textbox"]',
+        )
+      ) {
+        return;
+      }
+      const st = useStore.getState();
+      const active = st.activeTabId ? st.tabs[st.activeTabId] : null;
+      if (active && active.path !== filePath) return;
+      let next: number;
+      switch (e.key) {
+        case "ArrowRight":
+        case "PageDown":
+          next = activeIndex + 1;
+          break;
+        case "ArrowLeft":
+        case "PageUp":
+          next = activeIndex - 1;
+          break;
+        case "Home":
+          next = 0;
+          break;
+        case "End":
+          next = slides.length - 1;
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      goToSlide(next);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [presenting, slides.length, activeIndex, filePath, goToSlide]);
 
   const closePresentation = useCallback(() => {
     setPresenting(false);
@@ -1937,12 +2468,32 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     className="pptx-diagnostics-list"
                     data-testid="pptx-diagnostics-list"
                   >
-                    {activeDiagnostics.map((d, i) => (
-                      <li key={i}>
-                        <strong>{diagnosticLabel(d.kind)}</strong>
-                        <span>{d.detail}</span>
-                      </li>
-                    ))}
+                    {activeDiagnostics.map((d, i) => {
+                      const meta = `第 ${activeIndex + 1} 页${
+                        d.shapeId != null ? ` · 形状 #${d.shapeId}` : ""
+                      }${d.shapeName ? ` 「${d.shapeName}」` : ""}${
+                        d.tag ? ` <${d.tag}>` : ""
+                      }`;
+                      return (
+                        <li key={i}>
+                          <strong>{diagnosticLabel(d.kind)}</strong>
+                          <span className="pptx-diagnostic-detail">
+                            {d.detail}
+                          </span>
+                          <span className="pptx-diagnostic-loc">{meta}</span>
+                          {d.shapeId != null ? (
+                            <button
+                              type="button"
+                              className="pptx-diagnostic-locate"
+                              aria-label={`定位形状 ${d.shapeId}`}
+                              onClick={() => locateShape(String(d.shapeId))}
+                            >
+                              定位
+                            </button>
+                          ) : null}
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : null}
                 <button
@@ -2042,6 +2593,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     slide={slide}
                     index={i}
                     onOpenMedia={openMedia}
+                    onOpenOle={openOle}
                     imageSrcMap={imageSrcMap}
                     slideRef={(node) => {
                       if (node) slideRefs.current.set(i, node);

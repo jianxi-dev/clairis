@@ -6444,6 +6444,19 @@ function mockInvoke(cmd, args) {
     var imageLeaf = imageKey.split("/").pop() || "image.png";
     return Promise.resolve("/Users/test/pptx-media/" + imageLeaf);
   }
+  if (cmd === "resolve_pptx_embedding" && args) {
+    // OLE 内嵌对象提取 mock：模型只带 embedEntry，此处返回本地临时路径。
+    var embedMap = window.__biaoyue_pptx_embedding__;
+    var embedKey = args.entry || "";
+    if (embedMap && Object.prototype.hasOwnProperty.call(embedMap, embedKey)) {
+      var embedMapped = embedMap[embedKey];
+      if (embedMapped === "__fail__")
+        return Promise.reject("OLE 对象提取失败（mock）");
+      return Promise.resolve(embedMapped);
+    }
+    var embedLeaf = embedKey.replace(/\//g, "_") || "embedding.bin";
+    return Promise.resolve("/tmp/" + embedLeaf);
+  }
   if (cmd === "read_pptx_document" && args && args.path) {
     // pptx 只读查看 mock：正常 pptx 返回固定受控幻灯片节点；损坏路径
     // （__biaoyue_pptx_fail__）拒绝为可读错误。节点形状与 Rust PptxSlide camelCase 对齐。

@@ -1435,3 +1435,95 @@ test.describe("5.1 汇验：PPTX 四态全链", () => {
     expect(external).toEqual([]);
   });
 });
+
+test("pptx 非演示模式键盘翻页：ArrowRight / PageDown / ArrowLeft / PageUp / Home / End（夹紧不循环）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        { title: "第一页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第一页正文", size: 28 }] }] }] },
+        { title: "第二页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第二页正文", size: 28 }] }] }] }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/keyboard-deck.pptx", "");
+
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+  await expect(page.getByTestId("pptx-prev")).toBeDisabled();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await expect(page.getByTestId("pptx-next")).toBeDisabled();
+  // 末页再 → 夹紧，不循环。
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await page.keyboard.press("PageDown");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await page.keyboard.press("PageUp");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+  await page.keyboard.press("End");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await page.keyboard.press("Home");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+});
+
+test("pptx 富元素：图表 / SmartArt / OLE 渲染与诊断富化（pptx-element-coverage）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "富元素页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "chart", shapeId: 11, x: 0, y: 0, w: 6000000, h: 3000000,
+              chart: { kind: "bar", title: "季度销售", categories: ["一季度", "二季度"],
+                series: [ { name: "华东", values: [120, 150], color: "#4472C4" }, { name: "华北", values: [90, 110] } ],
+                barDir: "col" } },
+            { kind: "diagram", shapeId: 12, x: 0, y: 3200000, w: 6000000, h: 2000000,
+              diagram: { nodes: [ { text: "需求" }, { text: "设计" }, { text: "交付" } ] } },
+            { kind: "ole", shapeId: 13, x: 6200000, y: 0, w: 3000000, h: 1500000,
+              ole: { name: "预算表.xlsx", progId: "Excel.Sheet.12", embedEntry: "ppt/embeddings/Workbook1.xlsx" } }
+          ],
+          diagnostics: [
+            { kind: "unsupported-geometry", shapeId: "11", shapeName: "图表 1", tag: "a:prstGeom", detail: "不支持的预设几何" },
+            { kind: "ole", shapeId: "13", shapeName: "OLE 1", tag: "p:oleObj", detail: "OLE 对象" }
+          ]
+        }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/rich-deck.pptx", "");
+
+  await expect(page.getByTestId("pptx-chart")).toContainText("季度销售");
+  await expect(page.getByTestId("pptx-chart")).toContainText("华东");
+  await expect(page.getByTestId("pptx-chart").locator("svg")).toHaveCount(1);
+  await expect(page.getByTestId("pptx-diagram")).toContainText("需求");
+  await expect(page.getByTestId("pptx-diagram").locator(".pptx-diagram-node")).toHaveCount(3);
+  await expect(page.getByTestId("pptx-ole")).toContainText("预算表.xlsx");
+  // OLE 自渲染卡片，占位 chip 不重复（2 条诊断只对应 1 个占位卡）。
+  await expect(
+    page.locator('[data-testid="pptx-slide"][data-slide-index="0"] [data-testid="pptx-placeholder-card"]'),
+  ).toHaveCount(1);
+  await expect(page.getByTestId("pptx-diagnostics")).toHaveText("2 项不支持元素");
+  await page.getByTestId("pptx-diagnostics").click();
+  const list = page.getByTestId("pptx-diagnostics-list");
+  await expect(list).toContainText("第 1 页");
+  await expect(list).toContainText("形状 #11");
+  await expect(list).toContainText("「图表 1」");
+  await expect(list).toContainText("<a:prstGeom>");
+  await list.locator(".pptx-diagnostic-locate").first().click();
+  await expect(
+    page.locator('[data-testid="pptx-slide"][data-slide-index="0"] [data-pptx-shape-id="11"]'),
+  ).toHaveClass(/pptx-shape-locate/);
+});

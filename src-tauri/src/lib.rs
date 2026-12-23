@@ -761,6 +761,7 @@ pub fn run() {
             pptx_viewer::read_pptx_document,
             pptx_viewer::resolve_pptx_media,
             pptx_viewer::resolve_pptx_image,
+            pptx_viewer::resolve_pptx_embedding,
             xmind_viewer::read_xmind_document,
             excalidraw_viewer::read_excalidraw_document,
             drawio_viewer::read_drawio_document,
