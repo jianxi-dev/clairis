@@ -299,8 +299,14 @@ test("Markdown 预览不受只读 view 样式影响（切回后 .preview-content
             "[data-keep-alive-tab]",
           ) as HTMLElement | null;
           const cs = getComputedStyle(wrap ?? el);
-          // 普通查看器隐藏为 display:none；docx 专用常驻层（#3164）隐藏为 opacity:0。
-          return cs.display === "none" || cs.opacity === "0";
+          // 普通查看器隐藏为 display:none；docx 专用常驻层（#3175）由不透明
+          // .content-scroll 以 z-index 盖住（层自身不改 opacity/display）。
+          return (
+            cs.display === "none" ||
+            cs.opacity === "0" ||
+            (wrap?.hasAttribute("data-docx-layer") === true &&
+              wrap.getAttribute("data-keep-alive-active") === "false")
+          );
         }),
       activePreviewContent: !!active?.querySelector(".preview-content"),
     };
