@@ -1,55 +1,111 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
 import { log } from "../../utils/log";
-import type { MappedInitialData } from "./excalidrawInitialData";
+import {
+  excalidrawErrorMessage,
+  registerExcalidrawSave,
+  unregisterExcalidrawSave,
+} from "./excalidrawSaveBridge";
+import type { ExcalidrawElementData } from "./excalidrawInitialData";
 
 type ExcalidrawTheme = "light" | "dark";
 
 interface ExcalidrawProps {
-  initialData: MappedInitialData;
+  initialData: unknown;
   theme: ExcalidrawTheme;
   UIOptions?: Record<string, unknown>;
+  excalidrawAPI?: (api: ExcalidrawImperativeAPI) => void;
+  onChange?: (
+    elements: readonly ExcalidrawElementData[],
+    appState: Record<string, unknown>,
+    files: Record<string, unknown>,
+  ) => void;
 }
 
 type ExcalidrawComponent = (props: ExcalidrawProps) => JSX.Element;
 
+interface ExcalidrawImperativeAPI {
+  getSceneElements: () => readonly ExcalidrawElementData[];
+  getAppState: () => Record<string, unknown>;
+  getFiles: () => Record<string, unknown>;
+}
+
+/** 场景元素指纹：选中 / 平移等 appState 变化不改变元素，不记脏。 */
+function sceneFingerprint(elements: unknown): string {
+  if (!Array.isArray(elements)) return "";
+  return elements
+    .map((raw) => {
+      const el = (raw ?? {}) as Record<string, unknown>;
+      return `${String(el.id ?? "")}:${String(el.version ?? "")}:${String(el.versionNonce ?? "")}:${el.isDeleted ? "1" : "0"}`;
+    })
+    .join("|");
+}
+
 interface EditorModule {
   Excalidraw: ExcalidrawComponent;
+  serializeAsJSON: (
+    elements: readonly ExcalidrawElementData[],
+    appState: Record<string, unknown>,
+    files: Record<string, unknown>,
+    type: "local" | "database",
+  ) => string;
 }
 
 const MODULE_CACHE: { current: EditorModule | null } = { current: null };
 
 async function loadExcalidraw(): Promise<EditorModule> {
   if (MODULE_CACHE.current) return MODULE_CACHE.current;
-  const mod = (await import("@excalidraw/excalidraw")) as unknown as EditorModule;
+  const mod =
+    (await import("@excalidraw/excalidraw")) as unknown as EditorModule;
   await import("@excalidraw/excalidraw/index.css");
   MODULE_CACHE.current = mod;
   return mod;
 }
 
 export interface ExcalidrawEditorProps {
-  initialData: MappedInitialData;
+  tabId: string;
+  filePath: string;
+  initialData: unknown;
   theme: ExcalidrawTheme;
+  baseSha256: string;
   onExit: () => void;
+  onSaved: () => void;
 }
 
 function ExcalidrawCanvas({
   initialData,
   theme,
   onStatus,
+  onApi,
+  onDirty,
 }: {
-  initialData: MappedInitialData;
+  initialData: unknown;
   theme: ExcalidrawTheme;
   onStatus: (status: "loading" | "ready" | "error", message?: string) => void;
+  onApi: (api: ExcalidrawImperativeAPI | null) => void;
+  onDirty: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<Root | null>(null);
+  const onChangeRef = useRef(onDirty);
+  onChangeRef.current = onDirty;
+  const baselineRef = useRef<string | null>(null);
+  // 只记录用户真实交互之后的元素变化：Excalidraw 挂载/restore 会规范化元素并触发
+  // 若干次 onChange，不能用它们把刚进编辑态误标 dirty（否则未改即脏）。
+  const interactedRef = useRef(false);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     let cancelled = false;
     onStatus("loading");
+    const onInteract = (ev: Event) => {
+      const target = ev.target as Node | null;
+      if (target && host.contains(target)) interactedRef.current = true;
+    };
+    window.addEventListener("pointerdown", onInteract, true);
+    window.addEventListener("keydown", onInteract, true);
 
     loadExcalidraw()
       .then(({ Excalidraw }) => {
@@ -69,6 +125,23 @@ function ExcalidrawCanvas({
                 },
               } as never
             }
+            excalidrawAPI={(api) => {
+              if (cancelled) return;
+              onApi(api as ExcalidrawImperativeAPI);
+              baselineRef.current = sceneFingerprint(
+                (api as ExcalidrawImperativeAPI).getSceneElements(),
+              );
+            }}
+            onChange={(elements) => {
+              const next = sceneFingerprint(elements);
+              if (baselineRef.current === null) {
+                baselineRef.current = next;
+                return;
+              }
+              if (interactedRef.current && next !== baselineRef.current) {
+                onChangeRef.current();
+              }
+            }}
           />,
         );
         onStatus("ready");
@@ -76,16 +149,16 @@ function ExcalidrawCanvas({
       .catch((e: unknown) => {
         if (cancelled) return;
         log.warn("ExcalidrawEditor", "加载编辑引擎失败", e);
-        onStatus(
-          "error",
-          typeof e === "string" ? e : "无法加载编辑引擎",
-        );
+        onStatus("error", excalidrawErrorMessage(e, "无法加载编辑引擎"));
       });
 
     return () => {
       cancelled = true;
+      window.removeEventListener("pointerdown", onInteract, true);
+      window.removeEventListener("keydown", onInteract, true);
+      onApi(null);
     };
-  }, [initialData, theme, onStatus]);
+  }, [initialData, theme, onStatus, onApi]);
 
   useEffect(() => {
     return () => {
@@ -107,14 +180,23 @@ function ExcalidrawCanvas({
 }
 
 export default function ExcalidrawEditor({
+  tabId,
+  filePath,
   initialData,
   theme,
+  baseSha256,
   onExit,
+  onSaved,
 }: ExcalidrawEditorProps) {
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading",
   );
   const [error, setError] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [alert, setAlert] = useState<string | null>(null);
+  const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
+  const savingRef = useRef(false);
 
   const [handleStatus] = useState(
     () => (next: "loading" | "ready" | "error", message?: string) => {
@@ -123,11 +205,57 @@ export default function ExcalidrawEditor({
     },
   );
 
+  const [handleApi] = useState(() => (api: ExcalidrawImperativeAPI | null) => {
+    apiRef.current = api;
+  });
+
+  const [handleDirty] = useState(() => () => {
+    setDirty(true);
+  });
+
+  const save = useCallback(async () => {
+    const api = apiRef.current;
+    if (!api || savingRef.current) return;
+    const mod = await loadExcalidraw();
+    const content = mod.serializeAsJSON(
+      api.getSceneElements(),
+      api.getAppState(),
+      api.getFiles(),
+      "local",
+    );
+    savingRef.current = true;
+    setSaving(true);
+    setAlert(null);
+    try {
+      await invoke("save_excalidraw_document", {
+        path: filePath,
+        content,
+        baseSha256,
+      });
+      setDirty(false);
+      onSaved();
+    } catch (e: unknown) {
+      log.warn("ExcalidrawEditor", "保存 excalidraw 失败", e);
+      setAlert(excalidrawErrorMessage(e, "保存失败，请重试"));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [filePath, baseSha256, onSaved]);
+
+  useEffect(() => {
+    registerExcalidrawSave(tabId, save);
+    return () => {
+      unregisterExcalidrawSave(tabId);
+    };
+  }, [tabId, save]);
+
   return (
     <div
       className="excalidraw-editor-host"
       data-testid="excalidraw-editor-host"
       data-status={status}
+      data-dirty={dirty ? "true" : "false"}
     >
       <div
         className="excalidraw-editor-toolbar"
@@ -136,24 +264,56 @@ export default function ExcalidrawEditor({
         aria-label="Excalidraw 编辑工具"
       >
         <span className="excalidraw-editor-title">编辑画布</span>
-        <button
-          type="button"
-          className="excalidraw-editor-exit"
-          data-testid="excalidraw-exit-edit"
-          onClick={onExit}
-        >
-          退出编辑
-        </button>
+        <div className="excalidraw-editor-actions">
+          <button
+            type="button"
+            className="excalidraw-editor-cancel"
+            data-testid="excalidraw-cancel-edit"
+            onClick={onExit}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="excalidraw-editor-save"
+            data-testid="excalidraw-save"
+            disabled={saving}
+            onClick={() => void save()}
+          >
+            {saving ? "保存中…" : "保存"}
+          </button>
+          <button
+            type="button"
+            className="excalidraw-editor-exit"
+            data-testid="excalidraw-exit-edit"
+            onClick={onExit}
+          >
+            退出编辑
+          </button>
+        </div>
       </div>
+      {alert ? (
+        <div
+          className="excalidraw-editor-alert"
+          data-testid="excalidraw-editor-alert"
+          role="alert"
+        >
+          {alert}
+        </div>
+      ) : null}
       {status === "loading" || status === "error" ? (
         <div className="excalidraw-editor-status" role="alert">
-          {status === "loading" ? "正在加载编辑引擎…" : (error ?? "无法加载编辑引擎")}
+          {status === "loading"
+            ? "正在加载编辑引擎…"
+            : (error ?? "无法加载编辑引擎")}
         </div>
       ) : null}
       <ExcalidrawCanvas
         initialData={initialData}
         theme={theme}
         onStatus={handleStatus}
+        onApi={handleApi}
+        onDirty={handleDirty}
       />
     </div>
   );

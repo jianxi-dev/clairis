@@ -13,7 +13,7 @@ import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import { useEditorStore } from "../../stores/editorStore";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
-import { mapSceneToInitialData } from "./excalidrawInitialData";
+import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
 
 /**
  * excalidraw 只读查看（format-readonly-diagrams task3）。
@@ -142,19 +142,16 @@ interface ExcalidrawViewerProps {
   sessionKey?: string | null;
 }
 
-function strokeDasharray(strokeStyle: string | null | undefined):
-  | string
-  | undefined {
+function strokeDasharray(
+  strokeStyle: string | null | undefined,
+): string | undefined {
   if (strokeStyle === "dashed") return "12 8";
   if (strokeStyle === "dotted") return "2 6";
   return undefined;
 }
 
 /** Excalidraw 官方 `adjustRoughness`：小尺寸 / 非圆角线性元素降低抖动幅度。 */
-function adjustRoughness(
-  el: ExcalidrawElement,
-  roughness: number,
-): number {
+function adjustRoughness(el: ExcalidrawElement, roughness: number): number {
   const maxSize = Math.max(el.width, el.height);
   const minSize = Math.min(el.width, el.height);
   const linear = el.kind === "arrow" || el.kind === "line";
@@ -228,11 +225,14 @@ function roughPaths(el: ExcalidrawElement): RoughPath[] {
     case "rectangle": {
       if (el.rounded) {
         const r = Math.min(el.width, el.height) * 0.125;
-        const drawable = ROUGH_GENERATOR.path(roundedRectPath(el.width, el.height, r), {
-          ...base,
-          fillStyle: "solid",
-          fill: hasFill ? fill : undefined,
-        });
+        const drawable = ROUGH_GENERATOR.path(
+          roundedRectPath(el.width, el.height, r),
+          {
+            ...base,
+            fillStyle: "solid",
+            fill: hasFill ? fill : undefined,
+          },
+        );
         return ROUGH_GENERATOR.toPaths(drawable);
       }
       const drawable = ROUGH_GENERATOR.rectangle(0, 0, el.width, el.height, {
@@ -275,9 +275,7 @@ function roughPaths(el: ExcalidrawElement): RoughPath[] {
     case "line":
     case "freedraw": {
       const pts: [number, number][] =
-        el.points.length > 0
-          ? el.points
-          : ([[0, 0]] as [number, number][]);
+        el.points.length > 0 ? el.points : ([[0, 0]] as [number, number][]);
       const drawable =
         pts.length >= 3 && el.rounded
           ? ROUGH_GENERATOR.curve(pts, base)
@@ -679,11 +677,18 @@ export default function ExcalidrawViewer({
   const [baseSize, setBaseSize] = useState({ width: 0, height: 0 });
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   // 编辑态（excalidraw-editor 1.1）：默认只读；点「编辑」才动态加载官方引擎。
-  // 1.2 会把编辑态上移到页签 store；此处保持页签内局部态，不改 App / ContentArea。
+  // 1.2：进入编辑前读原始源码（read_excalidraw_source），保留 base_sha256 供保存冲突校验。
   const [editing, setEditing] = useState(false);
-  const [editorModule, setEditorModule] = useState<typeof import("./ExcalidrawEditor") | null>(null);
+  const [editorModule, setEditorModule] = useState<
+    typeof import("./ExcalidrawEditor") | null
+  >(null);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [editorTheme, setEditorTheme] = useState<"light" | "dark">("light");
+  const [editSource, setEditSource] = useState<{
+    initialData: unknown;
+    baseSha256: string;
+  } | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
   const dragRef = useRef<{
     id: number;
     startX: number;
@@ -704,6 +709,7 @@ export default function ExcalidrawViewer({
     setEditing(false);
     setEditorModule(null);
     setEditorError(null);
+    setEditSource(null);
     dragRef.current = null;
   }, [filePath]);
 
@@ -745,13 +751,13 @@ export default function ExcalidrawViewer({
       .catch((e: unknown) => {
         if (cancelled) return;
         log.warn("ExcalidrawViewer", "读取 excalidraw 失败", e);
-        setError(typeof e === "string" ? e : "无法预览：画布读取失败");
+        setError(excalidrawErrorMessage(e, "无法预览：画布读取失败"));
         setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [filePath]);
+  }, [filePath, reloadToken]);
 
   const elements = useMemo(
     () => (scene?.elements ?? []).filter((el) => !el.isDeleted),
@@ -816,25 +822,45 @@ export default function ExcalidrawViewer({
 
   const zoomed = zoom !== 1 && baseSize.width > 0 && baseSize.height > 0;
 
-  // 点「编辑」：动态 import 编辑宿主（独立 chunk，读路径不加载），加载完成后挂载。
+  // 点「编辑」：先读原始源码（拿 base_sha256），再动态 import 编辑宿主（独立
+  // chunk，读路径不加载），加载完成后挂载。读失败给出可读错误，不进编辑态。
   const startEditing = useCallback(async () => {
     if (editing) return;
     setEditorError(null);
+    let source: { content: string; baseSha256: string };
     try {
+      source = await invoke<{
+        content: string;
+        baseSha256: string;
+      }>("read_excalidraw_source", { path: filePath });
+    } catch (e) {
+      log.warn("ExcalidrawViewer", "读取 excalidraw 源码失败", e);
+      setEditorError(
+        excalidrawErrorMessage(e, "无法读取 Excalidraw 源码，请重试"),
+      );
+      return;
+    }
+    try {
+      const parsed = JSON.parse(source.content) as Record<string, unknown>;
       const mod = await import("./ExcalidrawEditor");
+      setEditSource({
+        initialData: parsed,
+        baseSha256: source.baseSha256,
+      });
       setEditorModule(() => mod);
       setEditing(true);
     } catch (e) {
-      log.warn("ExcalidrawViewer", "动态加载编辑引擎失败", e);
-      setEditorError(
-        typeof e === "string" ? e : "无法加载编辑引擎，请重试",
-      );
+      log.warn("ExcalidrawViewer", "进入 excalidraw 编辑失败", e);
+      setEditorError(excalidrawErrorMessage(e, "无法加载编辑引擎，请重试"));
     }
-  }, [editing]);
+  }, [editing, filePath]);
 
   const stopEditing = useCallback(() => {
     setEditing(false);
     setEditorModule(null);
+    setEditSource(null);
+    // 取消 / 退出后从磁盘刷新只读预览（保存成功时磁盘已是新内容）。
+    setReloadToken((n) => n + 1);
   }, []);
 
   if (!filePath) {
@@ -889,7 +915,6 @@ export default function ExcalidrawViewer({
   }
 
   if (editing) {
-    const initialData = mapSceneToInitialData(scene);
     const EditorHost = editorModule?.default ?? null;
     return (
       <div className="preview-shell" data-testid="excalidraw-viewer">
@@ -905,11 +930,15 @@ export default function ExcalidrawViewer({
           >
             {editorError}
           </div>
-        ) : EditorHost ? (
+        ) : EditorHost && editSource ? (
           <EditorHost
-            initialData={initialData}
+            tabId={sessionKey ?? ""}
+            filePath={filePath}
+            initialData={editSource.initialData}
             theme={editorTheme}
+            baseSha256={editSource.baseSha256}
             onExit={stopEditing}
+            onSaved={stopEditing}
           />
         ) : (
           <div
@@ -952,6 +981,18 @@ export default function ExcalidrawViewer({
               >
                 编辑
               </button>
+              {editorError ? (
+                <span
+                  data-testid="excalidraw-edit-error"
+                  role="alert"
+                  style={{
+                    color: "var(--app-danger)",
+                    fontSize: "var(--fs-12)",
+                  }}
+                >
+                  {editorError}
+                </span>
+              ) : null}
               {diagnostics.length > 0 ? (
                 <>
                   <span
