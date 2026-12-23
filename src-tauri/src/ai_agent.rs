@@ -3373,8 +3373,13 @@ fn record_browser_task_step_hook(
     }
 }
 
-/// 解析 `[[ev:<id>]]`：合法 → citations（去重保序、保留文本占位）；非法 → 剥离 +
-/// warning；无任何合法引用却给出结论 → `no-citation` warning（不阻断）。
+/// 解析 `[[ev:<id>]]` / `[[ev-<id>]]`：合法 → citations（去重保序、保留文本占位）；
+/// 非法 → 剥离 + warning；无任何合法引用却给出结论 → `no-citation` warning（不阻断）。
+///
+/// 两种分隔符都要认（真机缺陷 #3135）：模型按 `CITATION_RULE_CONTEXT` 的
+/// `<evidenceId>` 抄写时，既可能写规范冒号形 `[[ev:ev-3]]`，也可能按 id 本身
+/// 的短横线形写 `[[ev-3]]`。取两者中更早出现的位置配对 `]]`，原文标记整段
+/// 保留（前端按同一套规则切分，未知标记由前端丢弃）。
 fn parse_citations(
     raw_text: &str,
     whitelist: &[(String, crate::document_service::SourceRef)],
@@ -3384,11 +3389,19 @@ fn parse_citations(
     let mut warnings: Vec<String> = Vec::new();
     let mut rest = raw_text;
     loop {
-        let Some(start) = rest.find("[[ev:") else {
-            cleaned.push_str(rest);
-            break;
+        let colon = rest.find("[[ev:");
+        let dash = rest.find("[[ev-");
+        let start = match (colon, dash) {
+            (Some(c), Some(d)) => c.min(d),
+            (Some(c), None) => c,
+            (None, Some(d)) => d,
+            (None, None) => {
+                cleaned.push_str(rest);
+                break;
+            }
         };
         cleaned.push_str(&rest[..start]);
+        // `[[ev:`` 与 `[[ev-`` 前缀等长（5），id 从同一偏移开始。
         let after = &rest[start + 5..];
         let Some(end) = after.find("]]") else {
             cleaned.push_str(&rest[start..]);
@@ -4462,6 +4475,39 @@ mod tests {
         assert_eq!(reply.text, "这是结论。");
         assert!(reply.citations.is_empty());
         assert!(reply.warnings.iter().any(|w| w.contains("no-citation")));
+    }
+
+    #[test]
+    fn 短横线形态_ev_3_按规范id接受() {
+        // #3135：模型按 evidenceId 原样抄写 `[[ev-3]]`（无冒号），此前不识别、
+        // 整条剥离。现在与冒号形同规则：命中白名单记规范 citation，原文保留。
+        let wl = vec![("ev-3".to_string(), test_source_ref())];
+        let (text, citations, warnings) = parse_citations("结论 [[ev-3]]", &wl);
+        assert_eq!(citations.len(), 1);
+        assert_eq!(citations[0].evidence_id, "ev-3");
+        assert!(text.contains("[[ev-3]]"), "保留原标记：{text}");
+        assert!(warnings.is_empty(), "命中不应告警：{warnings:?}");
+
+        // 短横线未知仍剥离 + 告警。
+        let (text, citations, warnings) = parse_citations("结论 [[ev-99]]", &wl);
+        assert!(citations.is_empty());
+        assert!(!text.contains("[[ev-99]]"), "未知须剥离：{text}");
+        assert!(warnings.iter().any(|w| w.contains("invalid-citation")));
+
+        // 混合文本：两种形态与多个 id 都识别，去重保序。
+        let wl = vec![
+            ("ev-3".to_string(), test_source_ref()),
+            ("ev-7".to_string(), test_source_ref()),
+        ];
+        let (text, citations, warnings) =
+            parse_citations("甲 [[ev-3]] 乙 [[ev:ev-7]] 丙 [[ev:3]]", &wl);
+        assert_eq!(
+            citations.iter().map(|c| c.evidence_id.as_str()).collect::<Vec<_>>(),
+            vec!["ev-3", "ev-7"],
+            "去重保序：{text}"
+        );
+        assert!(text.contains("[[ev-3]]") && text.contains("[[ev:ev-7]]"));
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]
