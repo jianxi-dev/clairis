@@ -1070,7 +1070,7 @@ mod tests {
         let root = dir.path().join("root");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.md"), "隐患").unwrap();
-        fs::write(root.join("b.pdf"), b"%PDF").unwrap();
+        fs::write(root.join("b.doc"), b"doc").unwrap();
         let big = vec![b'a'; (extract::MAX_TEXT_BYTES + 10) as usize];
         fs::write(root.join("c.md"), big).unwrap();
         let source = make_source("s1", &root);
@@ -1084,7 +1084,7 @@ mod tests {
         assert_eq!(entry.failed_count, 1, "只有 too_large 计真实失败");
         assert_eq!(entry.unsupported_count, 1);
         assert_eq!(entry.unsupported_by_ext.len(), 1);
-        assert_eq!(entry.unsupported_by_ext[0].ext, ".pdf");
+        assert_eq!(entry.unsupported_by_ext[0].ext, ".doc");
         assert_eq!(entry.unsupported_by_ext[0].count, 1);
         assert_eq!(entry.status, STATUS_PARTIAL_FAILED);
         assert_eq!(entry.errors.len(), 1, "errors 只含真实失败");
@@ -1099,9 +1099,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.doc"), b"doc").unwrap();
         fs::write(root.join("b.sfp"), b"sfp").unwrap();
-        fs::write(root.join("c.zip"), b"zip").unwrap();
-        fs::write(root.join("d.html.bak"), b"bak").unwrap();
-        fs::write(root.join("e.pptx"), b"pptx").unwrap();
+        fs::write(root.join("d.html.bak"), b"<html><body>bak</body></html>").unwrap();
         fs::write(root.join("f.doc"), b"doc").unwrap();
         fs::write(root.join("noext"), b"x").unwrap();
         let source = make_source("s1", &root);
@@ -1110,10 +1108,11 @@ mod tests {
         let svc = IndexService::start(base.clone()).unwrap();
         let status = svc.rescan(None).unwrap();
         let entry = status.sources.iter().find(|s| s.source_id == "s1").unwrap();
+        // d.html.bak 本次起可索引（Html），故 indexed_count = 1。
+        assert_eq!(entry.indexed_count, 1, "html.bak 应可索引");
         assert_eq!(entry.status, STATUS_READY, "仅 unsupported 跳过应为就绪");
         assert_eq!(entry.failed_count, 0);
-        assert_eq!(entry.indexed_count, 0);
-        assert_eq!(entry.unsupported_count, 7);
+        assert_eq!(entry.unsupported_count, 4);
         assert!(entry.errors.is_empty(), "errors 不含 unsupported");
         // count 降序、ext 升序；复合扩展名整体保留；无扩展名归一。
         let got: Vec<(String, i64)> = entry
@@ -1126,10 +1125,7 @@ mod tests {
             vec![
                 (".doc".to_string(), 2),
                 ("(无扩展名)".to_string(), 1),
-                (".html.bak".to_string(), 1),
-                (".pptx".to_string(), 1),
                 (".sfp".to_string(), 1),
-                (".zip".to_string(), 1),
             ]
         );
     }
@@ -1439,7 +1435,7 @@ mod tests {
         let root = dir.path().join("root");
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.md"), "隐患").unwrap();
-        fs::write(root.join("b.pdf"), b"%PDF").unwrap();
+        fs::write(root.join("b.doc"), b"doc").unwrap();
         let source = make_source("s1", &root);
         write_sources(&base, &[source.clone()]);
 

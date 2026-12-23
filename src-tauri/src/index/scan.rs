@@ -191,6 +191,13 @@ pub fn kind_of(path: &Path) -> &'static str {
         Some(ExtractKind::Xlsx) => "xlsx",
         Some(ExtractKind::Drawio) => "drawio",
         Some(ExtractKind::Markdown) => "markdown",
+        Some(ExtractKind::Html) => "html",
+        Some(ExtractKind::Pptx) => "pptx",
+        Some(ExtractKind::Excalidraw) => "excalidraw",
+        Some(ExtractKind::Xmind) => "xmind",
+        Some(ExtractKind::Pdf) => "pdf",
+        Some(ExtractKind::Mdpkg) => "mdpkg",
+        Some(ExtractKind::Zip) => "zip",
         None => "unsupported",
     }
 }

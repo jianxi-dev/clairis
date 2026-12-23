@@ -199,7 +199,7 @@ describe("dataSources 桥（index_* 命令）", () => {
         lastSyncedAt: "2026-12-20T00:00:00Z",
         errors: [
           {
-            relPath: "docs/a.pdf",
+            relPath: "docs/a.doc",
             reason: "unsupported",
             message: "不支持的文件格式",
           },

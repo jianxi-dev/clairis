@@ -33,6 +33,12 @@ base64 = "0.22"
 http = "1"
 percent-encoding = "2"
 zip = "2"
+# HTML 规范解析（方案 B）：依赖树已有 dom_query 0.27 + html5ever 0.38（tauri-utils/wry
+# 传递依赖），提为直接依赖不引入新版本。用于索引提取：去 script/style 后
+# formatted_text() 自带块级换行与实体解码，替代粗糙 strip_html_tags。
+dom_query = "0.27"
+# PDF 文本提取（纯 Rust，无系统依赖）：仅取文本层，损坏/加密记 corrupt。
+pdf-extract = "0.12"
 unicode-normalization = "0.1.26"
 # OOXML 是 XML；quick-xml 轻量、无重依赖，流式 events API 解析 word/document.xml。
 quick-xml = "0.39"
