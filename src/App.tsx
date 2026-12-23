@@ -26,6 +26,7 @@ import TemplatePicker from "./components/TemplatePicker";
 import SettingsView from "./components/SettingsView";
 import PaneTreeView from "./components/Content/PaneTreeView";
 import { togglePdfToolbarPin } from "./components/Content/pdfToolbarPin";
+import { getExcalidrawSave } from "./components/Content/excalidrawSaveBridge";
 import ReadingRail from "./components/Rail/ReadingRail";
 import { FloatingPreviewList } from "./components/Preview/FloatingPreview";
 import PortalView from "./components/PortalView";
@@ -456,6 +457,13 @@ function App() {
 
   const handleSaveFile = useCallback(async () => {
     if (!isTauri || !activeTab) return;
+    // excalidraw 编辑态：⌘S 转调编辑画布的保存桥（模块级注册表，按 tabId）。
+    // 只读预览态无注册函数，直接跳过。
+    if (activeTab.fileKind === "excalidraw") {
+      const save = getExcalidrawSave(activeTab.id);
+      if (save) await save();
+      return;
+    }
     if (
       isReadonlyPreviewKind(activeTab.fileKind) ||
       isBrowserKind(activeTab.fileKind)

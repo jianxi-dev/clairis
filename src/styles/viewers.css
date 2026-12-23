@@ -1253,7 +1253,15 @@
   font-size: var(--fs-12);
 }
 
-.excalidraw-editor-exit {
+.excalidraw-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.excalidraw-editor-exit,
+.excalidraw-editor-cancel,
+.excalidraw-editor-save {
   height: var(--sf-ctrl-height);
   padding: 0 var(--space-8);
   border: 0.0625rem solid var(--app-border);
@@ -1264,9 +1272,24 @@
   cursor: pointer;
 }
 
-.excalidraw-editor-exit:hover {
+.excalidraw-editor-exit:hover,
+.excalidraw-editor-cancel:hover,
+.excalidraw-editor-save:hover {
   background: var(--app-sunken);
   color: var(--app-text);
+}
+
+.excalidraw-editor-save:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.excalidraw-editor-alert {
+  padding: var(--space-8);
+  border-bottom: 0.0625rem solid var(--app-border);
+  background: var(--app-surface);
+  color: var(--app-danger);
+  font-size: var(--fs-12);
 }
 
 .excalidraw-editor-canvas {

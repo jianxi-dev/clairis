@@ -31,7 +31,11 @@ export const FONT_FAMILY = {
 } as const;
 
 /** 官方 `TEXT_ALIGN` / `VERTICAL_ALIGN` / `ROUNDNESS` 常量值。 */
-export const TEXT_ALIGN = { LEFT: "left", CENTER: "center", RIGHT: "right" } as const;
+export const TEXT_ALIGN = {
+  LEFT: "left",
+  CENTER: "center",
+  RIGHT: "right",
+} as const;
 export const VERTICAL_ALIGN = {
   TOP: "top",
   MIDDLE: "middle",
@@ -89,17 +93,13 @@ function textAlignOf(el: ExcalidrawElement): "left" | "center" | "right" {
   return "left";
 }
 
-function verticalAlignOf(
-  el: ExcalidrawElement,
-): "top" | "middle" | "bottom" {
+function verticalAlignOf(el: ExcalidrawElement): "top" | "middle" | "bottom" {
   const raw = el.verticalAlign;
   if (raw === "top" || raw === "middle" || raw === "bottom") return raw;
   return "top";
 }
 
-function strokeStyleOf(
-  el: ExcalidrawElement,
-): "solid" | "dashed" | "dotted" {
+function strokeStyleOf(el: ExcalidrawElement): "solid" | "dashed" | "dotted" {
   const raw = el.strokeStyle;
   if (raw === "dashed" || raw === "dotted" || raw === "solid") return raw;
   return "solid";
@@ -137,9 +137,7 @@ function baseFields(el: ExcalidrawElement, index: number) {
     roughness: num(el.roughness, 1),
     opacity: num(el.opacity, 100),
     seed: num(el.seed, index + 1),
-    roundness: el.rounded
-      ? { type: ROUNDNESS.ADAPTIVE_RADIUS }
-      : null,
+    roundness: el.rounded ? { type: ROUNDNESS.ADAPTIVE_RADIUS } : null,
     isDeleted: false,
     boundElements: null,
     updated: Date.now(),
@@ -232,6 +230,9 @@ export function mapElement(
       return null;
   }
 }
+
+/** 官方元素的最小结构类型（序列化 / 读取场景元素用）。 */
+export type ExcalidrawElementData = Record<string, unknown>;
 
 export interface MappedInitialData {
   type: "excalidraw";

@@ -763,6 +763,8 @@ pub fn run() {
             pptx_viewer::resolve_pptx_image,
             xmind_viewer::read_xmind_document,
             excalidraw_viewer::read_excalidraw_document,
+            excalidraw_viewer::read_excalidraw_source,
+            excalidraw_viewer::save_excalidraw_document,
             drawio_viewer::read_drawio_document,
             drawio_viewer::read_drawio_pages,
             festival::festival_riddle_next,
