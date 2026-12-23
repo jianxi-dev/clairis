@@ -74,6 +74,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Tauri Linux system dependencies
+        # 图片 OCR（image-ocr-index）Linux 引擎需要 tesseract + 中文语言包
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -87,7 +88,6 @@ jobs:
             curl \
             wget \
             file \
-            # 图片 OCR（image-ocr-index）Linux 引擎需要 tesseract + 中文语言包
             tesseract-ocr \
             tesseract-ocr-chi-sim
 
