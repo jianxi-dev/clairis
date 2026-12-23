@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import SettingsView from "../../components/SettingsView";
+import { formatIndexError } from "../../lib/indexStatusDisplay";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores/index";
 import { resetCapabilities } from "../../lib/capabilities";
@@ -1218,5 +1219,50 @@ describe("SettingsView", () => {
     await vi.waitFor(() => expect(saveAppConfigMock).toHaveBeenCalled());
     expect(useEditorStore.getState().config.lampPetEnabled).toBe(false);
     expect(useEditorStore.getState().config.lampPetSkinId).toBe("skin-web");
+  });
+});
+
+describe("formatIndexError", () => {
+  it("path · reason · detail 三段拼接", () => {
+    expect(
+      formatIndexError({
+        relPath: "docs/a.md",
+        reason: "too_large",
+        message: "文件超过大小上限",
+      }),
+    ).toBe("docs/a.md · too_large · 文件超过大小上限");
+  });
+
+  it("剥掉 reason 前缀重复（corrupt:corrupt: / too_large:too_large）", () => {
+    expect(
+      formatIndexError({
+        relPath: "a.png",
+        reason: "corrupt",
+        message: "corrupt:corrupt: Vision 识别失败: 图片过小",
+      }),
+    ).toBe("a.png · corrupt · Vision 识别失败: 图片过小");
+    expect(
+      formatIndexError({
+        relPath: "a.html",
+        reason: "too_large",
+        message: "too_large:too_large",
+      }),
+    ).toBe("a.html · too_large");
+    expect(
+      formatIndexError({
+        relPath: "a.md",
+        reason: "unreadable",
+        message: "unreadable: No such file or directory",
+      }),
+    ).toBe("a.md · unreadable · No such file or directory");
+  });
+
+  it("detail 为空时不输出多余的 ·", () => {
+    expect(
+      formatIndexError({ relPath: "a.png", reason: "corrupt", message: "" }),
+    ).toBe("a.png · corrupt");
+    expect(formatIndexError({ reason: "too_large", message: "" })).toBe(
+      "too_large",
+    );
   });
 });
