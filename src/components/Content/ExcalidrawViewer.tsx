@@ -11,7 +11,9 @@ import {
 import rough from "roughjs";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
+import { useEditorStore } from "../../stores/editorStore";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
+import { mapSceneToInitialData } from "./excalidrawInitialData";
 
 /**
  * excalidraw 只读查看（format-readonly-diagrams task3）。
@@ -676,6 +678,12 @@ export default function ExcalidrawViewer({
   const [dragging, setDragging] = useState(false);
   const [baseSize, setBaseSize] = useState({ width: 0, height: 0 });
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  // 编辑态（excalidraw-editor 1.1）：默认只读；点「编辑」才动态加载官方引擎。
+  // 1.2 会把编辑态上移到页签 store；此处保持页签内局部态，不改 App / ContentArea。
+  const [editing, setEditing] = useState(false);
+  const [editorModule, setEditorModule] = useState<typeof import("./ExcalidrawEditor") | null>(null);
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [editorTheme, setEditorTheme] = useState<"light" | "dark">("light");
   const dragRef = useRef<{
     id: number;
     startX: number;
@@ -686,14 +694,34 @@ export default function ExcalidrawViewer({
   const { zoom, zoomIn, zoomOut, reset, attachContainer } =
     useViewerZoom(sessionKey);
   const markerScope = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const themePref = useEditorStore((s) => s.config.theme ?? "system");
 
-  // 换文件时重置平移，避免上一张图的拖动偏移带到新画布。
+  // 换文件 / 退出编辑时重置编辑态，避免把上一张图的编辑状态带到新画布。
   useEffect(() => {
     setPan({ x: 0, y: 0 });
     setDragging(false);
     setDiagnosticsOpen(false);
+    setEditing(false);
+    setEditorModule(null);
+    setEditorError(null);
     dragRef.current = null;
   }, [filePath]);
+
+  // 解析应用主题 → 官方编辑器 "light" / "dark"（system 跟随系统深色外观）。
+  useEffect(() => {
+    if (!editing) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const resolve = (): "light" | "dark" => {
+      const dark =
+        themePref === "dark" ||
+        (themePref !== "light" && themePref !== "warm" && mq.matches);
+      return dark ? "dark" : "light";
+    };
+    setEditorTheme(resolve());
+    const onChange = () => setEditorTheme(resolve());
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [editing, themePref]);
 
   useEffect(() => {
     if (!filePath) {
@@ -788,6 +816,27 @@ export default function ExcalidrawViewer({
 
   const zoomed = zoom !== 1 && baseSize.width > 0 && baseSize.height > 0;
 
+  // 点「编辑」：动态 import 编辑宿主（独立 chunk，读路径不加载），加载完成后挂载。
+  const startEditing = useCallback(async () => {
+    if (editing) return;
+    setEditorError(null);
+    try {
+      const mod = await import("./ExcalidrawEditor");
+      setEditorModule(() => mod);
+      setEditing(true);
+    } catch (e) {
+      log.warn("ExcalidrawViewer", "动态加载编辑引擎失败", e);
+      setEditorError(
+        typeof e === "string" ? e : "无法加载编辑引擎，请重试",
+      );
+    }
+  }, [editing]);
+
+  const stopEditing = useCallback(() => {
+    setEditing(false);
+    setEditorModule(null);
+  }, []);
+
   if (!filePath) {
     return (
       <div className="preview-shell" data-testid="excalidraw-viewer">
@@ -839,6 +888,45 @@ export default function ExcalidrawViewer({
     );
   }
 
+  if (editing) {
+    const initialData = mapSceneToInitialData(scene);
+    const EditorHost = editorModule?.default ?? null;
+    return (
+      <div className="preview-shell" data-testid="excalidraw-viewer">
+        {editorError ? (
+          <div
+            className="viewer-scope excalidraw-readonly"
+            style={{
+              padding: "24px",
+              textAlign: "center",
+              color: "var(--app-danger)",
+            }}
+            role="alert"
+          >
+            {editorError}
+          </div>
+        ) : EditorHost ? (
+          <EditorHost
+            initialData={initialData}
+            theme={editorTheme}
+            onExit={stopEditing}
+          />
+        ) : (
+          <div
+            className="viewer-scope excalidraw-readonly"
+            style={{
+              padding: "24px",
+              textAlign: "center",
+              color: "var(--viewer-ink-3)",
+            }}
+          >
+            正在加载编辑引擎…
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="preview-shell" data-testid="excalidraw-viewer">
       <div
@@ -855,39 +943,49 @@ export default function ExcalidrawViewer({
             setDiagnosticsOpen(false);
           }}
           leading={
-            diagnostics.length > 0 ? (
-              <>
-                <span
-                  className="excalidraw-diagnostics-badge"
-                  data-testid="excalidraw-diagnostics"
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={diagnosticsOpen}
-                  onClick={() => setDiagnosticsOpen((v) => !v)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setDiagnosticsOpen((v) => !v);
-                    }
-                  }}
-                >
-                  {diagnostics.length} 项不支持元素
-                </span>
-                {diagnosticsOpen ? (
-                  <ul
-                    className="excalidraw-diagnostics-list"
-                    data-testid="excalidraw-diagnostics-list"
+            <div className="excalidraw-readonly-leading">
+              <button
+                type="button"
+                className="excalidraw-edit-entry"
+                data-testid="excalidraw-edit-entry"
+                onClick={startEditing}
+              >
+                编辑
+              </button>
+              {diagnostics.length > 0 ? (
+                <>
+                  <span
+                    className="excalidraw-diagnostics-badge"
+                    data-testid="excalidraw-diagnostics"
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={diagnosticsOpen}
+                    onClick={() => setDiagnosticsOpen((v) => !v)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setDiagnosticsOpen((v) => !v);
+                      }
+                    }}
                   >
-                    {diagnostics.map((d, i) => (
-                      <li key={i}>
-                        <strong>{diagnosticLabel(d.kind)}</strong>
-                        <span>{d.detail}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </>
-            ) : null
+                    {diagnostics.length} 项不支持元素
+                  </span>
+                  {diagnosticsOpen ? (
+                    <ul
+                      className="excalidraw-diagnostics-list"
+                      data-testid="excalidraw-diagnostics-list"
+                    >
+                      {diagnostics.map((d, i) => (
+                        <li key={i}>
+                          <strong>{diagnosticLabel(d.kind)}</strong>
+                          <span>{d.detail}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
           }
         />
         {elements.length === 0 ? (

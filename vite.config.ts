@@ -1,10 +1,29 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { fileURLToPath } from "node:url";
+import { assertPatched } from "./scripts/excalidraw-patches.mjs";
 
 const host = process.env.TAURI_DEV_HOST;
 
 // 并行会话隔离端口（scripts/session-worktree.sh 分配）；默认 1420 不变。
 const devPort = Number(process.env.VITE_DEV_PORT) || 1420;
+
+/**
+ * Excalidraw 0.18.1 补丁状态守卫（excalidraw-editor 1.1 / D2）。
+ *
+ * `predev` / `prebuild` / `postinstall` 已应用补丁；这里在 dev / build 启动时
+ * 再严格断言一次（版本 + 五类 pattern + 残留 eval / worker），缺失即失败，
+ * 避免「补丁没打但构建照跑」的静默漂移。
+ */
+function assertExcalidrawPatches(): Plugin {
+  return {
+    name: "assert-excalidraw-patches",
+    enforce: "pre",
+    config() {
+      assertPatched();
+    },
+  };
+}
 
 /**
  * docx-preview 0.4.1 修复（#3160）：目录 tab-stop（experimental）每片渲染后 500ms
@@ -59,7 +78,40 @@ function patchDocxPreview(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), patchDocxPreview()],
+  plugins: [react(), patchDocxPreview(), assertExcalidrawPatches()],
+  resolve: {
+    alias: [
+      // dev 与 build 统一用 prod 产物：补丁流水线只改 dist/prod（Emscripten glue
+      // 形态与交付一致）；dist/dev 的美化版含未改写的 new Function，不加载。
+      {
+        find: /^@excalidraw\/excalidraw$/,
+        replacement: fileURLToPath(
+          new URL(
+            "./node_modules/@excalidraw/excalidraw/dist/prod/index.js",
+            import.meta.url,
+          ),
+        ),
+      },
+      {
+        find: /^@excalidraw\/excalidraw\/index\.css$/,
+        replacement: fileURLToPath(
+          new URL(
+            "./node_modules/@excalidraw/excalidraw/dist/prod/index.css",
+            import.meta.url,
+          ),
+        ),
+      },
+      {
+        // browser-fs-access → 主机文件适配 shim（1.1 只读接入，未调用时抛可读
+        // 错误；1.2 扩展为 Tauri 对话框 / 命令）。避免官方包把浏览器 File System
+        // Access UI 打进包，也避免编辑态误触系统文件选择。
+        find: "browser-fs-access",
+        replacement: fileURLToPath(
+          new URL("./src/lib/excalidrawFileAccess.ts", import.meta.url),
+        ),
+      },
+    ],
+  },
   // 让 dev 也走 transform 管线应用上面的 docx-preview 补丁（预打包不会过插件）；
   // 其依赖 jszip 仍需预打包为 ESM（否则 CJS 裸模块无 default export）。
   optimizeDeps: { exclude: ["docx-preview"], include: ["jszip"] },
