@@ -36,6 +36,12 @@ pub const MAX_ZIP_ENTRY_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_ZIP_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 /// 嵌套 ZIP 递归深度上限（含外层）：`depth >= 3` 时不再进入内层 zip。
 pub const MAX_ZIP_DEPTH: usize = 3;
+/// 图片 OCR 单图上限（20 MiB，与 ZIP 单条目口径一致）：超出记 `too_large`，
+/// 不喂给 Vision / tesseract（避免大图长时间占用 CPU 与内存）。
+pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+/// tesseract 单次识别超时（30s）：超时即 kill 子进程并记 `corrupt`，
+/// 防止畸形图片让 CLI 挂死索引 worker。
+pub const TESSERACT_TIMEOUT_SECS: u64 = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtractKind {
@@ -50,6 +56,7 @@ pub enum ExtractKind {
     Pdf,
     Mdpkg,
     Zip,
+    Image,
 }
 
 impl ExtractKind {
@@ -66,6 +73,7 @@ impl ExtractKind {
             ExtractKind::Pdf => "pdf",
             ExtractKind::Mdpkg => "mdpkg",
             ExtractKind::Zip => "zip",
+            ExtractKind::Image => "image",
         }
     }
 }
@@ -142,6 +150,10 @@ pub fn detect_kind(path: &Path) -> Option<ExtractKind> {
         "pdf" => Some(ExtractKind::Pdf),
         "mdpkg" => Some(ExtractKind::Mdpkg),
         "zip" => Some(ExtractKind::Zip),
+        // 图片走 OCR（macOS Vision / Linux tesseract）；SVG 为矢量文本，
+        // 不走位图 OCR，暂不支持。
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif"
+        | "gif" => Some(ExtractKind::Image),
         _ => None,
     }
 }
@@ -161,6 +173,7 @@ pub fn extract(path: &Path) -> Result<Extracted, ExtractError> {
         ExtractKind::Pdf => extract_pdf(path),
         ExtractKind::Mdpkg => extract_mdpkg(path),
         ExtractKind::Zip => extract_zip(path),
+        ExtractKind::Image => extract_image(path),
     }
 }
 
@@ -694,6 +707,168 @@ fn extract_pdf(path: &Path) -> Result<Extracted, ExtractError> {
     Ok(out)
 }
 
+/// 图片 OCR 提取：macOS 用系统 Vision，Linux 调系统 tesseract CLI，
+/// 其它平台 `Unsupported`。识别文本非空 → 单 text unit + 单 chunk；
+/// 空文本 → 空 `Extracted`（不报错）；> 20 MiB → `TooLarge`；
+/// 引擎失败 / 损坏图片 → `Corrupt`。
+fn extract_image(path: &Path) -> Result<Extracted, ExtractError> {
+    let meta = std::fs::metadata(path).map_err(|e| ExtractError::Unreadable(e.to_string()))?;
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err(ExtractError::TooLarge);
+    }
+    let text = ocr_image(path)?;
+    push_single_text_unit(ExtractKind::Image, text)
+}
+
+/// 平台 OCR 引擎分发。返回识别文本（可能为空串，表示无文字）。
+fn ocr_image(path: &Path) -> Result<String, ExtractError> {
+    #[cfg(target_os = "macos")]
+    {
+        ocr_image_macos(path)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        ocr_image_tesseract(path)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = path;
+        Err(ExtractError::Unsupported)
+    }
+}
+
+/// 按 `tesseract --list-langs` 输出选择语言：含 `chi_sim` → `chi_sim+eng`，
+/// 否则 `eng`。纯函数，全平台可单测。
+fn tesseract_langs(available: &str) -> &'static str {
+    let has_chi_sim = available
+        .lines()
+        .any(|line| line.trim() == "chi_sim");
+    if has_chi_sim {
+        "chi_sim+eng"
+    } else {
+        "eng"
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ocr_image_tesseract(path: &Path) -> Result<String, ExtractError> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let available = Command::new("tesseract").arg("--list-langs").output();
+    let available = match available {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ExtractError::Unsupported);
+        }
+        Err(e) => return Err(ExtractError::Unreadable(e.to_string())),
+    };
+    let langs = tesseract_langs(&available);
+
+    let mut child = Command::new("tesseract")
+        .arg(path)
+        .arg("stdout")
+        .arg("-l")
+        .arg(langs)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                ExtractError::Unsupported
+            } else {
+                ExtractError::Unreadable(e.to_string())
+            }
+        })?;
+
+    let deadline = Instant::now() + Duration::from_secs(TESSERACT_TIMEOUT_SECS);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return Err(ExtractError::Corrupt("tesseract 非零退出".into()));
+                }
+                let mut buf = String::new();
+                use std::io::Read;
+                if let Some(mut stdout) = child.stdout.take() {
+                    let _ = stdout.read_to_string(&mut buf);
+                }
+                return Ok(buf.trim().to_string());
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(ExtractError::Corrupt("tesseract 超时".into()));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(ExtractError::Unreadable(e.to_string())),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ocr_image_macos(path: &Path) -> Result<String, ExtractError> {
+    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::AnyThread;
+    use objc2_foundation::{ns_string, NSArray, NSDictionary, NSString, NSURL};
+    use objc2_vision::{
+        VNImageRequestHandler, VNRecognizeTextRequest, VNRequestTextRecognitionLevel,
+    };
+
+    let url_str = NSString::from_str(&path.to_string_lossy());
+    let url = NSURL::fileURLWithPath(&url_str);
+    let options: Retained<NSDictionary<objc2_vision::VNImageOption, objc2::runtime::AnyObject>> =
+        NSDictionary::new();
+    // Vision 框架在畸形图上可能 panic（ImageIO 解码路径），用 catch_unwind 兜住
+    // 转 Corrupt，绝不让索引 worker 线程崩掉。`AssertUnwindSafe`：NSURL 含
+    // UnwindSafe 未实现的内部指针，但此处仅只读借用，panic 时随进程 unwind
+    // 一并回收，无别名可变状态。
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<
+        String,
+        ExtractError,
+    > {
+        let handler = unsafe {
+            VNImageRequestHandler::initWithURL_options(
+                <VNImageRequestHandler as AnyThread>::alloc(),
+                &url,
+                &options,
+            )
+        };
+        let text_request = VNRecognizeTextRequest::new();
+        text_request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
+        text_request.setRecognitionLanguages(&NSArray::from_slice(&[
+            ns_string!("zh-Hans"),
+            ns_string!("en-US"),
+        ]));
+        text_request.setUsesLanguageCorrection(true);
+        let requests = NSArray::from_retained_slice(&[text_request.clone().into_super().into_super()]);
+        handler
+            .performRequests_error(&requests)
+            .map_err(|e| ExtractError::Corrupt(format!("Vision 识别失败：{e}")))?;
+        let mut lines: Vec<String> = Vec::new();
+        if let Some(observations) = text_request.results() {
+            for obs in observations.iter() {
+                if let Some(candidate) = obs.topCandidates(1).firstObject() {
+                    let line = autoreleasepool(|pool| {
+                        // SAFETY: pool 为最内层 autorelease pool，返回值不越出闭包。
+                        unsafe { candidate.string().to_str(pool) }.to_string()
+                    });
+                    if !line.is_empty() {
+                        lines.push(line);
+                    }
+                }
+            }
+        }
+        Ok(lines.join("\n"))
+    }));
+    match result {
+        Ok(inner) => inner,
+        Err(_) => Err(ExtractError::Corrupt("Vision 识别 panic".into())),
+    }
+}
+
 /// 包内相对路径（正斜杠）判定类型；不支持返回 `None`。
 ///
 /// 与 `detect_kind` 同口径，但入参是包内路径（无真实文件），故按名字判定；
@@ -906,6 +1081,7 @@ fn extract_zip_entry(
         ExtractKind::Xmind => extract_xmind(&path)?,
         ExtractKind::Pdf => extract_pdf(&path)?,
         ExtractKind::Mdpkg => extract_mdpkg(&path)?,
+        ExtractKind::Image => extract_image(&path)?,
         ExtractKind::Zip => {
             if depth >= MAX_ZIP_DEPTH {
                 // 深度上限：不再进入内层 zip，按「无内容」跳过该条目（不报错）。
@@ -1085,10 +1261,81 @@ mod tests {
             Some(ExtractKind::Mdpkg)
         );
         assert_eq!(detect_kind(Path::new("a.zip")), Some(ExtractKind::Zip));
+        for ext in [
+            "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "heic", "heif", "gif",
+        ] {
+            assert_eq!(
+                detect_kind(Path::new(&format!("a.{ext}"))),
+                Some(ExtractKind::Image),
+                "{ext} 应为 Image"
+            );
+        }
+        assert_eq!(detect_kind(Path::new("a.svg")), None, "SVG 不走位图 OCR");
         assert_eq!(detect_kind(Path::new("a.doc")), None);
         assert_eq!(detect_kind(Path::new("a.sfp")), None);
-        assert_eq!(detect_kind(Path::new("a.png")), None);
         assert_eq!(detect_kind(Path::new("a")), None);
+    }
+
+    #[test]
+    fn tesseract_langs_picks_chi_sim_when_available() {
+        assert_eq!(tesseract_langs("eng\nchi_sim\nchi_tra\n"), "chi_sim+eng");
+        assert_eq!(tesseract_langs("eng\nchi_tra\n"), "eng");
+        assert_eq!(tesseract_langs(""), "eng");
+    }
+
+    #[test]
+    fn image_oversize_is_too_large() {
+        let dir = tempfile::Builder::new()
+            .prefix("biaoyue_extract_image_big_")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().join("big.png");
+        let data = vec![0u8; (MAX_IMAGE_BYTES + 1) as usize];
+        std::fs::write(&path, data).unwrap();
+        match extract(&path) {
+            Err(ExtractError::TooLarge) => {}
+            other => panic!("应为 TooLarge，实为 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn image_corrupt_bytes_are_corrupt() {
+        let dir = tempfile::Builder::new()
+            .prefix("biaoyue_extract_image_bad_")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().join("bad.png");
+        std::fs::write(&path, b"\x89PNG\r\n\x1a\n not really a png").unwrap();
+        match extract(&path) {
+            Err(ExtractError::Corrupt(_)) => {}
+            // 本机未装 tesseract 时跳过；CI 已装，真实环境仍 Corrupt
+            #[cfg(target_os = "linux")]
+            Err(ExtractError::Unsupported) => {}
+            other => panic!("应为 Corrupt，实为 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn image_ocr_text_is_indexed_as_single_unit_and_chunk() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/index/testdata/ocr_sample.png");
+        #[cfg(target_os = "linux")]
+        {
+            // 本机未装 tesseract 时 extract 返回 Unsupported；CI 已装会真实执行
+            if let Err(ExtractError::Unsupported) = extract(&path) {
+                eprintln!("跳过：本机未装 tesseract，Linux OCR 引擎不可用");
+                return;
+            }
+        }
+        let out = extract(&path).expect("夹具应可提取");
+        assert_eq!(out.kind, ExtractKind::Image);
+        assert_eq!(out.units.len(), 1, "单 text unit");
+        assert_eq!(out.units[0].kind, "text");
+        assert_eq!(out.chunks.len(), 1);
+        let text = &out.chunks[0].text;
+        assert!(text.contains("HELLO"), "应识别出 HELLO：{text:?}");
+        #[cfg(target_os = "macos")]
+        assert!(text.contains("安全"), "应识别出中文「安全」：{text:?}");
     }
 
     #[test]
@@ -1377,12 +1624,12 @@ mod tests {
                 ("manifest.json", manifest.as_bytes()),
                 ("document.md", "入口正文".as_bytes()),
                 ("sub/notes.md", "笔记正文".as_bytes()),
-                ("assets/img.png", b"\x89PNG"),
+                ("assets/pic.png", b"\x89PNG"),
             ],
         );
         let out = extract(&path).unwrap();
         assert_eq!(out.kind, ExtractKind::Mdpkg);
-        assert_eq!(out.units.len(), 2, "入口 + 包内 md（png 不提取）");
+        assert_eq!(out.units.len(), 2, "入口 + 包内 md（损坏 png 提取失败跳过）");
         assert_eq!(out.units[0].anchor, "document.md", "入口优先");
         assert_eq!(out.units[1].anchor, "sub/notes.md");
         let joined: String = out.chunks.iter().map(|c| c.text.as_str()).collect();
@@ -1512,7 +1759,7 @@ mod tests {
                     "inner/docs/b.docx",
                     build_zip_bytes(&[("word/document.xml", document.as_bytes())]).as_slice(),
                 ),
-                ("img.png", b"\x89PNG"),
+                ("pic.png", b"\x89PNG"),
             ],
         );
         let out = extract(&path).unwrap();
@@ -1556,7 +1803,7 @@ mod tests {
     }
 
     #[test]
-    fn mdpkg_skips_oversize_image_resource() {
+    fn mdpkg_oversize_image_resource_is_too_large() {
         let dir = tempfile::Builder::new()
             .prefix("biaoyue_extract_mdpkg_bigimg_")
             .tempdir()
@@ -1572,9 +1819,10 @@ mod tests {
                 ("image.png", big.as_slice()),
             ],
         );
-        let out = extract(&path).expect("超大图片资源应被跳过而非 TooLarge");
-        let joined: String = out.chunks.iter().map(|c| c.text.as_str()).collect();
-        assert!(joined.contains("入口正文"));
+        match extract(&path) {
+            Err(ExtractError::TooLarge) => {}
+            other => panic!("图片 > 20 MiB 应为 TooLarge，实为 {other:?}"),
+        }
     }
 
     #[test]
@@ -1634,8 +1882,8 @@ mod tests {
             .prefix("biaoyue_extract_zip_none_")
             .tempdir()
             .unwrap();
-        let path = dir.path().join("imgs.zip");
-        build_zip(&path, &[("b.png", b"\x89PNG"), ("c.mp4", b"\x00\x00")]);
+        let path = dir.path().join("media.zip");
+        build_zip(&path, &[("b.mp4", b"\x00\x00"), ("c.mp3", b"\x00\x00")]);
         match extract(&path) {
             Err(ExtractError::Unsupported) => {}
             other => panic!("应为 Unsupported，实为 {other:?}"),

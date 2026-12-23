@@ -127,7 +127,7 @@ pub fn kind_of_path(path: &Path) -> &'static str {
         "zip" => "zip",
         "mp4" | "webm" | "mov" | "mkv" | "m4v" | "avi" | "wmv" | "mpg" | "mpeg" => "video",
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "avif" | "heif" | "heic" | "bmp"
-        | "ico" => "image",
+        | "ico" | "tif" | "tiff" => "image",
         "ts" | "tsx" | "js" | "jsx" | "json" | "jsonc" | "css" | "py" | "pyw" | "rs" | "toml"
         | "yaml" | "yml" | "sh" | "bash" | "zsh" | "fish" | "ps1" | "csv" | "xml" | "sql"
         | "java" | "c" | "h" | "cpp" | "hpp" | "go" | "rb" | "php" | "swift" | "kt" | "scala"
@@ -1029,6 +1029,39 @@ mod tests {
         assert!(
             three.iter().any(|h| h.rel_path == "doc.md"),
             "三字词「排查治理」应命中"
+        );
+    }
+
+    #[test]
+    fn indexed_image_ocr_text_is_searchable() {
+        let dir = temp_base("imgocr");
+        let base = dir.path();
+        let root = base.join("root");
+        fs::create_dir_all(&root).unwrap();
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/index/testdata/ocr_sample.png");
+        fs::copy(&sample, root.join("ocr_sample.png")).unwrap();
+        let source = make_source("s1", "安全源", &root);
+        write_sources(base, &[source.clone()]);
+
+        #[cfg(target_os = "linux")]
+        {
+            // 本机未装 tesseract 时 index_source 会在 extract(...).unwrap() panic；
+            // CI 已装 tesseract 会真实执行。
+            if let Err(crate::index::extract::ExtractError::Unsupported) =
+                crate::index::extract::extract(&sample)
+            {
+                eprintln!("跳过：本机未装 tesseract，Linux OCR 引擎不可用");
+                return;
+            }
+        }
+
+        let conn = open_conn(base);
+        index_source(base, &source);
+
+        let hits = workspace_search(&conn, base, &req("HELLO")).expect("搜索应成功");
+        assert!(
+            hits.iter().any(|h| h.rel_path == "ocr_sample.png" && h.kind == "image"),
+            "图片 OCR 文本应可命中：{hits:?}"
         );
     }
 
