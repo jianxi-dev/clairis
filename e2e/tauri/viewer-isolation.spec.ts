@@ -293,12 +293,15 @@ test("Markdown 预览不受只读 view 样式影响（切回后 .preview-content
       inActive: !!active?.querySelector(".viewer-scope"),
       hiddenOnly:
         scopes.length > 0 &&
-        scopes.every(
-          (el) =>
-            !el.closest('[data-keep-alive-active="true"]') &&
-            getComputedStyle(el.closest("[data-keep-alive-tab]") ?? el)
-              .display === "none",
-        ),
+        scopes.every((el) => {
+          if (el.closest('[data-keep-alive-active="true"]')) return false;
+          const wrap = el.closest(
+            "[data-keep-alive-tab]",
+          ) as HTMLElement | null;
+          const cs = getComputedStyle(wrap ?? el);
+          // 普通查看器隐藏为 display:none；docx 专用常驻层（#3164）隐藏为 opacity:0。
+          return cs.display === "none" || cs.opacity === "0";
+        }),
       activePreviewContent: !!active?.querySelector(".preview-content"),
     };
   });
