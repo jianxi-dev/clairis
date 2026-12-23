@@ -253,7 +253,7 @@ describe("excalidrawInitialData 纯映射", () => {
     expect(data.elements).toHaveLength(2);
     expect(data.elements.map((e) => e.id)).toEqual(["keep", "t"]);
     expect(data.files).toHaveProperty("f1");
-    expect(data.appState.viewBackgroundColor).toBe("#ffffff");
+    expect(data.appState.viewBackgroundColor).toBe("white");
 
     const empty = mapSceneToInitialData({ elements: [] });
     expect(empty.elements).toEqual([]);

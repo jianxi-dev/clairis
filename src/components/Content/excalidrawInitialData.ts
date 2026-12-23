@@ -126,7 +126,7 @@ function baseFields(el: ExcalidrawElement, index: number) {
     width: num(el.width),
     height: num(el.height),
     angle: num(el.angle),
-    strokeColor: el.strokeColor || "#1e1e1e",
+    strokeColor: el.strokeColor || "black",
     backgroundColor:
       el.backgroundColor && el.backgroundColor !== "transparent"
         ? el.backgroundColor
@@ -288,7 +288,7 @@ export function mapSceneToInitialData(
     source: "biaoyue",
     elements,
     appState: {
-      viewBackgroundColor: "#ffffff",
+      viewBackgroundColor: "white",
       gridSize: null,
       gridStep: null,
       gridModeEnabled: false,
