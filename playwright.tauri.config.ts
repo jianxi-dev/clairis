@@ -16,6 +16,7 @@ export default defineConfig({
     "**/agent-skill-catalog.spec.ts",
     "**/selection-capsule-contribution.spec.ts",
     "**/plugin-settings-center.spec.ts",
+    "**/plugin-invocation-four-states.spec.ts",
   ],
   timeout: 30000,
   retries: 1,
