@@ -198,6 +198,14 @@ test("展开详情：贡献清单逐类列出实际声明、示例非空、未�
     );
   expect(examples.length).toBeGreaterThan(0);
   for (const text of examples) expect(text.length).toBeGreaterThan(0);
+  // 每条贡献有行属性；调用示例取真实名称而非 id
+  expect(
+    await list.locator("[data-extension-contribution]").count(),
+  ).toBeGreaterThan(0);
+  const text = (await list.textContent()) ?? "";
+  expect(text).toContain("⌘P 搜索「打开演示面板」");
+  expect(text).toContain("编辑器输入 /斜杠演示");
+  expect(text).toContain("选中文本后点胶囊「选区演示」");
 });
 
 test("展开详情：未声明类型不出现在清单中", async ({ page }) => {
@@ -222,6 +230,13 @@ test("展开详情：未声明类型不出现在清单中", async ({ page }) => 
       els.map((el) => el.getAttribute("data-extension-contribution-type")),
     );
   expect(types).toEqual(["menus"]);
+  expect(
+    await list
+      .locator("[data-extension-contribution]")
+      .evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-extension-contribution")),
+      ),
+  ).toEqual(["精简菜单"]);
 });
 
 test("host 试用：经统一注册表执行 1 次（设置场景出现）", async ({ page }) => {
@@ -300,12 +315,14 @@ test("导入含贡献的包：摘要卡出现并列出入口；关闭后消失�
   const card = page.locator('[data-testid="extension-entry-summary"]');
   await expect(card).toBeVisible();
   await expect(card).toContainText("全贡献包");
+  await expect(card).toContainText("命令");
+  await expect(card).toContainText("斜杠");
   await expect(
     card.locator('[data-extension-summary-type="commands"]'),
-  ).toBeTruthy();
+  ).toHaveCount(1);
   await expect(
     card.locator('[data-extension-summary-type="slash"]'),
-  ).toBeTruthy();
+  ).toHaveCount(1);
   // 入口摘要卡标注可试用入口（commands 含 host/skill 试用）
   await expect(
     card.locator('[data-extension-summary-type="commands"]'),
@@ -319,6 +336,15 @@ test("导入含贡献的包：摘要卡出现并列出入口；关闭后消失�
     page.locator('[data-testid="extension-entry-summary"]'),
   ).toHaveCount(0);
   // 无残留横幅：notice 不因导入成功而出现
+  await expect(page.locator('[data-testid="extension-notice"]')).toHaveCount(0);
+
+  // 关闭后不再自动弹出：刷新并重进设置扩展区仍无摘要卡
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await openSettingsExtensions(page);
+  await expect(
+    page.locator('[data-testid="extension-entry-summary"]'),
+  ).toHaveCount(0);
   await expect(page.locator('[data-testid="extension-notice"]')).toHaveCount(0);
 });
 

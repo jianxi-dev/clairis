@@ -74,7 +74,8 @@ export interface ContributionGroup {
 /** 插件命令投影项（camelCase，与 Rust `CommandCatalogEntry` 同形）。 */
 export interface ContributionCommand {
   id: string;
-  label: string;
+  label?: string;
+  title?: string;
   execution?: string;
   hostCommand?: string;
   skillName?: string;
@@ -83,7 +84,6 @@ export interface ContributionCommand {
 /** 技能投影项（camelCase，与 Rust `SkillContribution` 同形）。 */
 export interface ContributionSkill {
   name: string;
-  description?: string;
 }
 
 /** `ExtensionPackage` 中与贡献相关的最小形状（camelCase，与 Rust 投影同形）。 */
@@ -110,22 +110,15 @@ function nonEmpty(value: string | undefined): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-/** 命令条目 → 展示名（label 缺省回落 id）。 */
-function commandName(entry: Record<string, unknown>): string {
+/** 条目展示名：投影用 label、manifest 用 title，缺省回落 id。 */
+function displayName(entry: Record<string, unknown>): string {
   return nonEmpty(entry.label as string)
     ? (entry.label as string)
-    : nonEmpty(entry.id as string)
-      ? (entry.id as string)
-      : "(未命名)";
-}
-
-/** 斜杠 / 选区条目 → 展示名（label 缺省回落 id）。 */
-function entryName(entry: Record<string, unknown>): string {
-  return nonEmpty(entry.label as string)
-    ? (entry.label as string)
-    : nonEmpty(entry.id as string)
-      ? (entry.id as string)
-      : "(未命名)";
+    : nonEmpty(entry.title as string)
+      ? (entry.title as string)
+      : nonEmpty(entry.id as string)
+        ? (entry.id as string)
+        : "(未命名)";
 }
 
 /** 斜杠 / 选区条目 → 试用动作。 */
@@ -146,7 +139,7 @@ function tryOf(entry: Record<string, unknown>): ContributionTry | undefined {
 }
 
 /** 收集某类贡献分组；未声明 / 空 → 返回 null（清单里不出现）。 */
-function group(
+function buildGroup(
   type: ContributionType,
   pkg: ContributionPackage,
 ): ContributionGroup | null {
@@ -160,7 +153,7 @@ function group(
         label: CONTRIBUTION_TYPE_LABELS[type],
         entries: list.map((raw) => {
           const entry = asRecord(raw);
-          const name = commandName(entry);
+          const name = displayName(entry);
           const tr = tryOf(entry);
           return {
             name,
@@ -197,7 +190,7 @@ function group(
         label: CONTRIBUTION_TYPE_LABELS[type],
         entries: list.map((raw) => {
           const entry = asRecord(raw);
-          const name = entryName(entry);
+          const name = displayName(entry);
           const tr = tryOf(entry);
           return {
             name,
@@ -215,7 +208,7 @@ function group(
         label: CONTRIBUTION_TYPE_LABELS[type],
         entries: list.map((raw) => {
           const entry = asRecord(raw);
-          const name = entryName(entry);
+          const name = displayName(entry);
           const tr = tryOf(entry);
           return {
             name,
@@ -259,7 +252,15 @@ function group(
     }
     case "theme": {
       const value = contributes.theme;
-      if (!value || (Array.isArray(value) && value.length === 0)) return null;
+      if (
+        !value ||
+        (Array.isArray(value) && value.length === 0) ||
+        (typeof value === "object" &&
+          !Array.isArray(value) &&
+          Object.keys(value).length === 0)
+      ) {
+        return null;
+      }
       if (Array.isArray(value) && value.length > 0) {
         return {
           type,
@@ -347,7 +348,7 @@ function group(
 export function collectContributions(
   pkg: ContributionPackage,
 ): ContributionGroup[] {
-  return CONTRIBUTION_TYPES.map((type) => group(type, pkg)).filter(
+  return CONTRIBUTION_TYPES.map((type) => buildGroup(type, pkg)).filter(
     (g): g is ContributionGroup => g !== null,
   );
 }

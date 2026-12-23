@@ -416,6 +416,7 @@ describe("SettingsView", () => {
     expect(tryBtn.getAttribute("data-contribution-try")).toBe("host");
     fireEvent.click(tryBtn);
     expect(spy).toHaveBeenCalledWith("open-settings", {});
+    expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
   });
 
@@ -467,6 +468,42 @@ describe("SettingsView", () => {
     expect(
       card.querySelector('[data-extension-summary-type="commands"]'),
     ).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("extension-summary-close"));
+    expect(screen.queryByTestId("extension-entry-summary")).toBeNull();
+    expect(screen.queryByTestId("extension-notice")).toBeNull();
+  });
+
+  it("扩展区：AI 生成成功后显示入口摘要卡并列出新增入口", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_extension_packages") return [];
+      if (cmd === "generate_extension_package")
+        return {
+          ...DEMO_PACKAGE,
+          id: "ai-1",
+          name: "AI 生成包",
+          commands: [{ id: "plugin:ai-1:c", label: "AI 命令" }],
+          contributes: { slash: [{ id: "plugin:ai-1:s", title: "AI 斜杠" }] },
+        };
+      if (cmd === "skill_injection_summary") return [];
+      return null;
+    });
+    render(<SettingsView onClose={() => {}} />);
+    fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
+
+    fireEvent.change(screen.getByTestId("ai-extension-prompt"), {
+      target: { value: "加一个命令和斜杠" },
+    });
+    fireEvent.click(screen.getByTestId("ai-extension-generate"));
+    const card = await screen.findByTestId("extension-entry-summary");
+    expect(card.textContent).toContain("AI 生成包");
+    expect(
+      card.querySelector('[data-extension-summary-type="commands"]')
+        ?.textContent,
+    ).toContain("AI 命令");
+    expect(
+      card.querySelector('[data-extension-summary-type="slash"]')?.textContent,
+    ).toContain("AI 斜杠");
 
     fireEvent.click(screen.getByTestId("extension-summary-close"));
     expect(screen.queryByTestId("extension-entry-summary")).toBeNull();

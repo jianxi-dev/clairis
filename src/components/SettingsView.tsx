@@ -233,7 +233,8 @@ const SECTIONS = [
   { id: "extensions", label: "扩展" },
   { id: "lamp", label: "灯宠" },
   { id: "shortcuts", label: "快捷键" },
-  { id: "data", label: "数据与备份" },  { id: "about", label: "关于" },
+  { id: "data", label: "数据与备份" },
+  { id: "about", label: "关于" },
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]["id"];
@@ -719,6 +720,7 @@ function ExtensionsSection({
           <ul className="space-y-2">
             {packages.map((pkg) => {
               const isBuiltin = pkg.verifiedSource === "builtin";
+              const contributions = collectContributions(pkg);
               return (
                 <li
                   key={pkg.id}
@@ -870,7 +872,7 @@ function ExtensionsSection({
                       <p className="mb-1.5 text-xs font-medium text-[var(--app-text-strong)]">
                         已启用贡献
                       </p>
-                      {collectContributions(pkg).length === 0 ? (
+                      {contributions.length === 0 ? (
                         <p
                           data-testid="extension-contributions-empty"
                           className="text-xs text-[var(--app-text-3)]"
@@ -879,48 +881,47 @@ function ExtensionsSection({
                         </p>
                       ) : (
                         <ul className="space-y-1.5">
-                          {collectContributions(pkg).map(
-                            (group: ContributionGroup) => (
-                              <li
-                                key={group.type}
-                                data-extension-contribution-type={group.type}
-                                className="text-xs"
-                              >
-                                <span className="font-medium text-[var(--app-text)]">
-                                  {group.label}
-                                </span>
-                                <ul className="mt-0.5 space-y-0.5">
-                                  {group.entries.map((entry, i) => (
-                                    <li
-                                      key={`${group.type}-${i}`}
-                                      data-extension-example={entry.example}
-                                      className="flex flex-wrap items-center gap-2"
-                                    >
-                                      <span className="text-[var(--app-text-2)]">
-                                        {entry.name}
-                                      </span>
-                                      <span className="text-[var(--app-text-3)]">
-                                        {entry.example}
-                                      </span>
-                                      {entry.try && (
-                                        <button
-                                          type="button"
-                                          data-testid="extension-contribution-try"
-                                          data-contribution-try={entry.try.kind}
-                                          onClick={() =>
-                                            tryContribution(pkg, entry.try!)
-                                          }
-                                          className="rounded border border-[var(--app-border)] px-1.5 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
-                                        >
-                                          试用
-                                        </button>
-                                      )}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </li>
-                            ),
-                          )}
+                          {contributions.map((group: ContributionGroup) => (
+                            <li
+                              key={group.type}
+                              data-extension-contribution-type={group.type}
+                              className="text-xs"
+                            >
+                              <span className="font-medium text-[var(--app-text)]">
+                                {group.label}
+                              </span>
+                              <ul className="mt-0.5 space-y-0.5">
+                                {group.entries.map((entry, i) => (
+                                  <li
+                                    key={`${group.type}-${i}`}
+                                    data-extension-contribution={entry.name}
+                                    data-extension-example={entry.example}
+                                    className="flex flex-wrap items-center gap-2"
+                                  >
+                                    <span className="text-[var(--app-text-2)]">
+                                      {entry.name}
+                                    </span>
+                                    <span className="text-[var(--app-text-3)]">
+                                      {entry.example}
+                                    </span>
+                                    {entry.try && (
+                                      <button
+                                        type="button"
+                                        data-testid="extension-contribution-try"
+                                        data-contribution-try={entry.try.kind}
+                                        onClick={() =>
+                                          tryContribution(pkg, entry.try!)
+                                        }
+                                        className="rounded border border-[var(--app-border)] px-1.5 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                                      >
+                                        试用
+                                      </button>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            </li>
+                          ))}
                         </ul>
                       )}
                     </div>
@@ -1424,7 +1425,10 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
         return;
       }
       try {
-        const [list, status] = await Promise.all([listSources(), getIndexStatus()]);
+        const [list, status] = await Promise.all([
+          listSources(),
+          getIndexStatus(),
+        ]);
         setSources(list);
         setIndexStatus(status.sources);
         setSourceError("");
@@ -1541,9 +1545,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     try {
       setSourceBusy(true);
       const status =
-        action === "rebuild"
-          ? await rebuildIndex(id)
-          : await rescanIndex(id);
+        action === "rebuild" ? await rebuildIndex(id) : await rescanIndex(id);
       const entry = status.sources.find((s) => s.sourceId === id);
       await refreshSources({ broadcast: true });
       setSourceNotice(
@@ -1557,7 +1559,6 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       setSourceBusy(false);
     }
   };
-
 
   useEffect(() => {
     if (active !== "data" || !tauriEnv) return;
@@ -4504,7 +4505,8 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                                   className="mt-1 flex items-center gap-2 rounded border border-[var(--app-accent)] bg-[var(--app-accent-soft)] px-3 py-2"
                                 >
                                   <span className="text-xs text-[var(--app-text)]">
-                                    确认移除「{source.name}」？源目录里的文件不会被删除。
+                                    确认移除「{source.name}
+                                    」？源目录里的文件不会被删除。
                                   </span>
                                   <button
                                     type="button"

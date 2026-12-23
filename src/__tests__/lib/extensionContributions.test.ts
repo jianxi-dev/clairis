@@ -110,6 +110,63 @@ describe("collectContributions（票 2.4 / A-5.1）", () => {
     }
   });
 
+  it("斜杠/选区取 manifest 的 title 生成名称与调用示例（非 id）", () => {
+    const groups = collectContributions(
+      pkg({
+        contributes: {
+          slash: [
+            {
+              id: "plugin:demo-pack:run",
+              title: "斜杠演示",
+              execution: "skill",
+              skillName: "演示技能",
+            },
+          ],
+          selection: [
+            {
+              id: "plugin:demo-pack:sel",
+              title: "选区演示",
+              execution: "host",
+              hostCommand: "open-settings",
+            },
+          ],
+        },
+      }),
+    );
+    const slash = groups.find((g) => g.type === "slash")!;
+    expect(slash.entries[0]).toEqual({
+      name: "斜杠演示",
+      example: "编辑器输入 /斜杠演示",
+      try: { kind: "skill", skillName: "演示技能" },
+    });
+    const selection = groups.find((g) => g.type === "selection")!;
+    expect(selection.entries[0]).toEqual({
+      name: "选区演示",
+      example: "选中文本后点胶囊「选区演示」",
+      try: { kind: "host", hostCommand: "open-settings" },
+    });
+  });
+
+  it("命令缺 label 时退回 title（与 manifest 投影容错）", () => {
+    const groups = collectContributions(
+      pkg({
+        commands: [
+          {
+            id: "plugin:demo-pack:open",
+            title: "打开演示",
+            execution: "host",
+            hostCommand: "open-grid",
+          },
+        ],
+      }),
+    );
+    expect(groups[0].entries[0]).toEqual({
+      name: "打开演示",
+      example: "⌘P 搜索「打开演示」",
+      try: { kind: "host", hostCommand: "open-grid" },
+    });
+  });
+
   it("空贡献包返回空数组（清单不出现）", () => {
     expect(collectContributions(pkg())).toEqual([]);
     expect(collectContributions(pkg({ contributes: {} }))).toEqual([]);
@@ -118,6 +175,9 @@ describe("collectContributions（票 2.4 / A-5.1）", () => {
         pkg({ contributes: { menus: [], toolbar: [], slash: [] } }),
       ),
     ).toEqual([]);
+    expect(collectContributions(pkg({ contributes: { theme: {} } }))).toEqual(
+      [],
+    );
   });
 
   it("host 型条目带 host 试用；skill 型条目带 skill 试用", () => {
