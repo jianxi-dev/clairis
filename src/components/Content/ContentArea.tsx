@@ -1886,6 +1886,9 @@ function ContentArea({
           data-testid="doc-property-host"
           style={{
             flex: "0 0 auto",
+            position: "relative",
+            // 非活动 docx 常驻层 z-index:0，属性栏需高于它（#3175）。
+            zIndex: 1,
             padding: "12px 16px",
             display: editorMode === "source" ? "none" : "block",
           }}
@@ -1898,6 +1901,9 @@ function ContentArea({
           data-testid="doc-property-host"
           style={{
             flex: "0 0 auto",
+            position: "relative",
+            // 非活动 docx 常驻层 z-index:0，属性栏需高于它（#3175）。
+            zIndex: 1,
             padding: "12px 16px",
             display: editorMode === "source" ? "none" : "block",
           }}
@@ -1911,6 +1917,11 @@ function ContentArea({
         style={{
           flex: 1,
           position: "relative",
+          // #3175：不透明底 + z-index 盖住非活动 docx 常驻层。只切换堆叠顺序，
+          // 不在 docx 层上改 opacity/pointer-events/aria-hidden（那些会触发 WKWebView
+          // 对 19 万节点子树重算/重合成，实测 1–4s）。
+          background: "var(--app-bg)",
+          zIndex: docxActive ? 0 : 1,
           overflow: "auto",
           // 外层滚动容器同样关掉原生滚动锚定（#2722）：编辑态内滚在 .cm-scroller，
           // 预览态滚在本容器；WKWebView 的锚定补偿在含视频块的文档里会拉回
@@ -2043,7 +2054,6 @@ function ContentArea({
           data-keep-alive-tab={docxKeptId}
           data-keep-alive-active={docxActive ? "true" : "false"}
           data-docx-layer={docxKeptId}
-          aria-hidden={docxActive ? undefined : true}
           style={{
             position: "absolute",
             inset: 0,
@@ -2051,10 +2061,9 @@ function ContentArea({
             overflowAnchor: "none",
             overscrollBehavior: "contain",
             background: "var(--app-bg)",
-            // 始终保留布局：仅 opacity/z-index/pointer-events 切换（不触发重排）。
+            // #3175：只切 z-index，绝不改 opacity / pointer-events / aria-hidden
+            //（后两者继承/触发 AX 重算，会让 WKWebView 重建整棵 19 万节点子树）。
             zIndex: docxActive ? 5 : 0,
-            opacity: docxActive ? 1 : 0,
-            pointerEvents: docxActive ? "auto" : "none",
           }}
         >
           <DocxViewer
