@@ -1192,6 +1192,109 @@
   overflow-wrap: anywhere;
 }
 
+/* ── 3e+. excalidraw 编辑入口 + 编辑态宿主（excalidraw-editor 1.1）──────
+ * 只读视图工具条上的「编辑」入口；点它动态加载官方编辑引擎（独立 chunk）。
+ * 编辑态工具条（退出编辑）+ 官方画布容器。视觉数值取 design-system token
+ * （--sf-ctrl-height / --radius-8 / --space-8 / --fs-12 / --app-surface /
+ * --app-border / --shadow-card），见 docs/design/system/decisions.md 台账
+ * 「excalidraw 编辑入口（excalidraw-editor）」。 */
+
+.excalidraw-readonly-leading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.excalidraw-edit-entry {
+  height: var(--sf-ctrl-height);
+  padding: 0 var(--space-8);
+  border: 0.0625rem solid var(--app-border);
+  border-radius: var(--radius-8);
+  background: var(--app-surface);
+  color: var(--app-text);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.excalidraw-edit-entry:hover {
+  background: var(--app-sunken);
+}
+
+.excalidraw-editor-host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* 编辑态要撑满可用高度：min-height 取视口的 70%（与只读画布上限同档），
+   使官方 canvas 有非零高度。 */
+  min-height: 70vh;
+  flex: 1;
+  width: 100%;
+  border: 0.0625rem solid var(--app-border);
+  border-radius: var(--radius-8);
+  background: var(--app-surface);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.excalidraw-editor-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: 0 var(--space-8);
+  height: var(--sf-ctrl-height);
+  border-bottom: 0.0625rem solid var(--app-border);
+  background: var(--app-surface);
+}
+
+.excalidraw-editor-title {
+  color: var(--app-text-2);
+  font-size: var(--fs-12);
+}
+
+.excalidraw-editor-exit {
+  height: var(--sf-ctrl-height);
+  padding: 0 var(--space-8);
+  border: 0.0625rem solid var(--app-border);
+  border-radius: var(--radius-8);
+  background: var(--app-surface);
+  color: var(--app-text-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.excalidraw-editor-exit:hover {
+  background: var(--app-sunken);
+  color: var(--app-text);
+}
+
+.excalidraw-editor-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+/* 官方根节点默认高度 0（内部用绝对定位画布），需显式撑满宿主。 */
+.excalidraw-editor-canvas > .excalidraw,
+.excalidraw-editor-canvas .excalidraw {
+  width: 100% !important;
+  height: 100% !important;
+  position: absolute !important;
+  inset: 0 !important;
+}
+
+.excalidraw-editor-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 16rem;
+  color: var(--app-text-3);
+  font-size: var(--fs-12);
+}
+
 /* ── 3f. drawio 官方 viewer 沙箱（format-fidelity-a 票 4.2）───────
  * 官方 viewer.min.js 在 sandbox iframe 内离线渲染（替换自研 SVG）。
  * 页签 / 缩放工具条 / 告警条在宿主侧；iframe 只承载画布。

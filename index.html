@@ -52,6 +52,9 @@
     if (location.search.indexOf("window=overlay") !== -1) {
       document.documentElement.classList.add("overlay-win");
     }
+    // Excalidraw 编辑引擎（excalidraw-editor 1.1）本地字体资源根：7 个拉丁字族
+    // 在 public/excalidraw-assets/fonts/，编辑态才加载（默认只读路径不加载）。
+    window.EXCALIDRAW_ASSET_PATH = "/excalidraw-assets/";
   </script>
 </head>
 <body>
