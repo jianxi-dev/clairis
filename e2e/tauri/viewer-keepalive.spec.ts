@@ -209,3 +209,54 @@ test("图片查看器切走再切回复用同一 img 节点；HTML iframe 不重
     path: path.join(ART, "04-image-html-keepalive.png"),
   });
 });
+
+test("docx 切走后暂停后续分片挂载，切回续挂完整（#3156）", async ({ page }) => {
+  const slices = Array.from({ length: 8 }, (_, i) => ({
+    index: i,
+    blockCount: 3,
+    blockIndexStart: i * 3,
+  }));
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript((s) => {
+    (
+      window as unknown as Record<string, unknown>
+    ).__biaoyue_docx_stream_manifest_override__ = s;
+    (
+      window as unknown as Record<string, unknown>
+    ).__biaoyue_docx_stream_slice_delay_ms__ = 120;
+  }, slices);
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+  await page.evaluate(() => {
+    (window as unknown as StoreWindow).__biaoyue_store__
+      .getState()
+      .setScene("workspace");
+  });
+  const idDocx = await openFile(page, "/Users/test/ka-pause.docx");
+  await expect(page.getByTestId("docx-viewer-content")).toContainText(
+    "Sample Fidelity Document",
+    { timeout: 20000 },
+  );
+  // 首帧一出现即切到其它页签：后台分片应停住（不再增长）。
+  const idMd = await openFile(page, "/Users/test/ka-pause-other.md", "# 别处");
+  await expect(keepAlive(page, idDocx)).toHaveAttribute(
+    "data-keep-alive-active",
+    "false",
+  );
+  await page.waitForTimeout(300);
+  const paused = await page.locator(".docx-slice[data-slice]").count();
+  expect(paused).toBeLessThan(8);
+  await page.waitForTimeout(700);
+  expect(await page.locator(".docx-slice[data-slice]").count()).toBe(paused);
+  await page.screenshot({
+    path: path.join(ART, "05-docx-paused-background.png"),
+  });
+
+  // 切回 docx：续挂剩余片直到 8 片齐全。
+  await switchTab(page, idDocx);
+  await expect(page.locator(".docx-slice[data-slice]")).toHaveCount(8, {
+    timeout: 20000,
+  });
+  // 同时确保 md 页签仍在（keep-alive 未受损）。
+  await expect(keepAlive(page, idMd)).toHaveCount(1);
+});

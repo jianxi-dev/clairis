@@ -1881,6 +1881,7 @@ function ContentArea({
                   key={keptId}
                   filePath={keptTab.path}
                   sessionKey={keptId}
+                  active={active}
                 />
               ) : keptTab.fileKind === "xlsx" ? (
                 <XlsxViewer
