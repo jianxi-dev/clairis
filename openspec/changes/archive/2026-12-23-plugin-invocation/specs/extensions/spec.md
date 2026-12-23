@@ -25,7 +25,7 @@ manifest SHALL 支持 `execution` 声明档（由宿主从 `contributes` 与 `co
 - **WHEN** 用户包 manifest 写 `source: "builtin"`
 - **THEN** 导入 SHALL 被拒并给出可读错误，该包 SHALL NOT 拿到内置徽章、SHALL NOT 被当作内置包静默跳过贡献
 
-#### Scenario: v3 预留空槽非空拒收（语义不变）
+#### Scenario: 预留空槽非空拒收
 
 - **WHEN** 某 `schemaVersion: 3` 包 manifest 写 `"skills": ["x"]` 或 `"commands": ["y"]`
 - **THEN** 该包 SHALL 被拒并出现一条聚合告警；写 `"skills": []` / `"commands": []` 时 SHALL 正常列出
