@@ -3387,6 +3387,9 @@ fn parse_citations(
     let mut cleaned = String::with_capacity(raw_text.len());
     let mut citations: Vec<Citation> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    // 同一失效编号只告警一次（#3147）：模型常把同一编号连写多次（真机 13 行同提示），
+    // 逐条 push 会刷屏。按 id 去重、保首现顺序，不改变剥离行为与白名单匹配。
+    let mut warned: HashSet<String> = HashSet::new();
     let mut rest = raw_text;
     loop {
         let colon = rest.find("[[ev:");
@@ -3429,7 +3432,7 @@ fn parse_citations(
                 });
             }
             cleaned.push_str(&rest[start..start + 5 + end + 2]);
-        } else {
+        } else if warned.insert(id.to_string()) {
             warnings.push(format!(
                 "invalid-citation: {id} 不在本次证据包内，已从回答剥离"
             ));
@@ -4545,6 +4548,46 @@ mod tests {
         assert!(citations.is_empty());
         assert!(!text.contains("[[ev:53]]"));
         assert!(warnings.iter().any(|w| w.contains("invalid-citation")));
+    }
+
+    #[test]
+    fn 同一失效编号只告警一次且保首现顺序() {
+        // #3147：模型常把同一失效编号连写多次（真机同轮 6 行、另一轮 13 行同提示），
+        // warnings 须按 id 去重、保首现顺序；剥离行为与 citations 不变。
+        let wl = vec![("ev-3".to_string(), test_source_ref())];
+        let (text, citations, warnings) =
+            parse_citations("甲 [[ev:19]] 乙 [[ev-19]] 丙 [[ev:20]] 丁 [[ev:19]]", &wl);
+        assert!(citations.is_empty());
+        assert!(!text.contains("[[ev:"), "未知须全部剥离：{text}");
+        let invalid: Vec<&String> = warnings
+            .iter()
+            .filter(|w| w.contains("invalid-citation"))
+            .collect();
+        assert_eq!(invalid.len(), 2, "去重后仅 2 条：{warnings:?}");
+        assert!(invalid[0].contains("19"), "首现顺序：{warnings:?}");
+        assert!(invalid[1].contains("20"), "首现顺序：{warnings:?}");
+        assert!(
+            warnings.iter().any(|w| w.contains("no-citation")),
+            "无合法引用时 no-citation 语义不变：{warnings:?}"
+        );
+
+        // 有合法引用时不触发 no-citation，invalid 仍只报一次。
+        let (text, citations, warnings) = parse_citations("答 [[ev:3]] 又 [[ev:77]] 又 [[ev:77]]", &wl);
+        assert_eq!(citations.len(), 1);
+        assert_eq!(citations[0].evidence_id, "ev-3");
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|w| w.contains("invalid-citation"))
+                .count(),
+            1,
+            "同一编号只提示一次：{warnings:?}"
+        );
+        assert!(
+            !warnings.iter().any(|w| w.contains("no-citation")),
+            "有合法引用不应报 no-citation：{warnings:?}"
+        );
+        assert!(text.contains("[[ev:3]]"), "合法标记保留：{text}");
     }
 
     #[test]

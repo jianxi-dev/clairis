@@ -202,6 +202,48 @@ pub(crate) fn browser_tool_scope(
     }
 }
 
+/// 剥除文本中的引用标记（`[[ev:…]]` / `[[ev-…]]`），整段删除。
+/// 仅用于 LLM 入口：历史 assistant 文本里的标记是前端 chip 渲染所需，存储层不能动；
+/// 但送模型前必须剥除，避免模型照抄上一轮已失效的编号（#3147）。
+fn strip_citation_markers(content: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    loop {
+        let colon = rest.find("[[ev:");
+        let dash = rest.find("[[ev-");
+        let start = match (colon, dash) {
+            (Some(c), Some(d)) => c.min(d),
+            (Some(c), None) => c,
+            (None, Some(d)) => d,
+            (None, None) => {
+                out.push_str(rest);
+                break;
+            }
+        };
+        out.push_str(&rest[..start]);
+        // `[[ev:` 与 `[[ev-` 前缀等长（5），从同一偏移找该标记的收尾 `]]`。
+        let after = &rest[start + 5..];
+        let Some(end) = after.find("]]") else {
+            // 无收尾：标记边界不可靠，保留原文（与后端剥离逻辑同策略）。
+            out.push_str(&rest[start..]);
+            break;
+        };
+        rest = &rest[start + 5 + end + 2..];
+    }
+    out
+}
+
+/// 历史消息进入 LLM 前剥除 assistant 文本里的引用标记；user / tool 一律不动。
+fn strip_history_citation_markers(messages: &mut [Message]) {
+    for message in messages.iter_mut() {
+        if message.role == "assistant" {
+            if let Some(content) = message.content.as_mut() {
+                *content = strip_citation_markers(content);
+            }
+        }
+    }
+}
+
 /// 跑一轮 agent：读配置里的 endpoint/model 与 keyring 里的 key，然后进入工具循环。
 /// `turn_id` 缺省时后端生成；进度经 `agent_turn_progress` 事件推送。
 /// `evidence` 为证据包（Context Capsule）：规范化后只拼进系统上下文，
@@ -232,6 +274,8 @@ pub async fn run_agent_turn(
                 .map_err(|e| AgentError::validation("messages", e.to_string()))
         })
         .collect::<Result<_, _>>()?;
+    // #3147：历史 assistant 文本里的引用标记仅本轮有效，送模型前剥除，避免照抄失效编号。
+    strip_history_citation_markers(&mut messages);
 
     // 证据包在入口规范化（校验 id / 去重 / 钳制 score / 8KB+40KB 截断），
     // 之后只把格式化后的证据块拼进系统上下文。
@@ -678,5 +722,63 @@ mod tests {
         assert!(composed.contains("ev-1"));
         assert!(composed.contains("证据正文"));
         assert!(composed.contains("[[ev:"));
+    }
+
+    #[tokio::test]
+    async fn 历史消息剥除引用标记且只动assistant() {
+        // #3147：上一轮 assistant 文本的引用标记不得进入模型上下文（会诱导照抄失效编号）。
+        let mut messages = vec![
+            Message::user("第一条问题"),
+            Message::assistant(
+                Some("上一轮结论 [[ev-1]] 与 [[ev:ev-2]] 结束".into()),
+                vec![],
+            ),
+            Message::tool_result("call-1", "工具结果 [[ev-3]]"),
+            Message::assistant(Some("没有标记的普通回答".into()), vec![]),
+        ];
+        strip_history_citation_markers(&mut messages);
+        assert_eq!(
+            messages[0].content.as_deref(),
+            Some("第一条问题"),
+            "user 消息不动"
+        );
+        let stripped = messages[1].content.as_deref().unwrap();
+        assert!(!stripped.contains("[[ev"), "assistant 标记须剥除：{stripped}");
+        assert!(stripped.contains("上一轮结论") && stripped.contains("结束"));
+        assert_eq!(
+            messages[2].content.as_deref(),
+            Some("工具结果 [[ev-3]]"),
+            "tool 消息不动"
+        );
+        assert_eq!(
+            messages[3].content.as_deref(),
+            Some("没有标记的普通回答"),
+            "无标记的 assistant 原样保留"
+        );
+
+        // 经真实 LLM 入口（run_loop + ScriptedCompleter）后，模型侧捕获的历史消息无残留。
+        let completer = crate::ai_agent::ScriptedCompleter::new(vec![
+            crate::ai_agent::CompletionResponse {
+                content: Some("好的".into()),
+                tool_calls: vec![],
+            },
+        ]);
+        let base = std::env::temp_dir();
+        let reply = run_loop_with_options(&completer, &base, messages, 4, LoopOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(reply.text, "好的");
+        let captured = completer.last_messages();
+        assert!(
+            !captured
+                .iter()
+                .filter(|m| m.role == "assistant")
+                .any(|m| m.content.as_deref().unwrap_or("").contains("[[ev")),
+            "模型侧 assistant 历史不得含引用标记：{:?}",
+            captured
+                .iter()
+                .map(|m| (m.role.clone(), m.content.clone().unwrap_or_default()))
+                .collect::<Vec<_>>()
+        );
     }
 }
