@@ -38,6 +38,12 @@ interface DocxViewerProps {
   filePath: string | null;
   /** 页签级会话键：切换文件回来仍保持缩放，关页签/重启重置。 */
   sessionKey?: string | null;
+  /**
+   * 本查看器当前是否处于活动（可见）页签。keep-alive 隐藏（display:none）时
+   * false：暂停后续分片挂载，避免后台逐片 parse/render 占满 WebView 主线程
+   * 拖慢其它页签 / 图片打开（#3156）；切回可见再续挂未挂载片。
+   */
+  active?: boolean;
 }
 
 interface DocxCacheEntry {
@@ -91,13 +97,18 @@ function insertSliceHost(
   container.appendChild(host);
 }
 
-/** 调度空闲回调：优先 requestIdleCallback，回退 setTimeout 0（jsdom / 老内核）。 */
+/** 分片之间的调度让帧时长（ms）：回退 setTimeout 必须有间隔，否则 WKWebView
+ * 无 requestIdleCallback 时（典型）分片会背靠背连续占用主线程，点击/切页签
+ * 被下一个 chunk 卡住（#3156 真机 1–2s / 5s / 3–7s）。 */
+const SLICE_IDLE_YIELD_MS = 50;
+
+/** 调度空闲回调：优先 requestIdleCallback（带 timeout 兜底），回退 setTimeout 让帧。 */
 function scheduleIdle(callback: () => void): () => void {
   if (typeof requestIdleCallback === "function") {
-    const handle = requestIdleCallback(() => callback());
+    const handle = requestIdleCallback(() => callback(), { timeout: 250 });
     return () => cancelIdleCallback(handle);
   }
-  const handle = setTimeout(callback, 0);
+  const handle = setTimeout(callback, SLICE_IDLE_YIELD_MS);
   return () => clearTimeout(handle);
 }
 
@@ -136,8 +147,14 @@ function cacheDocx(path: string, entry: DocxCacheEntry): void {
   }
 }
 
-export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
+export default function DocxViewer({
+  filePath,
+  sessionKey,
+  active = true,
+}: DocxViewerProps) {
   const [error, setError] = useState<string | null>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const unitsRef = useRef<DocxStructureUnit[]>([]);
   const [outline, setOutline] = useState<DocxOutlineEntry[]>([]);
   const [showOutline, setShowOutline] = useState(true);
@@ -276,6 +293,8 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
   const pumpSliceQueueRef = useRef<() => void>(() => {});
 
   const pumpSliceQueue = useCallback(() => {
+    // 页签不可见（keep-alive 隐藏）时整体暂停：不在后台抢主线程（#3156）。
+    if (!activeRef.current) return;
     // 视口补片（prioritySliceRef）不受交互暂停限制；批量挂载在交互期间暂停，
     // 停手后由 resume 定时器恢复。
     if (prioritySliceRef.current === null && interactionPauseRef.current)
@@ -287,6 +306,8 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     const token = renderToken.current;
     void mountSlice(next).then(() => {
       if (token !== renderToken.current) return;
+      // 挂载期间页签被切走：不续排；切回可见由 active effect 续上。
+      if (!activeRef.current) return;
       if (sliceQueueRef.current.length > 0) {
         idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
       }
@@ -298,6 +319,7 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
   }, [pumpSliceQueue]);
 
   const startSliceProgression = useCallback(() => {
+    if (!activeRef.current) return;
     const manifest = manifestRef.current;
     if (!manifest || manifest.slices.length <= 1) return;
     const mounted = mountedRef.current;
@@ -316,6 +338,24 @@ export default function DocxViewer({ filePath, sessionKey }: DocxViewerProps) {
     interactionPauseRef.current = false;
     prioritySliceRef.current = null;
   }, []);
+
+  // 活动态切换（keep-alive 隐藏 / 显示）：隐藏立即取消后续分片调度（在途片完成
+  // 后也不再续排，见 pumpSliceQueue）；重新可见时续挂未挂载片（#3156）。
+  useEffect(() => {
+    if (!active) {
+      idleCancelRef.current?.();
+      idleCancelRef.current = null;
+      return;
+    }
+    const manifest = manifestRef.current;
+    if (!manifest || manifest.slices.length <= 1) return;
+    if (sliceQueueRef.current.some((i) => !mountedRef.current.has(i))) {
+      idleCancelRef.current?.();
+      idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
+    } else {
+      startSliceProgression();
+    }
+  }, [active, startSliceProgression]);
 
   // 第二阶段：容器就位后渲染。片 0（或回退全量）走既有管线即首帧。
   const scheduleRender = useCallback(() => {

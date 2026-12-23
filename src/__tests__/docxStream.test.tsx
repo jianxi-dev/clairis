@@ -685,6 +685,47 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     warn.mockRestore();
   });
 
+  it("页签隐藏（active=false）暂停后续分片挂载，切回可见续挂（#3156）", async () => {
+    mockStream({
+      docx_stream_manifest: () =>
+        Promise.resolve(
+          manifestFor(
+            Array.from({ length: 8 }, (_, i) => ({
+              index: i,
+              blockCount: 3,
+              blockIndexStart: i * 3,
+            })),
+          ),
+        ),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+    const { container, rerender } = render(
+      <DocxViewer filePath="/tmp/pause.docx" active />,
+    );
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    // 切走（keep-alive 隐藏）立即暂停后台分片挂载。
+    rerender(<DocxViewer filePath="/tmp/pause.docx" active={false} />);
+    await new Promise((r) => setTimeout(r, 300));
+    const paused = container.querySelectorAll(".docx-slice[data-slice]").length;
+    expect(paused).toBeLessThan(8);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
+      paused,
+    );
+    // 切回可见：续挂剩余片直到完整。
+    rerender(<DocxViewer filePath="/tmp/pause.docx" active />);
+    await waitFor(
+      () => {
+        expect(
+          container.querySelectorAll(".docx-slice[data-slice]"),
+        ).toHaveLength(8);
+      },
+      { timeout: 8000 },
+    );
+  });
+
   it("单片取字节失败不中断后续片：失败片跳过、后续片仍挂载", async () => {
     mockStream({
       docx_stream_manifest: () =>
