@@ -98,6 +98,18 @@ import {
   useShortcuts,
 } from "../lib/shortcuts";
 import PluginCommandShortcuts from "./PluginCommandShortcuts";
+import {
+  collectContributions,
+  contributionSummary,
+  summarizeContributions,
+  type ContributionCommand,
+  type ContributionGroup,
+  type ContributionSkill,
+  type ContributionSummaryItem,
+  type ContributionTry,
+} from "../lib/extensions/contributions";
+import { executeCommand } from "../lib/commands/registry";
+import { openAgentSkillTurn } from "../lib/agent/skillTurn";
 import pkg from "../../package.json";
 
 interface SettingsViewProps {
@@ -144,6 +156,8 @@ interface ExtensionPackage {
   dir: string | null;
   skill: string;
   priority: number;
+  commands?: ContributionCommand[];
+  skills?: ContributionSkill[];
 }
 
 interface SkillInjectionStatus {
@@ -189,21 +203,6 @@ const SOURCE_LABELS: Record<ExtensionPackage["verifiedSource"], string> = {
   user: "用户导入",
 };
 
-const CONTRIBUTION_LABELS: { key: string; label: string }[] = [
-  { key: "menus", label: "菜单" },
-  { key: "toolbar", label: "工具条" },
-  { key: "theme", label: "主题" },
-  { key: "snippets", label: "片段" },
-];
-
-function contributionSummary(pkg: ExtensionPackage): string {
-  const hits = CONTRIBUTION_LABELS.filter(({ key }) => {
-    const value = pkg.contributes?.[key];
-    return Array.isArray(value) ? value.length > 0 : value != null;
-  }).map(({ label }) => label);
-  return hits.length > 0 ? hits.join("、") : "无贡献";
-}
-
 function notifyExtensionsChanged(): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent("extensions-changed"));
@@ -234,7 +233,8 @@ const SECTIONS = [
   { id: "extensions", label: "扩展" },
   { id: "lamp", label: "灯宠" },
   { id: "shortcuts", label: "快捷键" },
-  { id: "data", label: "数据与备份" },  { id: "about", label: "关于" },
+  { id: "data", label: "数据与备份" },
+  { id: "about", label: "关于" },
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]["id"];
@@ -437,6 +437,10 @@ function ExtensionsSection({
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const aiRunRef = useRef(0);
+  const [summary, setSummary] = useState<{
+    name: string;
+    items: ContributionSummaryItem[];
+  } | null>(null);
 
   const refresh = useCallback(async () => {
     if (!tauriEnv) return;
@@ -487,12 +491,16 @@ function ExtensionsSection({
     async (target: string) => {
       if (!tauriEnv) return;
       try {
-        await invoke<ExtensionPackage>("import_extension_package", {
-          path: target,
-        });
+        const imported = await invoke<ExtensionPackage>(
+          "import_extension_package",
+          { path: target },
+        );
         await refresh();
         notifyExtensionsChanged();
-        setNotice(`已导入扩展：${target}`);
+        setSummary({
+          name: imported.name || target,
+          items: summarizeContributions(imported),
+        });
       } catch {
         setNotice("导入失败，请重试。");
       }
@@ -610,7 +618,10 @@ function ExtensionsSection({
       }
       await refresh();
       notifyExtensionsChanged();
-      setNotice("已生成扩展。");
+      setSummary({
+        name: generated.name || "AI 扩展",
+        items: summarizeContributions(generated),
+      });
     } catch {
       if (run === aiRunRef.current) setNotice("生成失败，请重试。");
     } finally {
@@ -621,6 +632,19 @@ function ExtensionsSection({
   const cancelAi = () => {
     aiRunRef.current += 1;
     setAiBusy(false);
+  };
+
+  const tryContribution = (pkg: ExtensionPackage, tr: ContributionTry) => {
+    if (tr.kind === "host") {
+      executeCommand(tr.hostCommand, {});
+      return;
+    }
+    openAgentSkillTurn({
+      pluginId: pkg.id,
+      pluginName: pkg.name,
+      name: tr.skillName,
+      permissions: pkg.permissions,
+    });
   };
 
   return (
@@ -696,6 +720,7 @@ function ExtensionsSection({
           <ul className="space-y-2">
             {packages.map((pkg) => {
               const isBuiltin = pkg.verifiedSource === "builtin";
+              const contributions = collectContributions(pkg);
               return (
                 <li
                   key={pkg.id}
@@ -839,10 +864,116 @@ function ExtensionsSection({
                       {pkg.skill}
                     </pre>
                   )}
+                  {previewId === pkg.id && (
+                    <div
+                      data-testid="extension-contributions"
+                      className="mt-2 rounded border border-[var(--app-border)] px-3 py-2"
+                    >
+                      <p className="mb-1.5 text-xs font-medium text-[var(--app-text-strong)]">
+                        已启用贡献
+                      </p>
+                      {contributions.length === 0 ? (
+                        <p
+                          data-testid="extension-contributions-empty"
+                          className="text-xs text-[var(--app-text-3)]"
+                        >
+                          无声明贡献
+                        </p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {contributions.map((group: ContributionGroup) => (
+                            <li
+                              key={group.type}
+                              data-extension-contribution-type={group.type}
+                              className="text-xs"
+                            >
+                              <span className="font-medium text-[var(--app-text)]">
+                                {group.label}
+                              </span>
+                              <ul className="mt-0.5 space-y-0.5">
+                                {group.entries.map((entry, i) => (
+                                  <li
+                                    key={`${group.type}-${i}`}
+                                    data-extension-contribution={entry.name}
+                                    data-extension-example={entry.example}
+                                    className="flex flex-wrap items-center gap-2"
+                                  >
+                                    <span className="text-[var(--app-text-2)]">
+                                      {entry.name}
+                                    </span>
+                                    <span className="text-[var(--app-text-3)]">
+                                      {entry.example}
+                                    </span>
+                                    {entry.try && (
+                                      <button
+                                        type="button"
+                                        data-testid="extension-contribution-try"
+                                        data-contribution-try={entry.try.kind}
+                                        onClick={() =>
+                                          tryContribution(pkg, entry.try!)
+                                        }
+                                        className="rounded border border-[var(--app-border)] px-1.5 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+                                      >
+                                        试用
+                                      </button>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
+        )}
+        {summary && (
+          <div
+            data-testid="extension-entry-summary"
+            className="mt-2 rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs font-medium text-[var(--app-text-strong)]">
+                已添加入口：{summary.name}
+              </p>
+              <button
+                type="button"
+                data-testid="extension-summary-close"
+                onClick={() => setSummary(null)}
+                className="shrink-0 rounded border border-[var(--app-border)] px-1.5 py-0.5 text-[10px] text-[var(--app-text-2)] hover:bg-[var(--app-sunken)]"
+              >
+                关闭
+              </button>
+            </div>
+            {summary.items.length === 0 ? (
+              <p className="mt-1 text-xs text-[var(--app-text-3)]">
+                该扩展未声明贡献入口。
+              </p>
+            ) : (
+              <ul className="mt-1 space-y-0.5">
+                {summary.items.map((item) => (
+                  <li
+                    key={item.type}
+                    data-extension-summary-type={item.type}
+                    data-extension-summary-tryable={
+                      item.tryable ? "true" : "false"
+                    }
+                    className="text-xs text-[var(--app-text-2)]"
+                  >
+                    {item.label}：{item.names.join("、")}
+                    {item.tryable ? "（可试用）" : ""}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-1 text-[10px] text-[var(--app-text-3)]">
+              在扩展详情点「预览」可查看每条入口的调用示例并试用。
+            </p>
+          </div>
         )}
         {notice && (
           <p
@@ -1294,7 +1425,10 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
         return;
       }
       try {
-        const [list, status] = await Promise.all([listSources(), getIndexStatus()]);
+        const [list, status] = await Promise.all([
+          listSources(),
+          getIndexStatus(),
+        ]);
         setSources(list);
         setIndexStatus(status.sources);
         setSourceError("");
@@ -1411,9 +1545,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
     try {
       setSourceBusy(true);
       const status =
-        action === "rebuild"
-          ? await rebuildIndex(id)
-          : await rescanIndex(id);
+        action === "rebuild" ? await rebuildIndex(id) : await rescanIndex(id);
       const entry = status.sources.find((s) => s.sourceId === id);
       await refreshSources({ broadcast: true });
       setSourceNotice(
@@ -1427,7 +1559,6 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
       setSourceBusy(false);
     }
   };
-
 
   useEffect(() => {
     if (active !== "data" || !tauriEnv) return;
@@ -4374,7 +4505,8 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                                   className="mt-1 flex items-center gap-2 rounded border border-[var(--app-accent)] bg-[var(--app-accent-soft)] px-3 py-2"
                                 >
                                   <span className="text-xs text-[var(--app-text)]">
-                                    确认移除「{source.name}」？源目录里的文件不会被删除。
+                                    确认移除「{source.name}
+                                    」？源目录里的文件不会被删除。
                                   </span>
                                   <button
                                     type="button"

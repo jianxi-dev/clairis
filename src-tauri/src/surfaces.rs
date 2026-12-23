@@ -771,6 +771,9 @@ pub(crate) struct CommandCatalogEntry {
     /// host 型引用的宿主命令 id（X-5 / D3）；执行时经统一注册表派发到该命令。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_command: Option<String>,
+    /// skill 型引用的技能名（票 2.4 / A-5.2）；供设置详情命令槽「试用」路由。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_name: Option<String>,
 }
 
 impl CommandCatalogEntry {
@@ -806,6 +809,7 @@ impl CommandCatalogEntry {
             execution: None,
             confirmation: None,
             host_command: None,
+            skill_name: None,
         }
     }
 }
