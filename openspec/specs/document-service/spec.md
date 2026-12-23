@@ -171,7 +171,7 @@ TBD - created by archiving change viewer-document-foundations. Update Purpose af
 
 ### Requirement: 索引同步与提取
 
-同步 SHALL 扫描 active source roots，跳过 hidden / heavy 目录与 excludeGlobs，SHALL NOT 允许 symlink 逃逸；变更检测 SHALL 按 `(realpath, mtime, size)`，变更时计算 sha256 revision；跳过 / 错误 SHALL 记录 `unsupported` / `too_large` / `corrupt` / `unreadable`。提取 SHALL 覆盖文本类（md/markdown/txt/code）全文、HTML/HTM（含 `.html.bak` / `.htm.bak`，规范解析）、DOCX 结构单元、XLSX 有界模型（继承 §16.2 界约束与取消语义）、DRAWIO 页、PPTX 页、Excalidraw 文本元素、XMIND 标题树、PDF 页文本、MDPKG 入口与包内受支持文档、ZIP 内全部受支持内部文档（含嵌套 ZIP 递归）；不支持格式 SHALL 记为 failed / skipped。文本单文件读上限 SHALL 为 2 MiB。目录变更 SHALL debounce 合批。系统 SHALL 提供 `index_status(sourceId?)`（含状态、计数、lastSyncedAt、≤20 条错误摘要）与 `index_rebuild(sourceId?)` / `index_rescan(sourceId?)`。
+同步 SHALL 扫描 active source roots，跳过 hidden / heavy 目录与 excludeGlobs，SHALL NOT 允许 symlink 逃逸；变更检测 SHALL 按 `(realpath, mtime, size)`，变更时计算 sha256 revision；跳过 / 错误 SHALL 记录 `unsupported` / `too_large` / `corrupt` / `unreadable`。提取 SHALL 覆盖文本类（md/markdown/txt/code）全文、HTML/HTM（含 `.html.bak` / `.htm.bak`，规范解析）、DOCX 结构单元、XLSX 有界模型（继承 §16.2 界约束与取消语义）、DRAWIO 页、PPTX 页、Excalidraw 文本元素、XMIND 标题树、PDF 页文本、MDPKG 入口与包内受支持文档、ZIP 内全部受支持内部文档（含嵌套 ZIP 递归）、图片 OCR（见『图片 OCR 提取』）；不支持格式 SHALL 记为 failed / skipped。文本单文件读上限 SHALL 为 2 MiB。目录变更 SHALL debounce 合批。系统 SHALL 提供 `index_status(sourceId?)`（含状态、计数、lastSyncedAt、≤20 条错误摘要）与 `index_rebuild(sourceId?)` / `index_rescan(sourceId?)`。
 
 #### Scenario: 变更检测与 revision
 
@@ -237,10 +237,33 @@ TBD - created by archiving change viewer-document-foundations. Update Purpose af
 - **WHEN** ZIP 条目数 / 单条目解压 / 解压总量 / 嵌套递归深度超出上限
 - **THEN** 系统 SHALL 记 `too_large` 或按设计跳过超限部分，SHALL NOT 整包解入内存
 
+#### Scenario: 图片 OCR 提取
+
+- **WHEN** 源内含 `.png` / `.jpg` / `.jpeg` / `.webp` / `.bmp` / `.tif` / `.tiff` / `.heic` / `.heif` / `.gif` 图片
+- **THEN** 系统 SHALL 经 OCR 提取文字作为单个文本单元与单个文本块入库（`kind` 为 `image`），`workspace_search` SHALL 可命中图片中的文字；无文字或 OCR 无结果 SHALL 产出空提取且不报错；`.svg` SHALL NOT 走位图 OCR
+
+#### Scenario: 图片 OCR 平台引擎
+
+- **WHEN** 平台为 macOS
+- **THEN** 系统 SHALL 用系统 Vision（`VNRecognizeTextRequest`，accurate，`zh-Hans` + `en-US`，语言纠正开启）离线识别
+- **WHEN** 平台为 Linux 且系统装有 `tesseract`
+- **THEN** 系统 SHALL 调 `tesseract` CLI，语言按 `--list-langs` 含 `chi_sim` 选 `chi_sim+eng`、否则 `eng`
+- **WHEN** 平台非 macOS 且无可用 `tesseract`
+- **THEN** 系统 SHALL 记为 `unsupported`（跳过，不计失败）
+
+#### Scenario: 图片 OCR 边界与失败语义
+
+- **WHEN** 单张图片 > 20 MiB
+- **THEN** 系统 SHALL 记 `too_large`，SHALL NOT 喂给 OCR 引擎
+- **WHEN** 图片损坏或 OCR 引擎失败
+- **THEN** 系统 SHALL 记 `corrupt`，SHALL NOT 使索引 worker 崩溃
+- **WHEN** Linux `tesseract` 超时或非零退出
+- **THEN** 系统 SHALL 记 `corrupt`
+
 #### Scenario: 媒体不提取
 
-- **WHEN** 源内含 image / video / audio 文件
-- **THEN** 本 change SHALL NOT 提取其文本（无 OCR / ASR；图片 OCR 另立 change image-ocr-index #3134）
+- **WHEN** 源内含 video / audio 文件
+- **THEN** 系统 SHALL NOT 提取其文本（无 ASR；图片 SHALL 经 OCR 提取文字，见『图片 OCR 提取』）
 
 ### Requirement: 索引状态与健康
 
