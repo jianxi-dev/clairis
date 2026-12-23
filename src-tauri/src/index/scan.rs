@@ -198,6 +198,7 @@ pub fn kind_of(path: &Path) -> &'static str {
         Some(ExtractKind::Pdf) => "pdf",
         Some(ExtractKind::Mdpkg) => "mdpkg",
         Some(ExtractKind::Zip) => "zip",
+        Some(ExtractKind::Image) => "image",
         None => "unsupported",
     }
 }

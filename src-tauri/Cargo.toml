@@ -61,6 +61,18 @@ objc = "0.2"
 raw-window-handle = "0.6"
 # browser_probe 的 hitTest swizzle 用 CGPoint/CGRect（仅 macOS 编译，Linux 不拉 objc2）。
 core-graphics = "0.24"
+# 图片 OCR（image-ocr-index）：系统 Vision VNRecognizeTextRequest 离线识别，
+# 经 objc2 直调 Objective-C runtime（不引入 C 桥接层）。版本与既有传递依赖
+# objc2 0.6 / objc2-foundation 0.3 对齐；vision 走 accurate + zh-Hans+en。
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-vision = { version = "0.3", features = [
+    "VNRecognizeTextRequest",
+    "VNRequest",
+    "VNRequestHandler",
+    "VNObservation",
+    "VNTypes",
+] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
