@@ -86,7 +86,10 @@ jobs:
             build-essential \
             curl \
             wget \
-            file
+            file \
+            # 图片 OCR（image-ocr-index）Linux 引擎需要 tesseract + 中文语言包
+            tesseract-ocr \
+            tesseract-ocr-chi-sim
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable

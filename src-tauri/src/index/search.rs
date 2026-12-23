@@ -1043,10 +1043,22 @@ mod tests {
         let source = make_source("s1", "安全源", &root);
         write_sources(base, &[source.clone()]);
 
+        #[cfg(target_os = "linux")]
+        {
+            // 本机未装 tesseract 时 index_source 会在 extract(...).unwrap() panic；
+            // CI 已装 tesseract 会真实执行。
+            if let Err(crate::index::extract::ExtractError::Unsupported) =
+                crate::index::extract::extract(&sample)
+            {
+                eprintln!("跳过：本机未装 tesseract，Linux OCR 引擎不可用");
+                return;
+            }
+        }
+
         let conn = open_conn(base);
         index_source(base, &source);
 
-        let hits = workspace_search(&conn, base, &req("HELLO")).unwrap();
+        let hits = workspace_search(&conn, base, &req("HELLO")).expect("搜索应成功");
         assert!(
             hits.iter().any(|h| h.rel_path == "ocr_sample.png" && h.kind == "image"),
             "图片 OCR 文本应可命中：{hits:?}"
