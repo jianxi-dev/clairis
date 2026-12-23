@@ -89,7 +89,7 @@ export function renderAssistantMarkdown(
           citation.evidenceId,
         )}" data-citation-source-id="${escapeHtml(
           citation.sourceRef.sourceId,
-        )}" title="${escapeHtml(citation.sourceRef.title)}">${ordinal}</button>`,
+        )}" title="${escapeHtml(citation.sourceRef.title)}" class="text-[10px]">${ordinal}</button>`,
       );
       return token;
     },
