@@ -158,6 +158,8 @@ commands.allow = [
   "resolve_pptx_image",
   "read_xmind_document",
   "read_excalidraw_document",
+  "read_excalidraw_source",
+  "save_excalidraw_document",
   "read_drawio_document",
   "read_drawio_pages",
   "festival_riddle_next",
