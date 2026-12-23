@@ -747,7 +747,24 @@ function ContentArea({
     const at = liveKeptIds.indexOf(evict);
     if (at >= 0) liveKeptIds.splice(at, 1);
   }
+  // docx 专用常驻滚动层（#3164）：19 万节点 DOM 量级下，WKWebView 对
+  // display:none↔display:contents 的切换本身要 1–6s 全量布局；改为始终挂载、
+  // 独立滚动容器的绝对层，切页签只改 opacity/z-index/pointer-events（不触发
+  // 布局），scrollTop 天然保留。同一面板只保留最近 1 个 docx 页签。
+  const docxKeptIds = liveKeptIds.filter((id) => tabs[id]?.fileKind === "docx");
+  while (docxKeptIds.length > 1) {
+    const evict = docxKeptIds.shift()!;
+    if (evict === activeViewerTabId) continue;
+    const at = liveKeptIds.indexOf(evict);
+    if (at >= 0) liveKeptIds.splice(at, 1);
+  }
   keptViewerIdsRef.current = liveKeptIds;
+  const docxKeptId = docxKeptIds[0] ?? null;
+  const docxActive = !!docxKeptId && docxKeptId === activeViewerTabId;
+  const [docxLayerEl, setDocxLayerEl] = useState<HTMLDivElement | null>(null);
+  const bindDocxLayer = useCallback((el: HTMLDivElement | null) => {
+    setDocxLayerEl((prev) => (prev === el ? prev : el));
+  }, []);
   // 预览态媒体拖宽回调按页签 id 稳定缓存（keep-alive 多实例下不能每次渲染换函数，
   // 否则 ZoomablePreview 的 hydrate effect 会被反复触发）。
   const mediaResizeHandlersRef = useRef(
@@ -785,6 +802,7 @@ function ContentArea({
   const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(
     null,
   );
+  const activeScrollEl = docxActive ? docxLayerEl : scrollContainer;
   const currentKindRef = useRef<FileKind | null>(null);
   const currentTabIdRef = useRef<string | null>(null);
   /** 当前页签的绝对路径：媒体导入要落在文档同级 assets/ 下。 */
@@ -862,11 +880,13 @@ function ContentArea({
 
   // Register preview scroll container for scroll position capture
   useEffect(() => {
-    const el = scrollContainerRef.current;
-    setScrollContainer(el);
-    setPanelScrollEl(panelId, el);
+    setScrollContainer(scrollContainerRef.current);
+  }, []);
+  // 面板滚动元素随活动查看器切换（docx 用专用常驻层作滚动容器，#3164）。
+  useEffect(() => {
+    setPanelScrollEl(panelId, activeScrollEl);
     return () => setPanelScrollEl(panelId, null);
-  }, [panelId]);
+  }, [panelId, activeScrollEl]);
 
   // 原生滚动条拖动防误选（真机 WKWebView）：overlay 滚动条与 .cm-content
   // 重叠时，拖动滚动条可能把 mousedown / 带按键的 mousemove 漏给正文。
@@ -933,8 +953,72 @@ function ContentArea({
     };
   }, [panelId]);
 
+  // docx 专用层滚动持久化（A-9）：滚动容器独立于 .content-scroll。
+  useEffect(() => {
+    const el = docxLayerEl;
+    if (!el || !docxKeptId) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onScroll = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        useStore
+          .getState()
+          .updateScrollPos(docxKeptId, el.scrollTop, el.scrollHeight);
+      }, 200);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      if (timer) clearTimeout(timer);
+    };
+  }, [docxLayerEl, docxKeptId]);
+
+  // docx 层首次激活时恢复上次滚动位置（内容高度未就绪时重试几次）。
+  const restoredDocxTabRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!docxActive || !docxLayerEl || !tab?.path || tab.id !== docxKeptId)
+      return;
+    if (restoredDocxTabRef.current === tab.id) return;
+    const record = useStore.getState().scrollPositions[tab.path];
+    const target = resolveScrollTarget(
+      record,
+      docxLayerEl.scrollHeight,
+      docxLayerEl.clientHeight,
+    );
+    if (target === null) {
+      restoredDocxTabRef.current = tab.id;
+      return;
+    }
+    if (target === 0) {
+      docxLayerEl.scrollTop = 0;
+      restoredDocxTabRef.current = tab.id;
+      return;
+    }
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const apply = () => {
+      if (!docxLayerEl.isConnected) return;
+      const max = Math.max(
+        0,
+        docxLayerEl.scrollHeight - docxLayerEl.clientHeight,
+      );
+      if (target <= max || tries >= 10) {
+        docxLayerEl.scrollTop = Math.min(target, max);
+        restoredDocxTabRef.current = tab.id;
+        return;
+      }
+      tries += 1;
+      timer = setTimeout(apply, 300);
+    };
+    apply();
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [docxActive, docxLayerEl, docxKeptId, tab?.id, tab?.path]);
+
   // Restore scroll position once per tab open/switch (A-9)
   useEffect(() => {
+    if (tab?.fileKind === "docx") return;
     if (editorMode !== "preview" || !tab?.path) return;
     if (restoredTabRef.current === tab.id) return;
     // 模式切换有自己的内容锚点恢复（#1678）；这条只服务「首次进入预览」，
@@ -1866,7 +1950,7 @@ function ContentArea({
         )}
         {liveKeptIds.map((keptId) => {
           const keptTab = tabs[keptId];
-          if (!keptTab) return null;
+          if (!keptTab || keptTab.fileKind === "docx") return null;
           const active = keptId === activeViewerTabId;
           return (
             <div
@@ -1876,14 +1960,7 @@ function ContentArea({
               aria-hidden={active ? undefined : true}
               style={{ display: active ? "contents" : "none" }}
             >
-              {keptTab.fileKind === "docx" ? (
-                <DocxViewer
-                  key={keptId}
-                  filePath={keptTab.path}
-                  sessionKey={keptId}
-                  active={active}
-                />
-              ) : keptTab.fileKind === "xlsx" ? (
+              {keptTab.fileKind === "xlsx" ? (
                 <XlsxViewer
                   key={keptId}
                   filePath={keptTab.path}
@@ -1956,9 +2033,38 @@ function ContentArea({
             />
           )}
         {editorMode === "preview" && tab && !readingMode && (
-          <ReadingProgressInk scrollEl={scrollContainer} />
+          <ReadingProgressInk scrollEl={activeScrollEl} />
         )}
       </div>
+      {docxKeptId && tabs[docxKeptId] && (
+        <div
+          ref={bindDocxLayer}
+          className="docx-keepalive-layer"
+          data-keep-alive-tab={docxKeptId}
+          data-keep-alive-active={docxActive ? "true" : "false"}
+          data-docx-layer={docxKeptId}
+          aria-hidden={docxActive ? undefined : true}
+          style={{
+            position: "absolute",
+            inset: 0,
+            overflow: "auto",
+            overflowAnchor: "none",
+            overscrollBehavior: "contain",
+            background: "var(--app-bg)",
+            // 始终保留布局：仅 opacity/z-index/pointer-events 切换（不触发重排）。
+            zIndex: docxActive ? 5 : 0,
+            opacity: docxActive ? 1 : 0,
+            pointerEvents: docxActive ? "auto" : "none",
+          }}
+        >
+          <DocxViewer
+            key={docxKeptId}
+            filePath={tabs[docxKeptId].path}
+            sessionKey={docxKeptId}
+            active={docxActive}
+          />
+        </div>
+      )}
       {embedHost && embedActive && createPortal(renderPropertyBar(), embedHost)}
       {tab?.fileKind === "markdown" && (
         <OutlineMenu
