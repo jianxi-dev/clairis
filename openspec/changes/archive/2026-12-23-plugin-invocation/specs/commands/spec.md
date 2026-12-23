@@ -37,7 +37,7 @@
 
 TS 侧 SHALL 存在唯一统一注册表（升级 `src/lib/commands/registry.ts`）：`CommandDef { id, label, icon?, scope, description?, keywords?, contexts, surfaces, pluginId?, source: "builtin"|"plugin", run? }`；`listCommands(filter?)` SHALL 枚举「内置目录条目 + 已启用插件命令」，插件命令经快照投影注入、禁用 / 卸载后立即消失；同 id 冲突 SHALL 按包 `priority` 裁决（高者生效）并对落选者聚合告警，UI SHALL NOT 重复出现同 id 条目。`executeCommand(id, ctx)` SHALL 为统一执行入口：`host` 型插件命令路由到宿主既有执行（含 App 级命令）；未登记 id SHALL 返回 `false` 且不产生编辑；`skill` 型 SHALL NOT 经注册表执行（技能走 Agent 技能目录入口）。编辑器域既有轮盘注册表（`orchestration/commands.ts`）SHALL 保留为执行后端，统一注册表对 `editor` 域命令 SHALL 可路由到它；`insert-snippet` SHALL 继续作为 `editor` 命令接入文字工具条，选中文本后点击 SHALL 把选区替换为 `<blockquote>` 片段。
 
-#### Scenario: 插入片段（回归）
+#### Scenario: 插入片段
 
 - **WHEN** dev server 打开编辑器、选中一段文字并点击工具条的「插入片段」
 - **THEN** 选区 SHALL 被替换为 `<blockquote><p>片段：…</p></blockquote>`，取消选择后工具条消失，正文无重复残留
