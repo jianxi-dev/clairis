@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::index::extract::{self, ExtractError, ExtractKind};
+use crate::index::extract::{self, ExtractKind};
 use crate::sources::Source;
 
 /// 单源扫描文件总数上限（防超大目录拖垮 worker）。
@@ -173,16 +173,6 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
         out.push_str(&format!("{b:02x}"));
     }
     Ok(out)
-}
-
-/// 跳过 / 错误原因 → 稳定字符串（写入 `documents.error`）。
-pub fn extract_error_reason(err: &ExtractError) -> &'static str {
-    match err {
-        ExtractError::Unsupported => "unsupported",
-        ExtractError::TooLarge => "too_large",
-        ExtractError::Corrupt(_) => "corrupt",
-        ExtractError::Unreadable(_) => "unreadable",
-    }
 }
 
 pub fn kind_of(path: &Path) -> &'static str {

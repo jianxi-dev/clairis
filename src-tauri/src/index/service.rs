@@ -439,12 +439,7 @@ fn read_error_summaries(conn: &Connection, source_id: &str) -> Result<Vec<Status
     let mut out = Vec::new();
     for row in rows {
         let (rel, error) = row.map_err(|e| IndexStatusError::Internal(e.to_string()))?;
-        let message = error.unwrap_or_default();
-        let reason = message
-            .split(':')
-            .next()
-            .unwrap_or("unreadable")
-            .to_string();
+        let (reason, message) = parse_stored_error(error.as_deref().unwrap_or(""));
         out.push(StatusError {
             rel_path: Some(rel),
             reason,
@@ -452,6 +447,37 @@ fn read_error_summaries(conn: &Connection, source_id: &str) -> Result<Vec<Status
         });
     }
     Ok(out)
+}
+
+/// 解析 `documents.error` → `(reason, message)`。
+///
+/// 规范存法（#3155）：`{reason}`（无细节，如 `too_large`）或 `{reason}: {detail}`
+/// （如 `corrupt: Vision 识别失败: …`）；`message` 为纯细节，不含 reason 前缀。
+/// 兼容历史数据：旧 `index_one` 会拼成 `{reason}:{reason}: {detail}` /
+/// `too_large:too_large`，重复的 reason 前缀同样要剥掉。
+fn parse_stored_error(stored: &str) -> (String, String) {
+    let stored = stored.trim();
+    let (reason, rest) = match stored.split_once(':') {
+        Some((reason, rest)) => (reason.trim(), rest.trim()),
+        None => (stored, ""),
+    };
+    let mut message = rest.to_string();
+    if !reason.is_empty() {
+        loop {
+            if message == reason {
+                message.clear();
+                break;
+            }
+            match message
+                .strip_prefix(reason)
+                .and_then(|rest| rest.strip_prefix(':'))
+            {
+                Some(rest) => message = rest.trim().to_string(),
+                None => break,
+            }
+        }
+    }
+    (reason.to_string(), message)
 }
 
 /// 真实失败数（排除 unsupported 跳过），与 `read_error_summaries` 的过滤条件一致。
@@ -685,9 +711,10 @@ fn index_one(
         return Err("unsupported".into());
     }
     let revision = scan::sha256_file(&file.canonical).map_err(|e| format!("unreadable:{e}"))?;
-    let extracted = extract::extract(&file.canonical).map_err(|e| {
-        format!("{}:{}", scan::extract_error_reason(&e), e)
-    })?;
+    // `ExtractError` 的 Display 已含 reason 前缀（`corrupt: {m}` / `unreadable: {m}` /
+    // `too_large`），直接取用即为规范存法；旧代码在其上再拼一次 reason 前缀，
+    // 会写成 `corrupt:corrupt: …` / `too_large:too_large`（#3155）。
+    let extracted = extract::extract(&file.canonical).map_err(|e| e.to_string())?;
     let doc_key = scan::doc_key(&source.id, &file.rel_path);
     let now = chrono::Utc::now().to_rfc3339();
 
@@ -1132,6 +1159,104 @@ mod tests {
         assert_eq!(entry.status, STATUS_PARTIAL_FAILED);
         assert_eq!(entry.errors.len(), 1, "errors 只含真实失败");
         assert_eq!(entry.errors[0].reason, "too_large");
+        assert_eq!(entry.errors[0].message, "", "too_large 无细节");
+    }
+
+    #[test]
+    fn parse_stored_error_strips_reason_prefix_and_duplicates() {
+        // 规范存法：reason 前缀 + 纯细节。
+        assert_eq!(
+            parse_stored_error("corrupt: Vision 识别失败: The image is too small"),
+            (
+                "corrupt".to_string(),
+                "Vision 识别失败: The image is too small".to_string()
+            )
+        );
+        assert_eq!(
+            parse_stored_error("unreadable: No such file or directory (os error 2)"),
+            (
+                "unreadable".to_string(),
+                "No such file or directory (os error 2)".to_string()
+            )
+        );
+        // 无细节：只有 reason。
+        assert_eq!(
+            parse_stored_error("too_large"),
+            ("too_large".to_string(), String::new())
+        );
+        // 历史数据：reason 前缀拼了两次，须剥掉重复。
+        assert_eq!(
+            parse_stored_error("corrupt:corrupt: Vision 识别失败"),
+            ("corrupt".to_string(), "Vision 识别失败".to_string())
+        );
+        assert_eq!(
+            parse_stored_error("too_large:too_large"),
+            ("too_large".to_string(), String::new())
+        );
+        // 空串 → 空 reason / 空 message。
+        assert_eq!(parse_stored_error(""), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn stored_error_has_no_duplicated_reason_prefix() {
+        let dir = temp_base("stored_err");
+        let base = dir.path().to_path_buf();
+        let root = dir.path().join("root");
+        fs::create_dir_all(&root).unwrap();
+        let big = vec![b'a'; (extract::MAX_TEXT_BYTES + 10) as usize];
+        fs::write(root.join("big.md"), big).unwrap();
+        // 非 UTF-8 文本 → corrupt: 非 UTF-8 文本。
+        fs::write(root.join("bad.md"), [0xff_u8, 0xfe, 0x00, 0x01]).unwrap();
+        let source = make_source("s1", &root);
+        write_sources(&base, &[source.clone()]);
+
+        let svc = IndexService::start(base.clone()).unwrap();
+        let status = svc.rescan(None).unwrap();
+        let entry = status.sources.iter().find(|s| s.source_id == "s1").unwrap();
+        assert_eq!(entry.failed_count, 2);
+
+        // 落库串本身不得重复 reason 前缀。
+        let conn = Connection::open(db::index_db_path(&base)).unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT rel_path, error FROM documents
+                 WHERE source_id='s1' AND status='failed'",
+            )
+            .unwrap();
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        for (rel, error) in &rows {
+            assert!(
+                !error.contains("too_large:too_large")
+                    && !error.contains("corrupt:corrupt")
+                    && !error.contains("unreadable:unreadable"),
+                "{rel} 的 stored error 不应重复 reason 前缀：{error}"
+            );
+        }
+
+        // 摘要：message 为纯细节，不含 reason 前缀。
+        let reasons: Vec<&str> = entry.errors.iter().map(|e| e.reason.as_str()).collect();
+        assert!(reasons.contains(&"too_large"));
+        assert!(reasons.contains(&"corrupt"));
+        for err in &entry.errors {
+            assert!(
+                !err.message.starts_with(&format!("{}:", err.reason)),
+                "{} 的 message 不应含 reason 前缀：{}",
+                err.reason,
+                err.message
+            );
+            assert_ne!(err.message, err.reason);
+        }
+        let corrupt = entry
+            .errors
+            .iter()
+            .find(|e| e.reason == "corrupt")
+            .unwrap();
+        assert_eq!(corrupt.message, "非 UTF-8 文本");
     }
 
     #[test]

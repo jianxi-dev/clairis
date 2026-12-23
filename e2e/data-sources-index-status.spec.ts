@@ -60,9 +60,13 @@ async function boot(
   await page.evaluate(() => {
     (
       window as unknown as {
-        __biaoyue_store__: { getState: () => { setScene: (s: string) => void } };
+        __biaoyue_store__: {
+          getState: () => { setScene: (s: string) => void };
+        };
       }
-    ).__biaoyue_store__.getState().setScene("workspace");
+    ).__biaoyue_store__
+      .getState()
+      .setScene("workspace");
   });
   // 首进自动显示已生效（4.4 / #2936）；显式展开保证起点可见，断言不变。
   await page.evaluate(() => {
@@ -70,7 +74,9 @@ async function boot(
       window as unknown as {
         __biaoyue_store__: { getState: () => { expandRail: () => void } };
       }
-    ).__biaoyue_store__.getState().expandRail();
+    ).__biaoyue_store__
+      .getState()
+      .expandRail();
   });
   await expect(page.locator('[data-testid="rail-panel"]')).toBeVisible();
 }
@@ -158,9 +164,7 @@ test("索引状态：设置行显示五态 / 计数 / 失败原因摘要", async
   await expect(page.getByTestId("source-counts-alpha")).toContainText(
     "已索引 2",
   );
-  await expect(page.getByTestId("source-counts-alpha")).toContainText(
-    "失败 1",
-  );
+  await expect(page.getByTestId("source-counts-alpha")).toContainText("失败 1");
   await expect(page.getByTestId("source-errors-alpha")).toContainText(
     "docs/a.md · too_large · 文件超过大小上限",
   );
@@ -173,9 +177,7 @@ test("索引状态：设置行显示五态 / 计数 / 失败原因摘要", async
   // 仅 unsupported 跳过 → 就绪；计数行带跳过数；聚合说明含扩展名计数；
   // 不出现逐文件错误行。
   await expect(page.getByTestId("source-status-gamma")).toHaveText("就绪");
-  await expect(page.getByTestId("source-counts-gamma")).toContainText(
-    "失败 0",
-  );
+  await expect(page.getByTestId("source-counts-gamma")).toContainText("失败 0");
   await expect(page.getByTestId("source-counts-gamma")).toContainText(
     "跳过（不支持格式） 14",
   );
@@ -188,9 +190,65 @@ test("索引状态：设置行显示五态 / 计数 / 失败原因摘要", async
   await expect(page.getByTestId("source-unsupported-gamma")).toContainText(
     ".sfp ×6",
   );
+  // 默认收起：摘要行是按钮，明细在 DOM 里但视觉隐藏。
+  await expect(
+    page.getByTestId("source-unsupported-gamma").getByRole("button"),
+  ).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByTestId("source-errors-gamma")).toHaveCount(0);
   await record(page, "status-partial-failed");
   await record(page, "status-unsupported-aggregate");
+});
+
+test("索引状态：错误原因去重（旧数据 reason 前缀不重复显示）", async ({
+  page,
+}) => {
+  await boot(page, {
+    sources: [
+      {
+        id: "alpha",
+        name: "甲",
+        roots: ["/Users/test/甲"],
+        excludeGlobs: [],
+        default: true,
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+    ],
+    status: [
+      {
+        sourceId: "alpha",
+        name: "甲",
+        status: "partial_failed",
+        indexedCount: 1,
+        failedCount: 2,
+        pendingCount: 0,
+        lastSyncedAt: "2026-12-20T00:00:00Z",
+        errors: [
+          {
+            relPath: "shots/screenshot-1.png",
+            reason: "corrupt",
+            message: "corrupt:corrupt: Vision 识别失败: 图片过小",
+          },
+          {
+            relPath: "big/captured.html",
+            reason: "too_large",
+            message: "too_large:too_large",
+          },
+        ],
+      },
+    ],
+  });
+  await openSettingsData(page);
+  const errors = page.getByTestId("source-errors-alpha");
+  await expect(errors).toContainText("corrupt · Vision 识别失败: 图片过小");
+  await expect(errors).not.toContainText("corrupt:corrupt");
+  await expect(errors).toContainText("big/captured.html · too_large");
+  await expect(errors).not.toContainText("too_large:too_large");
+  // 完整路径保留在 title（长路径显示可截断）。
+  await expect(errors.locator("li").first()).toHaveAttribute(
+    "title",
+    "shots/screenshot-1.png · corrupt · Vision 识别失败: 图片过小",
+  );
+  await record(page, "status-error-dedup");
 });
 
 test("索引状态：重建后未索引 → 就绪且失败原因清空", async ({ page }) => {
@@ -273,24 +331,18 @@ test("索引状态：rail 状态点读 index_status 且与设置行一致", asyn
   await record(page, "rail-ready");
 });
 
-test("索引状态：无源时无状态点，空态可见且无残留旧状态", async ({
-  page,
-}) => {
+test("索引状态：无源时无状态点，空态可见且无残留旧状态", async ({ page }) => {
   await boot(page, { sources: [] });
   await expect(page.getByTestId("rail-source-status-dot")).toHaveCount(0);
   await openSettingsData(page);
   await expect(page.getByTestId("source-management")).toContainText(
     "尚未添加数据源",
   );
-  await expect(
-    page.locator('[data-testid^="source-row-"]'),
-  ).toHaveCount(0);
+  await expect(page.locator('[data-testid^="source-row-"]')).toHaveCount(0);
   await record(page, "empty-no-dot");
 });
 
-test("索引状态：归档源显示已归档且重建 / 重新扫描禁用", async ({
-  page,
-}) => {
+test("索引状态：归档源显示已归档且重建 / 重新扫描禁用", async ({ page }) => {
   await boot(page, {
     sources: [
       {

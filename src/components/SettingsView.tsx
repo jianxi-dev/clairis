@@ -88,9 +88,14 @@ import {
   rescanIndex,
   updateSource,
   type IndexStatusEntry,
-  type IndexStatusError,
   type Source,
+  type UnsupportedExt,
 } from "../lib/dataSources";
+import {
+  formatIndexError,
+  formatLocalTimestamp,
+  shortPath,
+} from "../lib/indexStatusDisplay";
 
 import {
   SHORTCUT_FAMILY_LABELS,
@@ -217,9 +222,40 @@ function notifyMigrationApplied(): void {
   window.dispatchEvent(new CustomEvent("extensions-changed"));
 }
 
-function formatIndexError(err: IndexStatusError): string {
-  const where = err.relPath ? `${err.relPath} · ` : "";
-  return `${where}${err.reason} · ${err.message}`;
+// 「不支持格式」跳过明细：默认收起成一行摘要，展开看全部扩展名计数（不截断）。
+function SourceUnsupportedSummary({
+  count,
+  byExt,
+  testId,
+}: {
+  count: number;
+  byExt: UnsupportedExt[];
+  testId: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span data-testid={testId} className="mt-0.5 block">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="rounded text-xs text-[var(--app-text-3)] underline-offset-2 hover:text-[var(--app-text-2)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--app-accent)]"
+      >
+        已跳过 {count} 个不支持的文件（{byExt.length} 种格式，
+        {open ? "点击收起" : "点击展开"}）
+      </button>
+      <span
+        className={
+          open
+            ? "mt-0.5 block break-words text-xs text-[var(--app-text-3)]"
+            : "hidden"
+        }
+      >
+        {byExt.map((e) => `${e.ext} ×${e.count}`).join("、")}
+        （这些格式不参与索引）
+      </span>
+    </span>
+  );
 }
 
 const SECTIONS = [
@@ -4404,22 +4440,23 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                                     {(entry?.unsupportedCount ?? 0) > 0
                                       ? ` · 跳过（不支持格式） ${entry?.unsupportedCount ?? 0}`
                                       : ""}
-                                    {entry?.lastSyncedAt
-                                      ? ` · 上次同步 ${entry.lastSyncedAt}`
-                                      : ""}
+                                    {entry?.lastSyncedAt ? (
+                                      <>
+                                        {" · 上次同步 "}
+                                        <span title={entry.lastSyncedAt}>
+                                          {formatLocalTimestamp(
+                                            entry.lastSyncedAt,
+                                          )}
+                                        </span>
+                                      </>
+                                    ) : null}
                                   </span>
                                   {(entry?.unsupportedCount ?? 0) > 0 && (
-                                    <span
-                                      data-testid={`source-unsupported-${source.id}`}
-                                      className="mt-0.5 block text-xs text-[var(--app-text-3)]"
-                                    >
-                                      已跳过 {entry?.unsupportedCount ?? 0}{" "}
-                                      个不支持的文件：
-                                      {(entry?.unsupportedByExt ?? [])
-                                        .map((e) => `${e.ext} ×${e.count}`)
-                                        .join("、")}
-                                      （这些格式不参与索引）
-                                    </span>
+                                    <SourceUnsupportedSummary
+                                      count={entry?.unsupportedCount ?? 0}
+                                      byExt={entry?.unsupportedByExt ?? []}
+                                      testId={`source-unsupported-${source.id}`}
+                                    />
                                   )}
                                   {entry && entry.errors.length > 0 && (
                                     <ul
@@ -4428,10 +4465,20 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
                                     >
                                       {entry.errors.map((err, i) => (
                                         <li
-                                          key={`${err.relPath ?? "doc"}-${i}`}
-                                          className="text-xs text-[var(--app-danger)]"
+                                          key={`${err.relPath ?? err.reason}-${i}`}
+                                          title={formatIndexError(err)}
+                                          className="break-words text-xs leading-5 text-[var(--app-danger)]"
                                         >
-                                          {formatIndexError(err)}
+                                          {formatIndexError(
+                                            err.relPath
+                                              ? {
+                                                  ...err,
+                                                  relPath: shortPath(
+                                                    err.relPath,
+                                                  ),
+                                                }
+                                              : err,
+                                          )}
                                         </li>
                                       ))}
                                     </ul>
