@@ -305,7 +305,7 @@ export default function PreviewView({
       );
     }
     if (fileKind === "image") {
-      return <ImagePreview path={filePath} />;
+      return <ImagePreview path={filePath} sessionKey={sessionKey} />;
     }
     // 视频/音频：由常驻播放器（MediaPlayerHost）覆盖本格内容区
     return (
@@ -1042,6 +1042,9 @@ const IMAGE_VIEW_THUMB_KEY = "biaoyue:image-thumb-size";
 const ZOOM_PROBE_KEY = "biaoyue:zoom-probe";
 const ZOOM_PROBE_WINDOW_MS = 500;
 const IMAGE_VIEW_PINCHING_CLASS = "is-pinching";
+// #3192：放大后原图位图驻留时长——缩回 100% 不立即卸载，避免缩放抖动时
+// 35MP 原图反复重解码（1600px 预览被拉伸数秒「变虚」）。超时或切走页签才释放。
+const IMAGE_VIEW_FULL_LINGER_MS = 8000;
 
 function clampViewerScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
@@ -1111,6 +1114,8 @@ function computePinchTarget(
   fx: number,
   fy: number,
   imgW: number,
+  ax?: number,
+  ay?: number,
 ): PinchTarget {
   const sized = rotatedSize(
     Math.round(baseW * nextScale),
@@ -1123,10 +1128,14 @@ function computePinchTarget(
   const top = newH <= contentH ? 16 + (contentH - newH) / 2 : 16;
   const maxLeft = Math.max(0, newW + 32 - clientW);
   const maxTop = Math.max(0, newH + 32 - clientH);
+  // #3192：锚点缺省为视口中心（无捏合中点时保持旧行为）；有中点时用中点，
+  // 并夹进视口内，出视口的中点退化为边缘锚点。
+  const anchorX = clampScroll(ax ?? clientW / 2, clientW);
+  const anchorY = clampScroll(ay ?? clientH / 2, clientH);
   const scrollLeft =
-    newW <= contentW ? 0 : clampScroll(left + fx * newW - clientW / 2, maxLeft);
+    newW <= contentW ? 0 : clampScroll(left + fx * newW - anchorX, maxLeft);
   const scrollTop =
-    newH <= contentH ? 0 : clampScroll(top + fy * newH - clientH / 2, maxTop);
+    newH <= contentH ? 0 : clampScroll(top + fy * newH - anchorY, maxTop);
   const r = imgW > 0 ? newW / imgW : 1;
   const tx = left - scrollLeft - layoutLeft + scrollLeftAtStart;
   const ty = top - scrollTop - layoutTop + scrollTopAtStart;
@@ -1222,7 +1231,13 @@ function useZoomProbe(
   return begin;
 }
 
-function ImagePreview({ path }: { path: string }) {
+function ImagePreview({
+  path,
+  sessionKey,
+}: {
+  path: string;
+  sessionKey?: string | null;
+}) {
   const [fullscreen, setFullscreen] = useState(false);
   const activeTabId = useStore((s) => s.activeTabId);
   return (
@@ -1230,6 +1245,7 @@ function ImagePreview({ path }: { path: string }) {
       path={path}
       mode={fullscreen ? "fullscreen" : "pane"}
       tabId={activeTabId}
+      sessionKey={sessionKey}
       onExit={() => setFullscreen(false)}
       onFullscreenChange={setFullscreen}
     />
@@ -1240,6 +1256,7 @@ function ImageViewer({
   path,
   mode,
   tabId,
+  sessionKey,
   onExit,
   onFullscreenChange,
 }: {
@@ -1247,6 +1264,8 @@ function ImageViewer({
   mode: "pane" | "fullscreen";
   /** 独立图片页签 id：切图后同步页签 path/title（内联图片无此 id，不同步）。 */
   tabId?: string | null;
+  /** 页签级会话键：与 tabId 不等即本查看器不在活动页签（常驻隐藏层）。 */
+  sessionKey?: string | null;
   onExit?: () => void;
   onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
@@ -1284,6 +1303,12 @@ function ImageViewer({
   // 微缩图（240px）：应用切回/重解码期间的即时兜底层（几十 KB，解码即时）。
   const [tinySrc, setTinySrc] = useState<string | null>(null);
   const previewEpochRef = useRef(0);
+  // #3192：原图加载失败一次性重试（换 key 强制重建元素重新取），每路径最多一次。
+  const [fullNonce, setFullNonce] = useState(0);
+  const [fullFailed, setFullFailed] = useState(false);
+  const fullRetriedRef = useRef(false);
+  const fullImgRef = useRef<HTMLImageElement | null>(null);
+  const previewImgRef = useRef<HTMLImageElement | null>(null);
   useEffect(() => {
     previewEpochRef.current += 1;
     const epoch = previewEpochRef.current;
@@ -1291,6 +1316,12 @@ function ImageViewer({
     setTinySrc(null);
     setPreviewReady(false);
     setPreviewResolved(!isTauriEnv());
+    setNaturalSize(null);
+    setFullReady(false);
+    setLoadedSrc(null);
+    setImgLoading(true);
+    setFullFailed(false);
+    fullRetriedRef.current = false;
     if (!isTauriEnv()) return;
     // #3179：按设备像素比生成预览（Retina 960 CSS 宽需 1920 物理像素，默认 100% 才清晰）；
     // 预览未就绪前只显示占位，不让 35MP 原图先绘制（避免滚动空白/中途换 src 闪跳）。
@@ -1348,6 +1379,9 @@ function ImageViewer({
     fx: number;
     fy: number;
     imgW: number;
+    imgH: number;
+    ax: number;
+    ay: number;
   } | null>(null);
   const gestureTargetRef = useRef<PinchTarget | null>(null);
   const gestureCommitTargetRef = useRef<PinchTarget | null>(null);
@@ -1736,6 +1770,15 @@ function ImageViewer({
       if (stage && box && box.offsetWidth > 0 && box.offsetHeight > 0) {
         const contentW = stage.clientWidth - 32;
         const contentH = stage.clientHeight - 32;
+        const stageRect = stage.getBoundingClientRect();
+        const midX =
+          (event as unknown as { clientX?: number }).clientX ??
+          stageRect.left + stage.clientWidth / 2;
+        const midY =
+          (event as unknown as { clientY?: number }).clientY ??
+          stageRect.top + stage.clientHeight / 2;
+        const ax = midX - stageRect.left - 16;
+        const ay = midY - stageRect.top - 16;
         gestureGeoRef.current = {
           baseW: baseWidth,
           baseH: baseHeight,
@@ -1748,13 +1791,12 @@ function ImageViewer({
           layoutTop: box.offsetTop,
           scrollLeftAtStart: stage.scrollLeft,
           scrollTopAtStart: stage.scrollTop,
-          fx:
-            (stage.scrollLeft + stage.clientWidth / 2 - box.offsetLeft) /
-            box.offsetWidth,
-          fy:
-            (stage.scrollTop + stage.clientHeight / 2 - box.offsetTop) /
-            box.offsetHeight,
+          fx: (stage.scrollLeft + ax - box.offsetLeft) / box.offsetWidth,
+          fy: (stage.scrollTop + ay - box.offsetTop) / box.offsetHeight,
           imgW: box.offsetWidth,
+          imgH: box.offsetHeight,
+          ax,
+          ay,
         };
       } else {
         gestureGeoRef.current = null;
@@ -1793,10 +1835,17 @@ function ImageViewer({
           geo.fx,
           geo.fy,
           geo.imgW,
+          geo.ax,
+          geo.ay,
         );
         gestureTargetRef.current = target;
-        // 只在包装层上做 translate/scale（内部 img 已带 rotate；再叠加会双重旋转）。
-        box.style.transform = `translate(${target.tx}px, ${target.ty}px) scale(${target.r})`;
+        // CSS translate+scale 以包装层旧盒中心为变换原点，预览需补中心偏移，
+        // 使预览视觉左上与提交后布局左上逐帧一致（提交路径不使用该修正）。
+        // 容器 padding 16：left 为内容坐标（含 padding），layoutLeft 为相对
+        // max-content 盒的 offsetLeft（不含 padding），预览侧须补回该差。
+        const tx = target.tx - (geo.imgW / 2) * (1 - target.r) - 16;
+        const ty = target.ty - (geo.imgH / 2) * (1 - target.r) - 16;
+        box.style.transform = `translate(${tx}px, ${ty}px) scale(${target.r})`;
       });
     };
     const onGestureEnd = (event: Event): void => {
@@ -1992,9 +2041,9 @@ function ImageViewer({
     if (drag.active) setDragging(false);
   }, []);
 
-  const onImgLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
-    const img = e.currentTarget;
-    // #3115：解码预热。隐藏保活期间也把位图解码完，切回直接复用已解码结果。
+  // #3192：WKWebView 对缓存响应可能先于 React 挂 handler 触发 load；统一在此收敛，
+  // onLoad 与「已 complete」的补检查共用同一逻辑。
+  const markFullLoaded = useCallback((img: HTMLImageElement) => {
     if (typeof img.decode === "function") {
       void img.decode().catch(() => {});
     }
@@ -2009,7 +2058,23 @@ function ImageViewer({
     setImgLoading(false);
   }, []);
 
+  const onImgLoad = useCallback(
+    (e: React.SyntheticEvent<HTMLImageElement>) => {
+      markFullLoaded(e.currentTarget);
+    },
+    [markFullLoaded],
+  );
+
   const onImgError = useCallback(() => {
+    // #3192：首次失败重建元素重取一次；仍失败才置终态（每路径仅一次）。
+    if (!fullRetriedRef.current) {
+      fullRetriedRef.current = true;
+      setFullFailed(false);
+      setImgLoading(true);
+      setFullNonce((n) => n + 1);
+      return;
+    }
+    setFullFailed(true);
     setImgLoading(false);
   }, []);
 
@@ -2064,23 +2129,6 @@ function ImageViewer({
     containerRef.current?.focus({ preventScroll: true });
   }, [isActivePane, fullscreen, path]);
 
-  if (!isTauriEnv()) {
-    return (
-      <div style={{ padding: 24, textAlign: "center", color: "#666" }}>
-        无法预览图片：需在 Tauri 桌面环境中运行
-      </div>
-    );
-  }
-
-  const scaleLabel = `${Math.round(scale * 100)}%`;
-  const fullSrc = convertFileSrc(path);
-  const needFull = !previewResolved || scale > 1.001 || !previewSrc;
-  const fullVisible = needFull && fullReady;
-  const previewVisible =
-    previewReady && !!previewSrc && !(needFull && fullReady);
-  useEffect(() => {
-    if (!needFull) setFullReady(false);
-  }, [needFull]);
   // 应用切回可见：先占位两帧再显示位图（遮黑屏）。
   useEffect(() => {
     const onVis = () => {
@@ -2094,11 +2142,52 @@ function ImageViewer({
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
+
+  const scaleLabel = `${Math.round(scale * 100)}%`;
+  const fullSrc = convertFileSrc(path);
+  const needFull = !previewResolved || scale > 1.001 || !previewSrc;
+  // 常驻隐藏层的图片页签：sessionKey 与活动页签 id 不等即非活动，释放解码位图。
+  const active = sessionKey == null || sessionKey === tabId;
+  const fullVisible = needFull && fullReady;
+  const previewVisible =
+    previewReady && !!previewSrc && !(needFull && fullReady);
+  // #3192：缩回 100% 后位图驻留 8s，期间再放大不重解码；超时才卸载。
+  useEffect(() => {
+    if (needFull) return;
+    const id = window.setTimeout(() => setFullReady(false), IMAGE_VIEW_FULL_LINGER_MS);
+    return () => window.clearTimeout(id);
+  }, [needFull]);
+  useEffect(() => {
+    if (active) return;
+    setFullReady(false);
+  }, [active]);
+  // #3192：load 可能先于 React 挂 handler（缓存响应）——元素已 complete 时补一次收敛。
+  useLayoutEffect(() => {
+    const img = fullImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0 && !fullReady) {
+      markFullLoaded(img);
+    }
+  }, [fullReady, fullNonce, markFullLoaded]);
+  useLayoutEffect(() => {
+    const img = previewImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0 && !previewReady) {
+      setPreviewReady(true);
+    }
+  }, [previewReady, previewSrc]);
+
+  if (!isTauriEnv()) {
+    return (
+      <div style={{ padding: 24, textAlign: "center", color: "#666" }}>
+        无法预览图片：需在 Tauri 桌面环境中运行
+      </div>
+    );
+  }
   const showPlaceholder =
     appReturning ||
     !previewResolved ||
     (!!previewSrc && !previewReady) ||
-    (imgLoading && !loadedSrc);
+    (imgLoading && !loadedSrc) ||
+    (!fullVisible && !previewVisible && !tinySrc && !fullFailed);
   const atMin = scale <= IMAGE_VIEW_MIN_SCALE + 1e-6;
   const atMax = scale >= IMAGE_VIEW_MAX_SCALE - 1e-6;
 
@@ -2229,8 +2318,10 @@ function ImageViewer({
                 }}
               />
             )}
-            {needFull && (
+            {(fullReady || (needFull && active)) && (
               <img
+                key={fullNonce}
+                ref={fullImgRef}
                 data-testid="image-preview-img"
                 src={fullSrc}
                 alt=""
@@ -2257,6 +2348,7 @@ function ImageViewer({
             )}
             {previewSrc && (
               <img
+                ref={previewImgRef}
                 data-testid="image-preview-lowres"
                 src={previewSrc}
                 alt=""

@@ -1,0 +1,385 @@
+import { test, expect, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { makePngDataUrl } from "../helpers/png";
+
+/**
+ * #3192 图片查看器缩放几何 / 解码驻留 / 空白兜底回归。
+ *
+ * 夹具：竖长图 1200×4800（原图，每次请求延迟 1500ms）+ 同宽高比预览 480×1920。
+ * 预览经 `__biaoyue_image_preview__` 指向代理 URL（`?preview=1`），代理按查询参数
+ * 分流：带 preview 走 480×1920，其余走 1200×4800。
+ */
+
+const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
+const ART = path.resolve(process.cwd(), ".artifacts/3192");
+const PROXY = "http://127.0.0.1:18767";
+
+mkdirSync(ART, { recursive: true });
+
+const PNG_FULL = makePngDataUrl(1200, 4800, [90, 140, 200]);
+const PNG_PREVIEW = makePngDataUrl(480, 1920, [90, 140, 200]);
+const PNG_FULL_2 = makePngDataUrl(2000, 1500, [200, 120, 90]);
+
+const FULL_ASPECT = 1200 / 4800;
+const FULL2_ASPECT = 2000 / 1500;
+
+const DIR = [
+  { path: "/Users/test/long-1.png", name: "long-1.png", kind: "image", target: "" },
+  { path: "/Users/test/long-2.png", name: "long-2.png", kind: "image", target: "" },
+];
+
+interface BridgeWindow extends Window {
+  __biaoyue_openFile__: (p: string, c: string, t: string) => boolean;
+  __biaoyue_store__: {
+    getState: () => { setScene: (s: string) => void };
+  };
+}
+
+function pngBody(dataUrl: string): Buffer {
+  return Buffer.from(dataUrl.split(",")[1], "base64");
+}
+
+async function boot(page: Page): Promise<void> {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript((proxy) => {
+    const internals = (window as unknown as {
+      __TAURI_INTERNALS__: { convertFileSrc: (p: string) => string };
+    }).__TAURI_INTERNALS__;
+    internals.convertFileSrc = (p: string) =>
+      `${proxy}/${encodeURIComponent(p)}`;
+  }, PROXY);
+  await page.addInitScript(
+    (items) => {
+      (window as unknown as Record<string, unknown>).__biaoyue_media__ = items;
+    },
+    DIR as unknown as string,
+  );
+  await page.addInitScript((proxy) => {
+    (window as unknown as Record<string, unknown>).__biaoyue_image_preview__ =
+      `${proxy}/preview.png?preview=1`;
+  }, PROXY);
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
+}
+
+async function openImage(page: Page, fileName: string): Promise<void> {
+  await page.evaluate((name) => {
+    const w = window as unknown as BridgeWindow;
+    w.__biaoyue_openFile__(`/Users/test/${name}`, "", name);
+    w.__biaoyue_store__.getState().setScene("workspace");
+  }, fileName);
+}
+
+async function wrapperRect(
+  page: Page,
+): Promise<{ x: number; y: number; w: number; h: number }> {
+  return page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"] [style*="max-content"] > div:last-child',
+    ) as HTMLElement | null;
+    const box =
+      el ??
+      (document.querySelector(
+        '[data-testid="image-preview-img"]',
+      )?.parentElement as HTMLElement | null);
+    const r = (box as HTMLElement).getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  });
+}
+
+async function imgState(page: Page): Promise<{
+  fullNatural: number;
+  fullVisible: boolean;
+  previewVisible: boolean;
+  placeholder: boolean;
+  scrollLeft: number;
+  scrollTop: number;
+}> {
+  return page.evaluate(() => {
+    const full = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement | null;
+    const preview = document.querySelector(
+      '[data-testid="image-preview-lowres"]',
+    ) as HTMLImageElement | null;
+    const stage = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement | null;
+    const vis = (el: HTMLImageElement | null): boolean => {
+      if (!el) return false;
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return s.visibility !== "hidden" && r.width > 0 && r.height > 0;
+    };
+    return {
+      fullNatural: full?.naturalWidth ?? 0,
+      fullVisible: vis(full),
+      previewVisible: vis(preview),
+      placeholder: !!document.querySelector(
+        '[data-testid="image-preview-placeholder"]',
+      ),
+      scrollLeft: stage?.scrollLeft ?? 0,
+      scrollTop: stage?.scrollTop ?? 0,
+    };
+  });
+}
+
+async function wheelZoom(page: Page, deltaY: number): Promise<void> {
+  await page.evaluate((d) => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    el.dispatchEvent(
+      new WheelEvent("wheel", {
+        ctrlKey: true,
+        deltaY: d,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }, deltaY);
+}
+
+test("滚轮缩放保持宽高比；缩回再放大不重新解码（不虚）", async ({ page }) => {
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+
+  // 首开放大：scale>1 强制挂载原图并解码，等 naturalSize 落定。
+  for (let i = 0; i < 3; i += 1) await wheelZoom(page, -120);
+  await expect
+    .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
+    .toBe(1200);
+
+  // 宽高比须与原图一致（±2%）。
+  await expect
+    .poll(
+      async () => {
+        const r = await wrapperRect(page);
+        return r.h > 0 ? r.w / r.h : 0;
+      },
+      { timeout: 3000 },
+    )
+    .toBeCloseTo(FULL_ASPECT, 2);
+  await page.screenshot({ path: path.join(ART, "01-wheel-aspect.png") });
+
+  // 缩回 1× 再放大：600ms 内原图可见且低清层隐藏（驻留，不重解码）。
+  for (let i = 0; i < 3; i += 1) await wheelZoom(page, 120);
+  await wheelZoom(page, 120);
+  await page.waitForTimeout(150);
+  for (let i = 0; i < 3; i += 1) await wheelZoom(page, -120);
+  await expect
+    .poll(
+      async () => {
+        const s = await imgState(page);
+        return s.fullVisible && !s.previewVisible;
+      },
+      { timeout: 600 },
+    )
+    .toBe(true);
+  await page.screenshot({ path: path.join(ART, "02-rezoom-no-redecode.png") });
+});
+
+test("捏合预览与提交后位置一致（不跑偏）", async ({ page }) => {
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  // 首开放大挂载原图并解码，等 naturalSize 落定（预览层就绪后原图按需挂载）。
+  for (let i = 0; i < 3; i += 1) await wheelZoom(page, -120);
+  await expect
+    .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
+    .toBe(1200);
+
+  const mid = await page.evaluate(() => {
+    const stage = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const r = stage.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  const target = page.locator('[data-testid="image-preview-img"]');
+
+  await page.evaluate(({ mx, my }) => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLElement;
+    const start = new Event("gesturestart", { bubbles: false });
+    Object.assign(start, { clientX: mx, clientY: my });
+    el.dispatchEvent(start);
+    const change = new Event("gesturechange", { bubbles: false });
+    Object.assign(change, { clientX: mx, clientY: my, scale: 1.6 });
+    el.dispatchEvent(change);
+  }, { mx: mid.x, my: mid.y });
+
+  await page.waitForTimeout(120);
+  const during = await wrapperRect(page);
+  await page.screenshot({ path: path.join(ART, "03-pinch-preview.png") });
+
+  await page.evaluate(({ mx, my }) => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLElement;
+    const end = new Event("gestureend", { bubbles: false });
+    Object.assign(end, { clientX: mx, clientY: my });
+    el.dispatchEvent(end);
+  }, { mx: mid.x, my: mid.y });
+
+  await page.waitForTimeout(150);
+  const after = await wrapperRect(page);
+  await page.screenshot({ path: path.join(ART, "04-pinch-commit.png") });
+
+  expect(Math.abs(during.x - after.x)).toBeLessThan(2);
+  expect(Math.abs(during.y - after.y)).toBeLessThan(2);
+
+  const stageRect = await page.evaluate(() => {
+    const r = (
+      document.querySelector(
+        '[data-testid="image-preview-scroll"]',
+      ) as HTMLElement
+    ).getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  });
+  expect(after.x + after.w > stageRect.x).toBe(true);
+  expect(after.x < stageRect.x + stageRect.w).toBe(true);
+  expect(after.y + after.h > stageRect.y).toBe(true);
+  expect(after.y < stageRect.y + stageRect.h).toBe(true);
+  await expect(target).toBeVisible();
+});
+
+test("切图后旧宽高比不残留（新图就绪前不闪旧比例）", async ({ page }) => {
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    if (url.includes("long-2")) {
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_FULL_2),
+      });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  for (let i = 0; i < 2; i += 1) await wheelZoom(page, -120);
+  await expect
+    .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
+    .toBe(1200);
+  await page.waitForTimeout(150);
+
+  await page.getByTestId("image-view-next").click();
+
+  // 不变式：只要原图挂载且已解码，包装层宽高比须与该图自然宽高比一致（±2%）。
+  await expect
+    .poll(
+      async () => {
+        const s = await imgState(page);
+        if (s.fullNatural === 0) return true;
+        const r = await wrapperRect(page);
+        if (r.h <= 0) return true;
+        const aspect = r.w / r.h;
+        const want = s.fullNatural === 2000 ? FULL2_ASPECT : FULL_ASPECT;
+        return Math.abs(aspect - want) / want < 0.02;
+      },
+      { timeout: 10000, intervals: [30] },
+    )
+    .toBe(true);
+
+  // 切图后 scale 重置为 1，放大以挂载新图原图并解码。
+  for (let i = 0; i < 2; i += 1) await wheelZoom(page, -120);
+
+  await expect
+    .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
+    .toBe(2000);
+  const r = await wrapperRect(page);
+  expect(r.h > 0 ? r.w / r.h : 0).toBeCloseTo(FULL2_ASPECT, 2);
+  await page.screenshot({ path: path.join(ART, "05-path-change-aspect.png") });
+});
+
+test("原图首次失败自动重试一次后可见（不永久空白）", async ({ page }) => {
+  await boot(page);
+  let fullAttempts = 0;
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    fullAttempts += 1;
+    if (fullAttempts === 1) {
+      await route.fulfill({ status: 404, contentType: "text/plain", body: "no" });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 800));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  // 首开放大挂载原图：第一次 404 → 重试 → 第二次 200 解码出 naturalSize。
+  for (let i = 0; i < 3; i += 1) await wheelZoom(page, -120);
+  await expect
+    .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
+    .toBe(1200);
+  const state = await imgState(page);
+  expect(state.fullVisible).toBe(true);
+  expect(state.placeholder).toBe(false);
+  await page.screenshot({ path: path.join(ART, "06-error-retry.png") });
+});
