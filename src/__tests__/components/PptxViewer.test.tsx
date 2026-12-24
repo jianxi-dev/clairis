@@ -1714,3 +1714,103 @@ describe("PptxViewer 高保真预览（LibreOffice 可选包）", () => {
     expect(getByTestId("pptx-hifi").textContent).toBe("高保真预览");
   });
 });
+
+describe("PptxViewer 用系统应用打开", () => {
+  const EXT_SLIDE: PptxSlide = {
+    title: "封面",
+    blocks: [],
+    width: 12192000,
+    height: 6858000,
+    shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000 }],
+  };
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+    __clearPptxSlideCacheForTests();
+  });
+
+  it("含页 deck：按钮常驻且文案正确", async () => {
+    invokeMock.mockResolvedValue([EXT_SLIDE]);
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/ext.pptx" />);
+    await waitFor(() =>
+      expect(getByTestId("pptx-open-external")).toBeTruthy(),
+    );
+    expect(getByTestId("pptx-open-external").textContent).toBe(
+      "用系统应用打开",
+    );
+  });
+
+  it("点击：以当前源文件路径调用 open_file_external", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([EXT_SLIDE]);
+      if (cmd === "open_file_external") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/ext.pptx" />);
+    await waitFor(() =>
+      expect(getByTestId("pptx-open-external")).toBeTruthy(),
+    );
+    getByTestId("pptx-open-external").click();
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("open_file_external", {
+        path: "/tmp/ext.pptx",
+      }),
+    );
+  });
+
+  it("打开失败：mediaNotice 横幅出现错误文案", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([EXT_SLIDE]);
+      if (cmd === "open_file_external") return Promise.reject("open 退出码 1");
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/ext.pptx" />,
+    );
+    await waitFor(() =>
+      expect(getByTestId("pptx-open-external")).toBeTruthy(),
+    );
+    getByTestId("pptx-open-external").click();
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-media-notice")?.textContent).toBe(
+        "open 退出码 1",
+      ),
+    );
+  });
+
+  it("打开失败（Error 对象）：mediaNotice 横幅同为错误文案", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([EXT_SLIDE]);
+      if (cmd === "open_file_external")
+        return Promise.reject(new Error("open 退出码 1"));
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/ext.pptx" />,
+    );
+    await waitFor(() =>
+      expect(getByTestId("pptx-open-external")).toBeTruthy(),
+    );
+    getByTestId("pptx-open-external").click();
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-media-notice")?.textContent).toBe(
+        "open 退出码 1",
+      ),
+    );
+  });
+
+  it("detect 未置位（无 LibreOffice）：按钮仍常驻可见", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([EXT_SLIDE]);
+      if (cmd === "detect_libreoffice") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { getByTestId, queryByTestId } = render(
+      <PptxViewer filePath="/tmp/ext-nolibre.pptx" />,
+    );
+    await waitFor(() =>
+      expect(getByTestId("pptx-open-external")).toBeTruthy(),
+    );
+    expect(queryByTestId("pptx-hifi")).toBeNull();
+  });
+});

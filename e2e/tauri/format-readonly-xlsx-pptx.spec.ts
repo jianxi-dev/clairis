@@ -1638,3 +1638,42 @@ test("pptx 高保真预览：LibreOffice 可选包（P3）", async ({ page }) =>
     "转换超时，请重试",
   );
 });
+
+test("pptx 用系统应用打开入口（常驻 + 点击）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        { title: "封面", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000,
+            paragraphs: [{ runs: [{ text: "封面标题", size: 40 }] }] }] }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/ext-open.pptx", "");
+
+  // 常驻：未装 LibreOffice（detect 未置位、无 pptx-hifi）时按钮仍可见。
+  await expect(page.getByTestId("pptx-hifi")).toHaveCount(0);
+  const btn = page.getByTestId("pptx-open-external");
+  await expect(btn).toBeVisible();
+  await expect(btn).toHaveText("用系统应用打开");
+
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__open_external_calls__ = [];
+  });
+  await btn.click();
+  await page.waitForFunction(() => {
+    const w = window as unknown as { __open_external_calls__?: string[] };
+    return (w.__open_external_calls__ ?? []).length > 0;
+  });
+  const calls = await page.evaluate(() => {
+    const w = window as unknown as { __open_external_calls__?: string[] };
+    return w.__open_external_calls__ ?? [];
+  });
+  expect(calls).toEqual(["/Users/test/ext-open.pptx"]);
+  // mock 成功路径：不出现错误横幅。
+  await expect(page.locator(".pptx-media-notice")).toHaveCount(0);
+});

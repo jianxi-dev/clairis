@@ -7,6 +7,7 @@
 1. **zip 条目上限 2000 → 8000**：共享常量 `MAX_ZIP_ENTRIES`（`src-tauri/src/docx_viewer.rs`，`pub(crate)`，docx / xmind / pptx 查看器共用）从 2000 提到 8000。真实样本 `致远 COP-A8 协同管理软件V10.0 SP1版 发布文档 应用篇.pptx`（2261 条目，其中 1208 个是 WPS 导出附带的 `ppt/tags` 工件）曾被 2000 拒收；其核心 XML（slides + rels + layouts + masters + theme + charts + diagrams）解压后仅 9.5 MB，远低于不变的 64 MB `MAX_ZIP_TOTAL_BYTES`。真正的 zip-bomb 防护是**不变**的总量 / 单文件 / 媒体三条上限，条目数只是体积粗筛。`extension_packages.rs` 有自己独立的 2000 常量（不同域），不动。
 2. **#3012 结构化 pptx 页标题 / 正文块渲染**：前端 `PptxViewer.tsx` 把含形状的页路由到 `StructuredSlide`，而该组件只渲染形状，`pptx-title` / `pptx-block` DOM 在结构化页上不存在，模型 `title` / `blocks` 中未被任何形状文本覆盖的内容被整段丢弃。修复为：结构化页在**未被形状文本覆盖**时补渲染 title（`pptx-title`，画布上方）与 blocks（`pptx-block`，画布下方）；覆盖判定 = 形状全文或任一段落折叠空白后与候选相等，已被覆盖的文本不重复显示。纯文本回退页与缩略图行为不变；演示覆盖层不改。
 3. **P3 高保真预览（可选 LibreOffice）**：按策略 §8.4 的可选扩展包，做**检测式**接入——只检测用户本机是否已安装 `soffice`，不下载、不打包（因此不存在「下载 sha256 校验」路径，与 §8.4 字面偏差见 design D3）。检测命中时 pptx 查看器工具条出现「高保真预览」按钮；点击经新命令 `convert_pptx_hifi` 以外部进程 `soffice --headless --convert-to pdf` 转换（MPL-2.0，无链接、不分发，无许可污染；先例 `open_file_external` 已 spawn `open`/`explorer`/`xdg-open`），产物 PDF 经既有 `open-document-path` 事件交给既有 PDF 查看器打开。转换结果按「源路径 sha256 + 源 mtime」缓存于 `temp/biaoyue-pptx-hifi/`，120 秒超时后杀子进程。原生 L2 渲染仍是默认查看路径。
+4. **用系统默认应用打开入口（用户裁决 A+C 补充）**：pptx 查看器工具条在存在可渲染页时常驻「用系统应用打开」入口，不依赖 LibreOffice 检测、不依赖任何可选包；点击经既有 `open_file_external` 命令以 `{ path: <源路径> }` 用系统默认应用打开当前 pptx 源文件；失败（无关联应用等）显示可读错误且不白屏；不改原生渲染路径与文件字节。零新依赖、零后端改动。
 
 ## Why（为什么）
 
@@ -51,4 +52,4 @@
 | 2 | 结构化页标题 / 正文块 | #3012 | 结构化页在标题 / 正文块未被形状文本覆盖时补渲染 `pptx-title` / `pptx-block`，已覆盖的不重复 | ★画布上方标题 + 画布下方块（另一解：仅页眉） | 演示覆盖层是否同步加标题条？ | 做票 |
 | 3 | 高保真预览 | P3 高保真包 | 检测本机 `soffice` → 工具条出现「高保真预览」→ 外部进程转 PDF → 既有 PDF 查看器打开；不下载不打包 | ★检测用户已安装（另一解：按需下载 + sha256 校验） | 与策略 §8.4「按需下载」字面偏离 | 做票 |
 
-确认：用户 2026-12-24 指令「P3 高保真包、zip>2000、#3012，立 change 开干」（默认方案见 design D1–D3）。
+确认：用户 2026-12-24 指令「P3 高保真包、zip>2000、#3012，立 change 开干」；同日对高保真处置裁决 A+C（保留检测式 + 补系统应用打开入口）。

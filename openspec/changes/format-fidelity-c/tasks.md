@@ -40,6 +40,14 @@
 - [x] 4.2 定向 e2e（`e2e/tauri` 高保真 / #3012 用例）通过；真实样本（2261 条目）走 `npm run tauri dev` 手点确认（标注「需真机确认」）
 - [x] 4.3 AC：`./scripts/cw-conformance.sh generate|lock|verify format-fidelity-c`、`./scripts/cw-data-surface.sh new format-fidelity-c`、`npm run docs:check` 全部 exit 0
 
+## 5. 用系统默认应用打开入口（用户 2026-12-24 裁决 A+C）
+
+**数据面**: 无
+
+- [x] 5.1 前端 `PptxViewer.tsx` 工具条新增「用系统应用打开」按钮（`data-testid="pptx-open-external"`，存在可渲染页时常驻），点击经既有 `open_file_external` 命令（参数 `{ path: <源路径> }`）用系统默认应用打开当前 pptx 源文件；失败经 `mediaNotice` 显示可读提示（不白屏）
+- [x] 5.2 单测（常驻可见 / 点击 invoke 链 / 失败提示）+ e2e
+- [x] 5.3 AC：`data-testid="pptx-open-external"` 常驻可见（`detect_libreoffice` 返回 null 时仍在）；点击以源路径调用 `open_file_external`；失败显示可读错误不白屏；原生渲染路径与文件字节不变
+
 ## 验证记录
 
 - `cargo test --manifest-path src-tauri/Cargo.toml --lib`（CARGO_TARGET_DIR 复用主仓缓存）：**1327 passed / 0 failed**（含 pptx_hifi 10 例：detect 3 + convert 7；zip 上限 accept/reject 用例）。
@@ -50,3 +58,4 @@
 - 定向 e2e（`PW_DEV_PORT=1444 npx playwright test --config=playwright.tauri.config.ts e2e/tauri/format-readonly-xlsx-pptx.spec.ts --grep "高保真|标题|结构化|四态" --workers=1`）：**5 passed / 2 failed**；2 处失败为既有基线（「打开 .pptx 路由」menu toggleMode、「PPTX 四态全链」strict-mode 双 viewer，均在基线 2b6e17f5 复现），非本 change 引入。
 - 机检：`./scripts/cw-conformance.sh verify format-fidelity-c`、`./scripts/cw-data-surface.sh new format-fidelity-c`（六栏齐全）、`npm run docs:check`、`node scripts/check-app-acl.mjs --check`（158 handlers / 158 allowlist）、`bash scripts/css-manifest-check.sh`、`node scripts/check-tokens.mjs` 全部 exit 0。
 - 需真机确认：开发机未安装 LibreOffice（「按钮不出现」路径已由单测/e2e 覆盖）；真实 soffice 转换与 2261 条目样本打开需装 LibreOffice / 真机 `npm run tauri dev` 抽查。
+- task 5（用系统应用打开）：npx tsc --noEmit 通过；vitest PptxViewer 52 passed；vitest 全量独占跑 311 files / 4196 tests 全绿（exit 0）；定向 e2e「系统应用打开」1 passed；cw-conformance.sh verify format-fidelity-c exit 0。另记录：与 Playwright 并行跑全量时 docxStream 2 例（既有 #3157 测试）超时失败，独占复跑全绿——CPU 争抢负载 flake，非本 change 引入（DQ-4 机制说明）。

@@ -123,6 +123,26 @@
           "source": "决策:D3"
         }
       ]
+    },
+    {
+      "id": "R-4",
+      "text": "用系统默认应用打开（对应 spec：pptx 用系统默认应用打开）",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "按钮常驻可见（不依赖 LibreOffice 检测）",
+          "kind": "state-machine",
+          "assert": "打开任意含页 pptx，`data-testid=\"pptx-open-external\"` 按钮可见；`detect_libreoffice` 返回 null 时按钮仍在",
+          "source": "决策:D5"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "点击经 open_file_external 打开源文件",
+          "kind": "state-machine",
+          "assert": "点击后以 `{ path: <源路径> }` 调用既有命令；失败显示可读错误不白屏",
+          "source": "决策:D5"
+        }
+      ]
     }
   ]
 }

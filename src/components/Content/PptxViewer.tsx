@@ -2420,6 +2420,24 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     }
   }, [filePath, hifiLoading]);
 
+  // 常驻入口：把当前 pptx 源文件交给系统默认应用打开（fire-and-forget，
+  // 无 loading / disabled 态；失败走既有 mediaNotice 横幅）。
+  const openExternal = useCallback(async () => {
+    if (!filePath) return;
+    setMediaNotice(null);
+    try {
+      await invoke("open_file_external", { path: filePath });
+    } catch (e: unknown) {
+      const message =
+        typeof e === "string"
+          ? e
+          : e instanceof Error
+            ? e.message
+            : "无法用系统默认应用打开";
+      setMediaNotice(message);
+    }
+  }, [filePath]);
+
   // 非演示模式：方向键 / PageUp·PageDown / Home·End 翻页（夹紧不循环）。
   useEffect(() => {
     if (presenting || slides.length === 0) return;
@@ -2645,6 +2663,15 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     {hifiLoading ? "转换中…" : "高保真预览"}
                   </button>
                 ) : null}
+                <button
+                  type="button"
+                  className="viewer-toolbar-button"
+                  data-testid="pptx-open-external"
+                  aria-label="用系统默认应用打开当前演示"
+                  onClick={openExternal}
+                >
+                  用系统应用打开
+                </button>
               </>
             }
           />

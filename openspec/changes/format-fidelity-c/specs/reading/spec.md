@@ -66,3 +66,17 @@ pptx 查看器 SHALL 在检测到用户本机已安装 LibreOffice（`soffice`�
 
 - **WHEN** 用户未点击「高保真预览」
 - **THEN** pptx 仍按原生 L2 渲染路径显示，SHALL NOT 自动转换或跳转
+
+### Requirement: pptx 用系统默认应用打开
+
+pptx 只读查看器工具条 SHALL 在存在可渲染页时常驻显示「用系统应用打开」入口（不依赖 LibreOffice 检测、不依赖任何可选包）；点击 SHALL 经既有 `open_file_external` 命令用系统默认应用打开当前 pptx 源文件；失败（无关联应用等）SHALL 显示可读错误且不白屏；该入口 SHALL NOT 改变原生渲染路径或文件字节。
+
+#### Scenario: 点击经 open_file_external 打开源文件
+
+- **WHEN** 用户点击「用系统应用打开」入口
+- **THEN** 前端 SHALL 以 `{ path: <源路径> }` 调用既有 `open_file_external` 命令打开当前 pptx 源文件
+
+#### Scenario: 失败可读提示不白屏
+
+- **WHEN** `open_file_external` 调用失败（无关联应用等）
+- **THEN** SHALL 显示可读错误（不白屏）

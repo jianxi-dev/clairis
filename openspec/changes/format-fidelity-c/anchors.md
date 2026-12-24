@@ -1,7 +1,7 @@
 # 验收锚点 — format-fidelity-c
 
 > 本 change 由用户直接请求（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的真实样本实测（2026-12-24）、issue #3012 原文与显式设计决策（design.md D1–D4）。断言含具体期望值与来源。
-> R-1..R-3 对应 spec delta 的三条 ADDED Requirement（R-1 → 大条目数可打开；R-2 → 结构化页标题与正文块；R-3 → 高保真预览）。
+> R-1..R-4 对应 spec delta 的四条 ADDED Requirement（R-1 → 大条目数可打开；R-2 → 结构化页标题与正文块；R-3 → 高保真预览；R-4 → 用系统默认应用打开）。
 
 ## R-1 zip 条目上限 2000 → 8000（对应 spec：pptx 大条目数演示可打开）
 
@@ -38,3 +38,12 @@
 | A-3.4 | exact | 同文件二次预览命中缓存 | 同一源文件（路径与修改时间不变）再次点击直接返回缓存 PDF 路径（不重复调用 soffice），并派发 `open-document-path` | 决策:D3 |
 | A-3.5 | exact | 不下载不打包 LibreOffice | 应用只检测用户本机已安装的 `soffice`，不下载、不打包、不校验下载 sha256；无「按需下载」路径 | 决策:D3;策略:§8.4 |
 | A-3.6 | exact | 原生渲染仍是默认路径 | 用户未点击「高保真预览」时，pptx 仍按原生 L2 渲染路径显示，不自动转换或跳转 | 决策:D3 |
+
+## R-4 用系统默认应用打开（对应 spec：pptx 用系统默认应用打开）
+
+pptx 查看器工具条常驻「用系统应用打开」入口（不依赖 LibreOffice 检测 / 可选包）；点击经既有 `open_file_external` 用系统默认应用打开源文件；失败可读提示不白屏；不改原生渲染路径与文件字节。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-4.1 | state-machine | 按钮常驻可见（不依赖 LibreOffice 检测） | 打开任意含页 pptx，`data-testid="pptx-open-external"` 按钮可见；`detect_libreoffice` 返回 null 时按钮仍在 | 决策:D5 |
+| A-4.2 | state-machine | 点击经 open_file_external 打开源文件 | 点击后以 `{ path: <源路径> }` 调用既有命令；失败显示可读错误不白屏 | 决策:D5 |
