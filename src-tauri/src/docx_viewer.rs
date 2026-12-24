@@ -29,7 +29,13 @@ const VBA_PROJECT_ENTRY: &str = "word/vbaProject.bin";
 // 与 `extension_packages::extract_zip` 的三条配额同值；本模块只按名读取单个
 // 条目、不整包解压，故条目数上限在此仅作整体体积的粗筛。
 /// 单个 zip 最多条目数。
-pub(crate) const MAX_ZIP_ENTRIES: usize = 2000;
+///
+/// 2000 → 8000（format-fidelity-c task1）：真实样本 2261 条目曾被 2000 拒收，
+/// 其中 1208 个是 WPS 导出附带的 `ppt/tags` 工件（非核心 XML）；该样本核心 XML
+/// 仅 9.5MB。真正的 zip-bomb 防护是不变的 `MAX_ZIP_TOTAL_BYTES`（64MB）/
+/// `MAX_ZIP_FILE_BYTES`（64MB）/ 媒体配额（pptx 8MB/文件 + 32MB 总量），
+/// 条目数上限只是体积粗筛，放宽到 8000 不削弱炸弹防护。
+pub(crate) const MAX_ZIP_ENTRIES: usize = 8000;
 /// 解压后总字节数上限（所有文件之和）。
 pub(crate) const MAX_ZIP_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 /// 单个条目解压后字节数上限（#3041：16MB → 64MB，仅 docx 路径使用）。
@@ -3039,6 +3045,27 @@ mod tests {
         let err = extract_docx_document_xml(&path).expect_err("条目数超限应被拒");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         assert!(err.to_string().contains("条目数"), "got {err}");
+    }
+
+    #[test]
+    fn entry_count_2500_is_accepted() {
+        // 真实样本 2261 条目（含 1208 个 WPS `ppt/tags` 工件）曾被 2000 拒收；
+        // 放宽到 8000 后 2500 个条目的合法 docx 必须能通过条目数检查。
+        let dir = temp_dir("many-entries");
+        let path = dir.path().join("many.docx");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for i in 0..2500 {
+            zip.start_file(format!("ppt/tags/tag{i}.xml"), options).unwrap();
+            zip.write_all(b"<tag/>").unwrap();
+        }
+        zip.start_file(DOCUMENT_ENTRY, options).unwrap();
+        zip.write_all(b"<w:document/>").unwrap();
+        zip.finish().unwrap();
+
+        assert!(extract_docx_document_xml(&path).is_ok(), "2500 条目应被接受");
     }
 
     #[test]

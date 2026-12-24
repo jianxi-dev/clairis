@@ -16,6 +16,7 @@ mod index;
 mod lamp;
 mod media_protocol;
 mod plugin_sandbox;
+mod pptx_hifi;
 mod pptx_viewer;
 mod sources;
 mod suggestion;
@@ -762,6 +763,8 @@ pub fn run() {
             pptx_viewer::resolve_pptx_media,
             pptx_viewer::resolve_pptx_image,
             pptx_viewer::resolve_pptx_embedding,
+            pptx_hifi::detect_libreoffice,
+            pptx_hifi::convert_pptx_hifi,
             xmind_viewer::read_xmind_document,
             excalidraw_viewer::read_excalidraw_document,
             drawio_viewer::read_drawio_document,

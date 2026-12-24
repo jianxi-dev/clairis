@@ -157,6 +157,8 @@ commands.allow = [
   "resolve_pptx_media",
   "resolve_pptx_image",
   "resolve_pptx_embedding",
+  "detect_libreoffice",
+  "convert_pptx_hifi",
   "read_xmind_document",
   "read_excalidraw_document",
   "read_drawio_document",

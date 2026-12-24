@@ -1606,6 +1606,27 @@ mod tests {
     }
 
     #[test]
+    fn entry_count_2500_is_accepted() {
+        // 真实样本 2261 条目（含 1208 个 WPS `ppt/tags` 工件）曾被 2000 拒收；
+        // 放宽到 8000 后 2500 个条目的合法 pptx 必须能通过条目数检查。
+        let dir = temp_dir("many-entries");
+        let path = dir.path().join("many.pptx");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for i in 0..2500 {
+            zip.start_file(format!("ppt/tags/tag{i}.xml"), options).unwrap();
+            zip.write_all(b"<tag/>").unwrap();
+        }
+        zip.start_file(PRESENTATION_ENTRY, options).unwrap();
+        zip.write_all(b"<p:presentation/>").unwrap();
+        zip.finish().unwrap();
+
+        assert!(extract_pptx_parts(&path).is_ok(), "2500 条目应被接受");
+    }
+
+    #[test]
     fn parse_restores_slide_order_titles_and_blocks() {
         let dir = temp_dir("parse-basic");
         let path = dir.path().join("sample.pptx");

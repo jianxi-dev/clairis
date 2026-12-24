@@ -1643,6 +1643,56 @@ function hasStructuredSlide(slide: PptxSlide): boolean {
   return Array.isArray(slide.shapes) && slide.shapes.length > 0;
 }
 
+/** 折叠空白串（含换行 / 制表）为单个空格并 trim，用于标题 / 文本块去重比较。 */
+function collapseText(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * 形状的全部文本：整形状全文（各段 run 拼接）+ 每段折叠文本（跳过空段）。
+ * 标题 / 文本块只要与其中任一相等即视为「已被形状覆盖」，不再重复渲染。
+ */
+function shapeTexts(shape: PptxShape): string[] {
+  const paragraphs = shape.paragraphs ?? [];
+  const full = paragraphs
+    .map((p) => (p.runs ?? []).map((r) => r.text ?? "").join(""))
+    .join(" ");
+  const texts = [collapseText(full)];
+  for (const p of paragraphs) {
+    const t = collapseText((p.runs ?? []).map((r) => r.text ?? "").join(""));
+    if (t) texts.push(t);
+  }
+  return texts;
+}
+
+/**
+ * 结构化页中未被形状覆盖的标题 / 文本块（#3012）：
+ * - title：slide.title 有值且不等于任何形状全文 / 段文本时才返回；
+ * - blocks：过滤掉被形状覆盖的、以及与新 title 相同的条目。
+ */
+function uncoveredSlideText(slide: PptxSlide): {
+  title: string | null;
+  blocks: string[];
+} {
+  const covered = new Set<string>();
+  for (const shape of slide.shapes ?? []) {
+    for (const t of shapeTexts(shape)) {
+      if (t) covered.add(t);
+    }
+  }
+  const title = slide.title ? collapseText(slide.title) : "";
+  const uncoveredTitle =
+    title && !covered.has(title) ? slide.title : null;
+  const blocks = (slide.blocks ?? []).filter((b) => {
+    const t = collapseText(b);
+    if (!t) return false;
+    if (covered.has(t)) return false;
+    if (uncoveredTitle && t === collapseText(uncoveredTitle)) return false;
+    return true;
+  });
+  return { title: uncoveredTitle, blocks };
+}
+
 // ── 演示入场动画播放器（#2945）──────────────────────────────
 //
 // 只作用于演示覆盖层（编辑态 / 缩略图渲染最终状态）。分组规则：onClick 步骤
@@ -1851,6 +1901,7 @@ function StructuredSlide({
   slideRef: (node: HTMLElement | null) => void;
   imageSrcMap?: Map<string, string | null>;
 }) {
+  const { title, blocks } = uncoveredSlideText(slide);
   return (
     <section
       className="pptx-slide pptx-slide-structured"
@@ -1861,12 +1912,22 @@ function StructuredSlide({
       <div className="pptx-slide-number" aria-hidden="true">
         {index + 1}
       </div>
+      {title ? (
+        <h2 className="pptx-title" data-testid="pptx-title">
+          {title}
+        </h2>
+      ) : null}
       <SlideCanvas
         slide={slide}
         onOpenMedia={onOpenMedia}
         onOpenOle={onOpenOle}
         imageSrcMap={imageSrcMap}
       />
+      {blocks.map((block, j) => (
+        <p className="pptx-block" key={j} data-testid="pptx-block">
+          {block}
+        </p>
+      ))}
     </section>
   );
 }
@@ -2099,6 +2160,8 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
   const [presenting, setPresenting] = useState(false);
   const [presentIndex, setPresentIndex] = useState(0);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
+  const [hifiAvailable, setHifiAvailable] = useState<string | null>(null);
+  const [hifiLoading, setHifiLoading] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const pendingScrollRef = useRef<number | null>(null);
   const locateTimerRef = useRef<number | null>(null);
@@ -2153,6 +2216,23 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
       cancelled = true;
     };
   }, [filePath]);
+
+  // 高保真预览（LibreOffice 可选包）：读取完成后探测 soffice 是否可用，
+  // 决定工具条是否出现「高保真预览」次级入口（原生渲染仍是默认路径）。
+  useEffect(() => {
+    if (!filePath || slides.length === 0) return;
+    let cancelled = false;
+    invoke<string | null>("detect_libreoffice")
+      .then((soffice) => {
+        if (!cancelled) setHifiAvailable(soffice);
+      })
+      .catch(() => {
+        if (!cancelled) setHifiAvailable(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath, slides.length]);
 
   // 翻页滚动放到 activeIndex 提交后的 effect：在 click 同步阶段触发
   // scrollIntoView 会被紧随其后的 React 重渲染打断，最后一页经常滚不到顶。
@@ -2315,6 +2395,30 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     },
     [filePath],
   );
+
+  const openHifi = useCallback(async () => {
+    if (!filePath || hifiLoading) return;
+    setMediaNotice(null);
+    setHifiLoading(true);
+    try {
+      const pdfPath = await invoke<string>("convert_pptx_hifi", {
+        path: filePath,
+      });
+      window.dispatchEvent(
+        new CustomEvent("open-document-path", { detail: pdfPath }),
+      );
+    } catch (e: unknown) {
+      const message =
+        typeof e === "string"
+          ? e
+          : e instanceof Error
+            ? e.message
+            : "无法生成高保真预览";
+      setMediaNotice(message);
+    } finally {
+      setHifiLoading(false);
+    }
+  }, [filePath, hifiLoading]);
 
   // 非演示模式：方向键 / PageUp·PageDown / Home·End 翻页（夹紧不循环）。
   useEffect(() => {
@@ -2529,6 +2633,17 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                       ▶ 演示
                     </button>
                   </>
+                ) : null}
+                {hifiAvailable != null ? (
+                  <button
+                    type="button"
+                    className="viewer-toolbar-button"
+                    data-testid="pptx-hifi"
+                    disabled={hifiLoading}
+                    onClick={openHifi}
+                  >
+                    {hifiLoading ? "转换中…" : "高保真预览"}
+                  </button>
                 ) : null}
               </>
             }

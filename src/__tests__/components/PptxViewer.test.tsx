@@ -197,7 +197,10 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
         container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
       ).toHaveLength(2);
     });
-    expect(container.querySelector('[data-testid="pptx-title"]')).toBeNull();
+    // #3012：结构化页仍渲染未被形状覆盖的标题（封面 ≠ 形状文本「封面标题」）。
+    expect(
+      container.querySelector('[data-testid="pptx-title"]')?.textContent,
+    ).toBe("封面");
     expect(container.textContent).toContain("封面标题");
     const shape = container.querySelector(".pptx-shape") as HTMLElement;
     expect(shape.style.left).toBe("0%");
@@ -1466,5 +1469,248 @@ describe("PptxViewer 诊断列表富化与定位（pptx-element-coverage）", ()
     await waitFor(() =>
       expect(mainShape?.classList.contains("pptx-shape-locate")).toBe(true),
     );
+  });
+});
+
+describe("PptxViewer 结构化页未覆盖标题 / 文本块（#3012）", () => {
+  const shape = (text: string): PptxShape => ({
+    kind: "shape",
+    x: 0,
+    y: 0,
+    w: 6000000,
+    h: 800000,
+    paragraphs: [{ runs: [{ text, size: 28 }] }],
+  });
+
+  it("标题与文本块未被形状覆盖：标题在画布上、文本块在画布下，DOM 顺序正确", async () => {
+    invokeMock.mockResolvedValue([
+      {
+        title: "页标题",
+        blocks: ["正文甲", "正文乙"],
+        width: 12192000,
+        height: 6858000,
+        shapes: [shape("形状自带文本")],
+      },
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/uncovered.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="pptx-title"]')).not.toBeNull(),
+    );
+    const slide = container.querySelector(
+      '[data-testid="pptx-slide"]',
+    ) as HTMLElement;
+    const title = slide.querySelector('[data-testid="pptx-title"]')!;
+    const canvas = slide.querySelector('[data-testid="pptx-slide-canvas"]')!;
+    const blocks = Array.from(
+      slide.querySelectorAll('[data-testid="pptx-block"]'),
+    );
+    expect(title.textContent).toBe("页标题");
+    expect(blocks.map((b) => b.textContent)).toEqual(["正文甲", "正文乙"]);
+    // 顺序：标题 → 画布 → 文本块。
+    expect(
+      title.compareDocumentPosition(canvas) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    for (const b of blocks) {
+      expect(
+        canvas.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  it("标题与形状段落文本完全一致：不渲染标题条（去重，不重复显示）", async () => {
+    invokeMock.mockResolvedValue([
+      {
+        title: "同名标题",
+        blocks: [],
+        width: 12192000,
+        height: 6858000,
+        shapes: [shape("同名标题")],
+      },
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/dup-title.pptx" />);
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-testid="pptx-slide-canvas"]'),
+      ).not.toBeNull(),
+    );
+    expect(container.querySelector('[data-testid="pptx-title"]')).toBeNull();
+  });
+
+  it("文本块与形状段落文本一致：不重复渲染该块", async () => {
+    invokeMock.mockResolvedValue([
+      {
+        title: "页标题",
+        blocks: ["形状内文本", "独立块"],
+        width: 12192000,
+        height: 6858000,
+        shapes: [shape("形状内文本")],
+      },
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/dup-block.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="pptx-block"]')).not.toBeNull(),
+    );
+    const blocks = Array.from(
+      container.querySelectorAll('[data-testid="pptx-block"]'),
+    ).map((b) => b.textContent);
+    expect(blocks).toEqual(["独立块"]);
+  });
+});
+
+describe("PptxViewer 高保真预览（LibreOffice 可选包）", () => {
+  const HIFI_SLIDE: PptxSlide = {
+    title: "封面",
+    blocks: [],
+    width: 12192000,
+    height: 6858000,
+    shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000 }],
+  };
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+    __clearPptxSlideCacheForTests();
+  });
+
+  it("detect 返回路径：按钮出现；点击转换成功派发 open-document-path", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([HIFI_SLIDE]);
+      if (cmd === "detect_libreoffice") return Promise.resolve("/usr/bin/soffice");
+      if (cmd === "convert_pptx_hifi") return Promise.resolve("/tmp/x.pdf");
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const received: string[] = [];
+    const onOpen = (e: Event) =>
+      received.push((e as CustomEvent<string>).detail);
+    window.addEventListener("open-document-path", onOpen);
+    try {
+      const { getByTestId } = render(<PptxViewer filePath="/tmp/hifi.pptx" />);
+      await waitFor(() => expect(getByTestId("pptx-hifi")).toBeTruthy());
+      getByTestId("pptx-hifi").click();
+      await waitFor(() => expect(received).toContain("/tmp/x.pdf"));
+      expect(invokeMock).toHaveBeenCalledWith("convert_pptx_hifi", {
+        path: "/tmp/hifi.pptx",
+      });
+      await waitFor(() =>
+        expect(getByTestId("pptx-hifi").textContent).toBe("高保真预览"),
+      );
+    } finally {
+      window.removeEventListener("open-document-path", onOpen);
+    }
+  });
+
+  it("转换中：按钮禁用并显示「转换中…」", async () => {
+    let release: (v: string) => void = () => {};
+    const pending = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([HIFI_SLIDE]);
+      if (cmd === "detect_libreoffice") return Promise.resolve("/usr/bin/soffice");
+      if (cmd === "convert_pptx_hifi") return pending;
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { getByTestId } = render(<PptxViewer filePath="/tmp/hifi.pptx" />);
+    await waitFor(() => expect(getByTestId("pptx-hifi")).toBeTruthy());
+    getByTestId("pptx-hifi").click();
+    await waitFor(() => {
+      const btn = getByTestId("pptx-hifi") as HTMLButtonElement;
+      expect(btn.disabled).toBe(true);
+      expect(btn.textContent).toBe("转换中…");
+    });
+    release("/tmp/x.pdf");
+  });
+
+  it("detect 返回 null：按钮不出现", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([HIFI_SLIDE]);
+      if (cmd === "detect_libreoffice") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { container, queryByTestId } = render(
+      <PptxViewer filePath="/tmp/hifi.pptx" />,
+    );
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="pptx-slide-canvas"]')).not.toBeNull(),
+    );
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.some(
+          (args) => args[0] === "detect_libreoffice",
+        ),
+      ).toBe(true),
+    );
+    expect(queryByTestId("pptx-hifi")).toBeNull();
+  });
+
+  it("纯文本 deck（无形状）+ detect 返回路径：按钮仍出现", async () => {
+    const TEXT_ONLY_SLIDE: PptxSlide = {
+      title: "纯文本页",
+      blocks: ["只有标题与正文，没有形状"],
+      width: 12192000,
+      height: 6858000,
+    };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([TEXT_ONLY_SLIDE]);
+      if (cmd === "detect_libreoffice") return Promise.resolve("/usr/bin/soffice");
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { getByTestId, queryByTestId } = render(
+      <PptxViewer filePath="/tmp/text-only.pptx" />,
+    );
+    await waitFor(() => expect(getByTestId("pptx-hifi")).toBeTruthy());
+    expect(getByTestId("pptx-hifi").textContent).toBe("高保真预览");
+    expect(queryByTestId("pptx-present")).toBeNull();
+    expect(queryByTestId("pptx-thumbnail-toggle")).toBeNull();
+  });
+
+  it("纯文本 deck（无形状）+ detect 返回 null：按钮不出现", async () => {
+    const TEXT_ONLY_SLIDE: PptxSlide = {
+      title: "纯文本页",
+      blocks: ["只有标题与正文，没有形状"],
+      width: 12192000,
+      height: 6858000,
+    };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([TEXT_ONLY_SLIDE]);
+      if (cmd === "detect_libreoffice") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { container, queryByTestId } = render(
+      <PptxViewer filePath="/tmp/text-only-off.pptx" />,
+    );
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="pptx-slide"]')).not.toBeNull(),
+    );
+    await waitFor(() =>
+      expect(
+        invokeMock.mock.calls.some(
+          (args) => args[0] === "detect_libreoffice",
+        ),
+      ).toBe(true),
+    );
+    expect(queryByTestId("pptx-hifi")).toBeNull();
+  });
+
+  it("转换失败：提示可读错误并清除加载态", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([HIFI_SLIDE]);
+      if (cmd === "detect_libreoffice") return Promise.resolve("/usr/bin/soffice");
+      if (cmd === "convert_pptx_hifi") return Promise.reject("转换超时");
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { getByTestId, container } = render(
+      <PptxViewer filePath="/tmp/hifi.pptx" />,
+    );
+    await waitFor(() => expect(getByTestId("pptx-hifi")).toBeTruthy());
+    getByTestId("pptx-hifi").click();
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-media-notice")?.textContent).toBe(
+        "转换超时",
+      ),
+    );
+    expect(
+      (getByTestId("pptx-hifi") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(getByTestId("pptx-hifi").textContent).toBe("高保真预览");
   });
 });

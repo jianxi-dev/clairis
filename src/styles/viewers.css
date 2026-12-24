@@ -745,6 +745,19 @@
   border-bottom: 0;
 }
 
+/* 结构化页的标题 / 文本块条（#3012）：画布上方标题、下方正文，需与画布留白。 */
+.pptx-slide-structured .pptx-title {
+  margin-top: 0.8em;
+}
+
+.pptx-slide-structured .pptx-block {
+  margin-bottom: 0;
+}
+
+.pptx-slide-structured .pptx-block:last-child {
+  margin-bottom: 1.5em;
+}
+
 .pptx-slide-number {
   margin-bottom: 0.3rem;
   color: var(--viewer-ink-3);
