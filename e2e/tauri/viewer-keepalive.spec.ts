@@ -180,24 +180,31 @@ test("图片查看器切走再切回复用同一 img 节点；HTML iframe 不重
     .locator('[data-testid="pane-idle"] iframe, iframe')
     .first();
   await expect(frame).toHaveCount(1, { timeout: 10000 });
-  await page.evaluate(() => {
-    (window as unknown as StoreWindow).__keepAliveNode__ =
-      document.querySelector('[data-testid="image-preview-img"]');
-  });
+  // #3192：非活动图片层按需卸载原图释放 35MP 位图，切回重挂；常驻的是查看器壳，
+  // 不是原图 img 节点。记录壳节点（keep-alive 层）作同一性断言。
+  await page.evaluate(
+    (tabId) => {
+      (window as unknown as StoreWindow).__keepAliveNode__ = document.querySelector(
+        `[data-keep-alive-tab="${tabId}"] [data-testid="image-preview-scroll"]`,
+      );
+    },
+    idImg,
+  );
 
   await switchTab(page, idImg);
   await expect(keepAlive(page, idImg)).toHaveAttribute(
     "data-keep-alive-active",
     "true",
   );
-  const sameImg = await page.evaluate(() => {
+  const sameShell = await page.evaluate(() => {
     const w = window as unknown as StoreWindow;
     return (
-      document.querySelector('[data-testid="image-preview-img"]') ===
-      w.__keepAliveNode__
+      document.querySelector(
+        '[data-testid="image-preview-scroll"]',
+      ) === w.__keepAliveNode__
     );
   });
-  expect(sameImg).toBe(true);
+  expect(sameShell).toBe(true);
 
   // 图片页签活动时，HTML 页签帧仍在 DOM（隐藏未卸载）。
   await expect(keepAlive(page, idHtml)).toHaveCount(1);
