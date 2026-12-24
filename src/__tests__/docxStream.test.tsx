@@ -379,7 +379,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     expect(order.slice(0, 3)).toEqual([0, 1, 2]);
   });
 
-  it("滚动补片：持续滚动期间视口片立即挂载（不等停手恢复）", async () => {
+  it("滚动补片：持续滚动期间视口片也等停手恢复才挂载（#3201）", async () => {
     mockStream({
       docx_stream_manifest: () =>
         Promise.resolve(
@@ -410,25 +410,24 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     });
     scroller.scrollTop = 4200;
     scroller.dispatchEvent(new Event("scroll"));
-    // 持续滚动（每 40ms 一次，<250ms resume 宽限）：暂停门禁一直被重置，
-    // 下一个未挂载片（片 1）仍应在滚动过程中挂载，而不是等停手后才挂。
+    // #3201：视口片不再绕过交互暂停。持续滚动（每 40ms 一次，<250ms resume
+    // 宽限）期间片 1 不得挂载；停手满 250ms 后由 resume 定时器挂载。
     const keepScrolling = setInterval(
       () => scroller.dispatchEvent(new Event("scroll")),
       40,
     );
-    try {
-      await waitFor(
-        () => {
-          expect(container.querySelector('[data-slice="1"]')).not.toBeNull();
-        },
-        { timeout: 1500 },
-      );
-    } finally {
-      clearInterval(keepScrolling);
-    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(container.querySelector('[data-slice="1"]')).toBeNull();
+    clearInterval(keepScrolling);
+    await waitFor(
+      () => {
+        expect(container.querySelector('[data-slice="1"]')).not.toBeNull();
+      },
+      { timeout: 1500 },
+    );
   });
 
-  it("滚动补片：排队片在途时滚动，在途片完成后视口片先挂", async () => {
+  it("滚动补片：排队片在途时滚动，在途片完成后按序续挂（#3201 不再插队）", async () => {
     let releaseSlice1: (v: ArrayBuffer) => void = () => {};
     const slice1Gate = new Promise<ArrayBuffer>((resolve) => {
       releaseSlice1 = resolve;
@@ -478,15 +477,19 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     );
     try {
       releaseSlice1(fixtureBytes.slice().buffer);
-      await waitFor(
-        () => {
-          expect(container.querySelector('[data-slice="2"]')).not.toBeNull();
-        },
-        { timeout: 2000 },
-      );
+      // #3201：在途片 1 完成后视口片 2 已入队，但暂停门禁期间不得挂载；
+      // 停手满 250ms 的 resume 定时器才挂。
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(container.querySelector('[data-slice="2"]')).toBeNull();
     } finally {
       clearInterval(keepScrolling);
     }
+    await waitFor(
+      () => {
+        expect(container.querySelector('[data-slice="2"]')).not.toBeNull();
+      },
+      { timeout: 2000 },
+    );
     const order = invokeMock.mock.calls
       .filter(([c]) => c === "docx_stream_slice")
       .map(([, a]) => (a as { index?: number } | undefined)?.index);

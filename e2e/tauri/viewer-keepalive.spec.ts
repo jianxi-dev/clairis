@@ -317,3 +317,51 @@ test("docx 不被 LRU 挤出（切多个查看器页签后仍常驻不重载）"
   expect(same).toBe(true);
   await page.screenshot({ path: path.join(ART, "06-docx-lru-pin.png") });
 });
+
+test("图片层也不被 LRU 挤出（切多个 md 页签后图片层节点同一）", async ({
+  page,
+}) => {
+  await boot(page);
+  const idImg = await openFile(page, "/Users/test/ka-pin-pic.png");
+  await expect(
+    page.getByTestId("image-preview-scroll"),
+  ).toBeVisible({ timeout: 15000 });
+  await page.evaluate(
+    (tabId) => {
+      const w = window as unknown as StoreWindow;
+      w.__keepAliveNode__ = document.querySelector(
+        `[data-keep-alive-tab="${tabId}"] [data-testid="image-preview-scroll"]`,
+      );
+    },
+    idImg,
+  );
+
+  // 再访问 4 个 md 查看器页签：超过每面板 4 个上限。#3201：图片层与 docx 一样
+  // 免 LRU 淘汰（重挂 = 占位 + 预览/全图解码窗口），应挤掉最旧的 md 预览。
+  const others: string[] = [];
+  others.push(
+    await openFile(page, "/Users/test/ka-pin-pic-1.md", "# 一"),
+    await openFile(page, "/Users/test/ka-pin-pic-2.md", "# 二"),
+    await openFile(page, "/Users/test/ka-pin-pic-3.md", "# 三"),
+    await openFile(page, "/Users/test/ka-pin-pic-4.md", "# 四"),
+  );
+  for (const id of others) {
+    await switchTab(page, id);
+    await expect(keepAlive(page, id)).toHaveCount(1);
+  }
+
+  await switchTab(page, idImg);
+  await expect(keepAlive(page, idImg)).toHaveAttribute(
+    "data-keep-alive-active",
+    "true",
+  );
+  const same = await page.evaluate((tabId) => {
+    const w = window as unknown as StoreWindow;
+    const now = document.querySelector(
+      `[data-keep-alive-tab="${tabId}"] [data-testid="image-preview-scroll"]`,
+    );
+    return now !== null && now === w.__keepAliveNode__;
+  }, idImg);
+  expect(same).toBe(true);
+  await page.screenshot({ path: path.join(ART, "07-image-lru-pin.png") });
+});

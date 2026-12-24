@@ -175,7 +175,9 @@ export default function DocxViewer({
   const idleCancelRef = useRef<(() => void) | null>(null);
   const interactionPauseRef = useRef(false);
   const mountedRef = useRef<Set<number>>(new Set());
-  /** 滚动命中的视口片：插到队首且不受交互暂停门禁限制（挂出即清）。 */
+  /** #3201：激活恢复的延迟定时器（隐藏 / 卸载 / 路径切换时清掉）。 */
+  const activationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 滚动命中的视口片：插到队首，与批量挂载同受交互暂停门禁（停手后挂出即清，#3201）。 */
   const prioritySliceRef = useRef<number | null>(null);
   /** 结构单元（锚点/表格版面/大纲）晚到时就地补齐已挂载片；由 backfillStructure 同步。 */
   const backfillStructureRef = useRef<() => void>(() => {});
@@ -199,6 +201,28 @@ export default function DocxViewer({
       log.warn("DocxViewer", "构建 docx 大纲失败", e);
       setOutline([]);
     }
+  }, []);
+
+  // #3201：每挂一片都同步 rebuildOutline 会全量重扫容器（19 万节点下数千个
+  // <p> textContent 读取），片挂载后主线程卡顿累积。改为合并延迟调度：同一时刻
+  // 只留一个待处理重建，排到空闲窗口执行；路径切换 / 卸载时取消。
+  const outlineRebuildPendingRef = useRef(false);
+  const outlineRebuildCancelRef = useRef<(() => void) | null>(null);
+  const scheduleOutlineRebuild = useCallback(() => {
+    if (outlineRebuildPendingRef.current) return;
+    outlineRebuildPendingRef.current = true;
+    outlineRebuildCancelRef.current = scheduleIdle(() => {
+      outlineRebuildCancelRef.current = null;
+      outlineRebuildPendingRef.current = false;
+      const container = containerRef.current;
+      if (!container) return;
+      rebuildOutline(container);
+    });
+  }, [rebuildOutline]);
+  const cancelOutlineRebuild = useCallback(() => {
+    outlineRebuildCancelRef.current?.();
+    outlineRebuildCancelRef.current = null;
+    outlineRebuildPendingRef.current = false;
   }, []);
 
   // 把已就绪的结构单元应用到某一片（锚点 + 表格版面）；units 未就绪时无操作。
@@ -235,8 +259,8 @@ export default function DocxViewer({
       if (!el) continue;
       applyUnitsToSliceElement(el, slice.index);
     }
-    rebuildOutline(container);
-  }, [applyUnitsToSliceElement, rebuildOutline]);
+    scheduleOutlineRebuild();
+  }, [applyUnitsToSliceElement, scheduleOutlineRebuild]);
 
   useEffect(() => {
     backfillStructureRef.current = backfillStructure;
@@ -283,7 +307,7 @@ export default function DocxViewer({
         mountedRef.current.add(index);
         // 仅当渲染时结构单元尚未就绪、渲染完成时已到达，才补锚点/表格版面。
         if (!renderedWithUnits && host) applyUnitsToSliceElement(host, index);
-        rebuildOutline(container);
+        scheduleOutlineRebuild();
       } catch (e: unknown) {
         // 渲染到一半失败：移除半成品片容器，避免空白 / 残缺区块残留。
         host?.remove();
@@ -295,7 +319,7 @@ export default function DocxViewer({
         if (token === renderToken.current) sliceMountingRef.current = false;
       }
     },
-    [applyUnitsToSliceElement, filePath, rebuildOutline],
+    [applyUnitsToSliceElement, filePath, scheduleOutlineRebuild],
   );
 
   const pumpSliceQueueRef = useRef<() => void>(() => {});
@@ -303,10 +327,10 @@ export default function DocxViewer({
   const pumpSliceQueue = useCallback(() => {
     // 页签不可见（keep-alive 隐藏）时整体暂停：不在后台抢主线程（#3156）。
     if (!activeRef.current) return;
-    // 视口补片（prioritySliceRef）不受交互暂停限制；批量挂载在交互期间暂停，
-    // 停手后由 resume 定时器恢复。
-    if (prioritySliceRef.current === null && interactionPauseRef.current)
-      return;
+    // #3201：视口补片与批量挂载同样受交互暂停门禁。原实现让视口片绕过暂停，
+    // 慢速滚动时 ~0.4s 的片渲染直接卡住主线程（真机滚动卡顿）；改为排队后
+    // 等 250ms 停手由 resume 定时器挂载，滚动更顺。
+    if (interactionPauseRef.current) return;
     if (sliceMountingRef.current) return;
     let next: number | undefined;
     while (sliceQueueRef.current.length > 0) {
@@ -355,24 +379,50 @@ export default function DocxViewer({
     sliceMountingRef.current = false;
     interactionPauseRef.current = false;
     prioritySliceRef.current = null;
-  }, []);
+    if (activationTimerRef.current) {
+      clearTimeout(activationTimerRef.current);
+      activationTimerRef.current = null;
+    }
+    cancelOutlineRebuild();
+  }, [cancelOutlineRebuild]);
 
   // 活动态切换（keep-alive 隐藏 / 显示）：隐藏立即取消后续分片调度（在途片完成
   // 后也不再续排，见 pumpSliceQueue）；重新可见时续挂未挂载片（#3156）。
+  // #3201：重新激活先等 ~300ms 再调度——后台分片若与点击/切页签同时恢复，
+  // 首片 ~0.4s 渲染会挡住这些交互（真机「点击其他文档也卡」）。
   useEffect(() => {
     if (!active) {
       idleCancelRef.current?.();
       idleCancelRef.current = null;
+      if (activationTimerRef.current) {
+        clearTimeout(activationTimerRef.current);
+        activationTimerRef.current = null;
+      }
       return;
     }
     const manifest = manifestRef.current;
     if (!manifest || manifest.slices.length <= 1) return;
-    if (sliceQueueRef.current.some((i) => !mountedRef.current.has(i))) {
-      idleCancelRef.current?.();
-      idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
-    } else {
-      startSliceProgression();
+    if (activationTimerRef.current) {
+      clearTimeout(activationTimerRef.current);
     }
+    activationTimerRef.current = setTimeout(() => {
+      activationTimerRef.current = null;
+      if (!activeRef.current) return;
+      if (sliceQueueRef.current.some((i) => !mountedRef.current.has(i))) {
+        idleCancelRef.current?.();
+        idleCancelRef.current = scheduleIdle(() =>
+          pumpSliceQueueRef.current(),
+        );
+      } else {
+        startSliceProgression();
+      }
+    }, 300);
+    return () => {
+      if (activationTimerRef.current) {
+        clearTimeout(activationTimerRef.current);
+        activationTimerRef.current = null;
+      }
+    };
   }, [active, startSliceProgression]);
 
   // 第二阶段：容器就位后渲染。片 0（或回退全量）走既有管线即首帧。
@@ -603,11 +653,13 @@ export default function DocxViewer({
       // 片 0 首帧尚未完成时只暂停，不抢首帧渲染；首帧完成后再按视口补片。
       if (!mountedRef.current.has(0)) return;
       // #3179：未挂载片没有高度，不能用「已挂载高度比例 × 全文档块数」估算目标
-      //（滚一点就跳到尾部片、中间永远不挂 → 空白）。改为：滚近底部时优先挂
-      // 下一个未挂载片（按文档顺序），持续滚动逐片补齐，避免跳号与空白。
+      //（滚一点就跳到尾部片、中间永远不挂 → 空白）。改为：距底部 1.5 屏高内
+      // 就优先挂下一个未挂载片（按文档顺序），持续滚动逐片补齐，避免跳号与空白。
+      // #3201：边距放大到 1.5 屏高，让用户到达边缘前就把下一片排队（配合暂停
+      // 门禁，片在停手后的空闲窗口挂载，不再贴着视口边缘抢主线程）。
       const nearBottom =
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
-        Math.max(200, Math.round(scroller.clientHeight * 0.6));
+        Math.max(200, Math.round(scroller.clientHeight * 1.5));
       if (!nearBottom) return;
       const next = manifest.slices.find(
         (s) => !mountedRef.current.has(s.index),

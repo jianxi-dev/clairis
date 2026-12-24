@@ -736,12 +736,18 @@ function ContentArea({
     if (at >= 0) liveKeptIds.splice(at, 1);
     liveKeptIds.push(activeViewerTabId);
   }
-  // #3199：docx 重挂 = 19 万节点重建（回首页 + 重挂抖动），LRU 淘汰跳过 docx，
-  // 优先挤最旧的非 docx；docx 只受每面板 1 个的专用上限约束。
+  // #3199/#3201：docx 重挂 = 19 万节点重建（回首页 + 重挂抖动），图片层重挂 =
+  // 占位 + 预览/全图解码窗口——两者都免 LRU 淘汰。优先挤最旧的轻量查看器
+  // （md 预览等），没有轻量可挤时才挤非 docx 的重型（xlsx/pptx 等）；docx 与
+  // image 只受各自专用上限约束。
   while (liveKeptIds.length > KEEP_ALIVE_VIEWER_MAX) {
-    const idx = liveKeptIds.findIndex(
-      (id) => tabs[id]?.fileKind !== "docx",
-    );
+    let idx = liveKeptIds.findIndex((id) => {
+      const kind = tabs[id]?.fileKind;
+      return kind !== "docx" && kind !== "image";
+    });
+    if (idx < 0) {
+      idx = liveKeptIds.findIndex((id) => tabs[id]?.fileKind !== "docx");
+    }
     if (idx < 0) break;
     liveKeptIds.splice(idx, 1);
   }
@@ -786,6 +792,83 @@ function ContentArea({
   const bindDocxLayer = useCallback((el: HTMLDivElement | null) => {
     setDocxLayerEl((prev) => (prev === el ? prev : el));
   }, []);
+
+  // #3201：DEV-only 生命周期探针。真机「docx 仍偶发重载 / 滚动跳顶部」无探针
+  // 日志（/tmp/biaoyue-blank.log 缺失），无法复现重挂路径。这里把 docx / image
+  // 常驻层的挂载、激活翻转、滚动位置变化追加到 /tmp/biaoyue-viewer.log，下次
+  // 真机复现即可定位。写法同 PreviewView 的空白探针（open_file_direct + save_file
+  // 追加），全 try/catch 吞错，绝不影响主流程。
+  const viewerLogRef = useRef(
+    (line: Record<string, unknown>): void => {
+      if (!import.meta.env.DEV) return;
+      const payload = JSON.stringify({ t: Date.now(), ...line });
+      void (async () => {
+        try {
+          const existing = await invoke<{ content?: string }>(
+            "open_file_direct",
+            { path: "/tmp/biaoyue-viewer.log" },
+          ).catch(() => null);
+          const prev = existing?.content ?? "";
+          await invoke("save_file", {
+            path: "/tmp/biaoyue-viewer.log",
+            content: `${prev}${payload}\n`,
+          });
+        } catch {
+          /* 落盘失败静默 */
+        }
+      })();
+    },
+  );
+  useEffect(() => {
+    viewerLogRef.current({
+      ev: "docx-kept",
+      id: docxKeptId,
+      active: docxActive,
+      scrollTop: docxLayerEl?.scrollTop ?? null,
+    });
+  }, [docxKeptId, docxActive, docxLayerEl]);
+  useEffect(() => {
+    const writeLog = viewerLogRef.current;
+    return () => {
+      writeLog({
+        ev: "docx-kept",
+        id: null,
+        active: false,
+        scrollTop: null,
+      });
+    };
+  }, []);
+  useEffect(() => {
+    if (!docxKeptId) return;
+    viewerLogRef.current({
+      ev: "docx-active",
+      active: docxActive,
+      scrollTop: docxLayerEl?.scrollTop ?? null,
+      scrollHeight: docxLayerEl?.scrollHeight ?? null,
+    });
+  }, [docxActive, docxKeptId, docxLayerEl]);
+  const imageKeptKey = imageKeptIds.join(",");
+  const prevImageKeptKeyRef = useRef(imageKeptKey);
+  useEffect(() => {
+    viewerLogRef.current({
+      ev: "image-kept",
+      ids: imageKeptKey,
+      active: activeImageKeptId,
+    });
+    if (prevImageKeptKeyRef.current === imageKeptKey) return;
+    const prevIds = prevImageKeptKeyRef.current
+      ? prevImageKeptKeyRef.current.split(",")
+      : [];
+    for (const id of imageKeptIds) {
+      if (!prevIds.includes(id)) viewerLogRef.current({ ev: "image-mount", id });
+    }
+    for (const id of prevIds) {
+      if (!imageKeptIds.includes(id)) {
+        viewerLogRef.current({ ev: "image-unmount", id });
+      }
+    }
+    prevImageKeptKeyRef.current = imageKeptKey;
+  }, [imageKeptKey, imageKeptIds, activeImageKeptId]);
   // 预览态媒体拖宽回调按页签 id 稳定缓存（keep-alive 多实例下不能每次渲染换函数，
   // 否则 ZoomablePreview 的 hydrate effect 会被反复触发）。
   const mediaResizeHandlersRef = useRef(
@@ -993,6 +1076,51 @@ function ContentArea({
       if (timer) clearTimeout(timer);
     };
   }, [docxLayerEl, docxKeptId]);
+
+  // #3201：docx 层偶发回到顶部（真机「滚动有时跳到顶部」，无探针日志）。
+  // 常规恢复 effect 只在首次激活跑一次；这条守卫覆盖「层已激活但 scrollTop
+  // 被重置为 0」：每次激活仅一次，store 有保存位置且内容高度足够时回填。
+  const docxScrollGuardRef = useRef(false);
+  useEffect(() => {
+    if (!docxActive) {
+      docxScrollGuardRef.current = false;
+      return;
+    }
+    if (docxScrollGuardRef.current) return;
+    const el = docxLayerEl;
+    if (!el || !docxKeptId || !tab?.path || tab.id !== docxKeptId) return;
+    if (el.scrollTop !== 0) {
+      docxScrollGuardRef.current = true;
+      return;
+    }
+    const record = useStore.getState().scrollPositions[tab.path];
+    const target = resolveScrollTarget(
+      record,
+      el.scrollHeight,
+      el.clientHeight,
+    );
+    if (target === null || target <= 0) {
+      docxScrollGuardRef.current = true;
+      return;
+    }
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const apply = () => {
+      if (!el.isConnected) return;
+      const max = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (max >= target || tries >= 3) {
+        if (max >= target) el.scrollTop = target;
+        docxScrollGuardRef.current = true;
+        return;
+      }
+      tries += 1;
+      timer = setTimeout(apply, 300);
+    };
+    apply();
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [docxActive, docxLayerEl, docxKeptId, tab?.id, tab?.path]);
 
   // docx 层首次激活时恢复上次滚动位置（内容高度未就绪时重试几次）。
   const restoredDocxTabRef = useRef<string | null>(null);
