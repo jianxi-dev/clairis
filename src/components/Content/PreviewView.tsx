@@ -1169,7 +1169,7 @@ interface ZoomProbeFrame {
  */
 function useZoomProbe(
   stageRef: React.RefObject<HTMLDivElement | null>,
-  imgRef: React.RefObject<HTMLImageElement | null>,
+  boxRef: React.RefObject<HTMLElement | null>,
 ) {
   const framesRef = useRef<ZoomProbeFrame[]>([]);
   const startedAtRef = useRef(0);
@@ -1179,8 +1179,8 @@ function useZoomProbe(
     (scale: number): void => {
       if (!zoomProbeEnabled()) return;
       const stage = stageRef.current;
-      const img = imgRef.current;
-      if (!stage || !img) return;
+      const box = boxRef.current;
+      if (!stage || !box) return;
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       framesRef.current = [];
       startedAtRef.current = performance.now();
@@ -1198,8 +1198,8 @@ function useZoomProbe(
         framesRef.current.push({
           t: Math.round(elapsed),
           scale,
-          imgW: img.offsetWidth,
-          imgH: img.offsetHeight,
+          imgW: box.offsetWidth,
+          imgH: box.offsetHeight,
           scrollLeft: Math.round(stage.scrollLeft * 100) / 100,
           scrollTop: Math.round(stage.scrollTop * 100) / 100,
           clientW: stage.clientWidth,
@@ -1209,7 +1209,7 @@ function useZoomProbe(
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [stageRef, imgRef],
+    [stageRef, boxRef],
   );
 
   useEffect(
@@ -1253,7 +1253,9 @@ function ImageViewer({
   const fullscreen = mode === "fullscreen";
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
+  // 图片盒（原图/预览层的共同父级，尺寸与显示中的 img 一致）：缩放几何/手势/
+  // 探针统一用它，双 img 叠层下不再依赖会消失的某个 img 元素（#3185）。
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const [naturalSize, setNaturalSize] = useState<{
     width: number;
     height: number;
@@ -1279,11 +1281,14 @@ function ImageViewer({
   const [fullReady, setFullReady] = useState(false);
   // 应用切回可见：先显示占位两帧，避免大位图重合成黑屏直出。
   const [appReturning, setAppReturning] = useState(false);
+  // 微缩图（240px）：应用切回/重解码期间的即时兜底层（几十 KB，解码即时）。
+  const [tinySrc, setTinySrc] = useState<string | null>(null);
   const previewEpochRef = useRef(0);
   useEffect(() => {
     previewEpochRef.current += 1;
     const epoch = previewEpochRef.current;
     setPreviewSrc(null);
+    setTinySrc(null);
     setPreviewReady(false);
     setPreviewResolved(!isTauriEnv());
     if (!isTauriEnv()) return;
@@ -1302,6 +1307,15 @@ function ImageViewer({
       .catch(() => {
         if (epoch !== previewEpochRef.current) return;
         setPreviewResolved(true);
+      });
+    // 微缩图独立请求（240px；与主预览并行，失败静默）。
+    void invoke<string | null>("read_image_preview", { path, maxWidth: 240 })
+      .then((res) => {
+        if (epoch !== previewEpochRef.current) return;
+        if (res) setTinySrc(convertFileSrc(res));
+      })
+      .catch(() => {
+        /* 无微缩图保持无兜底层 */
       });
   }, [path]);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
@@ -1359,7 +1373,7 @@ function ImageViewer({
   const thumbItemsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const thumbGridRef = useRef<HTMLDivElement | null>(null);
   const [thumbCols, setThumbCols] = useState(1);
-  const beginZoomProbe = useZoomProbe(containerRef, imgRef);
+  const beginZoomProbe = useZoomProbe(containerRef, wrapperRef);
   scaleRef.current = scale;
   rotationRef.current = rotation;
 
@@ -1432,19 +1446,19 @@ function ImageViewer({
     (nextScale: number): void => {
       const clamped = clampViewerScale(nextScale);
       const stage = containerRef.current;
-      const img = imgRef.current;
-      if (!stage || !img) {
+      const box = wrapperRef.current;
+      if (!stage || !box) {
         setScale(clamped);
         beginZoomProbe(clamped);
         return;
       }
-      const imgW = img.offsetWidth;
-      const imgH = img.offsetHeight;
+      const imgW = box.offsetWidth;
+      const imgH = box.offsetHeight;
       if (imgW > 0 && imgH > 0) {
         zoomAnchorRef.current = {
           fx:
-            (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) / imgW,
-          fy: (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) / imgH,
+            (stage.scrollLeft + stage.clientWidth / 2 - box.offsetLeft) / imgW,
+          fy: (stage.scrollTop + stage.clientHeight / 2 - box.offsetTop) / imgH,
           imgW,
           imgH,
         };
@@ -1462,13 +1476,13 @@ function ImageViewer({
   // 避免旋转等后续更新复用旧锚点。
   useLayoutEffect(() => {
     const stage = containerRef.current;
-    const img = imgRef.current;
-    if (!stage || !img) return;
+    const box = wrapperRef.current;
+    if (!stage || !box) return;
     if (gestureCleanupRef.current) {
       gestureCleanupRef.current = false;
-      img.style.transform = "";
-      img.style.transformOrigin = "";
-      img.classList.remove(IMAGE_VIEW_PINCHING_CLASS);
+      box.style.transform = "";
+      box.style.transformOrigin = "";
+      box.classList.remove(IMAGE_VIEW_PINCHING_CLASS);
       setPinching(false);
     }
     const commitTarget = gestureCommitTargetRef.current;
@@ -1480,17 +1494,17 @@ function ImageViewer({
     const anchor = zoomAnchorRef.current;
     zoomAnchorRef.current = null;
     if (!anchor) return;
-    const imgW = img.offsetWidth;
-    const imgH = img.offsetHeight;
+    const imgW = box.offsetWidth;
+    const imgH = box.offsetHeight;
     if (imgW <= 0 || imgH <= 0) return;
     const maxLeft = Math.max(0, stage.scrollWidth - stage.clientWidth);
     const maxTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
     const nextLeft = clampScroll(
-      img.offsetLeft + anchor.fx * imgW - stage.clientWidth / 2,
+      box.offsetLeft + anchor.fx * imgW - stage.clientWidth / 2,
       maxLeft,
     );
     const nextTop = clampScroll(
-      img.offsetTop + anchor.fy * imgH - stage.clientHeight / 2,
+      box.offsetTop + anchor.fy * imgH - stage.clientHeight / 2,
       maxTop,
     );
     stage.scrollLeft = nextLeft;
@@ -1608,11 +1622,11 @@ function ImageViewer({
       gestureGeoRef.current = null;
       gestureCleanupRef.current = true;
       setPinching(false);
-      const img = imgRef.current;
-      if (img) {
-        img.style.transform = "";
-        img.style.transformOrigin = "";
-        img.classList.remove(IMAGE_VIEW_PINCHING_CLASS);
+      const box = wrapperRef.current;
+      if (box) {
+        box.style.transform = "";
+        box.style.transformOrigin = "";
+        box.classList.remove(IMAGE_VIEW_PINCHING_CLASS);
       }
       zoomAnchorRef.current = null;
       setScale(1);
@@ -1715,11 +1729,11 @@ function ImageViewer({
       if (!isInside(event.target)) return;
       event.preventDefault();
       const stage = containerRef.current;
-      const img = imgRef.current;
+      const box = wrapperRef.current;
       gestureStartScaleRef.current = scaleRef.current;
       gestureActiveRef.current = true;
       gesturePendingScaleRef.current = scaleRef.current;
-      if (stage && img && img.offsetWidth > 0 && img.offsetHeight > 0) {
+      if (stage && box && box.offsetWidth > 0 && box.offsetHeight > 0) {
         const contentW = stage.clientWidth - 32;
         const contentH = stage.clientHeight - 32;
         gestureGeoRef.current = {
@@ -1730,24 +1744,23 @@ function ImageViewer({
           contentH,
           clientW: stage.clientWidth,
           clientH: stage.clientHeight,
-          layoutLeft: img.offsetLeft,
-          layoutTop: img.offsetTop,
+          layoutLeft: box.offsetLeft,
+          layoutTop: box.offsetTop,
           scrollLeftAtStart: stage.scrollLeft,
           scrollTopAtStart: stage.scrollTop,
           fx:
-            (stage.scrollLeft + stage.clientWidth / 2 - img.offsetLeft) /
-            img.offsetWidth,
+            (stage.scrollLeft + stage.clientWidth / 2 - box.offsetLeft) /
+            box.offsetWidth,
           fy:
-            (stage.scrollTop + stage.clientHeight / 2 - img.offsetTop) /
-            img.offsetHeight,
-          imgW: img.offsetWidth,
+            (stage.scrollTop + stage.clientHeight / 2 - box.offsetTop) /
+            box.offsetHeight,
+          imgW: box.offsetWidth,
         };
       } else {
         gestureGeoRef.current = null;
       }
-      if (img) {
-        img.classList.add(IMAGE_VIEW_PINCHING_CLASS);
-        img.style.transformOrigin = "0 0";
+      if (box) {
+        box.classList.add(IMAGE_VIEW_PINCHING_CLASS);
       }
       setPinching(true);
     };
@@ -1761,9 +1774,9 @@ function ImageViewer({
       if (gestureRafRef.current !== null) return;
       gestureRafRef.current = requestAnimationFrame(() => {
         gestureRafRef.current = null;
-        const img = imgRef.current;
+        const box = wrapperRef.current;
         const geo = gestureGeoRef.current;
-        if (!img || !geo) return;
+        if (!box || !geo) return;
         const target = computePinchTarget(
           gesturePendingScaleRef.current,
           geo.baseW,
@@ -1782,7 +1795,8 @@ function ImageViewer({
           geo.imgW,
         );
         gestureTargetRef.current = target;
-        img.style.transform = `translate(${target.tx}px, ${target.ty}px) scale(${target.r}) rotate(${geo.rotation}deg)`;
+        // 只在包装层上做 translate/scale（内部 img 已带 rotate；再叠加会双重旋转）。
+        box.style.transform = `translate(${target.tx}px, ${target.ty}px) scale(${target.r})`;
       });
     };
     const onGestureEnd = (event: Event): void => {
@@ -2181,15 +2195,42 @@ function ImageViewer({
             />
           )}
           <div
+            ref={wrapperRef}
             style={{
+              // 显式尺寸：内部 img 全部绝对定位（双 img 叠层 + 微缩图），
+              // 包装层必须自己撑起与显示中 img 相同的盒（几何/手势/探针都读它）。
               position: "relative",
               flex: "none",
               lineHeight: 0,
+              width: rendered.width > 0 ? rendered.width : baseWidth,
+              height: rendered.height > 0 ? rendered.height : baseHeight,
             }}
           >
+            {/* 微缩图层（240px，几十 KB）：应用切回/大位图重解码期间先显示它，
+                避免黑屏直出（#3185）。 */}
+            {tinySrc && (
+              <img
+                data-testid="image-preview-tiny"
+                src={tinySrc}
+                alt=""
+                draggable={false}
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "contain",
+                  transform: `rotate(${rotation}deg)`,
+                  transformOrigin: "center",
+                  pointerEvents: "none",
+                  userSelect: "none",
+                  WebkitUserSelect: "none",
+                }}
+              />
+            )}
             {needFull && (
               <img
-                ref={imgRef}
                 data-testid="image-preview-img"
                 src={fullSrc}
                 alt=""
@@ -2200,12 +2241,14 @@ function ImageViewer({
                 onDoubleClick={reset}
                 className={pinching ? IMAGE_VIEW_PINCHING_CLASS : undefined}
                 style={{
-                  width: rendered.width > 0 ? rendered.width : baseWidth,
-                  height: rendered.height > 0 ? rendered.height : "auto",
-                  display: "block",
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
                   objectFit: "contain",
                   transform: `rotate(${rotation}deg)`,
                   transformOrigin: "center",
+                  zIndex: 1,
                   visibility: fullVisible ? "visible" : "hidden",
                   userSelect: "none",
                   WebkitUserSelect: "none",
@@ -2239,6 +2282,7 @@ function ImageViewer({
                   pointerEvents: "none",
                   userSelect: "none",
                   WebkitUserSelect: "none",
+                  zIndex: 2,
                   visibility: previewVisible ? "visible" : "hidden",
                 }}
               />
