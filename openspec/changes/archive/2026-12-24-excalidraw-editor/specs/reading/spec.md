@@ -19,10 +19,10 @@
 - **WHEN** 用户打开一个含 rectangle / ellipse / text / arrow / line / freedraw 元素的 `.excalidraw`
 - **THEN** 默认解析产物 SHALL 为受控静态场景节点（元素类型 + 位置 / 尺寸 / 文本），SHALL NOT 含任意 JSON 透传，未知元素类型被跳过且不吞文本
 
-#### Scenario: 默认只读可编辑例外
+#### Scenario: 只读不可编辑不可保存
 
 - **WHEN** 用户打开一个 `.excalidraw` 并停留在默认视图
-- **THEN** 页签 SHALL 保持只读预览，编辑 / 源码切换与保存入口 SHALL NOT 出现，文件字节 SHALL 保持不变；只读视图 SHALL 出现「编辑」入口
+- **THEN** 页签 SHALL 保持只读预览，编辑 / 源码切换与保存入口 SHALL NOT 出现，文件字节 SHALL 保持不变；只读视图 SHALL 出现「编辑」入口（默认只读的可编辑例外，见「excalidraw 编辑会话与保存」）
 
 #### Scenario: 零执行
 
