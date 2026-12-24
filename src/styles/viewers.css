@@ -1261,7 +1261,8 @@
 
 .excalidraw-editor-exit,
 .excalidraw-editor-cancel,
-.excalidraw-editor-save {
+.excalidraw-editor-save,
+.excalidraw-editor-export {
   height: var(--sf-ctrl-height);
   padding: 0 var(--space-8);
   border: 0.0625rem solid var(--app-border);
@@ -1274,12 +1275,14 @@
 
 .excalidraw-editor-exit:hover,
 .excalidraw-editor-cancel:hover,
-.excalidraw-editor-save:hover {
+.excalidraw-editor-save:hover,
+.excalidraw-editor-export:hover {
   background: var(--app-sunken);
   color: var(--app-text);
 }
 
-.excalidraw-editor-save:disabled {
+.excalidraw-editor-save:disabled,
+.excalidraw-editor-export:disabled {
   opacity: 0.6;
   cursor: default;
 }
