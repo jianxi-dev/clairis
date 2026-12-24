@@ -17,6 +17,8 @@ describe("文件类型 → 图标 / 类型色（layout-portal 1.1）", () => {
     expect(fileTypeOf("x.heic")).toBe("image");
     expect(fileTypeOf("x.xmind")).toBe("xmind");
     expect(fileTypeOf("x.excalidraw")).toBe("excalidraw");
+    expect(fileTypeOf("x.excalidraw.md")).toBe("excalidraw");
+    expect(fileTypeOf("x.EXCALIDRAW.MD")).toBe("excalidraw");
     expect(fileTypeOf("x.drawio")).toBe("drawio");
     expect(fileTypeOf("x.docx")).toBe("docx");
     expect(fileTypeOf("x.xlsx")).toBe("xlsx");

@@ -284,6 +284,8 @@ const CODE_KINDS: FileKind[] = [
 ];
 
 function detectFileKind(path: string): FileKind {
+  // 复合扩展名（`.excalidraw.md`）须先于末段扩展名匹配，否则会误判为 markdown。
+  if (path.toLowerCase().endsWith(".excalidraw.md")) return "excalidraw";
   const dot = path.lastIndexOf(".");
   if (dot === -1) return "text";
   const ext = path.slice(dot + 1).toLowerCase();
