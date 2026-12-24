@@ -1273,29 +1273,24 @@ function ImageViewer({
   // #3179：大图后端预览（Rust sips 生成 960px 宽 JPEG，缓存命中复用）。首开等预览
   //（约 0.3–0.5s）后直接显示低清位图，滚动栅格化更轻；缩放 >100% 时切回原图。
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
-  const [previewResolved, setPreviewResolved] = useState(false);
   const previewEpochRef = useRef(0);
   useEffect(() => {
     previewEpochRef.current += 1;
     const epoch = previewEpochRef.current;
     setPreviewSrc(null);
-    setPreviewResolved(false);
-    if (!isTauriEnv()) {
-      setPreviewResolved(true);
-      return;
-    }
+    if (!isTauriEnv()) return;
+    // 先显示原图（不阻塞既有首帧/单测），预览生成后（~0.3s，命中缓存即时）替换为
+    // 960px 位图，滚动更轻；放大 >100% 自动切回原图。
     void invoke<string | null>("read_image_preview", {
       path,
       maxWidth: IMAGE_VIEW_BASE_MAX,
     })
       .then((res) => {
         if (epoch !== previewEpochRef.current) return;
-        setPreviewSrc(res ? convertFileSrc(res) : null);
-        setPreviewResolved(true);
+        if (res) setPreviewSrc(convertFileSrc(res));
       })
       .catch(() => {
-        if (epoch !== previewEpochRef.current) return;
-        setPreviewResolved(true);
+        /* 预览失败保持原图 */
       });
   }, [path]);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
@@ -2153,7 +2148,7 @@ function ImageViewer({
           <img
             ref={imgRef}
             data-testid="image-preview-img"
-            src={previewResolved ? displaySrc : undefined}
+            src={displaySrc}
             alt=""
             draggable={false}
             onLoad={onImgLoad}
