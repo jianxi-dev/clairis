@@ -6618,6 +6618,11 @@ function mockInvoke(cmd, args) {
     }
     return [];
   }
+  if (cmd === "read_image_preview") {
+    // #3179：默认无预览（回退原图）；测试可用 __biaoyue_image_preview__ 注入预览路径。
+    var pv = window.__biaoyue_image_preview__;
+    return Promise.resolve(typeof pv === "string" ? pv : null);
+  }
   if (cmd === "docx_stream_manifest" && args && args.path) {
     var failDocxStream = window.__biaoyue_docx_stream_fail__;
     if (

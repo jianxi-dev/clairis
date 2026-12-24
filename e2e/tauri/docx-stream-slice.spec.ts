@@ -185,7 +185,9 @@ test("渐现：首帧后片容器数随挂载单调增长到全片数", async ({
   await page.screenshot({ path: path.join(ART_12, "slice-progression.png") });
 });
 
-test("滚动补片：首帧后立即滚到中部，该处内容 ≤2s 可见", async ({ page }) => {
+test("滚动补片：首帧后立即滚近底部，下一未挂载片 ≤2s 可见", async ({
+  page,
+}) => {
   await bootMultiSlice(page, 200);
   await openDocx(page, "/Users/test/scroll.docx");
 
@@ -197,10 +199,10 @@ test("滚动补片：首帧后立即滚到中部，该处内容 ≤2s 可见", a
 
   expect(await hasDocxScroller(page)).toBe(true);
 
-  // 立即滚到中部（0.5 比例 ≈ 片 2 区块，未挂载），该片应在 2s 内挂载。
-  expect(await scrollDocxBy(page, 0.5)).toBe(true);
+  // #3179：未挂载片无高度，滚近底部时按顺序挂下一个未挂载片（片 1），不跳号。
+  expect(await scrollDocxBy(page, 1)).toBe(true);
 
-  const targetSlice = content.locator('[data-slice="2"]');
+  const targetSlice = content.locator('[data-slice="1"]');
   await expect(targetSlice).toHaveCount(1, { timeout: 2000 });
   await expect(targetSlice).toContainText("Sample Fidelity Document", {
     timeout: 2000,

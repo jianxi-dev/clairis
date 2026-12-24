@@ -13,6 +13,7 @@ mod extension_packages;
 mod extensions;
 mod festival;
 mod fonts;
+mod image_preview;
 mod index;
 mod lamp;
 mod media_protocol;
@@ -654,6 +655,7 @@ pub fn run() {
             get_file_info,
             flatten_files,
             list_media_in_dir,
+            image_preview::read_image_preview,
             load_config,
             save_config,
             list_config_snapshots,
