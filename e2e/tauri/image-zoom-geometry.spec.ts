@@ -13,7 +13,7 @@ import { makePngDataUrl } from "../helpers/png";
  */
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
-const ART = path.resolve(process.cwd(), ".artifacts/3196");
+const ART = path.resolve(process.cwd(), ".artifacts/3199");
 const PROXY = "http://127.0.0.1:18767";
 
 mkdirSync(ART, { recursive: true });
@@ -540,4 +540,122 @@ test("原图终态失败显示错误态并可重试", async ({ page }) => {
     .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
     .toBe(1200);
   await page.screenshot({ path: path.join(ART, "10-error-retry.png") });
+});
+
+test("滚轮缩放预览走 transform，停顿后一次提交布局", async ({ page }) => {
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  await expect
+    .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
+    .toBe(1200);
+
+  // offsetWidth 不含 transform：布局宽在预览期间必须不变（旧实现逐帧改宽高）。
+  const layoutWidth = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLElement;
+    return (el.parentElement as HTMLElement).offsetWidth;
+  });
+
+  await wheelBurst(page, -120, 3);
+  // 等一帧让 rAF 预览写 transform（停顿提交在 140ms 后），布局宽尚未变。
+  const during = await page.evaluate(
+    () =>
+      new Promise<{ transform: string; width: number }>((resolve) => {
+        requestAnimationFrame(() => {
+          const el = document.querySelector(
+            '[data-testid="image-preview-img"]',
+          ) as HTMLElement;
+          const box = el.parentElement as HTMLElement;
+          resolve({ transform: box.style.transform, width: box.offsetWidth });
+        });
+      }),
+  );
+  expect(during.transform).not.toBe("");
+  expect(during.width).toBe(layoutWidth);
+
+  // 停顿 140ms 后一次性提交：倍率落定、transform 清空、布局宽长大。
+  await expect
+    .poll(async () => scalePercent(page), { timeout: 1000 })
+    .toBeGreaterThan(100);
+  const after = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLElement;
+    const box = el.parentElement as HTMLElement;
+    return { transform: box.style.transform, width: box.offsetWidth };
+  });
+  expect(after.transform).toBe("");
+  expect(after.width).toBeGreaterThan(layoutWidth);
+  await page.screenshot({ path: path.join(ART, "11-wheel-settle.png") });
+});
+
+test("100% 时原图已挂载预载，放大即时清晰", async ({ page }) => {
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  // 不缩放等原图解码完成：活动页签下原图常驻挂载，100% 时仅隐藏。
+  await expect
+    .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
+    .toBe(1200);
+  const at100 = await page.evaluate(() => {
+    const full = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLImageElement | null;
+    if (!full) return { count: 0, visibility: "" };
+    return {
+      count: 1,
+      visibility: getComputedStyle(full).visibility,
+    };
+  });
+  expect(at100.count).toBe(1);
+  expect(at100.visibility).toBe("hidden");
+
+  // 放大：原图已在 DOM 且已解码 → 立即可见，低清层让位。
+  await wheelBurst(page, -120, 3);
+  await expect
+    .poll(
+      async () => {
+        const s = await imgState(page);
+        return s.fullVisible && !s.previewVisible;
+      },
+      { timeout: 600 },
+    )
+    .toBe(true);
+  await page.screenshot({ path: path.join(ART, "12-full-preloaded.png") });
 });

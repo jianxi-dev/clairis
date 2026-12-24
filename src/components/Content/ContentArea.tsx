@@ -736,13 +736,24 @@ function ContentArea({
     if (at >= 0) liveKeptIds.splice(at, 1);
     liveKeptIds.push(activeViewerTabId);
   }
-  while (liveKeptIds.length > KEEP_ALIVE_VIEWER_MAX) liveKeptIds.shift();
+  // #3199：docx 重挂 = 19 万节点重建（回首页 + 重挂抖动），LRU 淘汰跳过 docx，
+  // 优先挤最旧的非 docx；docx 只受每面板 1 个的专用上限约束。
+  while (liveKeptIds.length > KEEP_ALIVE_VIEWER_MAX) {
+    const idx = liveKeptIds.findIndex(
+      (id) => tabs[id]?.fileKind !== "docx",
+    );
+    if (idx < 0) break;
+    liveKeptIds.splice(idx, 1);
+  }
   // 重型查看器二次限额：按最旧优先淘汰，活跃页签在末尾不会被淘汰。
   const heavyIds = liveKeptIds.filter((id) =>
     tabs[id] ? HEAVY_VIEWER_KINDS.has(tabs[id].fileKind) : false,
   );
   while (heavyIds.length > KEEP_ALIVE_HEAVY_MAX) {
-    const evict = heavyIds.shift()!;
+    // 同 #3199：重型上限也跳过 docx，挤最旧的非 docx 重型。
+    const idx = heavyIds.findIndex((id) => tabs[id]?.fileKind !== "docx");
+    if (idx < 0) break;
+    const evict = heavyIds.splice(idx, 1)[0];
     if (evict === activeViewerTabId) break;
     const at = liveKeptIds.indexOf(evict);
     if (at >= 0) liveKeptIds.splice(at, 1);

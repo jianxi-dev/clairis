@@ -1027,7 +1027,6 @@ test("#2129 滚轮三连发同一帧合并：倍率 1.1³ 且滚动不二次抖�
   // exp(0.2664)≈1.305 被单帧上限钳到 1.25；仍验证「同帧合并只提交一次」）。
   // zoomToOverflow(10) 后起点约 2.4×（未到上限 4），合并倍率 1.25 可观测。
   await page.keyboard.down("Control");
-  const framesPromise = sampleScrollFrames(page, 12, 40);
   await page.evaluate(() => {
     const el = document.querySelector(
       '[data-testid="image-preview-scroll"]',
@@ -1044,13 +1043,13 @@ test("#2129 滚轮三连发同一帧合并：倍率 1.1³ 且滚动不二次抖�
     }
   });
   await page.keyboard.up("Control");
-  const frames = await framesPromise;
 
-  // 精度 1（±0.05）：起点来自百分比标签（两位小数），×1.25 后需容错。
+  // #3199：逐帧只写 transform 预览，停顿 140ms 才提交布局。先等提交落定，
+  // 再采样滚动帧——验证的意图不变（提交后无逐事件二次抖动）。
   await expect
     .poll(() => readScale(page))
     .toBeCloseTo(startScale * 1.25, 1);
-  // 合并后只有一次布局更新：滚动位置序列极差 ≤2px（无逐事件重排抖动）。
+  const frames = await sampleScrollFrames(page, 12, 40);
   expect(frameSpread(frames.map((f) => f.left))).toBeLessThanOrEqual(2);
   expect(frameSpread(frames.map((f) => f.top))).toBeLessThanOrEqual(2);
   await page.screenshot({ path: path.join(ART, "30-wheel-merge.png") });

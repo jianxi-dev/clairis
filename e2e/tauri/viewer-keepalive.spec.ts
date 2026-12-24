@@ -267,3 +267,53 @@ test("docx 切走后暂停后续分片挂载，切回续挂完整（#3156）", a
   // 同时确保 md 页签仍在（keep-alive 未受损）。
   await expect(keepAlive(page, idMd)).toHaveCount(1);
 });
+
+test("docx 不被 LRU 挤出（切多个查看器页签后仍常驻不重载）", async ({
+  page,
+}) => {
+  await boot(page);
+  const idDocx = await openFile(page, "/Users/test/ka-pin.docx");
+  await expect(page.getByTestId("docx-viewer-content")).toContainText(
+    "Sample Fidelity Document",
+    { timeout: 20000 },
+  );
+  // 记录 docx 层与 viewer 节点身份（重挂会换节点）。
+  await page.evaluate(
+    (tabId) => {
+      const w = window as unknown as StoreWindow;
+      w.__keepAliveNode__ = document.querySelector(
+        `[data-keep-alive-tab="${tabId}"] [data-testid="docx-viewer"]`,
+      );
+    },
+    idDocx,
+  );
+
+  // 再访问 4 个查看器页签：超过每面板 4 个上限，LRU 必须挤掉最旧的非 docx，
+  // docx 保持常驻（#3199：docx 重挂 = 19 万节点重建 + 回首页）。
+  const others: string[] = [];
+  others.push(
+    await openFile(page, "/Users/test/ka-pin-1.md", "# 一"),
+    await openFile(page, "/Users/test/ka-pin-2.md", "# 二"),
+    await openFile(page, "/Users/test/ka-pin-3.md", "# 三"),
+    await openFile(page, "/Users/test/ka-pin-4.md", "# 四"),
+  );
+  for (const id of others) {
+    await switchTab(page, id);
+    await expect(keepAlive(page, id)).toHaveCount(1);
+  }
+
+  await switchTab(page, idDocx);
+  await expect(keepAlive(page, idDocx)).toHaveAttribute(
+    "data-keep-alive-active",
+    "true",
+  );
+  const same = await page.evaluate((tabId) => {
+    const w = window as unknown as StoreWindow;
+    const now = document.querySelector(
+      `[data-keep-alive-tab="${tabId}"] [data-testid="docx-viewer"]`,
+    );
+    return now !== null && now === w.__keepAliveNode__;
+  }, idDocx);
+  expect(same).toBe(true);
+  await page.screenshot({ path: path.join(ART, "06-docx-lru-pin.png") });
+});
