@@ -207,6 +207,8 @@ test("缩放与百分比读数：Ctrl+滚轮步进 <10%，范围 25%–400%", as
   await page.keyboard.up("Control");
   await expect.poll(() => readScale(page)).toBeGreaterThan(before);
   const after = await readScale(page);
+  // #3196：滚轮改为按滚动距离映射（deltaY=-240 → exp(0.0888)≈1.093），
+  // 校准并保留 design D3「步进 <10%」断言。
   expect(after / before).toBeLessThan(1.1);
 
   for (let i = 0; i < 20; i++) {
@@ -1021,7 +1023,9 @@ test("#2129 滚轮三连发同一帧合并：倍率 1.1³ 且滚动不二次抖�
   );
   const startScale = await readScale(page);
 
-  // 同一帧内连发三个 wheel（步长 1.08，与 IMAGE_VIEW_WHEEL_STEP 一致）。
+  // 同一帧内连发三个 wheel（#3196：按滚动距离累积 → 总 delta 720 经
+  // exp(0.2664)≈1.305 被单帧上限钳到 1.25；仍验证「同帧合并只提交一次」）。
+  // zoomToOverflow(10) 后起点约 2.4×（未到上限 4），合并倍率 1.25 可观测。
   await page.keyboard.down("Control");
   const framesPromise = sampleScrollFrames(page, 12, 40);
   await page.evaluate(() => {
@@ -1042,9 +1046,10 @@ test("#2129 滚轮三连发同一帧合并：倍率 1.1³ 且滚动不二次抖�
   await page.keyboard.up("Control");
   const frames = await framesPromise;
 
+  // 精度 1（±0.05）：起点来自百分比标签（两位小数），×1.25 后需容错。
   await expect
     .poll(() => readScale(page))
-    .toBeCloseTo(startScale * 1.08 ** 3, 2);
+    .toBeCloseTo(startScale * 1.25, 1);
   // 合并后只有一次布局更新：滚动位置序列极差 ≤2px（无逐事件重排抖动）。
   expect(frameSpread(frames.map((f) => f.left))).toBeLessThanOrEqual(2);
   expect(frameSpread(frames.map((f) => f.top))).toBeLessThanOrEqual(2);

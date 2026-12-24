@@ -4,7 +4,8 @@ import path from "node:path";
 import { makePngDataUrl } from "../helpers/png";
 
 /**
- * #3192 图片查看器缩放几何 / 解码驻留 / 空白兜底回归。
+ * #3192 图片查看器缩放几何 / 解码驻留 / 空白兜底回归；#3196 滚轮速率 / 双击复位 /
+ * 终态错误态。
  *
  * 夹具：竖长图 1200×4800（原图，每次请求延迟 1500ms）+ 同宽高比预览 480×1920。
  * 预览经 `__biaoyue_image_preview__` 指向代理 URL（`?preview=1`），代理按查询参数
@@ -12,7 +13,7 @@ import { makePngDataUrl } from "../helpers/png";
  */
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
-const ART = path.resolve(process.cwd(), ".artifacts/3192");
+const ART = path.resolve(process.cwd(), ".artifacts/3196");
 const PROXY = "http://127.0.0.1:18767";
 
 mkdirSync(ART, { recursive: true });
@@ -139,6 +140,38 @@ async function wheelZoom(page: Page, deltaY: number): Promise<void> {
       }),
     );
   }, deltaY);
+}
+
+/** 连发 n 个 ctrl+wheel（同一帧内，模拟触控板/滚轮连击）。 */
+async function wheelBurst(
+  page: Page,
+  deltaY: number,
+  count: number,
+): Promise<void> {
+  await page.evaluate(
+    ([d, n]) => {
+      const el = document.querySelector(
+        '[data-testid="image-preview-scroll"]',
+      ) as HTMLElement;
+      for (let i = 0; i < n; i += 1) {
+        el.dispatchEvent(
+          new WheelEvent("wheel", {
+            ctrlKey: true,
+            deltaY: d,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }
+    },
+    [deltaY, count] as const,
+  );
+}
+
+async function scalePercent(page: Page): Promise<number> {
+  const text =
+    (await page.getByTestId("image-view-scale").textContent()) ?? "100";
+  return parseFloat(text);
 }
 
 test("滚轮缩放保持宽高比；缩回再放大不重新解码（不虚）", async ({ page }) => {
@@ -382,4 +415,129 @@ test("原图首次失败自动重试一次后可见（不永久空白）", async
   expect(state.fullVisible).toBe(true);
   expect(state.placeholder).toBe(false);
   await page.screenshot({ path: path.join(ART, "06-error-retry.png") });
+});
+
+test("ctrl+滚轮小步缩放不飙到最大", async ({ page }) => {
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  // 等查看器就绪（控制条出现 = 滚轮监听已挂载），避免连发落在监听挂载前。
+  await expect(page.getByTestId("image-view-scale")).toBeVisible();
+  // 触控板小步滚动：20 个 deltaY=-4 同帧连发。旧实现按事件连乘 1.08^20≈4.66
+  // 直接飞出上限；新实现按滚动距离累积后每帧钳到 [0.8,1.25]。
+  await wheelBurst(page, -4, 20);
+  await page.waitForTimeout(400);
+  const small = await scalePercent(page);
+  expect(small).toBeLessThanOrEqual(135);
+  await page.screenshot({ path: path.join(ART, "07-trackpad-small-steps.png") });
+
+  // 鼠标滚轮三格（deltaY=-120）：每帧最多 1.25，仍应 ≤200%。
+  await wheelBurst(page, -120, 3);
+  await page.waitForTimeout(400);
+  const notches = await scalePercent(page);
+  expect(notches).toBeGreaterThan(small);
+  expect(notches).toBeLessThanOrEqual(200);
+});
+
+test("缩小后双击恢复默认比例", async ({ page }) => {
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  // 等查看器就绪（控制条出现 = 滚轮监听已挂载），避免连发落在监听挂载前。
+  await expect(page.getByTestId("image-view-scale")).toBeVisible();
+  // 缩到 100% 以下：三格 deltaY=+120（每帧钳到 0.8）。
+  await wheelBurst(page, 120, 3);
+  await page.waitForTimeout(300);
+  expect(await scalePercent(page)).toBeLessThan(100);
+
+  // 双击滚动容器中心：此时原图未挂载（scale≤1），旧实现双击落在容器上无响应。
+  await page.getByTestId("image-preview-scroll").dblclick();
+  await expect
+    .poll(async () => scalePercent(page), { timeout: 3000 })
+    .toBe(100);
+  await page.screenshot({ path: path.join(ART, "08-dblclick-reset.png") });
+});
+
+test("原图终态失败显示错误态并可重试", async ({ page }) => {
+  await boot(page);
+  let fullOk = false;
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      if (!fullOk) {
+        await route.fulfill({ status: 404, contentType: "text/plain", body: "no" });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    if (!fullOk) {
+      await route.fulfill({ status: 404, contentType: "text/plain", body: "no" });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 800));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  // 等查看器就绪（控制条出现 = 滚轮监听已挂载），避免连发落在监听挂载前。
+  await expect(page.getByTestId("image-view-scale")).toBeVisible();
+  // 放大挂载原图：原图与预览都 404（预览不可见 → 错误块可见），两次失败后
+  // 进入终态错误块。
+  await wheelBurst(page, -120, 3);
+  const error = page.getByTestId("image-preview-error");
+  await expect(error).toBeVisible({ timeout: 10000 });
+  await page.screenshot({ path: path.join(ART, "09-error-state.png") });
+
+  // 翻转路由为可用，点重试：重建原图元素重新取，错误块消失、原图可见。
+  fullOk = true;
+  await page.getByTestId("image-preview-retry").click();
+  await expect(error).toHaveCount(0, { timeout: 10000 });
+  await expect(page.getByTestId("image-preview-img")).toBeVisible();
+  await expect
+    .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
+    .toBe(1200);
+  await page.screenshot({ path: path.join(ART, "10-error-retry.png") });
 });
