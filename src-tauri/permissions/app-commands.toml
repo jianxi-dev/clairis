@@ -48,6 +48,7 @@ commands.allow = [
   "get_file_info",
   "flatten_files",
   "list_media_in_dir",
+  "read_image_preview",
   "load_config",
   "save_config",
   "list_config_snapshots",

@@ -335,7 +335,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     expect(indexes).toEqual(["0", "1", "2", "3", "4"]);
   });
 
-  it("滚动补片：滚到中部时目标片先于队列挂载", async () => {
+  it("滚动补片：滚近底部时按顺序挂下一个未挂载片（不跳号）", async () => {
     mockStream({
       docx_stream_manifest: () =>
         Promise.resolve(
@@ -364,19 +364,19 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       value: 1000,
       configurable: true,
     });
-    scroller.scrollTop = 2500;
+    // 近底部（5000 - 4200 - 1000 = -200 <= 600）：优先挂下一个未挂载片（片 1）。
+    scroller.scrollTop = 4200;
     scroller.dispatchEvent(new Event("scroll"));
     await waitFor(
       () => {
-        expect(container.querySelector('[data-slice="3"]')).not.toBeNull();
+        expect(container.querySelector('[data-slice="2"]')).not.toBeNull();
       },
       { timeout: 4000 },
     );
     const order = invokeMock.mock.calls
       .filter(([c]) => c === "docx_stream_slice")
       .map(([, a]) => (a as { index?: number } | undefined)?.index);
-    expect(order[0]).toBe(0);
-    expect(order[1]).toBe(3);
+    expect(order.slice(0, 3)).toEqual([0, 1, 2]);
   });
 
   it("滚动补片：持续滚动期间视口片立即挂载（不等停手恢复）", async () => {
@@ -408,10 +408,10 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       value: 1000,
       configurable: true,
     });
-    scroller.scrollTop = 2500;
+    scroller.scrollTop = 4200;
     scroller.dispatchEvent(new Event("scroll"));
     // 持续滚动（每 40ms 一次，<250ms resume 宽限）：暂停门禁一直被重置，
-    // 视口片（片 3）仍应在滚动过程中挂载，而不是等停手后才挂。
+    // 下一个未挂载片（片 1）仍应在滚动过程中挂载，而不是等停手后才挂。
     const keepScrolling = setInterval(
       () => scroller.dispatchEvent(new Event("scroll")),
       40,
@@ -419,7 +419,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     try {
       await waitFor(
         () => {
-          expect(container.querySelector('[data-slice="3"]')).not.toBeNull();
+          expect(container.querySelector('[data-slice="1"]')).not.toBeNull();
         },
         { timeout: 1500 },
       );
@@ -470,7 +470,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       value: 1000,
       configurable: true,
     });
-    scroller.scrollTop = 2500;
+    scroller.scrollTop = 4200;
     scroller.dispatchEvent(new Event("scroll"));
     const keepScrolling = setInterval(
       () => scroller.dispatchEvent(new Event("scroll")),
@@ -480,9 +480,9 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       releaseSlice1(fixtureBytes.slice().buffer);
       await waitFor(
         () => {
-          expect(container.querySelector('[data-slice="3"]')).not.toBeNull();
+          expect(container.querySelector('[data-slice="2"]')).not.toBeNull();
         },
-        { timeout: 1500 },
+        { timeout: 2000 },
       );
     } finally {
       clearInterval(keepScrolling);
@@ -490,7 +490,8 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     const order = invokeMock.mock.calls
       .filter(([c]) => c === "docx_stream_slice")
       .map(([, a]) => (a as { index?: number } | undefined)?.index);
-    expect(order.slice(0, 3)).toEqual([0, 1, 3]);
+    // 在途片 1 完成后跳过队列中重复的 1，按顺序挂片 2（不重复取片、不跳号）。
+    expect(order.slice(0, 3)).toEqual([0, 1, 2]);
   });
 
   it("跳号挂载后片容器仍按片序号串联（DOM 顺序稳定）", async () => {

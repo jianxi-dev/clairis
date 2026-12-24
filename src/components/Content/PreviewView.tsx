@@ -1022,10 +1022,6 @@ function ZoomablePreview({
 
 /** 窗格查看器基准宽上限（design D2）：min(960, 容器 contentWidth)。 */
 const IMAGE_VIEW_BASE_MAX = 960;
-/** 超大图片首帧后用 960px 宽低清位图显示（#3179）：WKWebView 滚动分块光栅化
- *  数据量降 5–16×；缩放 >100% 时自动切回原图。低于该像素数（含测试图 2400×1600）
- *  不处理。 */
-const IMAGE_DOWNSAMPLE_MIN_PIXELS = 6_000_000;
 /** 缩放区间（design D3）：25%–400%。 */
 const IMAGE_VIEW_MIN_SCALE = 0.25;
 const IMAGE_VIEW_MAX_SCALE = 4;
@@ -1274,27 +1270,28 @@ function ImageViewer({
   // 二者都避免整页空白。就绪直接替换，不淡入（img 恒 opacity 1、无 transition）。
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [imgLoading, setImgLoading] = useState(true);
-  // #3179：大图低清显示（96 0px 宽 blob），缩放 >100% 时切回原图；路径切换/卸载清理。
-  const [downsampledSrc, setDownsampledSrc] = useState<string | null>(null);
-  const downsampleUrlRef = useRef<string | null>(null);
-  const downsampleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const downsampleEpochRef = useRef(0);
+  // #3179：大图后端预览（Rust sips 生成 960px 宽 JPEG，缓存命中复用）。首开等预览
+  //（约 0.3–0.5s）后直接显示低清位图，滚动栅格化更轻；缩放 >100% 时切回原图。
+  const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const previewEpochRef = useRef(0);
   useEffect(() => {
-    downsampleEpochRef.current += 1;
-    if (downsampleTimerRef.current) clearTimeout(downsampleTimerRef.current);
-    downsampleTimerRef.current = null;
-    if (downsampleUrlRef.current) URL.revokeObjectURL(downsampleUrlRef.current);
-    downsampleUrlRef.current = null;
-    setDownsampledSrc(null);
-    return () => {
-      downsampleEpochRef.current += 1;
-      if (downsampleTimerRef.current) clearTimeout(downsampleTimerRef.current);
-      downsampleTimerRef.current = null;
-      if (downsampleUrlRef.current) {
-        URL.revokeObjectURL(downsampleUrlRef.current);
-      }
-      downsampleUrlRef.current = null;
-    };
+    previewEpochRef.current += 1;
+    const epoch = previewEpochRef.current;
+    setPreviewSrc(null);
+    if (!isTauriEnv()) return;
+    // 先显示原图（不阻塞既有首帧/单测），预览生成后（~0.3s，命中缓存即时）替换为
+    // 960px 位图，滚动更轻；放大 >100% 自动切回原图。
+    void invoke<string | null>("read_image_preview", {
+      path,
+      maxWidth: IMAGE_VIEW_BASE_MAX,
+    })
+      .then((res) => {
+        if (epoch !== previewEpochRef.current) return;
+        if (res) setPreviewSrc(convertFileSrc(res));
+      })
+      .catch(() => {
+        /* 预览失败保持原图 */
+      });
   }, [path]);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
   // 只做视觉淡出，不关 pointer-events——淡出态仍可点（#1603 的 pointer-events
@@ -1972,8 +1969,7 @@ function ImageViewer({
 
   const onImgLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
-    // #3115：解码预热。隐藏保活（keep-alive display:none）期间也把位图解码完，
-    // 切回该页签时直接复用已解码结果（实测 2 帧内可见），不再等异步解码。
+    // #3115：解码预热。隐藏保活期间也把位图解码完，切回直接复用已解码结果。
     if (typeof img.decode === "function") {
       void img.decode().catch(() => {});
     }
@@ -1982,59 +1978,6 @@ function ImageViewer({
         width: img.naturalWidth,
         height: img.naturalHeight,
       });
-      // #3179：超大图首帧后后台生成 960px 宽低清位图替换显示（滚动不空白）。
-      const isBlob = img.src.startsWith("blob:");
-      const pixels = img.naturalWidth * img.naturalHeight;
-      if (
-        !isBlob &&
-        !downsampleUrlRef.current &&
-        img.naturalWidth > IMAGE_VIEW_BASE_MAX &&
-        pixels > IMAGE_DOWNSAMPLE_MIN_PIXELS
-      ) {
-        const epoch = downsampleEpochRef.current;
-        if (downsampleTimerRef.current) {
-          clearTimeout(downsampleTimerRef.current);
-        }
-        downsampleTimerRef.current = setTimeout(() => {
-          downsampleTimerRef.current = null;
-          if (epoch !== downsampleEpochRef.current || !img.isConnected) return;
-          const targetW = IMAGE_VIEW_BASE_MAX;
-          const targetH = Math.max(
-            1,
-            Math.round((img.naturalHeight / img.naturalWidth) * targetW),
-          );
-          const canvas = document.createElement("canvas");
-          canvas.width = targetW;
-          canvas.height = targetH;
-          const ctx = canvas.getContext("2d");
-          if (!ctx) return;
-          ctx.imageSmoothingQuality = "high";
-          ctx.drawImage(img, 0, 0, targetW, targetH);
-          const finish = (blob: Blob) => {
-            if (epoch !== downsampleEpochRef.current) return;
-            const url = URL.createObjectURL(blob);
-            if (downsampleUrlRef.current) {
-              URL.revokeObjectURL(downsampleUrlRef.current);
-            }
-            downsampleUrlRef.current = url;
-            setDownsampledSrc(url);
-          };
-          canvas.toBlob(
-            (blob) => {
-              if (blob) {
-                finish(blob);
-                return;
-              }
-              // Safari 旧版不支持 canvas.toBlob("image/webp") 时回退 PNG。
-              canvas.toBlob((png) => {
-                if (png) finish(png);
-              }, "image/png");
-            },
-            "image/webp",
-            0.9,
-          );
-        }, 80);
-      }
     }
     setLoadedSrc(img.currentSrc);
     setImgLoading(false);
@@ -2104,10 +2047,9 @@ function ImageViewer({
   }
 
   const scaleLabel = `${Math.round(scale * 100)}%`;
-  // #3179：正常/缩小显示低清位图；放大 >100% 切回原图（保留细节）。
+  // #3179：正常/缩小显示后端 960px 预览；放大 >100% 或预览不可用则用原图。
   const fullSrc = convertFileSrc(path);
-  const displaySrc =
-    scale > 1.001 || !downsampledSrc ? fullSrc : downsampledSrc;
+  const displaySrc = scale > 1.001 || !previewSrc ? fullSrc : previewSrc;
   const atMin = scale <= IMAGE_VIEW_MIN_SCALE + 1e-6;
   const atMax = scale >= IMAGE_VIEW_MAX_SCALE - 1e-6;
 

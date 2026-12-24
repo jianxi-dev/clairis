@@ -8,7 +8,6 @@ import {
   buildDocxOutline,
   renderDocxSlice,
   renderDocxToContainer,
-  sliceIndexAtScrollRatio,
   unitsForSlice,
   type DocxOutlineEntry,
   type DocxStreamManifest,
@@ -309,9 +308,19 @@ export default function DocxViewer({
     if (prioritySliceRef.current === null && interactionPauseRef.current)
       return;
     if (sliceMountingRef.current) return;
-    const next = sliceQueueRef.current.shift();
+    let next: number | undefined;
+    while (sliceQueueRef.current.length > 0) {
+      const candidate = sliceQueueRef.current.shift()!;
+      if (candidate === prioritySliceRef.current) {
+        prioritySliceRef.current = null;
+      }
+      // 队列里可能残留已挂载（或正在挂载途中被重复插入）的片号：#3179 顺序补片
+      // 时滚动事件会重复 unshift 下一片，这里跳过避免重复 DOM / 重复取片。
+      if (mountedRef.current.has(candidate)) continue;
+      next = candidate;
+      break;
+    }
     if (next === undefined) return;
-    if (next === prioritySliceRef.current) prioritySliceRef.current = null;
     const token = renderToken.current;
     void mountSlice(next).then(() => {
       if (token !== renderToken.current) return;
@@ -593,10 +602,18 @@ export default function DocxViewer({
       if (renderToken.current === 0) return;
       // 片 0 首帧尚未完成时只暂停，不抢首帧渲染；首帧完成后再按视口补片。
       if (!mountedRef.current.has(0)) return;
-      const max = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
-      const ratio = scroller.scrollTop / max;
-      const target = sliceIndexAtScrollRatio(manifest, ratio);
-      if (target === 0 || mountedRef.current.has(target)) return;
+      // #3179：未挂载片没有高度，不能用「已挂载高度比例 × 全文档块数」估算目标
+      //（滚一点就跳到尾部片、中间永远不挂 → 空白）。改为：滚近底部时优先挂
+      // 下一个未挂载片（按文档顺序），持续滚动逐片补齐，避免跳号与空白。
+      const nearBottom =
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
+        Math.max(200, Math.round(scroller.clientHeight * 0.6));
+      if (!nearBottom) return;
+      const next = manifest.slices.find(
+        (s) => !mountedRef.current.has(s.index),
+      );
+      if (!next) return;
+      const target = next.index;
       const queue = sliceQueueRef.current;
       const at = queue.indexOf(target);
       if (at >= 0) queue.splice(at, 1);
