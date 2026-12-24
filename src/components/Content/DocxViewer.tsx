@@ -99,7 +99,7 @@ function insertSliceHost(
 /** 分片之间的调度让帧时长（ms）：回退 setTimeout 必须有间隔，否则 WKWebView
  * 无 requestIdleCallback 时（典型）分片会背靠背连续占用主线程，点击/切页签
  * 被下一个 chunk 卡住（#3156 真机 1–2s / 5s / 3–7s）。 */
-const SLICE_IDLE_YIELD_MS = 150;
+const SLICE_IDLE_YIELD_MS = 100;
 
 /** 调度空闲回调：优先 requestIdleCallback（带 timeout 兜底），回退 setTimeout 让帧。 */
 function scheduleIdle(callback: () => void): () => void {
