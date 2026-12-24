@@ -1,0 +1,25 @@
+{
+  "states": [
+    {
+      "state": "wheel-transform-settle",
+      "screenshot": ".artifacts/3199/11-wheel-settle.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T14:09:46Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "full-preloaded",
+      "screenshot": ".artifacts/3199/12-full-preloaded.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T14:10:07Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "docx-lru-pin",
+      "screenshot": ".artifacts/3199/13-docx-lru-pin.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T14:10:59Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

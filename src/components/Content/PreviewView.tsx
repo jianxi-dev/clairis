@@ -1103,6 +1103,12 @@ const IMAGE_VIEW_WHEEL_STEP = 1.08;
 const WHEEL_FRAME_MIN_FACTOR = 0.8;
 const WHEEL_FRAME_MAX_FACTOR = 1.25;
 const WHEEL_DELTA_TO_FACTOR = 0.00037;
+/**
+ * #3199：滚轮停顿多久提交布局。逐帧只写合成层 transform（与捏合预览同几何），
+ * 停顿后一次性 setScale 走既有 useLayoutEffect 清 transform + 补滚动，避免每帧
+ * 改 wrapper 宽高触发 WKWebView 对 35MP 长图重排/重栅格化（频闪→突跳→变虚）。
+ */
+const WHEEL_SETTLE_MS = 140;
 /** 键盘平移步长（design D1）：水平/垂直各 48px。 */
 const IMAGE_VIEW_PAN_STEP = 48;
 /** 拖动阈值（design D2）：位移 ≤4px 视为点击，不启动拖动（保住双击复位）。 */
@@ -1462,9 +1468,38 @@ function ImageViewer({
   } | null>(null);
   const gestureTargetRef = useRef<PinchTarget | null>(null);
   const gestureCommitTargetRef = useRef<PinchTarget | null>(null);
-  // #2129：滚轮逐事件重排 → 同帧只提交一次；#3196：累积滚动距离（非倍率）。
+  // #2129：滚轮逐事件重排 → 同帧只提交一次；#3196：累积滚动距离（非倍率）；
+  // #3199：逐帧只写 transform 预览，停顿后一次性提交布局（见 commitWheel）。
   const wheelRafRef = useRef<number | null>(null);
   const wheelPendingDeltaRef = useRef(0);
+  const wheelCommitTimerRef = useRef<number | null>(null);
+  // 滚轮会话：几何与捏合共用（computePinchTarget），锚点固定在视口中心。
+  const wheelSessionRef = useRef<{
+    geo: {
+      baseW: number;
+      baseH: number;
+      rotation: number;
+      contentW: number;
+      contentH: number;
+      clientW: number;
+      clientH: number;
+      layoutLeft: number;
+      layoutTop: number;
+      scrollLeftAtStart: number;
+      scrollTopAtStart: number;
+      fx: number;
+      fy: number;
+      imgW: number;
+      imgH: number;
+      ax: number;
+      ay: number;
+    };
+    baseScale: number;
+    totalDelta: number;
+    lastAppliedDelta: number;
+    targetScale: number;
+    target: PinchTarget | null;
+  } | null>(null);
   // 拖动平移候选态（design D2）：仅溢出时进入，位移 > 阈值才转真拖动。
   const dragRef = useRef<{
     pointerId: number;
@@ -1726,7 +1761,12 @@ function ImageViewer({
         cancelAnimationFrame(wheelRafRef.current);
         wheelRafRef.current = null;
       }
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
+      }
       wheelPendingDeltaRef.current = 0;
+      wheelSessionRef.current = null;
       gestureActiveRef.current = false;
       gesturePendingScaleRef.current = 1;
       gestureTargetRef.current = null;
@@ -1813,6 +1853,32 @@ function ImageViewer({
     beginZoomProbe(nextScale);
   }, [beginZoomProbe]);
 
+  // #3199：滚轮停顿提交。把会话累积的目标倍率/目标几何一次性落到 React
+  // 状态，复用 useLayoutEffect 的 gestureCleanupRef / gestureCommitTargetRef
+  // 在同一绘制前帧清 transform + 补滚动（与捏合提交同路径，无中间帧）。
+  const commitWheel = useCallback((): void => {
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+      wheelCommitTimerRef.current = null;
+    }
+    const session = wheelSessionRef.current;
+    wheelSessionRef.current = null;
+    if (!session) return;
+    const box = wrapperRef.current;
+    if (!session.target || session.targetScale === scaleRef.current) {
+      // 无变化：只清预览 transform，不 setScale（布局 effect 不跑）。
+      if (box) {
+        box.style.transform = "";
+        box.style.transformOrigin = "";
+      }
+      return;
+    }
+    gestureCommitTargetRef.current = session.target;
+    gestureCleanupRef.current = true;
+    setScale(session.targetScale);
+    beginZoomProbe(session.targetScale);
+  }, [beginZoomProbe]);
+
   // Ctrl/⌘+滚轮缩放；普通滚轮不拦截（滚动）。手势只作用于本页签容器。
   // 依赖含 fullscreen：pane↔fullscreen 经 createPortal 重挂子树后 effect 必须重跑，
   // 否则 wheel 监听仍绑已卸载的旧容器、gesture 的 isInside 捕获旧 el（contains 为 false），
@@ -1827,28 +1893,105 @@ function ImageViewer({
     const onWheel = (event: WheelEvent): void => {
       if (!(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
+      if (gestureActiveRef.current) return;
       // deltaMode 归一：1=行（×16）、2=页（×400）、0=像素。符号保留，
       // deltaY<0 为放大。累积到同帧一次性映射，避免逐事件连乘 runaway。
       const raw = event.deltaY;
       const normalized =
         event.deltaMode === 1 ? raw * 16 : event.deltaMode === 2 ? raw * 400 : raw;
-      wheelPendingDeltaRef.current += normalized;
-      if (wheelRafRef.current !== null) return;
-      wheelRafRef.current = requestAnimationFrame(() => {
-        wheelRafRef.current = null;
-        const delta = wheelPendingDeltaRef.current;
-        wheelPendingDeltaRef.current = 0;
-        const raw2 = Math.exp(-delta * WHEEL_DELTA_TO_FACTOR);
-        const factor = Math.min(
-          WHEEL_FRAME_MAX_FACTOR,
-          Math.max(WHEEL_FRAME_MIN_FACTOR, raw2),
-        );
-        applyScale(scaleRef.current * factor);
-      });
+      const stage = containerRef.current;
+      const box = wrapperRef.current;
+      if (!stage || !box) return;
+      let session = wheelSessionRef.current;
+      if (!session) {
+        // 会话几何与 onGestureStart 同构，但锚点固定在视口中心（滚轮无触点）。
+        const contentW = stage.clientWidth - 32;
+        const contentH = stage.clientHeight - 32;
+        const ax = stage.clientWidth / 2 - 16;
+        const ay = stage.clientHeight / 2 - 16;
+        session = {
+          geo: {
+            baseW: baseWidth,
+            baseH: baseHeight,
+            rotation: rotationRef.current,
+            contentW,
+            contentH,
+            clientW: stage.clientWidth,
+            clientH: stage.clientHeight,
+            layoutLeft: box.offsetLeft,
+            layoutTop: box.offsetTop,
+            scrollLeftAtStart: stage.scrollLeft,
+            scrollTopAtStart: stage.scrollTop,
+            fx: (stage.scrollLeft + ax - box.offsetLeft) / box.offsetWidth,
+            fy: (stage.scrollTop + ay - box.offsetTop) / box.offsetHeight,
+            imgW: box.offsetWidth,
+            imgH: box.offsetHeight,
+            ax,
+            ay,
+          },
+          baseScale: scaleRef.current,
+          totalDelta: 0,
+          lastAppliedDelta: 0,
+          targetScale: scaleRef.current,
+          target: null,
+        };
+        wheelSessionRef.current = session;
+      }
+      session.totalDelta += normalized;
+      if (wheelRafRef.current === null) {
+        wheelRafRef.current = requestAnimationFrame(() => {
+          wheelRafRef.current = null;
+          const s = wheelSessionRef.current;
+          if (!s) return;
+          const deltaSince = s.totalDelta - s.lastAppliedDelta;
+          s.lastAppliedDelta = s.totalDelta;
+          const raw2 = Math.exp(-deltaSince * WHEEL_DELTA_TO_FACTOR);
+          const factor = Math.min(
+            WHEEL_FRAME_MAX_FACTOR,
+            Math.max(WHEEL_FRAME_MIN_FACTOR, raw2),
+          );
+          s.targetScale = clampViewerScale(s.targetScale * factor);
+          const geo = s.geo;
+          const target = computePinchTarget(
+            s.targetScale,
+            geo.baseW,
+            geo.baseH,
+            geo.rotation,
+            geo.contentW,
+            geo.contentH,
+            geo.clientW,
+            geo.clientH,
+            geo.layoutLeft,
+            geo.layoutTop,
+            geo.scrollLeftAtStart,
+            geo.scrollTopAtStart,
+            geo.fx,
+            geo.fy,
+            geo.imgW,
+            geo.ax,
+            geo.ay,
+          );
+          s.target = target;
+          // 与捏合预览同一变换修正（中心原点 + padding 16）。
+          const tx = target.tx - (geo.imgW / 2) * (1 - target.r) - 16;
+          const ty = target.ty - (geo.imgH / 2) * (1 - target.r) - 16;
+          box.style.transform = `translate(${tx}px, ${ty}px) scale(${target.r})`;
+        });
+      }
+      // 停顿即提交：每次滚轮事件重置定时器。
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+      }
+      wheelCommitTimerRef.current = window.setTimeout(
+        commitWheel,
+        WHEEL_SETTLE_MS,
+      );
     };
     const onGestureStart = (event: Event): void => {
       if (!isInside(event.target)) return;
       event.preventDefault();
+      // 滚轮会话未提交完就进捏合：先落盘，避免缩放量丢失。
+      commitWheel();
       const stage = containerRef.current;
       const box = wrapperRef.current;
       gestureStartScaleRef.current = scaleRef.current;
@@ -1958,8 +2101,10 @@ function ImageViewer({
         wheelRafRef.current = null;
       }
       wheelPendingDeltaRef.current = 0;
+      // 重挂（如 fullscreen 切换）前落盘未提交的滚轮缩放，避免丢失。
+      commitWheel();
     };
-  }, [applyScale, commitGesture, baseWidth, baseHeight, fullscreen]);
+  }, [applyScale, commitGesture, commitWheel, baseWidth, baseHeight, fullscreen]);
 
   const rotateBy = useCallback((delta: number) => {
     setRotation((prev) => (((prev + delta) % 360) + 360) % 360);
@@ -2239,9 +2384,8 @@ function ImageViewer({
   const fullVisible = needFull && fullReady;
   const previewVisible =
     previewReady && !!previewSrc && !(needFull && fullReady);
-  // #3196：原图位图在页签存活期间常驻（不再 8s 过期）——35MP 原图解码后
-  // 一直挂载（needFull=false 时仅隐藏），再放大立即清晰，不重解码。
-  // 仅在切走页签（active=false）或换 path 时释放。
+  // 原图常驻（#3196/#3199）：页签存活期间一直挂载（needFull=false 时仅隐藏），
+  // 再放大立即清晰、不重解码；切走页签（active=false）或换 path 才释放解码位图。
   useEffect(() => {
     if (active) return;
     setFullReady(false);
@@ -2269,7 +2413,8 @@ function ImageViewer({
     };
   }, [active]);
   // #3196：DEV-only 空白异常探针。活动页签每 1s 检查一次：若图片层既无可见
-  // 内容（原图/预览/微缩图）、也无占位、也无错误块 → 判为异常空白，把现场
+  // 内容（原图/预览/微缩图）、也无占位、也无错误块，或视口中心被层外元素遮盖
+  //（#3199：DOM 有内容但被另一层盖住 → 画布空白）→ 判为异常空白，把现场
   // （scale/位图状态/层 z-index/几何）追加到 /tmp/biaoyue-blank.log，供真机
   // 复现取证。连续两次检查都异常才记录（滤掉单帧闪烁），2s 节流，错误全吞。
   useEffect(() => {
@@ -2300,7 +2445,14 @@ function ImageViewer({
         const hasError = !!el.querySelector(
           '[data-testid="image-preview-error"]',
         );
-        const anomaly = !hasContent && !hasPlaceholder && !hasError;
+        // #3199：DOM 有内容不等于画布有内容——被另一层（如 docx 常驻层）整层
+        // 遮盖时同样表现为空白。取视口中心最上层元素，若在查看器外即判遮盖。
+        const vr = el.getBoundingClientRect();
+        const cx = vr.left + vr.width / 2;
+        const cy = vr.top + vr.height / 2;
+        const topEl = document.elementFromPoint(cx, cy);
+        const covered = !!topEl && !el.contains(topEl);
+        const anomaly = (!hasContent && !hasPlaceholder && !hasError) || covered;
         if (!anomaly || !lastAnomaly) {
           lastAnomaly = anomaly;
           return;
@@ -2368,12 +2520,13 @@ function ImageViewer({
     imgLoading,
   ]);
   // #3192：load 可能先于 React 挂 handler（缓存响应）——元素已 complete 时补一次收敛。
+  // #3199：原图改为活动页签常驻挂载，重新激活（false→true）时重挂需重查 complete。
   useLayoutEffect(() => {
     const img = fullImgRef.current;
     if (img && img.complete && img.naturalWidth > 0 && !fullReady) {
       markFullLoaded(img);
     }
-  }, [fullReady, fullNonce, markFullLoaded]);
+  }, [active, fullReady, fullNonce, markFullLoaded]);
   useLayoutEffect(() => {
     const img = previewImgRef.current;
     if (img && img.complete && img.naturalWidth > 0 && !previewReady) {
@@ -2565,7 +2718,7 @@ function ImageViewer({
                 }}
               />
             )}
-            {(fullReady || (needFull && active)) && (
+            {active && (
               <img
                 key={fullNonce}
                 ref={fullImgRef}
