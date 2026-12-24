@@ -4255,8 +4255,7 @@ function excalidrawSceneFromSource(text) {
             arrowheadStart: el.startArrowhead ?? null,
             arrowheadEnd: el.endArrowhead ?? null,
             fillStyle: el.fillStyle ?? null,
-            fontFamily:
-              el.fontFamily != null ? String(el.fontFamily) : null,
+            fontFamily: el.fontFamily != null ? String(el.fontFamily) : null,
             imageId: el.fileId ?? null,
             pressures: null,
           };
@@ -4309,17 +4308,25 @@ function sha256Bytes(bytes) {
     for (var t = 0; t < 16; t++) {
       var j = offset + t * 4;
       w[t] =
-        ((padded[j] << 24) | (padded[j + 1] << 16) | (padded[j + 2] << 8) | padded[j + 3]) >>> 0;
+        ((padded[j] << 24) |
+          (padded[j + 1] << 16) |
+          (padded[j + 2] << 8) |
+          padded[j + 3]) >>>
+        0;
     }
     for (t = 16; t < 64; t++) {
-      var s0 =
-        rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >>> 3);
-      var s1 =
-        rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >>> 10);
+      var s0 = rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >>> 3);
+      var s1 = rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >>> 10);
       w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
     }
-    var a = H[0], b = H[1], c = H[2], d = H[3];
-    var e = H[4], f = H[5], g = H[6], h = H[7];
+    var a = H[0],
+      b = H[1],
+      c = H[2],
+      d = H[3];
+    var e = H[4],
+      f = H[5],
+      g = H[6],
+      h = H[7];
     for (t = 0; t < 64; t++) {
       var S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
       var ch = (e & f) ^ (~e & g);
@@ -4327,13 +4334,23 @@ function sha256Bytes(bytes) {
       var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
       var maj = (a & b) ^ (a & c) ^ (b & c);
       var temp2 = (S0 + maj) >>> 0;
-      h = g; g = f; f = e; e = (d + temp1) >>> 0;
-      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
     }
-    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0;
-    H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
-    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0;
-    H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    H[0] = (H[0] + a) >>> 0;
+    H[1] = (H[1] + b) >>> 0;
+    H[2] = (H[2] + c) >>> 0;
+    H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0;
+    H[5] = (H[5] + f) >>> 0;
+    H[6] = (H[6] + g) >>> 0;
+    H[7] = (H[7] + h) >>> 0;
   }
   var out = "";
   for (var k = 0; k < 8; k++) {
@@ -6784,12 +6801,20 @@ function mockInvoke(cmd, args) {
         '不是有效的 Excalidraw 画布（缺少 type "excalidraw" 或 elements 数组）',
       );
     }
+    // 超限错误注入（excalidraw-editor 1.3 / A-3.1）：字符串 → 只读读取按该文案拒绝，
+    // 让查看器渲染可读超限错误态（无白屏、无编辑入口）。
+    var docError = window.__biaoyue_excalidraw_document_error__;
+    if (typeof docError === "string" && docError) {
+      return Promise.reject(docError);
+    }
     var overrideExcalidraw = window.__biaoyue_excalidraw_scene__;
     if (overrideExcalidraw && typeof overrideExcalidraw === "object") {
       return cloneJson(overrideExcalidraw);
     }
     if (typeof wDoc.__biaoyue_excalidraw_disk__ === "string") {
-      var mappedScene = excalidrawSceneFromSource(wDoc.__biaoyue_excalidraw_disk__);
+      var mappedScene = excalidrawSceneFromSource(
+        wDoc.__biaoyue_excalidraw_disk__,
+      );
       if (mappedScene) return mappedScene;
     }
     return {
@@ -6865,7 +6890,9 @@ function mockInvoke(cmd, args) {
     if (typeof w.__biaoyue_excalidraw_disk__ !== "string") {
       w.__biaoyue_excalidraw_disk__ = srcText;
     }
-    w.__biaoyue_excalidraw_disk_sha__ = sha256Hex(w.__biaoyue_excalidraw_disk__);
+    w.__biaoyue_excalidraw_disk_sha__ = sha256Hex(
+      w.__biaoyue_excalidraw_disk__,
+    );
     return {
       format: "excalidraw",
       content: w.__biaoyue_excalidraw_disk__,
@@ -6875,15 +6902,17 @@ function mockInvoke(cmd, args) {
   }
   if (cmd === "save_excalidraw_document" && args) {
     var w = typeof window !== "undefined" ? window : globalThis;
-    w.__biaoyue_excalidraw_save_calls__ = w.__biaoyue_excalidraw_save_calls__ || [];
+    w.__biaoyue_excalidraw_save_calls__ =
+      w.__biaoyue_excalidraw_save_calls__ || [];
     w.__biaoyue_excalidraw_save_calls__.push({
       path: args.path,
       at: Date.now(),
       content: args.content,
     });
-    var disk = typeof w.__biaoyue_excalidraw_disk__ === "string"
-      ? w.__biaoyue_excalidraw_disk__
-      : null;
+    var disk =
+      typeof w.__biaoyue_excalidraw_disk__ === "string"
+        ? w.__biaoyue_excalidraw_disk__
+        : null;
     var base = typeof args.baseSha256 === "string" ? args.baseSha256 : "";
     if (disk !== null && base !== sha256Hex(disk)) {
       return Promise.reject(

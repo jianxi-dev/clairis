@@ -27,6 +27,7 @@ import SettingsView from "./components/SettingsView";
 import PaneTreeView from "./components/Content/PaneTreeView";
 import { togglePdfToolbarPin } from "./components/Content/pdfToolbarPin";
 import { getExcalidrawSave } from "./components/Content/excalidrawSaveBridge";
+import ExcalidrawUnsavedCloseDialog from "./components/Content/ExcalidrawUnsavedCloseDialog";
 import ReadingRail from "./components/Rail/ReadingRail";
 import { FloatingPreviewList } from "./components/Preview/FloatingPreview";
 import PortalView from "./components/PortalView";
@@ -1737,6 +1738,7 @@ function App() {
         />
       )}
       <CaptureOverlay />
+      <ExcalidrawUnsavedCloseDialog />
       <LampPet
         state={deriveLampState({
           aiOpen,
