@@ -724,9 +724,9 @@ pub async fn read_docx_structure_document(
 // `w:tbl` / 空 `w:p`），保证 manifest 的 blockIndex 与 `DocxStructureUnit[]`
 // 逐块对齐；片边界只按字节累计，不重写 XML 语义。
 
-/// 每片累计原始 XML 字节上限（#3179：3MB → 1.5MB，单片渲染约减半、滚动补片与
-/// 后台挂载更不卡；总片数增加但 Rust 取片已改 STORED/缓存，整体仍更快）。
-pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 1_500_000;
+/// 每片累计原始 XML 字节上限（#3179：3MB → 1.5MB → 1MB，单片渲染约 0.25–0.35s，
+/// 滚动补片/后台挂载/点击响应更不卡；总片数增加但取片已 STORED/缓存，整体仍更快）。
+pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 1_000_000;
 
 /// 首片累计原始 XML 字节上限（#3118）：首帧只负责尽快把首屏画出来，首片从
 /// 3MB 缩到 600KB，减少 Rust 片 zip 组装与前端 docx-preview 首帧渲染量；

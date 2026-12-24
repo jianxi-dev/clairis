@@ -1273,24 +1273,35 @@ function ImageViewer({
   // #3179：大图后端预览（Rust sips 生成 960px 宽 JPEG，缓存命中复用）。首开等预览
   //（约 0.3–0.5s）后直接显示低清位图，滚动栅格化更轻；缩放 >100% 时切回原图。
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
+  const [previewReady, setPreviewReady] = useState(false);
+  const [previewResolved, setPreviewResolved] = useState(() => !isTauriEnv());
+  // 原图按需挂载（#3185）：只在放大/无预览时挂载解码，平时不驻留 35MP 位图。
+  const [fullReady, setFullReady] = useState(false);
+  // 应用切回可见：先显示占位两帧，避免大位图重合成黑屏直出。
+  const [appReturning, setAppReturning] = useState(false);
   const previewEpochRef = useRef(0);
   useEffect(() => {
     previewEpochRef.current += 1;
     const epoch = previewEpochRef.current;
     setPreviewSrc(null);
+    setPreviewReady(false);
+    setPreviewResolved(!isTauriEnv());
     if (!isTauriEnv()) return;
-    // 先显示原图（不阻塞既有首帧/单测），预览生成后（~0.3s，命中缓存即时）替换为
-    // 960px 位图，滚动更轻；放大 >100% 自动切回原图。
-    void invoke<string | null>("read_image_preview", {
-      path,
-      maxWidth: IMAGE_VIEW_BASE_MAX,
-    })
+    // #3179：按设备像素比生成预览（Retina 960 CSS 宽需 1920 物理像素，默认 100% 才清晰）；
+    // 预览未就绪前只显示占位，不让 35MP 原图先绘制（避免滚动空白/中途换 src 闪跳）。
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
+    // 内存/黑屏平衡：Retina 用 1600（≈84% 物理分辨率，明显比 960 清晰）；
+    // 原图只在放大时按需挂载，平时不驻留 35MP 解码位图。
+    const maxWidth = Math.min(Math.round(IMAGE_VIEW_BASE_MAX * dpr), 1600);
+    void invoke<string | null>("read_image_preview", { path, maxWidth })
       .then((res) => {
         if (epoch !== previewEpochRef.current) return;
         if (res) setPreviewSrc(convertFileSrc(res));
+        setPreviewResolved(true);
       })
       .catch(() => {
-        /* 预览失败保持原图 */
+        if (epoch !== previewEpochRef.current) return;
+        setPreviewResolved(true);
       });
   }, [path]);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
@@ -1979,6 +1990,7 @@ function ImageViewer({
         height: img.naturalHeight,
       });
     }
+    setFullReady(true);
     setLoadedSrc(img.currentSrc);
     setImgLoading(false);
   }, []);
@@ -2047,9 +2059,32 @@ function ImageViewer({
   }
 
   const scaleLabel = `${Math.round(scale * 100)}%`;
-  // #3179：正常/缩小显示后端 960px 预览；放大 >100% 或预览不可用则用原图。
   const fullSrc = convertFileSrc(path);
-  const displaySrc = scale > 1.001 || !previewSrc ? fullSrc : previewSrc;
+  const needFull = !previewResolved || scale > 1.001 || !previewSrc;
+  const fullVisible = needFull && fullReady;
+  const previewVisible =
+    previewReady && !!previewSrc && !(needFull && fullReady);
+  useEffect(() => {
+    if (!needFull) setFullReady(false);
+  }, [needFull]);
+  // 应用切回可见：先占位两帧再显示位图（遮黑屏）。
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState !== "visible") return;
+      setAppReturning(true);
+      const raf = requestAnimationFrame(() => {
+        requestAnimationFrame(() => setAppReturning(false));
+      });
+      return () => cancelAnimationFrame(raf);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+  const showPlaceholder =
+    appReturning ||
+    !previewResolved ||
+    (!!previewSrc && !previewReady) ||
+    (imgLoading && !loadedSrc);
   const atMin = scale <= IMAGE_VIEW_MIN_SCALE + 1e-6;
   const atMax = scale >= IMAGE_VIEW_MAX_SCALE - 1e-6;
 
@@ -2129,7 +2164,7 @@ function ImageViewer({
               }}
             />
           )}
-          {imgLoading && !loadedSrc && (
+          {showPlaceholder && (
             <div
               data-testid="image-preview-placeholder"
               style={{
@@ -2145,29 +2180,70 @@ function ImageViewer({
               }}
             />
           )}
-          <img
-            ref={imgRef}
-            data-testid="image-preview-img"
-            src={displaySrc}
-            alt=""
-            draggable={false}
-            onLoad={onImgLoad}
-            onError={onImgError}
-            onDragStart={(e) => e.preventDefault()}
-            onDoubleClick={reset}
-            className={pinching ? IMAGE_VIEW_PINCHING_CLASS : undefined}
+          <div
             style={{
-              width: rendered.width > 0 ? rendered.width : baseWidth,
-              height: rendered.height > 0 ? rendered.height : "auto",
+              position: "relative",
               flex: "none",
-              display: "block",
-              objectFit: "contain",
-              transform: `rotate(${rotation}deg)`,
-              transformOrigin: "center",
-              userSelect: "none",
-              WebkitUserSelect: "none",
+              lineHeight: 0,
             }}
-          />
+          >
+            {needFull && (
+              <img
+                ref={imgRef}
+                data-testid="image-preview-img"
+                src={fullSrc}
+                alt=""
+                draggable={false}
+                onLoad={onImgLoad}
+                onError={onImgError}
+                onDragStart={(e) => e.preventDefault()}
+                onDoubleClick={reset}
+                className={pinching ? IMAGE_VIEW_PINCHING_CLASS : undefined}
+                style={{
+                  width: rendered.width > 0 ? rendered.width : baseWidth,
+                  height: rendered.height > 0 ? rendered.height : "auto",
+                  display: "block",
+                  objectFit: "contain",
+                  transform: `rotate(${rotation}deg)`,
+                  transformOrigin: "center",
+                  visibility: fullVisible ? "visible" : "hidden",
+                  userSelect: "none",
+                  WebkitUserSelect: "none",
+                }}
+              />
+            )}
+            {previewSrc && (
+              <img
+                data-testid="image-preview-lowres"
+                src={previewSrc}
+                alt=""
+                draggable={false}
+                aria-hidden="true"
+                onLoad={(e) => {
+                  const el = e.currentTarget;
+                  const done = () => setPreviewReady(true);
+                  if (typeof el.decode === "function") {
+                    void el.decode().then(done).catch(done);
+                  } else {
+                    done();
+                  }
+                }}
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "contain",
+                  transform: `rotate(${rotation}deg)`,
+                  transformOrigin: "center",
+                  pointerEvents: "none",
+                  userSelect: "none",
+                  WebkitUserSelect: "none",
+                  visibility: previewVisible ? "visible" : "hidden",
+                }}
+              />
+            )}
+          </div>
         </div>
       </div>
       <div
