@@ -522,6 +522,10 @@ interface AppStore {
     contentHeight: number,
   ) => void;
   setEmbedScrollPositions: (positions: Record<string, ScrollPosition>) => void;
+  /** 内嵌白板「编辑白板」请求：打开该路径页签并进入编辑态（excalidraw-editor 2.4）。 */
+  excalidrawEditRequest: string | null;
+  requestExcalidrawEdit: (path: string) => void;
+  consumeExcalidrawEditRequest: (path: string) => void;
   setMediaPlaylists: (playlists: Record<string, MediaPlaylistEntry[]>) => void;
   setMediaPlaylist: (dir: string, entries: MediaPlaylistEntry[]) => void;
   markClean: () => void;
@@ -722,6 +726,7 @@ const initialState = {
   tabDragActive: false,
   scrollPositions: {} as Record<string, ScrollPosition>,
   embedScrollPositions: {} as Record<string, ScrollPosition>,
+  excalidrawEditRequest: null as string | null,
   mediaPlaylists: {} as Record<string, MediaPlaylistEntry[]>,
   recentFiles: [] as RecentFile[],
   scene: "portal" as Scene,
@@ -1164,6 +1169,13 @@ export const useStore = create<AppStore>((set, get) => ({
     // 同 setScrollPositions：内容相等时保持既有引用（bug #1494）。
     if (sameScrollPositions(get().embedScrollPositions, positions)) return;
     set({ embedScrollPositions: positions });
+  },
+
+  requestExcalidrawEdit: (path) => set({ excalidrawEditRequest: path }),
+
+  consumeExcalidrawEditRequest: (path) => {
+    if (get().excalidrawEditRequest !== path) return;
+    set({ excalidrawEditRequest: null });
   },
 
   setMediaPlaylists: (playlists: Record<string, MediaPlaylistEntry[]>) => {

@@ -1857,6 +1857,36 @@ html[data-pane-resizing] .cm-content * {
   text-align: center;
 }
 
+/* 内嵌只读白板（excalidraw-editor 2.4）：静态 SVG + 块内「编辑白板」入口。
+ * 视觉数值取 design-system token，见 decisions.md 台账「Markdown 内嵌白板」。 */
+.cm-embed-excalidraw {
+  padding: var(--space-8);
+}
+
+.cm-embed-excalidraw svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 70vh;
+}
+
+.cm-embed-excalidraw-edit {
+  margin-top: var(--space-8);
+  height: var(--sf-ctrl-height);
+  padding: 0 var(--space-8);
+  border: 0.0625rem solid var(--app-border);
+  border-radius: var(--radius-8);
+  background: var(--app-surface);
+  color: var(--app-text-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.cm-embed-excalidraw-edit:hover {
+  background: var(--app-sunken);
+  color: var(--app-text);
+}
+
 /* 三态：
    - card（文本视图）：行内文件名，无卡片外框、无正文；
    - preview（卡片视图）：只显文件卡头，不显示预览正文；
@@ -6529,8 +6559,8 @@ body.cm-table-bar-dragging * {
   position: absolute;
   left: 50%;
   bottom: -4px;
-  width: 8px;
-  height: 8px;
+  width: 0.5rem;
+  height: 0.5rem;
   background: var(--app-sunken);
   transform: translateX(-50%) rotate(45deg);
 }

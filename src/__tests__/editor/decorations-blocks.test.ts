@@ -35,6 +35,7 @@ import {
 } from "../../editors/decorations/image";
 import { IMAGE_RESIZE_HANDLES } from "../../editors/decorations/imageToolbar";
 import {
+  classifyFileEmbed,
   embedDescriptionOf,
   migrateLegacyEmbedState,
 } from "../../editors/decorations/fileEmbed";
@@ -579,6 +580,21 @@ describe("block decorations", () => {
       expect(classifyMedia("x.png")).toBe("image");
       expect(classifyMedia("photo.JPEG")).toBe("image");
       expect(classifyMedia("no-extension")).toBe("image");
+    });
+
+    it("内嵌白板引用分类为 excalidraw（含 .excalidraw.md 复合扩展名）", () => {
+      expect(classifyFileEmbed("demo.excalidraw")).toBe("excalidraw");
+      expect(classifyFileEmbed("demo.excalidraw.md")).toBe("excalidraw");
+      expect(classifyFileEmbed("assets/demo.excalidraw")).toBe("excalidraw");
+      expect(classifyFileEmbed("demo.EXCALIDRAW")).toBe("excalidraw");
+      expect(classifyFileEmbed("demo.excalidraw.svg")).toBeNull();
+      expect(classifyFileEmbed("demo.excalidraw.png")).toBeNull();
+      expect(classifyFileEmbed("demo.md")).toBe("md");
+    });
+
+    it("白板内嵌 widget 头部描述取 alt / 类型描述", () => {
+      expect(embedDescriptionOf("excalidraw", "示意图", null)).toBe("示意图");
+      expect(embedDescriptionOf("excalidraw", "", null)).toBe("白板");
     });
 
     it("reads a persisted `<!--w=N-->` width after the image", () => {
