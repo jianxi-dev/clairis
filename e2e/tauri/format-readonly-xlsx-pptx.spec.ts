@@ -249,10 +249,11 @@ test("结构化 pptx 幻灯片：形状文本 / 表格 / 图片、翻页与缩�
   await expect(page.getByTestId("pptx-table")).toContainText("值一");
   await expect(page.getByTestId("pptx-table")).not.toContainText("值二");
   await expect(page.locator('[data-testid="pptx-image"]')).toHaveCount(1);
-  // 图片按需加载：src 为 resolve_pptx_image 解析出的本地缓存路径（非内联 data URL）。
+  // 图片按需加载：src 为 resolve_pptx_image 解析出的本地路径经 convertFileSrc
+  // 转换后的 asset:// URL（真机破图修复：WebView 不能直接加载本地路径）。
   await expect(page.locator('[data-testid="pptx-image"]')).toHaveAttribute(
     "src",
-    /pptx-media\/image1\.png$/,
+    "asset://localhost/%2FUsers%2Ftest%2Fpptx-media%2Fimage1.png",
   );
 
   await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
@@ -1578,6 +1579,97 @@ test("结构化 pptx：未被形状覆盖的标题 / 文本块渲染，形状覆
     '[data-testid="pptx-slide"][data-slide-index="1"]',
   );
   await expect(slide2.locator('[data-testid="pptx-title"]')).toHaveCount(0);
+});
+
+test("pptx 表格页：单元格文字不重复倾倒为画布下方文本块（#3012 回归）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "议程", blocks: ["议题A", "议题B", "说明块"],
+          width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "table", x: 0, y: 0, w: 12192000, h: 1000000,
+              table: { colWidths: [6000000, 6000000], rows: [
+                { height: 500000, cells: [
+                  { paragraphs: [{ runs: [{ text: "议题A", size: 18 }] }] },
+                  { paragraphs: [{ runs: [{ text: "议题B", size: 18 }] }] }
+                ] }
+              ] } },
+            { kind: "shape", x: 0, y: 1200000, w: 6000000, h: 800000,
+              paragraphs: [{ runs: [{ text: "说明块", size: 28 }] }] }
+          ]
+        }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/table-text.pptx", "");
+
+  await expect(page.getByTestId("pptx-table")).toContainText("议题A");
+  await expect(page.getByTestId("pptx-table")).toContainText("议题B");
+  // 表格单元格文字被形状覆盖：不得再作为 pptx-block 出现在画布下方。
+  await expect(page.getByTestId("pptx-block")).toHaveCount(0);
+});
+
+test("pptx 多页签方向键护栏：ArrowRight 只翻页，不变成另一个文档", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        { title: "第一页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第一页正文", size: 28 }] }] }] },
+        { title: "第二页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第二页正文", size: 28 }] }] }] }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  // 先开 Markdown 文档，再开 pptx，确保 pptx 页签活动。
+  await openFile(page, "/Users/test/other.md", "# 另一个文档\n\nMarkdown 正文");
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_store__: { getState: () => { setEditorMode: (m: string) => void } };
+      }
+    ).__biaoyue_store__.getState().setEditorMode("edit");
+  });
+  await expect(page.locator(".cm-editor .cm-content")).toContainText(
+    "另一个文档",
+  );
+  await openFile(page, "/Users/test/multitab.pptx", "");
+  await expect(page.getByTestId("pptx-viewer")).toHaveCount(1);
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+
+  // 非演示态：→ 翻到第 2 页，活动页签仍是 pptx（不得变成 Markdown 文档）。
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  const activePath = await page.evaluate(() => {
+    const st = window.__biaoyue_store__.getState();
+    return st.tabs[st.activeTabId]?.path ?? null;
+  });
+  expect(activePath).toBe("/Users/test/multitab.pptx");
+  await expect(page.getByTestId("pptx-viewer")).toBeVisible();
+  await expect(page.locator(".cm-editor .cm-content")).toBeHidden();
+
+  // 演示态：→ 仍停在演示层（第 2 页），不切换到别的文档。
+  await page.getByTestId("pptx-present").click();
+  await expect(page.getByTestId("pptx-presentation")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".pptx-presentation-canvas")).toContainText(
+    "第一页正文",
+  );
+  await expect(page.getByTestId("pptx-presentation")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("pptx-presentation")).toHaveCount(0);
 });
 
 test("pptx 高保真预览：LibreOffice 可选包（P3）", async ({ page }) => {

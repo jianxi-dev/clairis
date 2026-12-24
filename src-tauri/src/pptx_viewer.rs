@@ -2646,6 +2646,26 @@ mod tests {
     }
 
     #[test]
+    fn structural_group_props_are_not_reported_as_unknown() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:nvGrpSpPr><p:cNvPr id="1" name="sld"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/><a:chOff x="0" y="0"/><a:chExt cx="12192000" cy="6858000"/></a:xfrm></p:grpSpPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="1000" y="2000"/><a:ext cx="3000" cy="4000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="112233"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:t>文本</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "结构属性不记诊断，got {:?}",
+            slides[0].diagnostics
+        );
+        assert!(
+            slides[0].shapes.iter().any(|s| s.kind == "shape"),
+            "spTree 内形状仍渲染，got {:?}",
+            slides[0].shapes
+        );
+    }
+
+    #[test]
     fn alternate_content_fallback_renders_and_is_reported() {
         let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><p:cSld><p:spTree>
           <mc:AlternateContent Requires="p14">

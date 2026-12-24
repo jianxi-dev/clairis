@@ -2526,6 +2526,11 @@ fn walk_sp_tree(
     group_fill: Option<&PptxFill>,
 ) {
     for child in &container.children {
+        // nvGrpSpPr / grpSpPr 是 spTree / grpSp 的结构属性（每页 / 每组必有），
+        // 不是可渲染形状：跳过，避免每页固定 2 条 unknown-element 误报。
+        if matches!(child.local(), "nvGrpSpPr" | "grpSpPr") {
+            continue;
+        }
         match child.local() {
             "sp" => {
                 if let Some(shape) = parse_sp_shape(child, map, ctx, static_shape, group_fill) {

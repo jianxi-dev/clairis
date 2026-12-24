@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   useCallback,
   useEffect,
@@ -1649,18 +1649,35 @@ function collapseText(s: string): string {
 }
 
 /**
- * 形状的全部文本：整形状全文（各段 run 拼接）+ 每段折叠文本（跳过空段）。
+ * 一组段落的文本：整段全文（各段 run 拼接）+ 每段折叠文本（跳过空段）。
  * 标题 / 文本块只要与其中任一相等即视为「已被形状覆盖」，不再重复渲染。
  */
-function shapeTexts(shape: PptxShape): string[] {
-  const paragraphs = shape.paragraphs ?? [];
-  const full = paragraphs
+function paragraphTexts(paragraphs: PptxParagraph[] | undefined): string[] {
+  const list = paragraphs ?? [];
+  const full = list
     .map((p) => (p.runs ?? []).map((r) => r.text ?? "").join(""))
     .join(" ");
   const texts = [collapseText(full)];
-  for (const p of paragraphs) {
+  for (const p of list) {
     const t = collapseText((p.runs ?? []).map((r) => r.text ?? "").join(""));
     if (t) texts.push(t);
+  }
+  return texts;
+}
+
+/**
+ * 形状的全部文本：形状自身段落 + 表格每个单元格的段落（含 hidden 单元格，
+ * 其文本可能仍存在——漏掉会把表格文字当作未覆盖块重复倾倒到画布下方）。
+ */
+function shapeTexts(shape: PptxShape): string[] {
+  const texts = paragraphTexts(shape.paragraphs);
+  const table = shape.table;
+  if (table) {
+    for (const row of table.rows ?? []) {
+      for (const cell of row.cells ?? []) {
+        texts.push(...paragraphTexts(cell.paragraphs));
+      }
+    }
   }
   return texts;
 }
@@ -1768,7 +1785,11 @@ function usePptxImageMap(
       })
         .then((resolved) => {
           if (cancelled) return;
-          setMap((prev) => new Map(prev).set(entry, resolved));
+          // 后端返回的是本地临时路径（/var/folders/...），WebView 不能直接当
+          // URL 用；转成 asset:// 协议才能加载（真机破图根因）。
+          setMap((prev) =>
+            new Map(prev).set(entry, resolved ? convertFileSrc(resolved) : null),
+          );
         })
         .catch(() => {
           if (cancelled) return;

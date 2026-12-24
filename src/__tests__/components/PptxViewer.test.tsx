@@ -12,6 +12,7 @@ const invokeMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) =>
     invokeMock(cmd, args),
+  convertFileSrc: (p: string) => `asset://localhost/${encodeURIComponent(p)}`,
 }));
 
 const SLIDE = (title: string | null, blocks: string[]): PptxSlide => ({
@@ -217,6 +218,41 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
     expect(
       container.querySelector('[data-testid="pptx-slide-index"]')?.textContent,
     ).toBe("第 1 / 2 页");
+  });
+
+  it("内嵌图片按 resolve_pptx_image 结果转 asset:// 协议（真机破图修复）", async () => {
+    const imageSlide: PptxSlide = {
+      title: "图片页",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "image",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          imageEntry: "ppt/media/image15.png",
+        },
+      ],
+    };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve([imageSlide]);
+      if (cmd === "resolve_pptx_image")
+        return Promise.resolve("/tmp/x/image15.png");
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const { container } = render(<PptxViewer filePath="/tmp/asset.pptx" />);
+    await waitFor(() => {
+      const img = container.querySelector(
+        '[data-testid="pptx-image"]',
+      ) as HTMLImageElement | null;
+      expect(img).not.toBeNull();
+      expect(img!.getAttribute("src")).toBe(
+        "asset://localhost/%2Ftmp%2Fx%2Fimage15.png",
+      );
+    });
   });
 
   it("上一页 / 下一页更新页码与索引，首尾按钮禁用", async () => {
@@ -1554,6 +1590,45 @@ describe("PptxViewer 结构化页未覆盖标题 / 文本块（#3012）", () => 
       container.querySelectorAll('[data-testid="pptx-block"]'),
     ).map((b) => b.textContent);
     expect(blocks).toEqual(["独立块"]);
+  });
+
+  it("表格单元格文本视为已覆盖：不重复倾倒为画布下方文本块", async () => {
+    const tableShape: PptxShape = {
+      kind: "table",
+      x: 0,
+      y: 0,
+      w: 12192000,
+      h: 1000000,
+      table: {
+        colWidths: [2000000, 2000000],
+        rows: [
+          {
+            height: 500000,
+            cells: [
+              { paragraphs: [{ runs: [{ text: "表头A", size: 18 }] }] },
+              { paragraphs: [{ runs: [{ text: "表头B", size: 18 }] }] },
+            ],
+          },
+        ],
+      },
+    };
+    invokeMock.mockResolvedValue([
+      {
+        title: "表格页",
+        blocks: ["表头A", "表头B", "正文块X", "额外块"],
+        width: 12192000,
+        height: 6858000,
+        shapes: [tableShape, shape("正文块X")],
+      },
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/table-text.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="pptx-table"]')).not.toBeNull(),
+    );
+    const blocks = Array.from(
+      container.querySelectorAll('[data-testid="pptx-block"]'),
+    ).map((b) => b.textContent);
+    expect(blocks).toEqual(["额外块"]);
   });
 });
 
