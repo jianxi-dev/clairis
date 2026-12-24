@@ -10,6 +10,28 @@ import {
 import { mergeExcalidrawSavedScene } from "./excalidrawMerge";
 import type { ExcalidrawElementData } from "./excalidrawInitialData";
 import { useStore } from "../../stores/index";
+import {
+  exportExcalidrawImage,
+  type ExcalidrawImageFormat,
+} from "./excalidrawExport";
+
+/** 字节 → base64（浏览器安全实现，避免依赖 Node Buffer）。 */
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/** 路径是否为图片容器（`.excalidraw.svg` / `.excalidraw.png`），返回格式或 null。 */
+function excalidrawImageFormatOf(filePath: string): ExcalidrawImageFormat | null {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".excalidraw.svg")) return "svg";
+  if (lower.endsWith(".excalidraw.png")) return "png";
+  return null;
+}
 
 type ExcalidrawTheme = "light" | "dark";
 
@@ -229,23 +251,35 @@ export default function ExcalidrawEditor({
     const api = apiRef.current;
     if (!api || savingRef.current) return;
     const mod = await loadExcalidraw();
-    const serialized = mod.serializeAsJSON(
-      api.getSceneElements(),
-      api.getAppState(),
-      api.getFiles(),
-      "local",
-    );
+    const elements = api.getSceneElements();
+    const appState = api.getAppState();
+    const files = api.getFiles();
+    const serialized = mod.serializeAsJSON(elements, appState, files, "local");
     // 原始 JSON 合并：保留原 source / 未知顶层字段，序列化的 elements / appState /
     // files / type / version 胜出（excalidraw-editor 1.3 / A-3.1）。
     const content = mergeExcalidrawSavedScene(originalScene, serialized);
+    // 图片容器（`.excalidraw.svg` / `.excalidraw.png`）：走官方导出重绘整图并内嵌
+    // scene（2.2 / D4）；原生 / Markdown 容器仍传场景 JSON 由 Rust 重嵌。
+    const imageFormat = excalidrawImageFormatOf(filePath);
+    const isImage = imageFormat !== null;
+    const payload = isImage
+      ? bytesToBase64(
+          await exportExcalidrawImage(imageFormat, {
+            elements,
+            appState,
+            files,
+          }),
+        )
+      : content;
     savingRef.current = true;
     setSaving(true);
     setAlert(null);
     try {
       await invoke("save_excalidraw_document", {
         path: filePath,
-        content,
+        content: payload,
         baseSha256,
+        format: isImage ? imageFormat : undefined,
       });
       setDirty(false);
       useStore.getState().setTabDirty?.(tabId, false);

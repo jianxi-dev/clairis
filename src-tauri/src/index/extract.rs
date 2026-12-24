@@ -130,9 +130,12 @@ pub fn detect_kind(path: &Path) -> Option<ExtractKind> {
     if name.ends_with(".html.bak") || name.ends_with(".htm.bak") {
         return Some(ExtractKind::Html);
     }
-    // `.excalidraw.md` 复合扩展名：末段 `md` 会落进 Markdown 分支，先整体匹配
-    // （excalidraw-editor 2.1 / D4）。
-    if name.ends_with(".excalidraw.md") {
+    // `.excalidraw.md` / `.excalidraw.svg` / `.excalidraw.png` 复合扩展名：末段
+    // 会落进 Markdown / 图片分支，先整体匹配（excalidraw-editor 2.1 / 2.2 / D4）。
+    if name.ends_with(".excalidraw.md")
+        || name.ends_with(".excalidraw.svg")
+        || name.ends_with(".excalidraw.png")
+    {
         return Some(ExtractKind::Excalidraw);
     }
     let ext = path

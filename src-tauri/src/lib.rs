@@ -7,6 +7,7 @@ mod docx_viewer;
 mod drawio_viewer;
 mod errors;
 mod evidence;
+mod excalidraw_image;
 mod excalidraw_markdown;
 mod excalidraw_viewer;
 mod extension_packages;
