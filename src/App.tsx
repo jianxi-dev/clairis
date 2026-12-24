@@ -716,16 +716,30 @@ function App() {
 
   // 隐藏态悬停浮层（rail-hover-overlay / 1.1）：浮层内打开文件经 window 事件
   // 进入 App 的 handleOpenPath（PaneTreeView 不持有 App 回调，同上「演示」）。
+  // 内嵌白板的「编辑白板」（excalidraw-editor 2.4）走同一入口，附带 edit 标记：
+  // 打开页签后请求进入编辑态（由 ExcalidrawViewer 挂载时消费）。
   useEffect(() => {
     const onOpen = (e: Event) => {
-      const path = (e as CustomEvent<string>).detail;
-      if (typeof path === "string") void handleOpenPath(path);
+      const detail = (e as CustomEvent<string | { path: string; edit?: boolean }>)
+        .detail;
+      if (typeof detail === "string") {
+        void handleOpenPath(detail);
+        return;
+      }
+      if (detail && typeof detail.path === "string") {
+        void handleOpenPath(detail.path);
+        if (detail.edit) {
+          useStore.getState().requestExcalidrawEdit(detail.path);
+        }
+      }
     };
     window.addEventListener("rail-overlay-open-file", onOpen);
     window.addEventListener("open-document-path", onOpen);
+    window.addEventListener("open-excalidraw-edit", onOpen);
     return () => {
       window.removeEventListener("rail-overlay-open-file", onOpen);
       window.removeEventListener("open-document-path", onOpen);
+      window.removeEventListener("open-excalidraw-edit", onOpen);
     };
   }, [handleOpenPath]);
 

@@ -1340,9 +1340,10 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   background: var(--reader-accent-soft);
 }
 
-/* ── 内嵌文件（md / pdf / html / 网页 / 附件）─────────────
+/* ── 内嵌文件（md / pdf / html / 网页 / 附件 / 白板）─────────────
  * 渲染器对非图片引用不再出裂图：md 是内容容器（由 PreviewView 读文件填充），
- * pdf / html / 网页是 iframe，zip 等是附件卡。排版与编辑态 .cm-embed-* 同源。 */
+ * pdf / html / 网页是 iframe，zip 等是附件卡，excalidraw 是只读白板。
+ * 排版与编辑态 .cm-embed-* 同源。 */
 .preview-content .preview-embed-md {
   font-size: var(--type-font-size);
   line-height: var(--type-line);
@@ -1392,6 +1393,40 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   color: var(--reader-accent);
   text-decoration: none;
   flex-shrink: 0;
+}
+
+/* 内嵌只读白板（excalidraw-editor 2.4）：静态 SVG + 块内「编辑白板」入口。
+ * 视觉数值取 design-system token，见 decisions.md 台账「Markdown 内嵌白板」。 */
+.preview-content .preview-embed-excalidraw {
+  padding: var(--space-8);
+  border: 0.0625rem solid var(--app-border);
+  border-radius: var(--radius-8);
+  background: var(--app-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.preview-content .preview-embed-excalidraw svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 70vh;
+}
+
+.preview-content .preview-embed-excalidraw-edit {
+  margin-top: var(--space-8);
+  height: var(--sf-ctrl-height);
+  padding: 0 var(--space-8);
+  border: 0.0625rem solid var(--app-border);
+  border-radius: var(--radius-8);
+  background: var(--app-surface);
+  color: var(--app-text-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.preview-content .preview-embed-excalidraw-edit:hover {
+  background: var(--app-sunken);
+  color: var(--app-text);
 }
 
 /* ── 图片 ────────────────────────────────────────────── */

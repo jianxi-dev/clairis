@@ -7101,8 +7101,20 @@ async function mockInvoke(cmd, args) {
     if (overrideExcalidraw && typeof overrideExcalidraw === "object") {
       return cloneJson(overrideExcalidraw);
     }
-    if (typeof wDoc.__biaoyue_excalidraw_disk__ === "string") {
-      var diskText = wDoc.__biaoyue_excalidraw_disk__;
+    // 按路径注入磁盘（excalidraw-editor 2.4）：Markdown 内嵌引用的白板文件各自
+    // 有内容时用它，缺省回落全局 __biaoyue_excalidraw_disk__。
+    var diskMap = wDoc.__biaoyue_excalidraw_disk_map__;
+    var diskText;
+    if (
+      diskMap &&
+      Object.prototype.hasOwnProperty.call(diskMap, args.path) &&
+      typeof diskMap[args.path] === "string"
+    ) {
+      diskText = diskMap[args.path];
+    } else if (typeof wDoc.__biaoyue_excalidraw_disk__ === "string") {
+      diskText = wDoc.__biaoyue_excalidraw_disk__;
+    }
+    if (typeof diskText === "string") {
       // `.excalidraw.md`：先解码 Drawing 块再映射为受控节点；缺块 / 损坏一律拒为
       // 可读错误（不回退默认场景，避免白屏掩盖错误态），并区分缺块与解码失败。
       if (/\.excalidraw\.md$/i.test(args.path || "")) {

@@ -40,6 +40,11 @@ import { loadPdfBytes } from "../../utils/pdfSource";
 import { isTauriEnv } from "../../utils/tauri";
 import { resolveScrollTarget } from "../../utils/scrollPosition";
 import { useStore } from "../../stores/index";
+import { excalidrawErrorMessage } from "../../components/Content/excalidrawSaveBridge";
+import {
+  renderExcalidrawStaticSvg,
+  type ExcalidrawScene,
+} from "../../components/Content/excalidrawStaticSvg";
 import {
   PREVIEW_DEFAULT_H,
   PREVIEW_DEFAULT_W,
@@ -50,8 +55,8 @@ import {
   type Box,
 } from "../../lib/previewAnchor";
 
-/** 可内嵌的文件类型；`web` 是外部链接页面。 */
-export type FileEmbedKind = "pdf" | "md" | "html" | "web";
+/** 可内嵌的文件类型；`web` 是外部链接页面；`excalidraw` 是内嵌只读白板。 */
+export type FileEmbedKind = "pdf" | "md" | "html" | "web" | "excalidraw";
 
 /** preview 态内容高度上限（px）；embed 态不设上限（走属性高度 / 默认一屏）。 */
 export const PREVIEW_HEIGHT = 320;
@@ -73,16 +78,28 @@ export type FileEmbedResolver = (path: string) => FileEmbedResolution | null;
 
 // --- 分类 --------------------------------------------------------------------
 
-/** 去掉 query/hash 后的小写扩展名；没有扩展名时返回空串。 */
+/**
+ * 去掉 query/hash 后的小写扩展名；没有扩展名时返回空串。
+ * `.excalidraw.md` 这类复合扩展名取末段（`md`），由 `isExcalidrawPath` 单独识别。
+ */
 function extensionOf(path: string): string {
   const clean = path.split(/[?#]/)[0];
   const dot = clean.lastIndexOf(".");
   return dot >= 0 ? clean.slice(dot + 1).toLowerCase() : "";
 }
 
+/** 路径是否为 excalidraw 白板容器（`.excalidraw` / `.excalidraw.md`）。 */
+function isExcalidrawPath(path: string): boolean {
+  const clean = stripAngleWrappers(path).split(/[?#]/)[0].toLowerCase();
+  return (
+    EXCALIDRAW_EXT.has(extensionOf(clean)) || clean.endsWith(".excalidraw.md")
+  );
+}
+
 const HTTP_URL = /^https?:\/\//i;
 const MARKDOWN_EXT = new Set(["md", "markdown", "mdx"]);
 const HTML_EXT = new Set(["html", "htm"]);
+const EXCALIDRAW_EXT = new Set(["excalidraw"]);
 
 /**
  * 判断一个媒体引用是否要内嵌渲染。
@@ -92,6 +109,7 @@ const HTML_EXT = new Set(["html", "htm"]);
  *   CDN 的图片 URL 常带 query 且无扩展名，当 iframe 会被放大裁切（#2543）。
  *   这类引用交回图片渲染，加载失败再出可点开的回退卡。
  * - 本地 pdf / md / html：内嵌。
+ * - 本地 excalidraw（`.excalidraw` / `.excalidraw.md`）：内嵌只读白板。
  * - 其余（含 zip 等）：返回 null，保持既有文件链接卡片。
  */
 export function classifyFileEmbed(path: string): FileEmbedKind | null {
@@ -105,6 +123,7 @@ export function classifyFileEmbed(path: string): FileEmbedKind | null {
   }
   // 非 http(s) 的外部链接（data: / ftp: / #anchor）不劫持，保持既有行为。
   if (isExternalHref(clean)) return null;
+  if (isExcalidrawPath(clean)) return "excalidraw";
   const ext = extensionOf(clean);
   if (ext === "pdf") return "pdf";
   if (MARKDOWN_EXT.has(ext)) return "md";
@@ -179,6 +198,7 @@ export function embedDescriptionOf(
   if (kind === "pdf") return "PDF 文档";
   if (kind === "md") return "Markdown 文档";
   if (kind === "html") return "HTML 页面";
+  if (kind === "excalidraw") return "白板";
   return "网页";
 }
 
@@ -769,6 +789,73 @@ function renderMarkdownBody(
     });
 }
 
+/**
+ * excalidraw：读受控静态场景 → 内嵌只读 SVG（复用 ExcalidrawViewer 的静态渲染
+ * 几何，不加载编辑引擎 chunk）。读失败出可读回退，不留空白白板块。
+ */
+function renderExcalidrawBody(
+  body: HTMLElement,
+  filePath: string | null,
+  markerScope: string,
+  onReady?: () => void,
+): void {
+  if (!filePath) {
+    appendFallback(body, "无法读取白板：文档未保存或路径无法解析");
+    return;
+  }
+  const loading = document.createElement("div");
+  loading.className = "cm-embed-loading";
+  loading.textContent = "正在加载白板…";
+  body.appendChild(loading);
+
+  if (!isTauriEnv()) {
+    loading.className = "cm-embed-fallback";
+    loading.textContent = "无法读取白板：需在 Tauri 桌面环境中运行";
+    return;
+  }
+  invoke<ExcalidrawScene>("read_excalidraw_document", { path: filePath })
+    .then((scene) => {
+      if (!body.isConnected) return;
+      const host = document.createElement("div");
+      host.className = "cm-embed-excalidraw";
+      host.dataset.testid = "embed-excalidraw";
+      host.appendChild(
+        renderExcalidrawStaticSvg({
+          scene,
+          markerScope,
+          testId: "embed-excalidraw-svg",
+        }),
+      );
+      const entry = document.createElement("button");
+      entry.type = "button";
+      entry.className = "cm-embed-excalidraw-edit";
+      entry.dataset.testid = "embed-excalidraw-edit";
+      entry.textContent = "编辑白板";
+      entry.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openExcalidrawForEdit(filePath);
+      });
+      host.appendChild(entry);
+      body.replaceChild(host, loading);
+      onReady?.();
+    })
+    .catch((e: unknown) => {
+      if (!body.isConnected) return;
+      loading.className = "cm-embed-fallback";
+      loading.textContent = excalidrawErrorMessage(e, "无法读取白板");
+    });
+}
+
+/** 「编辑白板」：打开该白板页签并进入编辑态（经 App 的打开链路）。 */
+function openExcalidrawForEdit(filePath: string): void {
+  window.dispatchEvent(
+    new CustomEvent("open-excalidraw-edit", {
+      detail: { path: filePath, edit: true },
+    }),
+  );
+}
+
 /** html / web：iframe 直载。 */
 function renderIframeBody(
   body: HTMLElement,
@@ -1002,6 +1089,15 @@ export class FileEmbedWidget extends WidgetType {
     }
     if (this._kind === "md") {
       renderMarkdownBody(body, this._resolution?.filePath ?? null, onReady);
+      return;
+    }
+    if (this._kind === "excalidraw") {
+      renderExcalidrawBody(
+        body,
+        this._resolution?.filePath ?? null,
+        `embed-${this._from}`,
+        onReady,
+      );
       return;
     }
     if (this._kind === "html") {

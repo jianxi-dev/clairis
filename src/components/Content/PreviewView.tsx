@@ -39,6 +39,11 @@ import { buildResizeHandles } from "../../editors/decorations/resizeHandles";
 import { registerPreviewMediaHandleLayer } from "./previewMediaSelection";
 import { anchorFromGrid, clampPreviewSize } from "../../lib/previewAnchor";
 import {
+  renderExcalidrawStaticSvg,
+  type ExcalidrawScene,
+} from "./excalidrawStaticSvg";
+import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
+import {
   isCapabilityEnabled,
   subscribeCapability,
 } from "../../lib/capabilities";
@@ -597,9 +602,68 @@ async function hydratePreviewEmbeds(
   }
 }
 
+/**
+ * 预览态内嵌白板（excalidraw-editor 2.4）：读受控静态场景 → 填只读 SVG + 块内
+ * 「编辑白板」入口（与编辑态 `.cm-embed-excalidraw` 同构，不加载编辑 chunk）。
+ * 读不到出可读回退，不留空白白板块。
+ */
+async function hydratePreviewExcalidrawEmbeds(
+  root: HTMLElement,
+  docPath: string | null,
+): Promise<void> {
+  const hosts = Array.from(
+    root.querySelectorAll<HTMLElement>(
+      ".preview-embed-excalidraw[data-embed-path]",
+    ),
+  );
+  if (hosts.length === 0) return;
+  if (!isTauriEnv()) {
+    for (const host of hosts)
+      host.textContent = "无法读取白板：需在 Tauri 桌面环境中运行";
+    return;
+  }
+  for (const host of hosts) {
+    const embedPath = host.dataset.embedPath;
+    if (!embedPath) continue;
+    const localPath = isExternalHref(embedPath) ? null : embedPath;
+    const absolute = localPath
+      ? resolveRelativeToDoc(localPath, docPath ?? "")
+      : null;
+    const readPath = absolute ?? embedPath;
+    try {
+      const scene = await invoke<ExcalidrawScene>("read_excalidraw_document", {
+        path: readPath,
+      });
+      if (!host.isConnected) return;
+      host.replaceChildren(
+        renderExcalidrawStaticSvg({
+          scene,
+          markerScope: `preview-${readPath.replace(/[^A-Za-z0-9_-]/g, "")}`,
+          testId: "preview-embed-excalidraw-svg",
+        }),
+      );
+      const entry = document.createElement("button");
+      entry.type = "button";
+      entry.className = "preview-embed-excalidraw-edit";
+      entry.dataset.testid = "preview-embed-excalidraw-edit";
+      entry.textContent = "编辑白板";
+      entry.addEventListener("click", () => {
+        window.dispatchEvent(
+          new CustomEvent("open-excalidraw-edit", {
+            detail: { path: readPath, edit: true },
+          }),
+        );
+      });
+      host.appendChild(entry);
+    } catch (e) {
+      if (host.isConnected)
+        host.textContent = excalidrawErrorMessage(e, "无法读取白板");
+    }
+  }
+}
+
 /** 拖拽阈值：位移 < 3px 视为点击，不写文档（与编辑态 beginResize 同口径）。 */
 const PREVIEW_MEDIA_DRAG_THRESHOLD = 3;
-
 /**
  * 预览态内嵌视频拖拽改宽（#2456 / round-10）。
  *
@@ -826,6 +890,7 @@ function ZoomablePreview({
     wireMediaFallbacks(el);
     const cleanupCropImages = wirePreviewCropImages(el);
     void hydratePreviewEmbeds(el, filePath ?? null);
+    void hydratePreviewExcalidrawEmbeds(el, filePath ?? null);
     // 换 HTML 前先卸载已出 DOM 的旧占位 root：否则其媒体源保持可见，
     // 浮层残留到下一份文档（#2746）。
     releasePreviewMediaSlots(el);
