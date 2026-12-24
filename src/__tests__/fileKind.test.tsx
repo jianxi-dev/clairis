@@ -77,6 +77,16 @@ describe("detectFileKind（经 openFile 验证）", () => {
     expect(kindOf("/a.md")).toBe("markdown");
   });
 
+  it("复合扩展名 .excalidraw.svg / .png 归 excalidraw（不被末段图片误判）", () => {
+    expect(kindOf("/a.excalidraw.svg")).toBe("excalidraw");
+    expect(kindOf("/a.excalidraw.png")).toBe("excalidraw");
+    expect(kindOf("/a.EXCALIDRAW.SVG")).toBe("excalidraw");
+    expect(kindOf("/a.EXCALIDRAW.PNG")).toBe("excalidraw");
+    // 普通图片不受影响。
+    expect(kindOf("/a.svg")).toBe("image");
+    expect(kindOf("/a.png")).toBe("image");
+  });
+
   it("未知与无扩展名归 text", () => {
     expect(kindOf("/a.txt")).toBe("text");
     expect(kindOf("/a.unknown")).toBe("text");

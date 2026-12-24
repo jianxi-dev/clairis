@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import {
   useMemo,
   useState,
@@ -78,6 +78,18 @@ export interface ExcalidrawScene {
   elements: ExcalidrawElement[];
   files?: ExcalidrawFile[];
   diagnostics?: ExcalidrawDiagnostic[];
+}
+
+/** 路径是否为图片容器（`.excalidraw.svg` / `.excalidraw.png`）。 */
+function isExcalidrawImagePath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return lower.endsWith(".excalidraw.svg") || lower.endsWith(".excalidraw.png");
+}
+
+/** 错误是否为「图片容器无内嵌 scene」（降级为普通图片，而非错误态）。 */
+function isNoSceneError(e: unknown): boolean {
+  const message = excalidrawErrorMessage(e, "");
+  return message.includes("没有内嵌");
 }
 
 /** 诊断 kind → 占位卡类型名（未知 token 原样显示）。 */
@@ -691,6 +703,9 @@ export default function ExcalidrawViewer({
   } | null>(null);
   // 锁定（excalidraw-plugin: locked）文档只读：无编辑入口，给可读提示。
   const [readonlyReason, setReadonlyReason] = useState<string | null>(null);
+  // 图片容器（`.excalidraw.svg` / `.excalidraw.png`）无内嵌 scene：降级为普通
+  // 图片查看 + 可读提示，无编辑入口（2.2 / D4）。
+  const [plainImage, setPlainImage] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const dragRef = useRef<{
     id: number;
@@ -737,6 +752,7 @@ export default function ExcalidrawViewer({
     if (!filePath) {
       setScene(null);
       setError(null);
+      setPlainImage(false);
       return;
     }
     if (!isTauriEnv()) {
@@ -746,6 +762,7 @@ export default function ExcalidrawViewer({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setPlainImage(false);
     invoke<ExcalidrawScene>("read_excalidraw_document", { path: filePath })
       .then((result) => {
         if (cancelled) return;
@@ -755,6 +772,12 @@ export default function ExcalidrawViewer({
       .catch((e: unknown) => {
         if (cancelled) return;
         log.warn("ExcalidrawViewer", "读取 excalidraw 失败", e);
+        // 图片容器无内嵌 scene：降级为普通图片查看（2.2 / D4），不是错误。
+        if (isExcalidrawImagePath(filePath) && isNoSceneError(e)) {
+          setPlainImage(true);
+          setLoading(false);
+          return;
+        }
         setError(excalidrawErrorMessage(e, "无法预览：画布读取失败"));
         setLoading(false);
       });
@@ -920,6 +943,36 @@ export default function ExcalidrawViewer({
           }}
         >
           正在读取 Excalidraw 画布…
+        </div>
+      </div>
+    );
+  }
+
+  // 图片容器无内嵌 scene：按普通图片渲染（asset 协议直载），给可读提示、无编辑入口。
+  if (plainImage) {
+    return (
+      <div className="preview-shell" data-testid="excalidraw-viewer">
+        <div
+          className="viewer-scope excalidraw-readonly"
+          data-testid="excalidraw-plain-image"
+          style={{ padding: "16px", overflow: "auto" }}
+        >
+          <div
+            data-testid="excalidraw-plain-image-hint"
+            style={{
+              color: "var(--viewer-ink-3)",
+              fontSize: "var(--fs-12)",
+              marginBottom: "8px",
+            }}
+          >
+            该图片没有内嵌 Excalidraw 场景（在 Excalidraw 中开启「Embed scene」后导出即可编辑）
+          </div>
+          <img
+            src={convertFileSrc(filePath)}
+            alt={filePath.split("/").pop() ?? ""}
+            data-testid="excalidraw-plain-image-el"
+            style={{ maxWidth: "100%", maxHeight: "80vh", objectFit: "contain" }}
+          />
         </div>
       </div>
     );
