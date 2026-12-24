@@ -687,7 +687,10 @@ export default function ExcalidrawViewer({
   const [editSource, setEditSource] = useState<{
     initialData: unknown;
     baseSha256: string;
+    format: string;
   } | null>(null);
+  // 锁定（excalidraw-plugin: locked）文档只读：无编辑入口，给可读提示。
+  const [readonlyReason, setReadonlyReason] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const dragRef = useRef<{
     id: number;
@@ -710,6 +713,7 @@ export default function ExcalidrawViewer({
     setEditorModule(null);
     setEditorError(null);
     setEditSource(null);
+    setReadonlyReason(null);
     dragRef.current = null;
   }, [filePath]);
 
@@ -758,6 +762,23 @@ export default function ExcalidrawViewer({
       cancelled = true;
     };
   }, [filePath, reloadToken]);
+
+  // `.excalidraw.md` 锁定态探测：locked 文档只读、无编辑入口（原生 `.excalidraw`
+  // 无此状态）。失败静默——只读预览仍可用，编辑入口是否出现由这次探测决定。
+  useEffect(() => {
+    if (!filePath || !isTauriEnv()) return;
+    if (!filePath.toLowerCase().endsWith(".excalidraw.md")) return;
+    let cancelled = false;
+    invoke<{ editable: boolean }>("read_excalidraw_source", { path: filePath })
+      .then((src) => {
+        if (cancelled) return;
+        if (!src.editable) setReadonlyReason("该文档已锁定，不可编辑");
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath]);
 
   const elements = useMemo(
     () => (scene?.elements ?? []).filter((el) => !el.isDeleted),
@@ -827,11 +848,13 @@ export default function ExcalidrawViewer({
   const startEditing = useCallback(async () => {
     if (editing) return;
     setEditorError(null);
-    let source: { content: string; baseSha256: string };
+    let source: { content: string; baseSha256: string; format: string; editable: boolean };
     try {
       source = await invoke<{
         content: string;
         baseSha256: string;
+        format: string;
+        editable: boolean;
       }>("read_excalidraw_source", { path: filePath });
     } catch (e) {
       log.warn("ExcalidrawViewer", "读取 excalidraw 源码失败", e);
@@ -840,12 +863,17 @@ export default function ExcalidrawViewer({
       );
       return;
     }
+    if (!source.editable) {
+      setReadonlyReason("该文档已锁定，不可编辑");
+      return;
+    }
     try {
       const parsed = JSON.parse(source.content) as Record<string, unknown>;
       const mod = await import("./ExcalidrawEditor");
       setEditSource({
         initialData: parsed,
         baseSha256: source.baseSha256,
+        format: source.format,
       });
       setEditorModule(() => mod);
       setEditing(true);
@@ -973,14 +1001,23 @@ export default function ExcalidrawViewer({
           }}
           leading={
             <div className="excalidraw-readonly-leading">
-              <button
-                type="button"
-                className="excalidraw-edit-entry"
-                data-testid="excalidraw-edit-entry"
-                onClick={startEditing}
-              >
-                编辑
-              </button>
+              {readonlyReason ? (
+                <span
+                  data-testid="excalidraw-readonly-reason"
+                  style={{ color: "var(--viewer-ink-3)", fontSize: "var(--fs-12)" }}
+                >
+                  {readonlyReason}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="excalidraw-edit-entry"
+                  data-testid="excalidraw-edit-entry"
+                  onClick={startEditing}
+                >
+                  编辑
+                </button>
+              )}
               {editorError ? (
                 <span
                   data-testid="excalidraw-edit-error"

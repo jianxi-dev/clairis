@@ -67,6 +67,16 @@ describe("detectFileKind（经 openFile 验证）", () => {
     expect(kindOf("/a.DRAWIO")).toBe("drawio");
   });
 
+  it("复合扩展名 .excalidraw.md 归 excalidraw（不被末段 md 误判）", () => {
+    expect(kindOf("/a.excalidraw.md")).toBe("excalidraw");
+    expect(kindOf("/a.EXCALIDRAW.MD")).toBe("excalidraw");
+    expect(kindOf("/库/Drawing 2026-12-07 19.10.44.excalidraw.md")).toBe(
+      "excalidraw",
+    );
+    // 普通 markdown 不受影响。
+    expect(kindOf("/a.md")).toBe("markdown");
+  });
+
   it("未知与无扩展名归 text", () => {
     expect(kindOf("/a.txt")).toBe("text");
     expect(kindOf("/a.unknown")).toBe("text");

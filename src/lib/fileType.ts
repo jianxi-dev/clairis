@@ -92,6 +92,9 @@ const EXT: Record<string, FileTypeKind> = {
 export function fileTypeOf(path: string | null | undefined): FileTypeKind {
   if (!path) return "text";
   const name = path.split("/").pop() ?? path;
+  const lower = name.toLowerCase();
+  // 复合扩展名（`.excalidraw.md`）须先于末段扩展名匹配，否则会被误判为 markdown。
+  if (lower.endsWith(".excalidraw.md")) return "excalidraw";
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   return EXT[ext] ?? "text";
 }
