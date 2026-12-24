@@ -100,12 +100,12 @@ function insertSliceHost(
 /** 分片之间的调度让帧时长（ms）：回退 setTimeout 必须有间隔，否则 WKWebView
  * 无 requestIdleCallback 时（典型）分片会背靠背连续占用主线程，点击/切页签
  * 被下一个 chunk 卡住（#3156 真机 1–2s / 5s / 3–7s）。 */
-const SLICE_IDLE_YIELD_MS = 50;
+const SLICE_IDLE_YIELD_MS = 150;
 
 /** 调度空闲回调：优先 requestIdleCallback（带 timeout 兜底），回退 setTimeout 让帧。 */
 function scheduleIdle(callback: () => void): () => void {
   if (typeof requestIdleCallback === "function") {
-    const handle = requestIdleCallback(() => callback(), { timeout: 250 });
+    const handle = requestIdleCallback(() => callback(), { timeout: 500 });
     return () => cancelIdleCallback(handle);
   }
   const handle = setTimeout(callback, SLICE_IDLE_YIELD_MS);
@@ -611,12 +611,23 @@ export default function DocxViewer({
     scroller.addEventListener("pointerdown", pause, { passive: true });
     scroller.addEventListener("keydown", pause, { passive: true });
     scroller.addEventListener("touchstart", pause, { passive: true });
+    // #3179：交互暂停扩到全局——点标签栏/其它 U/I 同样要立刻让后台分片让路，
+    // 否则 1.5MB 级片渲染（~0.4s）会挡住这些点击的响应（真机「点击其他也慢」）。
+    const docOpts: AddEventListenerOptions = { passive: true, capture: true };
+    document.addEventListener("pointerdown", pause, docOpts);
+    document.addEventListener("keydown", pause, docOpts);
+    document.addEventListener("wheel", pause, docOpts);
+    document.addEventListener("touchstart", pause, docOpts);
     return () => {
       scroller.removeEventListener("scroll", onScroll);
       scroller.removeEventListener("wheel", pause);
       scroller.removeEventListener("pointerdown", pause);
       scroller.removeEventListener("keydown", pause);
       scroller.removeEventListener("touchstart", pause);
+      document.removeEventListener("pointerdown", pause, docOpts);
+      document.removeEventListener("keydown", pause, docOpts);
+      document.removeEventListener("wheel", pause, docOpts);
+      document.removeEventListener("touchstart", pause, docOpts);
       if (resumeTimer) clearTimeout(resumeTimer);
     };
   }, [renderTick, filePath]);

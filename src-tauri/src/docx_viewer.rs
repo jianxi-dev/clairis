@@ -724,8 +724,9 @@ pub async fn read_docx_structure_document(
 // `w:tbl` / 空 `w:p`），保证 manifest 的 blockIndex 与 `DocxStructureUnit[]`
 // 逐块对齐；片边界只按字节累计，不重写 XML 语义。
 
-/// 每片累计原始 XML 字节上限（design D1：3MB → 每片工作单元 <1s longtask）。
-pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 3_000_000;
+/// 每片累计原始 XML 字节上限（#3179：3MB → 1.5MB，单片渲染约减半、滚动补片与
+/// 后台挂载更不卡；总片数增加但 Rust 取片已改 STORED/缓存，整体仍更快）。
+pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 1_500_000;
 
 /// 首片累计原始 XML 字节上限（#3118）：首帧只负责尽快把首屏画出来，首片从
 /// 3MB 缩到 600KB，减少 Rust 片 zip 组装与前端 docx-preview 首帧渲染量；
@@ -1000,7 +1001,7 @@ fn build_docx_stream_slice_with_blocks(
             format!("片序号 {index} 超出 manifest 范围"),
         )
     })?;
-    build_docx_stream_slice_for_slice(path, xml, blocks, slice, index)
+    build_docx_stream_slice_for_slice(path, xml, blocks, slice, index, None, None)
 }
 
 /// 按给定片区间组装独立 zip。`slice` 由完整 manifest 取出或由前端显式传入的
@@ -1012,6 +1013,8 @@ fn build_docx_stream_slice_for_slice(
     blocks: &[TopLevelBlock],
     slice: &DocxStreamSlice,
     index: u32,
+    cached_sect_pr: Option<&str>,
+    cached_open_tag: Option<&str>,
 ) -> Result<Vec<u8>, AppError> {
     let start_block = slice.block_index_start as usize;
     if start_block >= blocks.len() {
@@ -1044,28 +1047,36 @@ fn build_docx_stream_slice_for_slice(
     let rels = parse_document_rels(&rels_text);
     let media = collect_slice_media(slice_xml, &rels);
 
-    // 文档最终 sectPr：取最后一次出现的 `<w:sectPr>…</w:sectPr>`（body 直子或段落内）。
-    let final_sect_pr = extract_final_sect_pr(xml);
-    // 原文档根开标签：片根必须原样带入全部 xmlns:* / mc:Ignorable 等声明，
-    // 否则 docx-preview 的 DOMParser 报「Namespace prefix w on document is not defined」。
-    let document_open_tag = extract_document_open_tag(xml);
+    // 文档最终 sectPr / 根开标签：优先用会话缓存（#3179），未命中再扫描。
+    let computed_sect_pr;
+    let final_sect_pr: Option<&str> = match cached_sect_pr {
+        Some(v) => Some(v),
+        None => {
+            computed_sect_pr = extract_final_sect_pr(xml);
+            computed_sect_pr.as_deref()
+        }
+    };
+    let computed_open_tag;
+    let document_open_tag: Option<&str> = match cached_open_tag {
+        Some(v) => Some(v),
+        None => {
+            computed_open_tag = extract_document_open_tag(xml);
+            computed_open_tag.as_deref()
+        }
+    };
 
-    let document_xml = assemble_slice_document(
-        slice_xml,
-        final_sect_pr.as_deref(),
-        document_open_tag.as_deref(),
-    );
+    let document_xml = assemble_slice_document(slice_xml, final_sect_pr, document_open_tag);
 
     let mut out = Vec::new();
     {
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut out));
+        // #3179：片 ZIP 只经 IPC 交给前端即时渲染、不落盘——全部 STORED，不做 deflate
+        //（debug 构建下对 1.5MB 级 document.xml 的 deflate 是大头；本地 IPC 多传 ~1MB
+        // 远比 CPU 便宜）。媒体/样式/主题本身已是压缩或小文件。
         let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        // 片 ZIP 只用于浏览器内即时渲染、不落盘：用最快 deflate 级别（默认级别在
-        // debug 构建下对 3MB 级 document.xml 需数百 ms）；已压缩媒体直接 STORED。
-        let fast_options = options.compression_level(Some(1));
-        let stored_options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
+        let fast_options = options;
+        let stored_options = options;
 
         // 包级 rels：指向 word/document.xml（docx-preview 顶层 rels 兜底同此目标）。
         write_entry(
@@ -1528,6 +1539,10 @@ struct StreamDocCacheEntry {
     xml: Arc<String>,
     blocks: Arc<Vec<TopLevelBlock>>,
     manifest: DocxStreamManifest,
+    /// 文档最终 sectPr（#3179：缓存，避免每片重新扫描 45.7MB XML）。
+    final_sect_pr: Option<String>,
+    /// 原文档根开标签（含全部 xmlns / mc:Ignorable）。
+    document_open_tag: Option<String>,
 }
 
 static STREAM_DOC_CACHE: OnceLock<Mutex<Vec<StreamDocCacheEntry>>> = OnceLock::new();
@@ -1561,6 +1576,8 @@ fn load_stream_doc(path: &Path) -> Result<StreamDocCacheEntry, AppError> {
     let blocks = Arc::new(scan_top_level_blocks(&xml)?);
     let manifest = manifest_from_blocks(&xml, &blocks);
     let (p, mtime, len) = key.unwrap_or_else(|| (path.to_string_lossy().into_owned(), 0, 0));
+    let final_sect_pr = extract_final_sect_pr(&xml);
+    let document_open_tag = extract_document_open_tag(&xml);
     let entry = StreamDocCacheEntry {
         path: p,
         mtime,
@@ -1568,6 +1585,8 @@ fn load_stream_doc(path: &Path) -> Result<StreamDocCacheEntry, AppError> {
         xml,
         blocks,
         manifest,
+        final_sect_pr,
+        document_open_tag,
     };
     let lock = STREAM_DOC_CACHE.get_or_init(|| Mutex::new(Vec::new()));
     {
@@ -1609,7 +1628,15 @@ pub fn read_docx_stream_slice(
                 )
             })?,
     };
-    let bytes = build_docx_stream_slice_for_slice(path, &doc.xml, &doc.blocks, &slice, index)?;
+    let bytes = build_docx_stream_slice_for_slice(
+        path,
+        &doc.xml,
+        &doc.blocks,
+        &slice,
+        index,
+        doc.final_sect_pr.as_deref(),
+        doc.document_open_tag.as_deref(),
+    )?;
     Ok(DocxStreamSliceBytes { bytes })
 }
 

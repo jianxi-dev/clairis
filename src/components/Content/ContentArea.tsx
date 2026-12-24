@@ -761,6 +761,16 @@ function ContentArea({
   keptViewerIdsRef.current = liveKeptIds;
   const docxKeptId = docxKeptIds[0] ?? null;
   const docxActive = !!docxKeptId && docxKeptId === activeViewerTabId;
+  // 图片页签同理走专用常驻层（#3179）：35MP 长图切 display 会触发 WKWebView
+  // 重排/重栅格化（偶发 5s）；层只切 z-index，被不透明 .content-scroll 遮盖。
+  const imageKeptIds = liveKeptIds.filter(
+    (id) => tabs[id]?.fileKind === "image",
+  );
+  const activeImageKeptId =
+    activeViewerTabId && tabs[activeViewerTabId]?.fileKind === "image"
+      ? activeViewerTabId
+      : null;
+  const hasActiveDedicatedLayer = docxActive || activeImageKeptId !== null;
   const [docxLayerEl, setDocxLayerEl] = useState<HTMLDivElement | null>(null);
   const bindDocxLayer = useCallback((el: HTMLDivElement | null) => {
     setDocxLayerEl((prev) => (prev === el ? prev : el));
@@ -1921,7 +1931,7 @@ function ContentArea({
           // 不在 docx 层上改 opacity/pointer-events/aria-hidden（那些会触发 WKWebView
           // 对 19 万节点子树重算/重合成，实测 1–4s）。
           background: "var(--app-bg)",
-          zIndex: docxActive ? 0 : 1,
+          zIndex: hasActiveDedicatedLayer ? 0 : 1,
           overflow: "auto",
           // 外层滚动容器同样关掉原生滚动锚定（#2722）：编辑态内滚在 .cm-scroller，
           // 预览态滚在本容器；WKWebView 的锚定补偿在含视频块的文档里会拉回
@@ -1961,7 +1971,12 @@ function ContentArea({
         )}
         {liveKeptIds.map((keptId) => {
           const keptTab = tabs[keptId];
-          if (!keptTab || keptTab.fileKind === "docx") return null;
+          if (
+            !keptTab ||
+            keptTab.fileKind === "docx" ||
+            keptTab.fileKind === "image"
+          )
+            return null;
           const active = keptId === activeViewerTabId;
           return (
             <div
@@ -2074,6 +2089,37 @@ function ContentArea({
           />
         </div>
       )}
+      {imageKeptIds.map((id) => {
+        const imageTab = tabs[id];
+        if (!imageTab) return null;
+        const active = id === activeImageKeptId;
+        return (
+          <div
+            key={`image-layer-${id}`}
+            className="image-keepalive-layer"
+            data-keep-alive-tab={id}
+            data-keep-alive-active={active ? "true" : "false"}
+            data-image-layer={id}
+            style={{
+              position: "absolute",
+              inset: 0,
+              overflow: "hidden",
+              background: "var(--app-bg)",
+              // #3179：只切 z-index；层始终保持布局（不切 display/opacity）。
+              zIndex: active ? 5 : 0,
+            }}
+          >
+            <PreviewView
+              content={imageTab.content}
+              fileKind={imageTab.fileKind}
+              filePath={imageTab.path}
+              sessionKey={id}
+              onMediaResize={getMediaResizeHandler(id)}
+              leading={null}
+            />
+          </div>
+        );
+      })}
       {embedHost && embedActive && createPortal(renderPropertyBar(), embedHost)}
       {tab?.fileKind === "markdown" && (
         <OutlineMenu
