@@ -1090,8 +1090,19 @@ const IMAGE_VIEW_BASE_MAX = 960;
 /** 缩放区间（design D3）：25%–400%。 */
 const IMAGE_VIEW_MIN_SCALE = 0.25;
 const IMAGE_VIEW_MAX_SCALE = 4;
-/** 步进（design D3）：<10%。 */
+/** 步进（design D3）：按钮/键盘固定步长 <10%。 */
 const IMAGE_VIEW_WHEEL_STEP = 1.08;
+/**
+ * #3196：Ctrl/⌘+滚轮的每帧倍率钳制。旧实现按事件连乘 1.08，触控板一次
+ * 滚动（几十个事件）同帧累积直接飞到 400% 上限 → 1600px 预览被拉伸变虚。
+ * 改为按滚动距离累积 delta、每帧 exp 映射并夹到 [0.8, 1.25]：鼠标滚轮
+ * 一格（deltaY=-120）≈1.045，两步（-240）≈1.093 仍守 design D3「步进 <10%」；
+ * 触控板小步（deltaY=-4）≈1.0015，累积随滚动距离成正比而非事件数；单帧
+ * 突发夹到 ±25%，任何输入都到不了 400%。
+ */
+const WHEEL_FRAME_MIN_FACTOR = 0.8;
+const WHEEL_FRAME_MAX_FACTOR = 1.25;
+const WHEEL_DELTA_TO_FACTOR = 0.00037;
 /** 键盘平移步长（design D1）：水平/垂直各 48px。 */
 const IMAGE_VIEW_PAN_STEP = 48;
 /** 拖动阈值（design D2）：位移 ≤4px 视为点击，不启动拖动（保住双击复位）。 */
@@ -1107,9 +1118,6 @@ const IMAGE_VIEW_THUMB_KEY = "biaoyue:image-thumb-size";
 const ZOOM_PROBE_KEY = "biaoyue:zoom-probe";
 const ZOOM_PROBE_WINDOW_MS = 500;
 const IMAGE_VIEW_PINCHING_CLASS = "is-pinching";
-// #3192：放大后原图位图驻留时长——缩回 100% 不立即卸载，避免缩放抖动时
-// 35MP 原图反复重解码（1600px 预览被拉伸数秒「变虚」）。超时或切走页签才释放。
-const IMAGE_VIEW_FULL_LINGER_MS = 8000;
 
 function clampViewerScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
@@ -1340,6 +1348,8 @@ function ImageViewer({
   // 图片盒（原图/预览层的共同父级，尺寸与显示中的 img 一致）：缩放几何/手势/
   // 探针统一用它，双 img 叠层下不再依赖会消失的某个 img 元素（#3185）。
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  // #3196：查看器根（image-preview）——激活时强制重栅格化一次（WKWebView 陈旧瓦片）。
+  const viewerRef = useRef<HTMLDivElement | null>(null);
   const [naturalSize, setNaturalSize] = useState<{
     width: number;
     height: number;
@@ -1372,6 +1382,8 @@ function ImageViewer({
   const [fullNonce, setFullNonce] = useState(0);
   const [fullFailed, setFullFailed] = useState(false);
   const fullRetriedRef = useRef(false);
+  // #3196：DEV 空白异常探针节流器（模块级，避免触发渲染）。
+  const blankProbeLastRef = useRef(0);
   const fullImgRef = useRef<HTMLImageElement | null>(null);
   const previewImgRef = useRef<HTMLImageElement | null>(null);
   useEffect(() => {
@@ -1450,9 +1462,9 @@ function ImageViewer({
   } | null>(null);
   const gestureTargetRef = useRef<PinchTarget | null>(null);
   const gestureCommitTargetRef = useRef<PinchTarget | null>(null);
-  // #2129：滚轮逐事件重排 → 同帧只提交一次（pending 倍率 + rAF 合并）。
+  // #2129：滚轮逐事件重排 → 同帧只提交一次；#3196：累积滚动距离（非倍率）。
   const wheelRafRef = useRef<number | null>(null);
-  const wheelPendingFactorRef = useRef(1);
+  const wheelPendingDeltaRef = useRef(0);
   // 拖动平移候选态（design D2）：仅溢出时进入，位移 > 阈值才转真拖动。
   const dragRef = useRef<{
     pointerId: number;
@@ -1714,6 +1726,7 @@ function ImageViewer({
         cancelAnimationFrame(wheelRafRef.current);
         wheelRafRef.current = null;
       }
+      wheelPendingDeltaRef.current = 0;
       gestureActiveRef.current = false;
       gesturePendingScaleRef.current = 1;
       gestureTargetRef.current = null;
@@ -1814,13 +1827,22 @@ function ImageViewer({
     const onWheel = (event: WheelEvent): void => {
       if (!(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
-      wheelPendingFactorRef.current *=
-        event.deltaY < 0 ? IMAGE_VIEW_WHEEL_STEP : 1 / IMAGE_VIEW_WHEEL_STEP;
+      // deltaMode 归一：1=行（×16）、2=页（×400）、0=像素。符号保留，
+      // deltaY<0 为放大。累积到同帧一次性映射，避免逐事件连乘 runaway。
+      const raw = event.deltaY;
+      const normalized =
+        event.deltaMode === 1 ? raw * 16 : event.deltaMode === 2 ? raw * 400 : raw;
+      wheelPendingDeltaRef.current += normalized;
       if (wheelRafRef.current !== null) return;
       wheelRafRef.current = requestAnimationFrame(() => {
         wheelRafRef.current = null;
-        const factor = wheelPendingFactorRef.current;
-        wheelPendingFactorRef.current = 1;
+        const delta = wheelPendingDeltaRef.current;
+        wheelPendingDeltaRef.current = 0;
+        const raw2 = Math.exp(-delta * WHEEL_DELTA_TO_FACTOR);
+        const factor = Math.min(
+          WHEEL_FRAME_MAX_FACTOR,
+          Math.max(WHEEL_FRAME_MIN_FACTOR, raw2),
+        );
         applyScale(scaleRef.current * factor);
       });
     };
@@ -1935,6 +1957,7 @@ function ImageViewer({
         cancelAnimationFrame(wheelRafRef.current);
         wheelRafRef.current = null;
       }
+      wheelPendingDeltaRef.current = 0;
     };
   }, [applyScale, commitGesture, baseWidth, baseHeight, fullscreen]);
 
@@ -2216,16 +2239,134 @@ function ImageViewer({
   const fullVisible = needFull && fullReady;
   const previewVisible =
     previewReady && !!previewSrc && !(needFull && fullReady);
-  // #3192：缩回 100% 后位图驻留 8s，期间再放大不重解码；超时才卸载。
-  useEffect(() => {
-    if (needFull) return;
-    const id = window.setTimeout(() => setFullReady(false), IMAGE_VIEW_FULL_LINGER_MS);
-    return () => window.clearTimeout(id);
-  }, [needFull]);
+  // #3196：原图位图在页签存活期间常驻（不再 8s 过期）——35MP 原图解码后
+  // 一直挂载（needFull=false 时仅隐藏），再放大立即清晰，不重解码。
+  // 仅在切走页签（active=false）或换 path 时释放。
   useEffect(() => {
     if (active) return;
     setFullReady(false);
   }, [active]);
+  // #3196：激活（false→true 或挂载即活动）时对根节点做一帧 blur(0px) 强制
+  // 重栅格化。WKWebView 只在新 filter 变化时重画陈旧瓦片，长图/详设切换后
+  // 偶发整层空白（先例：callout.ts 裁剪残影、imageCrop.ts）。rAF 清回并卸载取消。
+  const wasActiveRef = useRef(false);
+  useEffect(() => {
+    if (!active) {
+      wasActiveRef.current = false;
+      return;
+    }
+    if (wasActiveRef.current) return;
+    wasActiveRef.current = true;
+    const el = viewerRef.current;
+    if (!el) return;
+    el.style.filter = "blur(0px)";
+    const raf = requestAnimationFrame(() => {
+      if (el.isConnected) el.style.filter = "";
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (el.isConnected) el.style.filter = "";
+    };
+  }, [active]);
+  // #3196：DEV-only 空白异常探针。活动页签每 1s 检查一次：若图片层既无可见
+  // 内容（原图/预览/微缩图）、也无占位、也无错误块 → 判为异常空白，把现场
+  // （scale/位图状态/层 z-index/几何）追加到 /tmp/biaoyue-blank.log，供真机
+  // 复现取证。连续两次检查都异常才记录（滤掉单帧闪烁），2s 节流，错误全吞。
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    let lastAnomaly = false;
+    const id = window.setInterval(() => {
+      try {
+        if (!active) {
+          lastAnomaly = false;
+          return;
+        }
+        const el = viewerRef.current;
+        if (!el || !el.isConnected) return;
+        const vis = (t: string): boolean => {
+          const img = el.querySelector(t) as HTMLImageElement | null;
+          if (!img) return false;
+          const s = getComputedStyle(img);
+          const r = img.getBoundingClientRect();
+          return s.visibility !== "hidden" && r.width > 0 && r.height > 0;
+        };
+        const hasContent =
+          vis('[data-testid="image-preview-img"]') ||
+          vis('[data-testid="image-preview-lowres"]') ||
+          vis('[data-testid="image-preview-tiny"]');
+        const hasPlaceholder = !!el.querySelector(
+          '[data-testid="image-preview-placeholder"]',
+        );
+        const hasError = !!el.querySelector(
+          '[data-testid="image-preview-error"]',
+        );
+        const anomaly = !hasContent && !hasPlaceholder && !hasError;
+        if (!anomaly || !lastAnomaly) {
+          lastAnomaly = anomaly;
+          return;
+        }
+        lastAnomaly = false;
+        const now = Date.now();
+        if (now - blankProbeLastRef.current < 2000) return;
+        blankProbeLastRef.current = now;
+        const layer = el.closest(".image-keepalive-layer");
+        const scrollEl = document.querySelector(".content-scroll");
+        const layerRect = layer
+          ? layer.getBoundingClientRect().toJSON()
+          : null;
+        const viewerRect = el.getBoundingClientRect().toJSON();
+        const line = JSON.stringify({
+          t: now,
+          path,
+          scale,
+          contentWidth,
+          baseWidth,
+          naturalSize,
+          fullReady,
+          fullFailed,
+          previewReady,
+          previewSrc: !!previewSrc,
+          tinySrc: !!tinySrc,
+          imgLoading,
+          layerZ: layer ? getComputedStyle(layer).zIndex : null,
+          scrollZ: scrollEl ? getComputedStyle(scrollEl).zIndex : null,
+          layerRect,
+          viewerRect,
+        });
+        void (async () => {
+          try {
+            const existing = await invoke<{ content?: string }>(
+              "open_file_direct",
+              { path: "/tmp/biaoyue-blank.log" },
+            ).catch(() => null);
+            const prev = existing?.content ?? "";
+            await invoke("save_file", {
+              path: "/tmp/biaoyue-blank.log",
+              content: `${prev}${line}\n`,
+            });
+          } catch {
+            /* 落盘失败静默：探针绝不影响主流程 */
+          }
+        })();
+      } catch {
+        /* 探针异常全吞 */
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [
+    active,
+    path,
+    scale,
+    contentWidth,
+    baseWidth,
+    naturalSize,
+    fullReady,
+    fullFailed,
+    previewReady,
+    previewSrc,
+    tinySrc,
+    imgLoading,
+  ]);
   // #3192：load 可能先于 React 挂 handler（缓存响应）——元素已 complete 时补一次收敛。
   useLayoutEffect(() => {
     const img = fullImgRef.current;
@@ -2258,6 +2399,7 @@ function ImageViewer({
 
   const viewer = (
     <div
+      ref={viewerRef}
       data-testid="image-preview"
       className={fullscreen ? "image-viewer-fullscreen" : undefined}
       style={{
@@ -2289,6 +2431,7 @@ function ImageViewer({
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
+        onDoubleClick={reset}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -2348,6 +2491,45 @@ function ImageViewer({
               }}
             />
           )}
+          {fullFailed && !previewVisible && (
+            <div
+              data-testid="image-preview-error"
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 8,
+                padding: "16px 24px",
+                background: "var(--app-sunken)",
+                borderRadius: "var(--radius-4)",
+                color: "var(--app-text-2)",
+                fontSize: 13,
+              }}
+            >
+              <span>图片加载失败</span>
+              <button
+                type="button"
+                data-testid="image-preview-retry"
+                onClick={() => {
+                  fullRetriedRef.current = false;
+                  setFullFailed(false);
+                  setImgLoading(true);
+                  setFullNonce((n) => n + 1);
+                }}
+                style={{
+                  padding: "4px 12px",
+                  border: "1px solid var(--app-border)",
+                  borderRadius: "var(--radius-4)",
+                  background: "var(--app-surface)",
+                  color: "var(--app-text-2)",
+                  fontSize: 12,
+                  cursor: "pointer",
+                }}
+              >
+                重试
+              </button>
+            </div>
+          )}
           <div
             ref={wrapperRef}
             style={{
@@ -2394,7 +2576,6 @@ function ImageViewer({
                 onLoad={onImgLoad}
                 onError={onImgError}
                 onDragStart={(e) => e.preventDefault()}
-                onDoubleClick={reset}
                 className={pinching ? IMAGE_VIEW_PINCHING_CLASS : undefined}
                 style={{
                   position: "absolute",
