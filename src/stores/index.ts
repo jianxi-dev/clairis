@@ -450,6 +450,15 @@ interface AppStore {
   switchTab: (id: string) => void;
   closeTab: (id: string) => void;
   /**
+   * 强制关闭页签（excalidraw-editor 1.3 未保存拦截的「仍然关闭」）：
+   * 绕过脏页签拦截，并清掉该页签的拦截态。
+   */
+  forceCloseTab: (id: string) => void;
+  /** 被未保存拦截挡下的页签 id；null = 无拦截。App 据此渲染确认浮层。 */
+  blockedCloseTabId: string | null;
+  /** 关掉未保存拦截浮层（不改页签脏态、不关页签）。 */
+  dismissBlockedClose: () => void;
+  /**
    * `writer` = 写入者面板 id 或 `"external"`；省略按 `"external"` 处理。
    * 返回写入后的 `contentRevision`（内容未变时即原值），供写入方登记「已应用」。
    */
@@ -462,6 +471,12 @@ interface AppStore {
    * 的信号：自动保存与状态栏都读它。已是脏页签时返回原对象，避免无谓重渲染。
    */
   markTabDirty: (tabId: string) => void;
+  /**
+   * 显式设置页签脏态（excalidraw-editor 1.3）：编辑画布脏生命周期由 ExcalidrawEditor
+   * 同步进 store（进入 false / 交互 true / 保存 false / 卸载 false），供 TabBar 圆点与
+   * 未保存关闭拦截读取。幂等：值未变时不动对象。
+   */
+  setTabDirty: (tabId: string, dirty: boolean) => void;
   /** 用磁盘内容覆盖页签内容（刷新）：内容以磁盘为准，页签回到干净态。
    *  force=true 时即使内容与内存一致也推修订号（编辑器同步 effect 重灌视图）。 */
   refreshTabContent: (
@@ -566,7 +581,11 @@ interface AppStore {
    * width = 窗口内宽；hasSource = 有当前数据源；firstEnter = 会话内首次进入工作区。
    * 手动隐藏记忆优先（readRailHidden）。
    */
-  applyAutoRailState: (width: number, hasSource: boolean, firstEnter: boolean) => void;
+  applyAutoRailState: (
+    width: number,
+    hasSource: boolean,
+    firstEnter: boolean,
+  ) => void;
   setRailLayout: (layout: RailLayout) => void;
   setRailDensity: (density: RailDensity) => void;
   setRailCardHeight: (height: number) => void;
@@ -620,6 +639,68 @@ function nextPreviewId(): string {
   return `preview-${Date.now().toString(36)}-${previewSeq}`;
 }
 
+/**
+ * 关闭页签的实际收口（excalidraw-editor 1.3 把 closeTab 的拦截判断前移后抽出）：
+ * 媒体源停止 / 静音与缩放记忆清理 / 从格移除 / 必要时删格并移焦点。
+ * `closeTab` 与 `forceCloseTab` 共用，避免两条关闭路径行为漂移。
+ */
+function performClose(
+  set: (partial: Partial<AppStore>) => void,
+  get: () => AppStore,
+  id: string,
+): void {
+  const state = get();
+  // 关闭的页签正是当前媒体源 → 立即停止并释放，否则播放器在后台继续放。
+  // 媒体源按文件路径标识，因此无论该页签在哪个格、是否聚焦都能命中。
+  const closedTab = state.tabs[id];
+  if (closedTab?.path) {
+    mediaPlayer.stop(closedTab.path);
+    // 静音状态按文件记录，页签关闭即清理，避免重开同一文件残留静音。
+    clearMediaMuted(closedTab.path);
+  }
+  // 页签关闭即清掉其查看器缩放记忆；重开同一文件回到新打开大小。
+  clearViewerSessionMemory(id);
+  const { [id]: _removed, ...remaining } = state.tabs;
+  const leaf = leafOfTab(state.paneRoot, id);
+
+  // 页签不在任何格（历史遗留）：只处理 tabs / activeTabId
+  if (!leaf) {
+    let activeTabId = state.activeTabId;
+    if (activeTabId === id) {
+      const remainingIds = Object.keys(remaining);
+      activeTabId = remainingIds.length > 0 ? remainingIds[0] : null;
+    }
+    set({ tabs: remaining, activeTabId });
+    return;
+  }
+
+  const newTabs = leaf.tabs.filter((t) => t !== id);
+  let paneRoot: PaneLayout;
+  let focusedPaneId = state.focusedPaneId;
+
+  if (newTabs.length === 0 && state.paneRoot.type !== "leaf") {
+    // 关掉该格最后一签：删格，兄弟扩展，焦点移到兄弟
+    const sibling = siblingLeafId(state.paneRoot, leaf.id);
+    const { root } = removeLeaf(state.paneRoot, leaf.id);
+    paneRoot = root;
+    focusedPaneId =
+      state.focusedPaneId === leaf.id
+        ? (sibling ?? listLeaves(root)[0]?.id ?? "main")
+        : state.focusedPaneId;
+  } else {
+    let activeTabId = leaf.activeTabId;
+    if (activeTabId === id) activeTabId = newTabs[0] ?? null;
+    paneRoot = updateLeaf(state.paneRoot, leaf.id, {
+      tabs: newTabs,
+      activeTabId,
+    });
+  }
+
+  // 扁平 activeTabId 始终镜像聚焦格
+  const activeTabId = findLeaf(paneRoot, focusedPaneId)?.activeTabId ?? null;
+  set({ tabs: remaining, activeTabId, paneRoot, focusedPaneId });
+}
+
 const initialState = {
   activeTabId: null as string | null,
   tabs: {} as Record<string, Tab>,
@@ -647,6 +728,7 @@ const initialState = {
   splitEditorMode: "preview" as EditorMode,
   horizontalSplitRatio: 0.5,
   verticalSplitRatio: 0.5,
+  blockedCloseTabId: null as string | null,
   paneRoot: createRootLeaf() as PaneLayout,
   focusedPaneId: "main",
   lastTabsPaneId: "main",
@@ -844,56 +926,27 @@ export const useStore = create<AppStore>((set, get) => ({
 
   closeTab: (id: string) => {
     const state = get();
-    // 关闭的页签正是当前媒体源 → 立即停止并释放，否则播放器在后台继续放。
-    // 媒体源按文件路径标识，因此无论该页签在哪个格、是否聚焦都能命中。
-    const closedTab = state.tabs[id];
-    if (closedTab?.path) {
-      mediaPlayer.stop(closedTab.path);
-      // 静音状态按文件记录，页签关闭即清理，避免重开同一文件残留静音。
-      clearMediaMuted(closedTab.path);
-    }
-    // 页签关闭即清掉其查看器缩放记忆；重开同一文件回到新打开大小。
-    clearViewerSessionMemory(id);
-    const { [id]: _removed, ...remaining } = state.tabs;
-    const leaf = leafOfTab(state.paneRoot, id);
-
-    // 页签不在任何格（历史遗留）：只处理 tabs / activeTabId
-    if (!leaf) {
-      let activeTabId = state.activeTabId;
-      if (activeTabId === id) {
-        const remainingIds = Object.keys(remaining);
-        activeTabId = remainingIds.length > 0 ? remainingIds[0] : null;
+    const tab = state.tabs[id];
+    // excalidraw 编辑态未保存拦截（1.3）：脏页签直接关闭被挡下，改渲染确认浮层。
+    // 只挡 excalidraw（只读类其余页签不受影响）；forceCloseTab 绕过。
+    if (tab?.fileKind === "excalidraw" && tab.dirty) {
+      if (state.blockedCloseTabId !== id) {
+        set({ blockedCloseTabId: id });
       }
-      set({ tabs: remaining, activeTabId });
       return;
     }
-
-    const newTabs = leaf.tabs.filter((t) => t !== id);
-    let paneRoot: PaneLayout;
-    let focusedPaneId = state.focusedPaneId;
-
-    if (newTabs.length === 0 && state.paneRoot.type !== "leaf") {
-      // 关掉该格最后一签：删格，兄弟扩展，焦点移到兄弟
-      const sibling = siblingLeafId(state.paneRoot, leaf.id);
-      const { root } = removeLeaf(state.paneRoot, leaf.id);
-      paneRoot = root;
-      focusedPaneId =
-        state.focusedPaneId === leaf.id
-          ? (sibling ?? listLeaves(root)[0]?.id ?? "main")
-          : state.focusedPaneId;
-    } else {
-      let activeTabId = leaf.activeTabId;
-      if (activeTabId === id) activeTabId = newTabs[0] ?? null;
-      paneRoot = updateLeaf(state.paneRoot, leaf.id, {
-        tabs: newTabs,
-        activeTabId,
-      });
-    }
-
-    // 扁平 activeTabId 始终镜像聚焦格
-    const activeTabId = findLeaf(paneRoot, focusedPaneId)?.activeTabId ?? null;
-    set({ tabs: remaining, activeTabId, paneRoot, focusedPaneId });
+    performClose(set, get, id);
   },
+
+  forceCloseTab: (id: string) => {
+    const state = get();
+    if (state.blockedCloseTabId === id) {
+      set({ blockedCloseTabId: null });
+    }
+    performClose(set, get, id);
+  },
+
+  dismissBlockedClose: () => set({ blockedCloseTabId: null }),
 
   updateContent: (content, writer = "external") => {
     const state = get();
@@ -938,6 +991,22 @@ export const useStore = create<AppStore>((set, get) => ({
     // 已经脏：返回原对象，不触发订阅者（与 withTabContent 的等值早退同源）。
     if (!tab || tab.dirty) return;
     set({ tabs: { ...tabs, [tabId]: { ...tab, dirty: true } } });
+  },
+
+  setTabDirty: (tabId, dirty) => {
+    const { tabs, blockedCloseTabId } = get();
+    const tab = tabs[tabId];
+    // 页签回到干净态（保存成功 / 退出编辑）时，未保存关闭拦截浮层一并收起。
+    const nextBlocked =
+      !dirty && blockedCloseTabId === tabId ? null : blockedCloseTabId;
+    if (tab && tab.dirty !== dirty) {
+      set({
+        tabs: { ...tabs, [tabId]: { ...tab, dirty } },
+        blockedCloseTabId: nextBlocked,
+      });
+    } else if (nextBlocked !== blockedCloseTabId) {
+      set({ blockedCloseTabId: nextBlocked });
+    }
   },
 
   renameTab: (tabId: string, title: string) => {
@@ -1830,12 +1899,17 @@ export const useStore = create<AppStore>((set, get) => ({
 
   setSourceList: (sources) =>
     set((state) => {
-      const currentSourceId = resolveSourceScope(sources, state.currentSourceId);
+      const currentSourceId = resolveSourceScope(
+        sources,
+        state.currentSourceId,
+      );
       const hasSource = currentSourceId !== null;
       const railSections = hasSource ? SOURCE_SECTIONS : NO_SOURCE_SECTIONS;
       const railSection = railSections.some((s) => s.key === state.railSection)
         ? state.railSection
-        : (hasSource ? DEFAULT_SOURCE_SECTION : state.railSection);
+        : hasSource
+          ? DEFAULT_SOURCE_SECTION
+          : state.railSection;
       return { sources, currentSourceId, railSection };
     }),
 
@@ -1846,12 +1920,13 @@ export const useStore = create<AppStore>((set, get) => ({
       const railSections = hasSource ? SOURCE_SECTIONS : NO_SOURCE_SECTIONS;
       const railSection = railSections.some((s) => s.key === state.railSection)
         ? state.railSection
-        : (hasSource ? DEFAULT_SOURCE_SECTION : state.railSection);
+        : hasSource
+          ? DEFAULT_SOURCE_SECTION
+          : state.railSection;
       return { currentSourceId, railSection };
     }),
 
-  requestSettingsSection: (section) =>
-    set({ settingsSectionRequest: section }),
+  requestSettingsSection: (section) => set({ settingsSectionRequest: section }),
 
   // ── 悬浮预览窗 actions（layout-portal 8.1）──
 

@@ -111,9 +111,9 @@ pub struct ExcalidrawSaveResult {
     pub bytes: usize,
 }
 
-/// excalidraw 单文件大小上限（2MB，与 `SOURCE_READ_ONLY_LIMIT` 同量级）。
+/// excalidraw 单文件大小上限（32MB，excalidraw-editor 1.3 / A-3.1）。
 /// 超限整体失败并聚合告警，不产生半开页签。
-pub(crate) const MAX_DIAGRAM_TEXT_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_DIAGRAM_TEXT_BYTES: u64 = 32 * 1024 * 1024;
 
 // ── 错误辅助 ─────────────────────────────────────────────────
 
@@ -464,6 +464,8 @@ pub fn detect_excalidraw(path: &Path) -> Result<(), AppError> {
 fn read_text_limited(path: &Path) -> Result<String, AppError> {
     let mut file =
         std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
+    // 真实文件大小（读到的只有上限 + 1 字节；报错要报文件本身的大小）。
+    let file_len = file.metadata().map(|m| m.len()).ok();
     let mut buf = String::new();
     // 按上限 + 1 读取，超出即拒（防超大文本）。
     file.by_ref()
@@ -471,11 +473,11 @@ fn read_text_limited(path: &Path) -> Result<String, AppError> {
         .read_to_string(&mut buf)
         .map_err(|e| io(&format!("读取 {}", path.display()), e))?;
     if buf.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
+        let reported = file_len.unwrap_or(buf.len() as u64);
         return Err(validation(
             "excalidraw",
             format!(
-                "Excalidraw 画布文本 {} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}",
-                buf.len()
+                "Excalidraw 画布文本 {reported} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}"
             ),
         ));
     }
@@ -1496,6 +1498,72 @@ mod tests {
             format!(r#"{{"type":"excalidraw","elements":[{{"type":"text","text":"{pad}"}}]}}"#);
         let err = save_excalidraw_sync(&path, &content, &base).expect_err("超限应拒");
         assert!(err.to_string().contains("超过上限"), "got {err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SCENE_JSON);
+    }
+
+    // ── 1.3 上限边界（32MB）：5MB 读写通过、>32MB 拒绝 ──────────────
+
+    /// 构造一个总字节数略大于 `target_bytes` 的合法场景（单个大文本元素）。
+    fn scene_of_size(tag: &str, target_bytes: usize) -> std::path::PathBuf {
+        let dir = temp_dir(tag);
+        let path = dir.path().join("board.excalidraw");
+        // 先写占位再按目标长度回填文本，保证总字节数落在上限附近。
+        let prefix = r#"{"type":"excalidraw","elements":[{"type":"text","text":""#;
+        let suffix = r#""}]}"#;
+        let pad = "x".repeat(target_bytes);
+        let content = format!("{prefix}{pad}{suffix}");
+        std::fs::write(&path, &content).unwrap();
+        std::mem::forget(dir);
+        path
+    }
+
+    #[test]
+    fn source_accepts_5mb_board() {
+        let path = scene_of_size("source-5mb", 5 * 1024 * 1024);
+        let src = read_excalidraw_source_sync(&path).expect("5MB 应读取");
+        assert!(src.content.len() > 5 * 1024 * 1024);
+        assert!(src.editable);
+    }
+
+    #[test]
+    fn save_accepts_5mb_board() {
+        let path = scene_of_size("save-5mb", 5 * 1024 * 1024);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        let out = save_excalidraw_sync(&path, &content, &base).expect("5MB 应保存");
+        assert!(out.bytes > 5 * 1024 * 1024);
+    }
+
+    #[test]
+    fn source_rejects_33mb_board_with_readable_message() {
+        let path = scene_of_size("source-33mb", 33 * 1024 * 1024);
+        let err = read_excalidraw_source_sync(&path).expect_err("33MB 应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        let msg = err.to_string();
+        assert!(msg.contains("超过上限"), "got {msg}");
+        assert!(
+            msg.contains(&MAX_DIAGRAM_TEXT_BYTES.to_string()),
+            "got {msg}"
+        );
+        // 报错报真实文件大小（33MB），不是只读到的上限 + 1。
+        let file_len = std::fs::metadata(&path).unwrap().len();
+        assert!(msg.contains(&file_len.to_string()), "got {msg}");
+    }
+
+    #[test]
+    fn save_rejects_33mb_board_with_readable_message() {
+        let path = write_bytes("save-33mb", SCENE_JSON);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let pad = "x".repeat(33 * 1024 * 1024);
+        let content =
+            format!(r#"{{"type":"excalidraw","elements":[{{"type":"text","text":"{pad}"}}]}}"#);
+        let err = save_excalidraw_sync(&path, &content, &base).expect_err("33MB 应拒");
+        let msg = err.to_string();
+        assert!(msg.contains("超过上限"), "got {msg}");
+        assert!(
+            msg.contains(&MAX_DIAGRAM_TEXT_BYTES.to_string()),
+            "got {msg}"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), SCENE_JSON);
     }
 }

@@ -7,7 +7,9 @@ import {
   registerExcalidrawSave,
   unregisterExcalidrawSave,
 } from "./excalidrawSaveBridge";
+import { mergeExcalidrawSavedScene } from "./excalidrawMerge";
 import type { ExcalidrawElementData } from "./excalidrawInitialData";
+import { useStore } from "../../stores/index";
 
 type ExcalidrawTheme = "light" | "dark";
 
@@ -29,6 +31,12 @@ interface ExcalidrawImperativeAPI {
   getSceneElements: () => readonly ExcalidrawElementData[];
   getAppState: () => Record<string, unknown>;
   getFiles: () => Record<string, unknown>;
+}
+
+/** 深拷贝纯 JSON 值（官方 restore 会就地改写 initialData，merge 底必须是快照）。 */
+function clonePlain<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  return JSON.parse(JSON.stringify(value)) as T;
 }
 
 /** 场景元素指纹：选中 / 平移等 appState 变化不改变元素，不记脏。 */
@@ -197,6 +205,9 @@ export default function ExcalidrawEditor({
   const [alert, setAlert] = useState<string | null>(null);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const savingRef = useRef(false);
+  // 保存 merge 的原始场景底（深拷贝快照，官方 restore 不改到它）。惰性只克隆一次，
+  // 避免编辑态每次重渲染都对大画布重复 JSON.parse/stringify。
+  const [originalScene] = useState<unknown>(() => clonePlain(initialData));
 
   const [handleStatus] = useState(
     () => (next: "loading" | "ready" | "error", message?: string) => {
@@ -211,18 +222,22 @@ export default function ExcalidrawEditor({
 
   const [handleDirty] = useState(() => () => {
     setDirty(true);
+    useStore.getState().setTabDirty?.(tabId, true);
   });
 
   const save = useCallback(async () => {
     const api = apiRef.current;
     if (!api || savingRef.current) return;
     const mod = await loadExcalidraw();
-    const content = mod.serializeAsJSON(
+    const serialized = mod.serializeAsJSON(
       api.getSceneElements(),
       api.getAppState(),
       api.getFiles(),
       "local",
     );
+    // 原始 JSON 合并：保留原 source / 未知顶层字段，序列化的 elements / appState /
+    // files / type / version 胜出（excalidraw-editor 1.3 / A-3.1）。
+    const content = mergeExcalidrawSavedScene(originalScene, serialized);
     savingRef.current = true;
     setSaving(true);
     setAlert(null);
@@ -233,6 +248,7 @@ export default function ExcalidrawEditor({
         baseSha256,
       });
       setDirty(false);
+      useStore.getState().setTabDirty?.(tabId, false);
       onSaved();
     } catch (e: unknown) {
       log.warn("ExcalidrawEditor", "保存 excalidraw 失败", e);
@@ -241,7 +257,16 @@ export default function ExcalidrawEditor({
       savingRef.current = false;
       setSaving(false);
     }
-  }, [filePath, baseSha256, onSaved]);
+  }, [filePath, baseSha256, onSaved, tabId, originalScene]);
+
+  // 进入编辑态即把页签带回干净基线（restore 规范化不算改动）；卸载时清干净，
+  // 避免取消 / 退出 / 强制关闭后残留脏标志。
+  useEffect(() => {
+    useStore.getState().setTabDirty?.(tabId, false);
+    return () => {
+      useStore.getState().setTabDirty?.(tabId, false);
+    };
+  }, [tabId]);
 
   useEffect(() => {
     registerExcalidrawSave(tabId, save);
