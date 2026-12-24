@@ -33,6 +33,19 @@ function excalidrawImageFormatOf(filePath: string): ExcalidrawImageFormat | null
   return null;
 }
 
+/**
+ * 导出默认文件名：原文件名去扩展名 + `.excalidraw.svg` / `.excalidraw.png`。
+ * 导出文件仍是图片容器，2.1 / 2.2 的识别链路可把它当白板重新打开编辑。
+ */
+function excalidrawExportDefaultName(
+  filePath: string,
+  format: ExcalidrawImageFormat,
+): string {
+  const name = filePath.split("/").pop() || "画布";
+  const stem = name.replace(/\.[^.]*$/, "") || "画布";
+  return `${stem}.excalidraw.${format}`;
+}
+
 type ExcalidrawTheme = "light" | "dark";
 
 interface ExcalidrawProps {
@@ -224,9 +237,11 @@ export default function ExcalidrawEditor({
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [alert, setAlert] = useState<string | null>(null);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const savingRef = useRef(false);
+  const exportingRef = useRef(false);
   // 保存 merge 的原始场景底（深拷贝快照，官方 restore 不改到它）。惰性只克隆一次，
   // 避免编辑态每次重渲染都对大画布重复 JSON.parse/stringify。
   const [originalScene] = useState<unknown>(() => clonePlain(initialData));
@@ -293,6 +308,40 @@ export default function ExcalidrawEditor({
     }
   }, [filePath, baseSha256, onSaved, tabId, originalScene]);
 
+  // 导出另存（2.3 / D4）：官方导出重绘 + 内嵌 scene → 宿主保存对话框 → 新文件。
+  // 独立于保存链路：不写原文件、不清 dirty、不进 ⌘S 桥。
+  const exportImage = useCallback(
+    async (format: ExcalidrawImageFormat) => {
+      const api = apiRef.current;
+      if (!api || exportingRef.current) return;
+      exportingRef.current = true;
+      setExporting(true);
+      setAlert(null);
+      try {
+        const bytes = await exportExcalidrawImage(format, {
+          elements: api.getSceneElements(),
+          appState: api.getAppState(),
+          files: api.getFiles(),
+        });
+        const defaultName = excalidrawExportDefaultName(filePath, format);
+        const savedPath = await invoke<string | null>("save_binary_as_file", {
+          base64: bytesToBase64(bytes),
+          defaultName,
+        });
+        if (savedPath) {
+          setAlert(`已导出 ${savedPath}`);
+        }
+      } catch (e: unknown) {
+        log.warn("ExcalidrawEditor", "导出 excalidraw 图片失败", e);
+        setAlert(excalidrawErrorMessage(e, "导出失败，请重试"));
+      } finally {
+        exportingRef.current = false;
+        setExporting(false);
+      }
+    },
+    [filePath],
+  );
+
   // 进入编辑态即把页签带回干净基线（restore 规范化不算改动）；卸载时清干净，
   // 避免取消 / 退出 / 强制关闭后残留脏标志。
   useEffect(() => {
@@ -340,6 +389,24 @@ export default function ExcalidrawEditor({
             onClick={() => void save()}
           >
             {saving ? "保存中…" : "保存"}
+          </button>
+          <button
+            type="button"
+            className="excalidraw-editor-export"
+            data-testid="excalidraw-export-svg"
+            disabled={exporting}
+            onClick={() => void exportImage("svg")}
+          >
+            导出 SVG
+          </button>
+          <button
+            type="button"
+            className="excalidraw-editor-export"
+            data-testid="excalidraw-export-png"
+            disabled={exporting}
+            onClick={() => void exportImage("png")}
+          >
+            导出 PNG
           </button>
           <button
             type="button"

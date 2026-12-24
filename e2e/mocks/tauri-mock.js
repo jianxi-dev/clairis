@@ -4312,9 +4312,9 @@ function excalidrawMdEncode(text, sceneJson) {
 // `.excalidraw.svg` / `.excalidraw.png` 内嵌 scene 编解码（2.2 / D4）。
 // 与 Rust `excalidraw_image.rs` 同口径：载荷 `{version:"1",encoding:"bstring",
 // compressed:true,encoded}`，encoded 是 deflate 后的字节串（Latin-1）。
-// mock 侧用 LZString 不可行（官方是 deflate），故用 canvas 不可用时退化的
-// 「未压缩字节串」：官方 `decode` 对 `compressed:false` 直接 UTF-8 解码，
-// 仍能被 Rust 解出（Rust 兼容未压缩分支）。
+// 样本生成用未压缩分支（`compressed:false`，官方 `decode` 直接 UTF-8 解码，
+// Rust 兼容）；解码器额外支持 `compressed:true` 的 deflate 字节串——官方导出
+// （2.3 编辑态导出 SVG/PNG）产出的正是这一形态，e2e 需按真实字节解回场景。
 function excalidrawImagePayload(sceneJson) {
   var payload = {
     version: "1",
@@ -4323,6 +4323,21 @@ function excalidrawImagePayload(sceneJson) {
     encoded: sceneJson,
   };
   return JSON.stringify(payload);
+}
+
+async function excalidrawDeflateText(text) {
+  try {
+    var bytes = new TextEncoder().encode(text);
+    var stream = new Blob([bytes])
+      .stream()
+      .pipeThrough(new CompressionStream("deflate"));
+    var buf = new Uint8Array(await new Response(stream).arrayBuffer());
+    var out = "";
+    for (var i = 0; i < buf.length; i++) out += String.fromCharCode(buf[i]);
+    return out;
+  } catch (_e) {
+    return null;
+  }
 }
 
 function excalidrawSvgSample(sceneJson) {
@@ -4434,8 +4449,7 @@ window.__biaoyue_excalidraw_image_scene__ = excalidrawImageDecode;
 
 // 解码图片容器内嵌 scene（SVG 文本 / PNG base64）→ 场景 JSON 或 null。
 // 载荷 JSON → 场景 JSON。官方 `compressed:true` 时 `encoded` 是 deflate 字节串，
-// 用浏览器 DecompressionStream（zlib）解压；mock 生成的样本是 `compressed:false`
-// 的未压缩字节串，直接 UTF-8 解码。
+// 用浏览器 DecompressionStream（zlib）解压；`compressed:false` 直接 UTF-8 解码。
 async function excalidrawPayloadDecode(payload) {
   if (!payload.encoded) return null;
   if (payload.compressed === false) {
@@ -4445,10 +4459,15 @@ async function excalidrawPayloadDecode(payload) {
   for (let i = 0; i < payload.encoded.length; i++) {
     bytes.push(payload.encoded.charCodeAt(i) & 255);
   }
-  const stream = new Blob([new Uint8Array(bytes)])
-    .stream()
-    .pipeThrough(new DecompressionStream("deflate"));
-  return await new Response(stream).text();
+  try {
+    const stream = new Blob([new Uint8Array(bytes)])
+      .stream()
+      .pipeThrough(new DecompressionStream("deflate"));
+    return await new Response(stream).text();
+  } catch (e) {
+    console.warn("[TauriMock] excalidraw payload inflate 失败", e);
+    return null;
+  }
 }
 
 async function excalidrawImageDecode(path, disk) {
@@ -7722,11 +7741,30 @@ async function mockInvoke(cmd, args) {
   if (cmd === "suggestion_stale" && args && args.turnId)
     return mockSuggestionStale(args.turnId, args.hunkId, args.reason);
   if (cmd === "save_binary_as_file" && args) {
+    // 宿主保存对话框 mock（excalidraw-editor 2.3）：__biaoyue_save_dialog__ =
+    // { mode: "confirm" | "cancel", path? }。confirm 落盘并返回路径；cancel 返回
+    // null（与真实 dialog.save 取消一致，不产生文件）。未注入时默认 confirm。
+    var dlg = window.__biaoyue_save_dialog__ || { mode: "confirm" };
+    var exportCalls = (window.__biaoyue_export_calls__ =
+      window.__biaoyue_export_calls__ || []);
+    exportCalls.push({
+      base64: args.base64,
+      defaultName: args.defaultName,
+      at: Date.now(),
+    });
+    if (dlg.mode === "cancel") {
+      window.__biaoyue_saved_binaries__.push({
+        base64: args.base64,
+        defaultName: args.defaultName,
+        cancelled: true,
+      });
+      return null;
+    }
     window.__biaoyue_saved_binaries__.push({
       base64: args.base64,
       defaultName: args.defaultName,
     });
-    return "/Users/test/" + (args.defaultName || "导出.png");
+    return dlg.path || "/Users/test/" + (args.defaultName || "导出.png");
   }
   if (cmd === "save_surface_override" && args) {
     // 票 1.4：键位面写边界。仅支持 keybindings（本票范围），其余面原样忽略。
