@@ -16,11 +16,16 @@
 
 - **有些 PPT 页下面还是有多余文字**：画布下方出现幻影文本。两个根因叠加——① quick-xml 0.39 把 `&amp;` / `&gt;` 作为独立 `Event::GeneralRef` 发出，`parse_slide` 只有 Text 分支 + `Ok(_)` 静默丢弃，协同 deck slide29 块文本 `产品&团队` → `产品团队`、`党政->金融` → `党政-金融`，与形状文本不一致（截图实证 3 条：产品团队 / 《等保国密信创》 / 行业：党政-金融…）；② `parse_slide` 收集**所有**文本节点而非仅 `<a:t>`，致远 deck slide14/15/17 的 `<p:timing>` 里 `<p:attrName>` 文本（`style.visibility` / `ppt_x` / `ppt_y`，slide15 实测 31+9+9 个）聚成块文本 → 画布下方 4 行垃圾串（见 D11 / D12）。
 - **首页是一张图片，未显示**：`/Users/mason/Downloads/致远 COP-A8 协同管理软件V10.0 SP1版 发布文档 应用篇.pptx`（230 页 / 108MB / 365 媒体 / zip 顺序中大量 1-7MB 图片）首页封面图与 slide15 六图均不显示，chip 显示「媒体·暂不支持」。根因：`extract_pptx_parts` 媒体字节循环受 `MAX_PPTX_MEDIA_TOTAL_BYTES=32MB` 预算按 zip 顺序读满即停，后续条目不进 `parts.media` → `parse_pic_shape` 的 `contains_key` 检查失败 → `missing-media` 诊断且 **pic 形状整体被丢弃**（见 D10）。
-- **文字斜体没有，括号会导致换行**：① 斜体丢失——`wrapRunsToLines` 的 pushChar / pushSpace 合并条件只比 sizePt + color，「中国核工业」(普通) 与「（商密）」(italic 同号同色) 合并后斜体丢失（模型里 italic:true 存在、渲染层 fontStyle 映射完好，问题只在合并；bold / underline 同理，见 D14）；② 括号换行——信创 deck slide13 `中信银行（大信创）`（16pt、boxW=1929120、marL=143996）断成 `中信银行（大信创` + `）` 孤行，WPS 一行（全角标点压缩半格 8em=1625600 ≤ 1785124）；协同 deck slide42 para2 我们 3 行且 `，` 行头，WPS 2 行（见 D13）。
-- **文本框内文字错行错位**：同 D13 标点压缩 + 避头尾缺失导致（见 D13）。
+- **文字斜体没有，括号会导致换行**：① 斜体丢失——`wrapRunsToLines` 的 pushChar / pushSpace 合并条件只比 sizePt + color，「中国核工业」(普通) 与「（商密）」(italic 同号同色) 合并后斜体丢失（模型里 italic:true 存在、渲染层 fontStyle 映射完好，问题只在合并；bold / underline 同理，见 D14）；② 括号换行——信创 deck slide13 `中信银行（大信创）`（16pt、boxW=1929120、marL=143996）断成 `中信银行（大信创` + `）` 孤行，WPS 一行（闭区间 `）` 悬挂行尾，见 D16 修订）；协同 deck slide42 para2 我们 3 行且 `，` 行头，WPS 6 行（避头尾，见 D16 修订）。
+- **文本框内文字错行错位**：同 D13 / D16（避头尾悬挂 + 首行缩进容量 + pre 防二次折行）。
 - **图形显示错位**：协同 slide27 左上角徽章本应用渲染成不规则团块，WPS 为带尖角的水滴徽章。根因是**泪滴形 teardrop preset 的路径画错**（现路径尖角朝上居中，OOXML teardrop 尖角在右上）+ `rot=8067191`（=134.45°）旋转后朝向差异（见 D13 附 / 任务 14）。
 - **有提示媒体暂不支持**：同 D10（大媒体库丢图触发 `missing-media` 诊断）。
 - **查看 PPT，正文页增加选中态**：缩略图已有 is-active 高亮，正文滚动流无选中指示；要求四周加阴影或其他效果、不抢眼、与缩略图选中同步，且按快捷键翻页时右侧缩略图选中也同步（见 D15）。
+
+**2026-12-25 第三轮复测反馈（第二轮修复后复测，用户原话）**：
+
+- **上轮只有多余文字 + 媒体提示两项好了，其他「有变化但都不好」**：斜体 / 括号 / 错行 / 图形错位 / 选中态在上轮报告为「已修复」，实测均未真正生效。映射为 D16（DOM 二次折行 / 孤字行 / 列内容溢出）、D18（斜体 WKWebView 不倾斜）、D19（选中态不可见）；「多余文字 / 媒体提示」两项用户确认已好，保留。
+- **27 页徽章形状 / 朝向应该是向右，你识别成向下了**：协同 deck slide27 徽章朝向错误。映射为 D17（组旋转未合成）。
 
 # What Changes
 
@@ -40,24 +45,36 @@
 - **D10 大媒体库丢图修复**：`PptxParts` 增 `media_names`（全量条目名集合，零字节）；`parse_pic_shape` 用名集判定存在性（字节缺失仍产 image + entry、无 `missing-media`）；背景图（需字节做 base64）在 `extract_pptx_parts` 末尾对 master / layout / slide `<p:bg>` 引用的条目做定向补读（单文件仍限 8MB，不受总预算限制）。字节缓存预算 32MB 保留。
 - **D11 quick-xml 实体还原**：`parse_slide` 补 `GeneralRef` 分支（实体还原 + 数字引用）；`docx_viewer` 两处文本收集同补（`R&amp;D` → `R&D` 保真）；Rust 单测覆盖。旁证：xlsx_viewer 已有 GeneralRef 还原 helper（438 行）、pptx_render 自定义解析器已处理，只有这两处漏。
 - **D12 timing 文本门控**：`parse_slide` 改为 a:t 上下文门控——仅 `<a:t>` 内文本参与块聚合（含 GeneralRef），`<p:attrName>` 等非 a:t 文本不进块。
-- **D13 标点压缩 + 避头尾**：`charEmWidth` 对 U+3000-303F / U+FF01-FF60 / 弯引号 / … 压缩为 0.5em（PowerPoint / WPS 默认标点挤压近似）；`wrapRunsToLines` 加避头尾（行头禁则字符悬挂到前行行尾、行尾禁则字符提前断行；单次回退防死循环）。±1 字符残余差异（如 slide27「严」字位）记为已知近似，需真机确认。
+- **D13 标点压缩 + 避头尾**：`charEmWidth` 对 U+3000-303F / U+FF01-FF60 / 弯引号 / … 压缩为 0.5em（PowerPoint / WPS 默认标点挤压近似）；`wrapRunsToLines` 加避头尾（行头禁则字符悬挂到前行行尾、行尾禁则字符提前断行；单次回退防死循环）。±1 字符残余差异（如 slide27「严」字位）记为已知近似，需真机确认。（注：全角标点压缩 0.5em 已被 D16 修订推翻，见 D16 与决策台账 2026-12-25 第三轮 WPS 实证修订行。）
 - **D14 run 合并样式保真**：`wrapRunsToLines` 的 pushChar / pushSpace 合并条件补齐 italic / bold / underline 相等（原只比 sizePt + color）。
 - **D15 正文页选中态**：正文 slide section 传 `active={i===activeIndex}`，渲染 `data-slide-active` + 克制样式（低强度 outline / box-shadow，用既有 token），与缩略图选中同步；先查 design-system spec 既有选中条款，无则 decisions.md append 一行。数据面：无。
 - **泪滴形 teardrop 路径（图形错位，反馈 5）**：现路径尖角朝上居中，OOXML teardrop 尖角在右上；`rot=8067191`（134.45°）旋转后朝向差异放大。归入任务 14 前端改动（spec 对应 A-11.4），与 D13 同批修复。
+
+**2026-12-25 第三轮复测新增（D16-D19）**：
+
+- **D16 DOM 断行与估算一致（WPS 实证修订）**：用户 WPS 截图（页 42 客户需求框，16pt、boxW=4235032 EMU）逐行转录 6 行，标点按 1em 占宽未压缩 → 推翻同日前一版「压缩 0.5em」决策。修订：① 全角标点恢复 1em，删除 `.pptx-punct` 半宽渲染；② `wrapRunsToLines` 避头尾悬挂（行头禁则 `）` `，` `。` 挂当前行行尾、行尾禁则 `（` 断点前移），信创页 39 `中信银行（大信创）` 一行靠 `）` 悬挂；③ `charEmWidth` 改用 PingFang SC 实测逐字宽表（A .657…Q .767…W .93、AQKK=2.8em、数字 0.6 多数、1 .401、7 .547 等）；④ 首行正 `indent` 容量计入（`boxW - marL - max(0,indent)`，修复页 26「2.把原有…」`indent=2.917cqw` 未计入致 `库集` 孤行）；⑤ 预排 `<p>` 加 `white-space: pre` 防二次折行（`Paragraphs` 回退保持 `pre-wrap`）。
+- **D17 组旋转 / flip 合成**：`walk_sp_tree` 的 `Map` 支持组旋转（绕组框中心顺时针）与 flip 合成，子形状 center 映射 + `rotation = normalize(xfrm.rot + 累计 rot)`，统一作用于 sp / pic / table / chart / diagram / ole / line / 嵌套组；Rust 单测 + 真实 deck 探针确认 slide27 泪滴 44.45°。
+- **D18 斜体确定性斜切兜底**：斜体 run 改为 `font-style: normal` + `display:inline-block` + `transform: skewX(-12deg)`（transform 不影响布局宽度），`RenderTreeLines` 与 `Paragraphs` 两路统一。
+- **D19 正文页选中态可感知但不抢眼**：`.pptx-slide-active` 加强为 `outline: 0.125rem solid color-mix(in srgb, var(--app-accent) 45%, transparent); outline-offset: 0.25rem;` + 轻阴影 `0 0.25rem 1rem color-mix(in srgb, var(--app-accent) 12%, transparent)`（token-only，弱于缩略图 active），与缩略图同步（已有）；`docs/design/system/decisions.md` 由实现 agent 追加修订行。
+
+**2026-12-25 第三轮 WPS 对齐实证补丁（D16 补丁）**：
+
+- **spAutoFit 不缩字且形状向下长高**：OOXML `spAutoFit` = 按文字调整形状（文字保持原字号，形状高度随内容向下长高），不是 `normAutofit` 式二分缩字。此前 `buildRenderNode` 把 `sp` 与 `norm` 一同二分收缩 → 页 42 客户需求字体缩到 99.12%（`fontScalePct=99.12`）、断行 5 行而 WPS 6 行。修：仅 `norm` 启用收缩；`sp` 不缩字，并在渲染口径高度（`measureParagraphsHeightEmu` = `blockHeightEmu(..., 100)`）超过原 `boxH` 时把 `node.rect.h` 长高（顶边固定、向下），`ShapeNode` 以 `node.rect` 定位 / 定高（边框 / 底色随之长高），红框包住全部行（实测 `shape h=1672253` > `boxH=1580813`），与 WPS 一致。
+- **段距只挂段首 / 段末行**：`layoutParagraphs` 此前把 `spaceBefore` / `spaceAfter` 复制到每个折行，`RenderTreeLines` 每行一个 `<p>` → 段距按行重复（高度虚增，`paraBlockHeightEmu` 却按段计一次）。修：`spaceBefore` 只挂段首行、`spaceAfter` 只挂段末行。
 
 # Capabilities
 
 ## Modified Capabilities
 
-- `reading`：ADDED 十三条 requirement——「pptx 内嵌图片在桌面端可见」「pptx 结构化页表格文本不重复倾倒」「pptx 结构节点不产生未知元素占位」「pptx 隐藏图片页签不再拦截方向键」「pptx 项目符号段落排版（首行单符号 + 续行对齐）」「flowChartConnector / flowChartOffPageConnector 按形状渲染」「pptx 图表保真（点色 / 图例 / 无边框透明 / 饼图满框）」「pptx 半透明页面背景在白底上合成」（2026-12-24 / 12-25 第一轮，R-1..R-8）；2026-12-25 第二轮追加五条——「pptx 大媒体库图片不再丢失（media_names + 按需提取）」「pptx/docx 文本实体与动画属性不再泄漏」「pptx 断行标点压缩与避头尾」「pptx 跨 run 样式保真（italic/bold/underline）」「pptx 正文页选中态与缩略图同步」（见 `specs/reading/spec.md`）。
+- `reading`：ADDED 十三条 requirement——「pptx 内嵌图片在桌面端可见」「pptx 结构化页表格文本不重复倾倒」「pptx 结构节点不产生未知元素占位」「pptx 隐藏图片页签不再拦截方向键」「pptx 项目符号段落排版（首行单符号 + 续行对齐）」「flowChartConnector / flowChartOffPageConnector 按形状渲染」「pptx 图表保真（点色 / 图例 / 无边框透明 / 饼图满框）」「pptx 半透明页面背景在白底上合成」（2026-12-24 / 12-25 第一轮，R-1..R-8）；2026-12-25 第二轮追加五条——「pptx 大媒体库图片不再丢失（media_names + 按需提取）」「pptx/docx 文本实体与动画属性不再泄漏」「pptx 断行标点压缩与避头尾」「pptx 跨 run 样式保真（italic/bold/underline）」「pptx 正文页选中态与缩略图同步」；2026-12-25 第三轮复测追加四条——「pptx DOM 断行与估算一致（全角标点 1em + 避头尾悬挂 + 实测字宽 + 首行缩进容量 + pre 防二次折行）」「pptx 组旋转 / flip 合成（泪滴形徽章朝向）」「pptx 斜体确定性斜切（WKWebView CJK 兜底）」「pptx 正文页选中态可感知但不抢眼」（见 `specs/reading/spec.md`）。
 
 # Impact
 
-- 前端：`src/components/Content/PptxViewer.tsx`（`usePptxImageMap` 存 asset URL；`shapeTexts` 并入表格单元格段落；`RenderTreeLines` / `Paragraphs` / `ChartNode` / `SlideCanvas` 对应 D7 / D8 / D9；正文 slide section 选中态 `data-slide-active`，D15）、`src/components/Content/PreviewView.tsx`（`ImagePreview` 传自有 `sessionKey` 为 `tabId`，D5）、`src/lib/pptxTextLayout.ts`（`layoutParagraphs` 只首行圆点 / 预留 marL，D7；`charEmWidth` 标点压缩 + `wrapRunsToLines` 避头尾 + 合并条件补样式，D13 / D14）、`src/styles/viewers.css`（正文页选中态克制样式，D15；teardrop 路径属渲染层，见下）。
+- 前端：`src/components/Content/PptxViewer.tsx`（`usePptxImageMap` 存 asset URL；`shapeTexts` 并入表格单元格段落；`RenderTreeLines` / `Paragraphs` / `ChartNode` / `SlideCanvas` 对应 D7 / D8 / D9；正文 slide section 选中态 `data-slide-active`，D15；预排行 `white-space: pre` + 斜体 `skewX(-12deg)`，D16 / D18）、`src/components/Content/PreviewView.tsx`（`ImagePreview` 传自有 `sessionKey` 为 `tabId`，D5）、`src/lib/pptxTextLayout.ts`（`layoutParagraphs` 只首行圆点 / 预留 marL / 首行 indent 容量，D7 / D16；`charEmWidth` 全角 1em + ASCII 实测字宽表 + `wrapRunsToLines` 避头尾悬挂 + 合并条件补样式，D13 / D14 / D16）、`src/styles/viewers.css`（正文页选中态 accent 环样式，D15 / D19）。
 - 配置：`src-tauri/tauri.conf.json`（`assetProtocol.scope` 增 `"$TEMP/**"`）。
-- 后端：`src-tauri/src/pptx_render.rs`（`walk_sp_tree` 跳过 `nvGrpSpPr` / `grpSpPr`；`parse_sp_shape` 的 `is_line_preset` 收紧，D6；`parse_chart_xml` 增 `pointColors` / `showLegend` / `framed`，D8；`parse_slide` 补 `GeneralRef` 分支 + a:t 门控，D11 / D12；`parse_pic_shape` 用 `media_names` 判定，D10）、`src-tauri/src/pptx_viewer.rs`（`PptxParts` 增 `media_names`；`extract_pptx_parts` 末尾背景图定向补读，D10）、`src-tauri/src/docx_viewer.rs`（两处文本收集补 `GeneralRef`，D11）。
+- 后端：`src-tauri/src/pptx_render.rs`（`walk_sp_tree` 跳过 `nvGrpSpPr` / `grpSpPr` + `Map` 合成组 `rot`/flip，D3 / D17；`parse_sp_shape` 的 `is_line_preset` 收紧，D6；`parse_chart_xml` 增 `pointColors` / `showLegend` / `framed`，D8；`parse_slide` 补 `GeneralRef` 分支 + a:t 门控，D11 / D12；`parse_pic_shape` 用 `media_names` 判定，D10）、`src-tauri/src/pptx_viewer.rs`（`PptxParts` 增 `media_names`；`extract_pptx_parts` 末尾背景图定向补读，D10）、`src-tauri/src/docx_viewer.rs`（两处文本收集补 `GeneralRef`，D11）。
 - 制品：`openspec/changes/pptx-real-device-fixes/**`、`docs/requirements/pptx-real-device-fixes/requirements.md`。
-- 测试：`src/__tests__/**`（图片 asset URL / 表格去重 / 结构节点诊断计数 / 段落排版 / 图表字段 / 背景合成 / 标点压缩与避头尾 / run 合并样式 / 选中态）、`cargo test`（`walk_sp_tree` 诊断、`parse_sp_shape` 分类、`parse_chart_xml` 字段、`parse_slide` 实体与门控、`media_names` 判定）、`e2e/tauri`（多页签 + 方向键回归、图片页签 + pptx 页签、圆点几何、图表、背景、选中态同步）。
+- 测试：`src/__tests__/**`（图片 asset URL / 表格去重 / 结构节点诊断计数 / 段落排版 / 图表字段 / 背景合成 / 避头尾悬挂 / run 合并样式 / 选中态 / ASCII 实测字宽表 / 首行 indent 容量 / 斜体斜切）、`cargo test`（`walk_sp_tree` 诊断、组旋转合成、`parse_sp_shape` 分类、`parse_chart_xml` 字段、`parse_slide` 实体与门控、`media_names` 判定）、`e2e/tauri`（多页签 + 方向键回归、图片页签 + pptx 页签、圆点几何、图表、背景、选中态同步、DOM 无二次折行测量、WPS 行断复现、斜体样式断言）。
 - 不影响：后端图片提取逻辑（`resolve_pptx_image` / `extract_pptx_entry`）；#3012 覆盖判定语义（折叠空白后相等）；真实未知元素诊断；`<p:cxnSp>` 线形状；旧 mock 图表模型（无新字段）的卡片 / 图例行为；pptx 之外的格式查看器（docx 仅补实体还原，不改其他）；`openspec/specs/` 主规格（只写 delta）；EMF/EMF+ 渲染（已知限制，见 Non-goals）。
 - 数据面：无新增可配置面；`assetProtocol.scope` 为安全白名单而非用户数据面（见 design `## 数据面`）；D5-D9 与 D10-D15 均不引入配置字段 / 存储（D15 选中态为纯样式，无配置）。
 - 依赖：本 change 叠加在未合并的 `feat/format-fidelity-c`（分支 `fix/pptx-real-device-fixes` @ 81e4203a）之上，同一 worktree。

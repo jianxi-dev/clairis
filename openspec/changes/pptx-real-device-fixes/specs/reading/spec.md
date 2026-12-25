@@ -192,6 +192,8 @@ pptx 内嵌图片的本地缓存路径（`resolve_pptx_image` 返回的临时目
 
 ### Requirement: pptx 断行标点压缩与避头尾
 
+> 修订注记（2026-12-25 第三轮 WPS 实证）：本 requirement 的「全角标点压缩 0.5em」已被 R-14 / D16 修订推翻——WPS 页 42 实证标点按 1em 占宽，改以避头尾悬挂 + 实测字宽 + 首行缩进容量 + `white-space: pre` 防二次折行。以下 Scenario 保留为历史记录，实施以 R-14 为准。
+
 `charEmWidth` SHALL 对 U+3000-303F / U+FF01-FF60 / 弯引号 / … 压缩为 0.5em（PowerPoint / WPS 默认标点挤压近似）。`wrapRunsToLines` SHALL 加避头尾：行头禁则字符（`）` `，` 等）悬挂到前行行尾、行尾禁则字符（`（` 等）提前断行；单次回退防死循环。teardrop preset 路径 SHALL 按 OOXML 定义（尖角在右上），与 `rot` 旋转叠加后朝向与 WPS 一致。±1 字符残余差异为已知近似，需真机确认。
 
 #### Scenario: 全角标点按半格估宽
@@ -241,3 +243,109 @@ pptx 内嵌图片的本地缓存路径（`resolve_pptx_image` 返回的临时目
 
 - **WHEN** 渲染非活动页
 - **THEN** slide section SHALL NOT 带 `data-slide-active`
+
+### Requirement: pptx DOM 断行与估算一致（全角标点 1em + 避头尾悬挂 + 实测字宽 + 首行缩进容量 + pre 防二次折行）
+
+`charEmWidth` SHALL 对全角标点（U+3000-303F / U+FF01-FF60 / 弯引号 / …）按 1em 估宽，SHALL NOT 压缩为 0.5em；DOM SHALL NOT 存在 `.pptx-punct` 半宽渲染（WPS 页 42 客户需求框 6 行转录实证标点按 1em 占宽）。`wrapRunsToLines` SHALL 做避头尾悬挂：行头禁则字符（`）` `，` `。` 等）悬挂到当前行行尾、行尾禁则字符（`（` 等）断点前移；信创页 39 `中信银行（大信创）` SHALL 为 1 行（闭区间 `）` 悬挂行尾，非半宽）。`charEmWidth` SHALL 用 PingFang SC 实测逐字宽表（A .657…Q .767…W .93、AQKK=2.8em、数字 0.6 多数、1 .401、7 .547 等），SHALL NOT 用 0.62/0.52/0.56/0.35 近似分档或统一 0.5em 低估。`layoutParagraphs` / `paraBlockHeightEmu` 与 `wrapRunsToLines` SHALL 支持首行容量 = `boxW - marL - max(0, indent)`（非圆点段），续行 = `boxW - marL`；页 26「2.把原有…」`indent=2.917cqw` SHALL 计入首行容量，SHALL NOT 因未计入致 DOM 二次折出 `库集` 孤行。`RenderTreeLines` 预排 `<p>` SHALL 加 `white-space: pre`（不二次折行，残余几 px 悬挂标点自然溢出而不是被浏览器折行）；`Paragraphs` 回退（表格）SHALL 保持自然 `pre-wrap`。真实模型页面每个 `.pptx-paragraph` 的 Range clientRects SHALL 只跨 1 个 line box（无二次折行）。**D16 补丁（2026-12-25 第三轮 WPS 对齐实证）**：`spAutoFit` SHALL NOT 走 `normAutofit` 式二分缩字（文字保持原字号），`buildRenderNode` SHALL 在渲染口径高度（`measureParagraphsHeightEmu` = `blockHeightEmu(..., 100)`）超过原 `boxH` 时把 `node.rect.h` 长高（顶边固定、向下），`ShapeNode` SHALL 以 `node.rect` 定位 / 定高（边框 / 底色随之长高），使页 42 客户需求 / 应用价值红框包住全部行（WPS 6 行），SHALL NOT 把字体缩到 99.12%（`fontScalePct=99.12`）而断行少一行；`normAutofit` SHALL 仍收缩。`layoutParagraphs` SHALL 把 `spaceBefore` 只挂段首行、`spaceAfter` 只挂段末行，SHALL NOT 复制到每个折行（否则段距按行重复、高度虚增）。
+
+#### Scenario: 全角标点按 1em 估宽（不压缩）
+
+- **WHEN** 断行含全角标点的文本（如协同 deck 页 42「客户需求」文本框，16pt、boxW=4235032 EMU）
+- **THEN** 全角标点 SHALL 按 1em 估宽，DOM SHALL NOT 存在 `.pptx-punct` 半宽渲染；WPS 逐行转录 6 行（`在非信创环境财务司、人事司等司局已在司局` / `范围内使用协同办公系统（公文、审批、文档` / `等）。` / `在本次AQKK试点建设中，致远作为核心供应商，` / `承建总局13个司局的公文处理与协同办公系统` / `建设。`）SHALL 复现
+
+#### Scenario: 避头尾悬挂
+
+- **WHEN** 断行后某视觉行行头为闭区间禁则字符（如信创页 39 `中信银行（大信创）` 的 `）`）
+- **THEN** 该字符 SHALL 悬挂到当前行行尾（行头禁则），`中信银行（大信创）` SHALL 为 1 行，SHALL NOT 断成 `中信银行（大信创` + `）` 孤行（非因标点半宽）
+
+#### Scenario: 行尾禁则
+
+- **WHEN** 断行后某视觉行行尾为开区间禁则字符（如 `（`）
+- **THEN** 该字符 SHALL 断点前移，SHALL NOT 落在行尾
+
+#### Scenario: 首行正 indent 容量计入
+
+- **WHEN** 非圆点段落首行带正 `indent`（如页 26「2.把原有…」`indent=2.917cqw`）
+- **THEN** 首行容量 SHALL = `boxW - marL - max(0, indent)`，续行 = `boxW - marL`；SHALL NOT 因未计入 indent 致 DOM 二次折出 `库集` 孤行
+
+#### Scenario: 预排行不二次折行
+
+- **WHEN** 在真实模型页面测量每个 `.pptx-paragraph` 的 Range clientRects
+- **THEN** `RenderTreeLines` 预排 `<p>` SHALL 加 `white-space: pre`，SHALL 只跨 1 个 line box（无二次折行）；`Paragraphs` 回退（表格）SHALL 保持自然 `pre-wrap`
+
+#### Scenario: charEmWidth ASCII 实测字宽表
+
+- **WHEN** 计算 ASCII 字符宽度
+- **THEN** SHALL 用 PingFang SC 实测逐字宽表（A .657…Q .767…W .93、AQKK=2.8em、数字 0.6 多数、1 .401、7 .547 等），SHALL NOT 用 0.62/0.52/0.56/0.35 近似分档或统一按 0.5em 低估 PingFang 实际宽度
+
+#### Scenario: spAutoFit 不缩字号且形状向下长高
+
+- **WHEN** 渲染 `spAutoFit`（按文字调整形状）的文本框（如协同 deck 页 42「客户需求」/ 应用价值，16pt、boxW=4235032 EMU）
+- **THEN** 文字 SHALL 保持原字号（SHALL NOT 走 `normAutofit` 二分缩字把字体缩到 99.12%）；当渲染口径高度超过原 `boxH` 时形状 SHALL 向下长高（顶边固定，实测 `shape h=1672253` > `boxH=1580813`），红框 SHALL 包住全部行（WPS 6 行），SHALL NOT 因缩字断行少一行；`normAutofit` SHALL 仍按原语义收缩
+
+#### Scenario: 段距只在段首 / 段末行生效
+
+- **WHEN** 段落带 `spaceBefore` / `spaceAfter` 且折成多行（`RenderTreeLines` 每行一个 `<p>`）
+- **THEN** `spaceBefore` SHALL 只挂段首行、`spaceAfter` SHALL 只挂段末行，SHALL NOT 复制到每个折行（否则段距按行重复、高度虚增，而 `paraBlockHeightEmu` 按段计一次）
+
+### Requirement: pptx 组旋转 / flip 合成（泪滴形徽章朝向）
+
+`walk_sp_tree` 的 `Map` SHALL 支持组旋转（绕组框中心顺时针）与 flip 合成；子形状 center SHALL 按组旋转映射，`rotation = normalize(xfrm.rot + 累计 rot)`，统一作用于 sp / pic / table / chart / diagram / ole / line / 嵌套组。协同 slide27 泪滴形（自身 `rot=8067191`=134.45°）在组 `rot=16200000`=270° 下 SHALL 得 44.45°（尖角朝右，与 WPS 一致）。既有 `rot=0` 组行为 SHALL 不变。
+
+#### Scenario: 组旋转合成
+
+- **WHEN** 解析 `p:grpSp` 内带 `rot` 的子形状（如协同 slide27 徽章，组 `rot=16200000`=270°、泪滴 `rot=8067191`=134.45°）
+- **THEN** 子形状 rotation SHALL 为 `normalize(134.45 + 270) = 44.45°`，尖角朝右，SHALL NOT 只带自身 134.45° 朝下
+
+#### Scenario: 子形状 center 按组旋转映射
+
+- **WHEN** 组旋转时映射子形状 center
+- **THEN** 不对称子形状位置 SHALL 正确
+
+#### Scenario: flip 合成
+
+- **WHEN** 组带 flip
+- **THEN** flip SHALL 合成；至少无旋转 flip 组 SHALL 正确
+
+#### Scenario: 既有 rot=0 组行为不变
+
+- **WHEN** 解析 `rot=0` 的组
+- **THEN** SHALL 保持既有行为（只平移缩放），SHALL NOT 因本要求改变
+
+### Requirement: pptx 斜体确定性斜切（WKWebView CJK 兜底）
+
+斜体 run SHALL 渲染为 `font-style: normal` + `display:inline-block` + `transform: skewX(-12deg)`（transform 不影响布局宽度），`RenderTreeLines` 与 `Paragraphs` 两路统一；非斜体 run SHALL 不受影响。（商密）（蓝红）（大信创）（小信创）（中信创）（最大）等 6 处斜体 SHALL 在真机 WKWebView 可辨（需真机确认）。
+
+#### Scenario: 斜体 run 渲染为斜切
+
+- **WHEN** 渲染斜体 run（模型 italic=true）
+- **THEN** SHALL 为 `font-style: normal` + `display:inline-block` + `transform: skewX(-12deg)`，SHALL NOT 仅挂 `font-style: italic`（WKWebView 对 PingFang 中文不做伪斜体合成）
+
+#### Scenario: 非斜体不受影响
+
+- **WHEN** 渲染非斜体 run
+- **THEN** SHALL 保持既有渲染，SHALL NOT 带 skewX / inline-block 副作用
+
+#### Scenario: 真机可辨
+
+- **WHEN** 在真机 WKWebView 查看（商密）等 6 处斜体
+- **THEN** SHALL 可辨（需真机确认）
+
+### Requirement: pptx 正文页选中态可感知但不抢眼
+
+活动页 slide section SHALL 带 accent 环：`outline: 0.125rem solid color-mix(in srgb, var(--app-accent) 45%, transparent)` + `outline-offset: 0.25rem`，并带轻阴影 `0 0.25rem 1rem color-mix(in srgb, var(--app-accent) 12%, transparent)`（token-only，弱于缩略图 active），SHALL NOT 用几乎不可见的 `--app-accent-soft`（10% alpha）。翻页（含快捷键）时正文选中态与右侧缩略图 is-active / `activeIndex` SHALL 同步指向同一页；非活动页 SHALL NOT 带该状态。
+
+#### Scenario: 活动页 accent 环 + 轻阴影
+
+- **WHEN** 渲染正文活动页
+- **THEN** slide section SHALL 带 accent 环（`color-mix` --app-accent 45%）+ 轻阴影（12%），SHALL NOT 用 `--app-accent-soft`（10% alpha）等几乎不可见的样式
+
+#### Scenario: 与缩略图选中 / activeIndex 同步
+
+- **WHEN** 翻页（含快捷键）切换活动页
+- **THEN** 正文选中态与右侧缩略图 is-active / `activeIndex` SHALL 同步指向同一页
+
+#### Scenario: 非活动页无该状态
+
+- **WHEN** 渲染非活动页
+- **THEN** slide section SHALL NOT 带该 accent 环状态

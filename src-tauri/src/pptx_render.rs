@@ -676,27 +676,186 @@ fn resolve_rel(entry: &str, target: &str) -> Option<String> {
 
 // ── 单位 / 变换 / 几何 ─────────────────────────────────────
 
+/// 组变换累积：把子坐标系（`chOff`/`chExt` 定义的组内坐标）映射到幻灯片坐标。
+///
+/// 用 2×3 仿射矩阵 `([a b c] [d e f])` 表示 `x' = a*x + b*y + c`、`y' = d*x + e*y + f`，
+/// 覆盖平移 / 缩放 / 旋转 / 翻转。恒等变换为 `a=e=1, b=c=d=f=0`，与旧字段
+/// `sx=1, sy=1, ox=0, oy=0` 等价，因此 rot=0 / 无翻转时行为字节一致。
+/// `rot` 为累积旋转角（度，顺时针、y 向下），供子形状旋转角叠加后归一化。
 #[derive(Debug, Clone, Copy)]
 struct Map {
-    sx: f64,
-    sy: f64,
-    ox: f64,
-    oy: f64,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+    rot: f64,
+}
+
+/// 形状放置结果：左上角坐标、尺寸（缩放取模长，恒正）与累积旋转角。
+struct Placement {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    rotation: f64,
 }
 
 impl Map {
     fn identity() -> Self {
         Self {
-            sx: 1.0,
-            sy: 1.0,
-            ox: 0.0,
-            oy: 0.0,
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 0.0,
+            e: 1.0,
+            f: 0.0,
+            rot: 0.0,
         }
     }
 
+    /// 兼容旧调用：仅平移 + 等比缩放（无旋转 / 翻转）。
     fn apply(&self, x: f64, y: f64) -> (f64, f64) {
-        (self.ox + x * self.sx, self.oy + y * self.sy)
+        (self.a * x + self.b * y + self.c, self.d * x + self.e * y + self.f)
     }
+
+    fn sx(&self) -> f64 {
+        self.a
+    }
+
+    fn sy(&self) -> f64 {
+        self.e
+    }
+
+    fn ox(&self) -> f64 {
+        self.c
+    }
+
+    fn oy(&self) -> f64 {
+        self.f
+    }
+
+    /// 缩放模长（旋转不影响尺寸，取列向量长度）。
+    fn scale_x(&self) -> f64 {
+        self.a.hypot(self.d)
+    }
+
+    fn scale_y(&self) -> f64 {
+        self.b.hypot(self.e)
+    }
+
+    /// 右乘子变换：`self ∘ child`（先 child，后 self），用于组嵌套合成。
+    fn then(&self, child: &Map) -> Map {
+        Map {
+            a: self.a * child.a + self.b * child.d,
+            b: self.a * child.b + self.b * child.e,
+            c: self.a * child.c + self.b * child.f + self.c,
+            d: self.d * child.a + self.e * child.d,
+            e: self.d * child.b + self.e * child.e,
+            f: self.d * child.c + self.e * child.f + self.f,
+            rot: self.rot + child.rot,
+        }
+    }
+
+    /// 把形状矩形（子坐标系下的 off/ext）映射到幻灯片坐标。
+    ///
+    /// 用矩形中心经完整变换求中心，再按缩放模长还原 `x = cx - w/2`、`y = cy - h/2`；
+    /// 旋转角为累积角归一化到 `[0, 360)`。这样 90°/270° 旋转时长宽互换、
+    /// 中心位置正确，且前端「绕形状中心旋转」的渲染方式与之一致。
+    fn place(&self, x: f64, y: f64, w: f64, h: f64) -> Placement {
+        let cx = x + w / 2.0;
+        let cy = y + h / 2.0;
+        let (pcx, pcy) = self.apply(cx, cy);
+        let sw = w * self.scale_x();
+        let sh = h * self.scale_y();
+        Placement {
+            x: pcx - sw / 2.0,
+            y: pcy - sh / 2.0,
+            w: sw,
+            h: sh,
+            rotation: normalize_deg(self.rot),
+        }
+    }
+}
+
+/// 角度归一化到 `[0, 360)`。
+fn normalize_deg(deg: f64) -> f64 {
+    let mut d = deg % 360.0;
+    if d < 0.0 {
+        d += 360.0;
+    }
+    d
+}
+
+/// 绕中心 `(cx, cy)` 顺时针旋转（y 向下）的仿射变换：
+/// `x' = cos·(x-cx) - sin·(y-cy) + cx`，`y' = sin·(x-cx) + cos·(y-cy) + cy`。
+fn rotation_map(deg: f64, cx: f64, cy: f64) -> Map {
+    let rad = deg.to_radians();
+    let cos = rad.cos();
+    let sin = rad.sin();
+    Map {
+        a: cos,
+        b: -sin,
+        c: cx - cos * cx + sin * cy,
+        d: sin,
+        e: cos,
+        f: cy - sin * cx - cos * cy,
+        rot: deg,
+    }
+}
+
+/// 绕中心 `(cx, cy)` 的水平 / 垂直镜像（翻转后线速度方向取反，保证行列式为正）。
+fn flip_map(flip_h: bool, flip_v: bool, cx: f64, cy: f64) -> Map {
+    let kx = if flip_h { -1.0 } else { 1.0 };
+    let ky = if flip_v { -1.0 } else { 1.0 };
+    Map {
+        a: kx,
+        b: 0.0,
+        c: cx - kx * cx,
+        d: 0.0,
+        e: ky,
+        f: cy - ky * cy,
+        rot: 0.0,
+    }
+}
+
+/// 由组 `xfrm`（`off`/`ext` 与子坐标系 `chOff`/`chExt`）与父变换合成子变换。
+///
+/// 子坐标 → 组盒：`u = (x - chOff.x) * (ext.cx / chExt.cx)`、`v` 同理（缩放对齐），
+/// 再 `+ off` 得到组盒坐标；随后绕组盒中心 `(off + ext/2)` 顺时针旋转 `rot`，
+/// 再按 `flipH`/`flipV` 关于组盒中心镜像；最后套用父（祖先）变换。
+/// 祖先变换自身可能含旋转 / 缩放 / 翻转，由 `then` 统一合成，嵌套因此正确。
+fn group_child_map(outer: &Map, g: &Xfrm, ch_off: (f64, f64), ch_ext: (f64, f64)) -> Map {
+    let cw = ch_ext.0;
+    let ch = ch_ext.1;
+    if !(cw.abs() > 1e-6 && ch.abs() > 1e-6) {
+        return *outer;
+    }
+    let sx = g.w / cw;
+    let sy = g.h / ch;
+    // 子坐标 → 组盒：缩放后平移到 off。
+    let local = Map {
+        a: sx,
+        b: 0.0,
+        c: g.x - ch_off.0 * sx,
+        d: 0.0,
+        e: sy,
+        f: g.y - ch_off.1 * sy,
+        rot: 0.0,
+    };
+    let cx = g.x + g.w / 2.0;
+    let cy = g.y + g.h / 2.0;
+    let mut m = local;
+    if let Some(rot) = g.rot {
+        if (rot % 360.0).abs() > 1e-9 {
+            m = rotation_map(rot, cx, cy).then(&m);
+        }
+    }
+    if g.flip_h || g.flip_v {
+        m = flip_map(g.flip_h, g.flip_v, cx, cy).then(&m);
+    }
+    outer.then(&m)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1376,9 +1535,11 @@ fn parse_sp_shape(
         ph_type = Some(ph.attr("type").unwrap_or("body").to_ascii_lowercase());
     }
     let xfrm = own_xfrm.or(ph_xfrm)?;
-    let (x, y) = map.apply(xfrm.x, xfrm.y);
-    let w = xfrm.w * map.sx;
-    let h = xfrm.h * map.sy;
+    let placed = map.place(xfrm.x, xfrm.y, xfrm.w, xfrm.h);
+    let (x, y) = (placed.x, placed.y);
+    let (w, h) = (placed.w, placed.h);
+    // 子形状自身旋转叠加组累积旋转；无旋转的组（map.rot=0）保持原值。
+    let rotation = normalize_deg(placed.rotation + xfrm.rot.unwrap_or(0.0));
     if w <= 0.0 || h <= 0.0 {
         return None;
     }
@@ -1556,7 +1717,7 @@ fn parse_sp_shape(
         y,
         w,
         h,
-        rotation: xfrm.rot,
+        rotation: Some(rotation),
         geom,
         fill,
         stroke,
@@ -1614,7 +1775,9 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
         );
         return None;
     }
-    let (x, y) = map.apply(xfrm.x, xfrm.y);
+    let placed = map.place(xfrm.x, xfrm.y, xfrm.w, xfrm.h);
+    let (x, y) = (placed.x, placed.y);
+    let rotation = normalize_deg(placed.rotation + xfrm.rot.unwrap_or(0.0));
     let c_nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("cNvPr"));
     let nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("nvPr"));
     let (href, link_action, media_entry, media_kind) =
@@ -1623,9 +1786,9 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
         kind: "image".into(),
         x,
         y,
-        w: xfrm.w * map.sx,
-        h: xfrm.h * map.sy,
-        rotation: xfrm.rot,
+        w: placed.w,
+        h: placed.h,
+        rotation: Some(rotation),
         geom: Some("rect".into()),
         fill: None,
         stroke: None,
@@ -1763,7 +1926,9 @@ fn table_row_fill(
 fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<PptxShape> {
     let xfrm = node.child("xfrm").and_then(parse_xfrm)?;
     let tbl = find_desc(node, "tbl")?;
-    let (x, y) = map.apply(xfrm.x, xfrm.y);
+    let placed = map.place(xfrm.x, xfrm.y, xfrm.w, xfrm.h);
+    let (x, y) = (placed.x, placed.y);
+    let rotation = normalize_deg(placed.rotation + xfrm.rot.unwrap_or(0.0));
     let grid = tbl.child("tblGrid")?;
     let col_widths: Vec<f64> = grid
         .children_named("gridCol")
@@ -1787,7 +1952,7 @@ fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         align: None,
     };
     for (row_index, tr) in row_nodes.into_iter().enumerate() {
-        let height = attr_f64(tr, "h").unwrap_or(370840.0) * map.sy;
+        let height = attr_f64(tr, "h").unwrap_or(370840.0) * map.scale_y();
         let style_fill = table_style
             .as_ref()
             .and_then(|st| table_row_fill(st, row_index, row_count, first_row, last_row, band_row));
@@ -1883,9 +2048,9 @@ fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         kind: "table".into(),
         x,
         y,
-        w: xfrm.w * map.sx,
-        h: xfrm.h * map.sy,
-        rotation: xfrm.rot,
+        w: placed.w,
+        h: placed.h,
+        rotation: Some(rotation),
         geom: None,
         fill: None,
         stroke: None,
@@ -1927,7 +2092,9 @@ fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
 fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<PptxShape> {
     let sp_pr = node.child("spPr")?;
     let xfrm = sp_pr.child("xfrm").and_then(parse_xfrm)?;
-    let (x, y) = map.apply(xfrm.x, xfrm.y);
+    let placed = map.place(xfrm.x, xfrm.y, xfrm.w, xfrm.h);
+    let (x, y) = (placed.x, placed.y);
+    let rotation = normalize_deg(placed.rotation + xfrm.rot.unwrap_or(0.0));
     let ln = sp_pr.child("ln");
     let stroke = ln
         .and_then(|l| solid_or_gradient_color(l, ctx.theme, ctx.clr_map))
@@ -1945,9 +2112,9 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         kind: "line".into(),
         x,
         y,
-        w: xfrm.w * map.sx,
-        h: xfrm.h * map.sy,
-        rotation: xfrm.rot,
+        w: placed.w,
+        h: placed.h,
+        rotation: Some(rotation),
         geom: Some(geom),
         fill: None,
         stroke,
@@ -2343,9 +2510,17 @@ fn parse_graphic_frame(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Opti
     }
 
     let xfrm = node.child("xfrm").and_then(parse_xfrm);
-    let ((x, y), w, h) = match xfrm.as_ref() {
-        Some(f) => (map.apply(f.x, f.y), f.w * map.sx, f.h * map.sy),
-        None => ((map.ox, map.oy), 0.0, 0.0),
+    let ((x, y), w, h, rotation) = match xfrm.as_ref() {
+        Some(f) => {
+            let placed = map.place(f.x, f.y, f.w, f.h);
+            (
+                (placed.x, placed.y),
+                placed.w,
+                placed.h,
+                normalize_deg(placed.rotation + f.rot.unwrap_or(0.0)),
+            )
+        }
+        None => ((map.ox(), map.oy()), 0.0, 0.0, 0.0),
     };
 
     let is_chart = uri.contains("chart") || find_desc(node, "chart").is_some();
@@ -2378,6 +2553,7 @@ fn parse_graphic_frame(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Opti
                     (x, y),
                     w,
                     h,
+                    rotation,
                     xfrm.as_ref(),
                     Some(chart),
                     None,
@@ -2438,6 +2614,7 @@ fn parse_graphic_frame(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Opti
                     (x, y),
                     w,
                     h,
+                    rotation,
                     xfrm.as_ref(),
                     None,
                     Some(diagram),
@@ -2498,6 +2675,7 @@ fn parse_graphic_frame(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Opti
             (x, y),
             w,
             h,
+            rotation,
             xfrm.as_ref(),
             None,
             None,
@@ -2522,6 +2700,7 @@ fn base_frame_shape(
     xy: (f64, f64),
     w: f64,
     h: f64,
+    rotation: f64,
     xfrm: Option<&Xfrm>,
     chart: Option<PptxChart>,
     diagram: Option<PptxDiagram>,
@@ -2536,7 +2715,7 @@ fn base_frame_shape(
         y: xy.1,
         w,
         h,
-        rotation: xfrm.and_then(|f| f.rot),
+        rotation: Some(rotation),
         geom: None,
         fill: None,
         stroke: None,
@@ -2641,33 +2820,16 @@ fn walk_sp_tree(
             }
             "grpSp" => {
                 let group_pr = child.child("grpSpPr");
-                let xfrm = group_pr.and_then(|p| p.child("xfrm")).and_then(parse_xfrm);
-                let ch_off = group_pr
-                    .and_then(|p| p.child("xfrm"))
-                    .and_then(|x| x.child("chOff"));
-                let ch_ext = group_pr
-                    .and_then(|p| p.child("xfrm"))
-                    .and_then(|x| x.child("chExt"));
+                let gxfrm = group_pr.and_then(|p| p.child("xfrm"));
+                let xfrm = gxfrm.and_then(parse_xfrm);
+                let ch_off = gxfrm.and_then(|x| x.child("chOff"));
+                let ch_ext = gxfrm.and_then(|x| x.child("chExt"));
                 let child_map = match (xfrm, ch_off, ch_ext) {
                     (Some(g), Some(co), Some(ce)) => {
                         let cw = attr_f64(ce, "cx").unwrap_or(0.0);
                         let ch = attr_f64(ce, "cy").unwrap_or(0.0);
-                        if cw.abs() > 1e-6 && ch.abs() > 1e-6 {
-                            let sx = g.w / cw;
-                            let sy = g.h / ch;
-                            let cox = attr_f64(co, "x").unwrap_or(0.0);
-                            let coy = attr_f64(co, "y").unwrap_or(0.0);
-                            let ox = map.ox + map.sx * (g.x - cox * sx);
-                            let oy = map.oy + map.sy * (g.y - coy * sy);
-                            Map {
-                                sx: map.sx * sx,
-                                sy: map.sy * sy,
-                                ox,
-                                oy,
-                            }
-                        } else {
-                            map
-                        }
+                        let co = (attr_f64(co, "x").unwrap_or(0.0), attr_f64(co, "y").unwrap_or(0.0));
+                        group_child_map(&map, &g, co, (cw, ch))
                     }
                     _ => map,
                 };

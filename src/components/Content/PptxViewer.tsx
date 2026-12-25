@@ -539,10 +539,14 @@ function RenderTreeLines({
           const sizePt = run.sizePt && run.sizePt > 0 ? run.sizePt : 18;
           const rawRunText = run.text ?? "";
           const isUrlRun = /https?:\/\//i.test(rawRunText);
+          // 斜体在 WKWebView 不生效（苹方无伪斜体合成），改用确定性 skewX 兜底：
+          // transform 不参与布局，行盒宽度与折行位置不受影响。
           const style: CSSProperties = {
             fontSize: ptToCqw(sizePt, ctx),
             fontWeight: run.bold || inheritBold ? 700 : 400,
-            fontStyle: run.italic ? "italic" : undefined,
+            fontStyle: run.italic ? "normal" : undefined,
+            display: run.italic ? "inline-block" : undefined,
+            transform: run.italic ? "skewX(-12deg)" : undefined,
             textDecoration: run.underline ? "underline" : undefined,
             color: run.color ?? inheritColor ?? undefined,
             fontFamily: isUrlRun
@@ -578,6 +582,10 @@ function RenderTreeLines({
             style={{
               textAlign: align,
               lineHeight,
+              // 每行由 wrapRunsToLines 预计算（含避头尾悬挂）；white-space: pre
+              // 保留空格但禁止浏览器二次折行，避免残留几 px 溢出（如悬挂标点）
+              // 被折成孤行。空格语义与 pre-wrap 相同（渲染前已 strip）。
+              whiteSpace: "pre",
               marginTop: line.spaceBefore
                 ? emuToCqw(line.spaceBefore * 12700, ctx)
                 : 0,
@@ -772,10 +780,13 @@ function Paragraphs({
           // 长链接按原字体排会略宽于 PPT 默认西文字体，把本应一行的链接挤成两行；
           // 对 URL run 做极轻微的负字距，贴近 PowerPoint 的字宽且不改变字号。
           const isUrlRun = /https?:\/\//i.test(rawRunText);
+          // 斜体同 RenderTreeLines：WKWebView 不合成中文伪斜体，用 skewX 兜底。
           const style: CSSProperties = {
             fontSize: ptToCqw(sizePt, ctx),
             fontWeight: run.bold || inheritBold ? 700 : 400,
-            fontStyle: run.italic ? "italic" : undefined,
+            fontStyle: run.italic ? "normal" : undefined,
+            display: run.italic ? "inline-block" : undefined,
+            transform: run.italic ? "skewX(-12deg)" : undefined,
             textDecoration: run.underline ? "underline" : undefined,
             color: run.color ?? inheritColor ?? undefined,
             letterSpacing:
@@ -1372,7 +1383,11 @@ function ShapeNode({
   imageSrc?: string | null;
   onOpenOle?: (ole: PptxOle) => void;
 }) {
-  const pos = pctPos(shape, ctx.width, ctx.height);
+  // spAutoFit 形状按文本增高：渲染用 node.rect（含长高后的 BMW/H），否则文本
+  // 仍按原形状高度溢出边框（真机 p42 客户需求框文字压红框）。仅影响形状外框，
+  // 文本容器 inset:0 随之长高，内边距不变。
+  const rect = node?.rect ?? shape;
+  const pos = pctPos(rect, ctx.width, ctx.height);
   const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
   const markerId = useId().replace(/:/g, "");
   const clickable = !thumbnail && !!onOpenMedia && shapeIsClickableMedia(shape);

@@ -745,13 +745,15 @@
   border-bottom: 0;
 }
 
-/* 正文页选中态（D14）：与右侧缩略图选中同步，强度刻意低于缩略图
- * （缩略图是 --app-accent 实边 + soft 底；正文页只描边 + 轻阴影）。 */
+/* 正文页选中态（D14 修订）：与右侧缩略图选中同步，强度仍低于缩略图，但必须
+ * 可见——旧值 --app-accent-soft 只有 10% alpha，真机上几乎看不见。改用 accent
+ * 45% 混色实环 + 12% 轻阴影；纯 token，无裸 hex。 */
 .pptx-slide-active {
-  outline: 0.0625rem solid var(--app-accent-soft);
+  outline: 0.125rem solid color-mix(in srgb, var(--app-accent) 45%, transparent);
   outline-offset: 0.25rem;
   border-radius: var(--viewer-radius);
-  box-shadow: var(--shadow-card);
+  box-shadow: 0 0.25rem 1rem
+    color-mix(in srgb, var(--app-accent) 12%, transparent);
 }
 
 /* 结构化页的标题 / 文本块条（#3012）：画布上方标题、下方正文，需与画布留白。 */
@@ -1577,6 +1579,9 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding-right: 0.35rem;
+  /* 末页选中环（outline-offset 0.25rem + 环宽）需要底部留白，否则被本容器
+   * overflow:auto 裁掉；0.5rem 覆盖环外缘。 */
+  padding-bottom: 0.5rem;
 }
 
 .pptx-thumbnails {

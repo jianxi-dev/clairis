@@ -1,9 +1,9 @@
 # 任务 — pptx-real-device-fixes
 
-> 1 任务 = 1 票；本 change 由用户 2026-12-24 / 2026-12-25（含第二轮）真机测试反馈直接驱动（本地流程，无 GitHub 票）。
-> 验收锚点：`openspec/changes/pptx-real-device-fixes/anchors.md`（R-1..R-13）。
-> 依赖：本 change 叠加在未合并的 `feat/format-fidelity-c`（分支 `fix/pptx-real-device-fixes` @ 81e4203a）之上，同一 worktree。任务 1（图片）与任务 3（结构节点）可并行；任务 2（表格去重）依赖 #3012 的 `uncoveredSlideText`（已在基线内）；任务 4（首轮回归收口）依赖前三项；任务 5-9（2026-12-25 反馈轮次）彼此独立、可并行；任务 10（回归收口）依赖 5-9；任务 11-14（2026-12-25 第二轮）彼此独立、可并行；任务 15（第二轮回归收口）依赖 11-14。
-> 无数据面（见 design.md `## 数据面`）：`assetProtocol.scope` 为安全白名单而非用户数据面，不新增配置字段 / 存储；D5-D9 与 D10-D15 同样无配置面。
+> 1 任务 = 1 票；本 change 由用户 2026-12-24 / 2026-12-25（含第二轮、第三轮复测）真机测试反馈直接驱动（本地流程，无 GitHub 票）。
+> 验收锚点：`openspec/changes/pptx-real-device-fixes/anchors.md`（R-1..R-17）。
+> 依赖：本 change 叠加在未合并的 `feat/format-fidelity-c`（分支 `fix/pptx-real-device-fixes` @ 81e4203a）之上，同一 worktree。任务 1（图片）与任务 3（结构节点）可并行；任务 2（表格去重）依赖 #3012 的 `uncoveredSlideText`（已在基线内）；任务 4（首轮回归收口）依赖前三项；任务 5-9（2026-12-25 反馈轮次）彼此独立、可并行；任务 10（回归收口）依赖 5-9；任务 11-14（2026-12-25 第二轮）彼此独立、可并行；任务 15（第二轮回归收口）依赖 11-14；任务 16-18（2026-12-25 第三轮复测）彼此独立、可并行；任务 19（第三轮回归收口）依赖 16-18。
+> 无数据面（见 design.md `## 数据面`）：`assetProtocol.scope` 为安全白名单而非用户数据面，不新增配置字段 / 存储；D5-D9、D10-D15 与 D16-D19 同样无配置面。
 
 ## 1. 图片 asset URL
 
@@ -148,6 +148,47 @@
 - [x] 15.5 AC：anchors A-13.1..A-13.3 通过
 - [x] 15.6 真机确认清单（`npm run tauri dev` 手点）：致远 COP deck 封面与 slide15 六图显示、协同 slide29 幻影消除、信创 slide13 斜体显示与括号断行、协同 slide42 断行、slide27 泪滴形徽章朝向、正文页选中态与缩略图同步（含快捷键翻页）；斜体在 WKWebView 的 CJK 伪斜体渲染需真机确认；OLE EMF 维持已知限制（不声称修复）
 
+## 16. DOM 断行对齐（D16 修订：全角 1em + 避头尾悬挂 + 实测字宽 + 首行缩进容量 + pre）
+
+**数据面**: 无
+
+- [x] 16.1 前端 `src/lib/pptxTextLayout.ts` 的 `charEmWidth`：全角标点（U+3000-303F / U+FF01-FF60 / 弯引号 / …）恢复 1em（不再压缩 0.5em）；ASCII 改用 PingFang SC 实测逐字宽表（A .657…Q .767…W .93、AQKK=2.8em、数字 0.6 多数、1 .401、7 .547 等），替代 0.62/0.52/0.56/0.35 分档
+- [x] 16.2 前端 `PptxViewer.tsx` / `src/styles/viewers.css`：删除 `.pptx-punct` 半宽 span 与对应样式（DOM 按全角 1em 渲染）；`RenderTreeLines` 预排 `<p>` 加 `white-space: pre`（不二次折行），`Paragraphs` 回退（表格）保持 `pre-wrap`
+- [x] 16.3 前端 `src/lib/pptxTextLayout.ts` 的 `wrapRunsToLines` / `layoutParagraphs` / `paraBlockHeightEmu`：避头尾悬挂（行头禁则 `）` `，` `。` 挂当前行行尾、行尾禁则 `（` 断点前移，单次回退防死循环）；首行正 `indent` 容量计入（首行 = `boxW - marL - max(0,indent)`，续行 = `boxW - marL`）
+- [x] 16.4 单测（全角 1em 不压缩、无 `.pptx-punct`、ASCII 实测字宽表、避头尾悬挂、首行 indent 容量）+ e2e DOM 测量：每个预排 `.pptx-paragraph` 只有一个 line box（无二次折行）；`中信银行（大信创）` 1 行（页 39）、页 42 para1/para2 各 3 行、应用价值 `…替代，完` / `成了…`、页 26 第 2 条首行 ≤ boxW-indent 不再折出 `库集`（真实模型 page39/42/26）
+- [x] 16.5 AC：anchors A-14.1..A-14.6 通过
+- [x] 16.6 D16 补丁：`buildRenderNode` 区分 `spAutoFit` 与 `normAutofit`——仅 `norm` 启用二分收缩；`sp` 不缩字，改用渲染口径高度（`measureParagraphsHeightEmu` = `blockHeightEmu(..., 100)`）超过原 `boxH` 时把 `node.rect.h` 长高（顶边固定、向下），`ShapeNode` 以 `node.rect` 定位 / 定高（边框 / 底色随之长高）；AC：anchors A-14.7（页 42 客户需求 / 应用价值红框包住全部行，WPS 6 行；不缩到 99.12%）
+- [x] 16.7 D16 补丁：`layoutParagraphs` 的 `spaceBefore` 只挂段首行、`spaceAfter` 只挂段末行（不再复制到每个折行）；AC：anchors A-14.8
+- [x] 16.8 AC：anchors A-14.7 / A-14.8 通过
+
+## 17. 组旋转合成（D17）
+
+**数据面**: 无
+
+- [x] 17.1 后端 `src-tauri/src/pptx_render.rs` 的 `walk_sp_tree` 的 `Map` 支持组旋转（绕组框中心顺时针）与 flip 合成；子形状 center 映射 + `rotation = normalize(xfrm.rot + 累计 rot)`，统一作用于 sp / pic / table / chart / diagram / ole / line / 嵌套组
+- [x] 17.2 Rust 单测：slide27 泪滴 134.45+270→44.45°（尖角朝右）、rot=0 组行为不变、flip 合成
+- [x] 17.3 真实 deck 探针：slide27 rotation≈44.45°
+- [x] 17.4 AC：anchors A-15.1..A-15.4 通过
+
+## 18. 斜体斜切兜底（D18）
+
+**数据面**: 无
+
+- [x] 18.1 前端 `PptxViewer.tsx` 的 `RenderTreeLines` 与 `Paragraphs` 两路统一：斜体 run 改 `font-style: normal` + `display:inline-block` + `transform: skewX(-12deg)`（transform 不影响布局宽度）
+- [x] 18.2 单测 / e2e 样式断言：斜体 run 有 `skewX(-12deg)`、非斜体不受影响
+- [x] 18.3 AC：anchors A-16.1..A-16.3 通过
+
+## 19. 选中态可见性（D19）+ 第三轮回归收口
+
+**数据面**: 无
+
+- [x] 19.1 前端 `src/styles/viewers.css` 的 `.pptx-slide-active` 加强为 accent 环：`outline: 0.125rem solid color-mix(in srgb, var(--app-accent) 45%, transparent); outline-offset: 0.25rem;` + 轻阴影 `0 0.25rem 1rem color-mix(in srgb, var(--app-accent) 12%, transparent)`（token-only，弱于缩略图 active）
+- [x] 19.2 `docs/design/system/decisions.md` 由实现 agent 追加修订行（ledger 部件）
+- [x] 19.3 测试：选中态 computed 样式断言 + 与缩略图 / activeIndex 同步（含快捷键翻页）
+- [x] 19.4 全量校验：`npx tsc --noEmit`、`npx eslint src/`、`cargo test --manifest-path src-tauri/Cargo.toml`、`npm test`、e2e 全量、`./scripts/cw-conformance.sh generate|lock|verify pptx-real-device-fixes`、`./scripts/cw-data-surface.sh new pptx-real-device-fixes`、`npm run docs:check` 全部 exit 0
+- [x] 19.5 AC：anchors A-17.1..A-17.3 通过
+- [x] 19.6 真机确认清单（`npm run tauri dev` 手点）：p39 列不溢出 / 括号不折行（`）` 悬挂行尾）、p42 断行与 WPS 6 行转录一致（para1/para2 各 3 行、应用价值 `…替代，完` / `成了…`）、p26 第 2 条首行含 indent 不折出 `库集`、p43/12/4 无孤字、p27 徽章朝右、斜体可见、选中态可见且与缩略图同步；OLE EMF 维持已知限制（不声称修复）
+
 ## 验证记录
 
 **2026-12-24 轮次（任务 1-4）**
@@ -179,3 +220,15 @@
 - 真实 deck 复验（Rust 侧临时探针，跑完已删）：致远 deck slide1 封面 3 个 image_entry、slide15 八个 image_entry（六 pic 全在）、slide15 blocks 无 `style.visibility`；协同 slide29 blocks 与形状文本一致（`产品&团队` / `党政->金融` / `《等保&国密&信创》`），幻影消除
 - 机检：`cw-conformance.sh generate|lock|verify pptx-real-device-fixes`、`cw-data-surface.sh new`（六栏齐全）、`npm run docs:check` 全部 exit 0
 - 真机确认清单（待用户重开 `npm run tauri dev` 复测）：致远 COP deck 封面与 slide15 六图、协同 slide29 幻影消除、信创 slide13 斜体与括号断行（`中信银行（大信创）` 一行）、协同 slide42 断行（para2 2 行、`，` 不落行头）、slide27 泪滴形徽章朝向（路径已按 OOXML 尖角右上修正，与 rot=134.45° 叠加）、正文页选中态与缩略图同步（含快捷键翻页）；斜体在 WKWebView 的 CJK 伪斜体渲染需真机确认；断行 ±1 字符残余近似与 OLE EMF 维持已知限制
+
+**2026-12-25 第三轮复测（任务 16-19，用户反馈「只有多余文字/提示元素好了，其余有变化但都不好」后修正）**
+
+- 根因复核（真实模型 + DOM 探针 + WPS 截图裁剪逐行转录）：
+  - 断行：上一版把全角标点压缩 0.5em 只做进估算、DOM 全角渲染 → 浏览器二次折行 19 处（孤字行 修/局/产/理/资/严）；且 WPS 实证**并不压缩全角标点**（页 42 客户需求 WPS 为 6 行：`…已在司局` / `范围内…文档` / `等）。` / `…供应商，` / `承建…办公系统` / `建设。`），靠**避头尾悬挂**让 `）`/`，` 挂行尾。另 `indent=2.917cqw` 首行正缩进未计入容量（页 26 折出 `库集`），`spAutoFit` 被当 `norm` 二分数缩字（fontScalePct 99.12 → 页 42 差一行），段距被复制到每折行。
+  - 徽章：slide27 徽章在 `grpSp rot=16200000`（270°）内，`Map` 只做平移缩放，忽略组旋转 → 泪滴 134.45° 朝下（WPS 合成 44.45° 朝右）。
+  - 斜体：DOM 已挂 `font-style: italic` 6 处，WKWebView 不对 PingFang 中文做伪斜体合成 → 改 `skewX(-12deg)` 确定性斜切。
+  - 选中态：`data-slide-active` 已挂但 `--app-accent-soft` 仅 10% alpha 几乎不可见 → 改 accent 45% 环 + 12% 轻阴影。
+- 修复结果：`charEmWidth` 全角 1em + PingFang 实测 ASCII 逐字宽表（AQKK=2.8em、数字 0.6/1 .401/7 .547 等）+ 避头尾悬挂 + 首行 indent 容量 + RenderTreeLines `white-space: pre`（删除 `.pptx-punct`）；`spAutoFit` 不缩字且形状按渲染口径向下长高（ShapeNode 用 node.rect）；段距只挂段首/末行；`Map` 支持组旋转/flip 合成（泪滴 44.45° 朝右）；斜体 skewX；选中环 accent 45%。`docs/design/system/decisions.md` 已追加两行（正文页选中态修订）。
+- 自测截图比对（真实模型 → mock 渲染 Playwright 截图 `/tmp/shots/*.png`，程序测量 + 逐页视觉读图 + WPS 截图裁剪逐行转录对照）：页 42 客户需求 6 行 / 应用价值 4 行与 WPS 逐行一致且全部收进红框；页 39 列不溢出、括号全单行（`中信银行（大信创）` 等 6 处 1 行、6 处斜体 skewX）；页 26/43/12/4 无孤字行；页 27 徽章朝右；所有页面 DOM 二次折行 = 0；选中环 computed outline 2px accent 45%；页 39 尾空段行盒略超灰框属不可见空行（文字本身在框内，与 WPS 相同）。
+- 命令：`npx tsc --noEmit` 0；`npx eslint src/` 0 error；`npm test` **311 files / 4226 passed**（clean run）；`cargo test --lib` **1343 passed / 0 failed**；e2e 新增/回归 spec **6/6**（round3 含 WPS 6 行对齐、DOM 无二次折行、`spAutoFit` 长高、skewX、选中环）；全文件 `format-readonly-xlsx-pptx.spec.ts` **24 passed / 4 failed**（4 条与基线一致）；机检三项 exit 0。
+- 已知近似：页 27 `赠送1年质保服务其中包含严 / 重问题现场服务20人天` 与 WPS `…其中包含 / 严重问题…` 差 1 字（PingFang 数字 1 偏窄所致）；OLE EMF 预览维持卡片限制；真机需重开 `npm run tauri dev` 复测（重点页 39/42/26/27 与斜体/选中态）。

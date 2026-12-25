@@ -3515,4 +3515,86 @@ mod tests {
         let (title, _blocks) = parse_slide(slide, &mut state);
         assert_eq!(title.as_deref(), Some("A&B"), "标题实体应还原");
     }
+
+    #[test]
+    fn group_rotation_composes_with_child_rotation() {
+        // 组 rot=16200000（270° 顺时针），子泪滴形自身 rot=8067191（≈134.45°）。
+        // 合成后应为 44.45°，且中心为子矩形中心绕组盒中心旋转 270° 后的位置。
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:grpSp><p:nvGrpSpPr><p:cNvPr id="1" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm rot="16200000"><a:off x="533400" y="1277937"/><a:ext cx="1503363" cy="1503363"/><a:chOff x="5341142" y="1480823"/><a:chExt cx="1509711" cy="1509711"/></a:xfrm></p:grpSpPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="泪滴形 5"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm rot="8067191"><a:off x="6000000" y="1600000"/><a:ext cx="400000" cy="300000"/></a:xfrm><a:prstGeom prst="teardrop"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></p:spPr></p:sp>
+          </p:grpSp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        let shape = slides[0]
+            .shapes
+            .iter()
+            .find(|s| s.shape_id.as_deref() == Some("2"))
+            .expect("组内泪滴形应渲染");
+        let rot = shape.rotation.expect("应有旋转角");
+        assert!(
+            (rot - 44.45).abs() < 0.05,
+            "组 270° + 子 134.45° 应合成 44.45°，got {rot}"
+        );
+        // 子中心（组内坐标）→ 组盒 → 绕组盒中心 (6085681.5, 2029618.5) 顺时针 270°。
+        let sx = 1503363.0 / 1509711.0;
+        let sy = 1503363.0 / 1509711.0;
+        let cx_local = 6000000.0 + 400000.0 / 2.0;
+        let cy_local = 1600000.0 + 300000.0 / 2.0;
+        let gx = 533400.0 + (cx_local - 5341142.0) * sx;
+        let gy = 1277937.0 + (cy_local - 1480823.0) * sy;
+        let gcx = 533400.0 + 1503363.0 / 2.0;
+        let gcy = 1277937.0 + 1503363.0 / 2.0;
+        let dx = gx - gcx;
+        let dy = gy - gcy;
+        // 顺时针 270° 等价逆时针 90°：(x, y) → (y, -x)。
+        let ex = gcx + dy;
+        let ey = gcy - dx;
+        assert!(
+            (shape.x + shape.w / 2.0 - ex).abs() < 1.0 && (shape.y + shape.h / 2.0 - ey).abs() < 1.0,
+            "子中心应为旋转后的 ({ex}, {ey})，got ({}, {})",
+            shape.x + shape.w / 2.0,
+            shape.y + shape.h / 2.0
+        );
+        assert!((shape.w - 400000.0 * sx).abs() < 1.0, "w 应缩放");
+        assert!((shape.h - 300000.0 * sy).abs() < 1.0, "h 应缩放");
+    }
+
+    #[test]
+    fn group_zero_rotation_keeps_child_position_and_rotation() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:grpSp><p:nvGrpSpPr><p:cNvPr id="1" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="2000000" cy="1000000"/><a:chOff x="0" y="0"/><a:chExt cx="1000" cy="1000"/></a:xfrm></p:grpSpPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="child"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="100" y="200"/><a:ext cx="300" cy="400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="112233"/></a:solidFill></p:spPr></p:sp>
+          </p:grpSp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        let shape = &slides[0].shapes[0];
+        assert_eq!((shape.x, shape.y, shape.w, shape.h), (1200000.0, 1200000.0, 600000.0, 400000.0));
+        assert!(shape.rotation.unwrap().abs() < 1e-9, "零旋转组子形状旋转应为 0");
+    }
+
+    #[test]
+    fn group_flip_h_mirrors_child_center_and_keeps_rotation_zero() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:grpSp><p:nvGrpSpPr><p:cNvPr id="1" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm flipH="1"><a:off x="1000000" y="1000000"/><a:ext cx="2000000" cy="1000000"/><a:chOff x="0" y="0"/><a:chExt cx="2000000" cy="1000000"/></a:xfrm></p:grpSpPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="child"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="1500000" y="250000"/><a:ext cx="300000" cy="200000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="112233"/></a:solidFill></p:spPr></p:sp>
+          </p:grpSp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        let shape = &slides[0].shapes[0];
+        // 子中心经 chOff/chExt 映射到组盒 (2650000, 1350000)，绕中心 (2000000,1500000) 水平镜像后 (1350000, 1350000)。
+        let cx = shape.x + shape.w / 2.0;
+        let cy = shape.y + shape.h / 2.0;
+        assert!((cx - 1350000.0).abs() < 1.0, "flipH 应镜像中心 x，got {cx}");
+        assert!((cy - 1350000.0).abs() < 1.0, "y 不变，got {cy}");
+        assert!(shape.rotation.unwrap().abs() < 1e-9, "flipH 无旋转时旋转角仍为 0");
+    }
 }
+
+

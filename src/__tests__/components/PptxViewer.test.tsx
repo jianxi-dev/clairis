@@ -1153,6 +1153,114 @@ describe("PptxViewer autofit 文本排版（#2988）", () => {
   });
 });
 
+describe("PptxViewer 标点压缩 DOM 复现 / 斜体 skewX（真机第 3 轮）", () => {
+  const PUNCT_SLIDE: PptxSlide = {
+    title: "标点与斜体",
+    blocks: [],
+    width: 12_192_000,
+    height: 6_858_000,
+    shapes: [
+      {
+        kind: "shape",
+        x: 0,
+        y: 0,
+        w: 2_112_000,
+        h: 1_261_860,
+        padding: [45_720, 91_440, 45_720, 91_440],
+        paragraphs: [
+          {
+            runs: [
+              { text: "中信银行", size: 16, color: "#262626" },
+              { text: "（大信创）", size: 16, color: "#262626", italic: true },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  it("全角标点不再包半角 span：普通文本渲染，textContent 不变", async () => {
+    invokeMock.mockResolvedValue([PUNCT_SLIDE]);
+    const { container } = render(<PptxViewer filePath="/tmp/punct.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelector(".pptx-shape-text")).not.toBeNull();
+    });
+    const shapeText = container.querySelector(".pptx-shape-text") as HTMLElement;
+    const para = shapeText.querySelector(".pptx-paragraph") as HTMLElement;
+    expect(para.textContent).toBe("中信银行（大信创）");
+    // WPS 不压缩全角标点：DOM 里不得有 .pptx-punct 半角 span。
+    expect(para.querySelectorAll(".pptx-punct")).toHaveLength(0);
+    // 段落只有两个 run span（普通 + 斜体），不再有标点子 span。
+    expect(para.querySelectorAll(":scope > span")).toHaveLength(2);
+    // 预折行行的 white-space: pre（禁止浏览器二次折行）。
+    expect((para as HTMLElement).style.whiteSpace).toBe("pre");
+  });
+
+  it("斜体 run 用 skewX(-12deg) 而非 fontStyle:italic（WKWebView 不合成）", async () => {
+    invokeMock.mockResolvedValue([PUNCT_SLIDE]);
+    const { container } = render(<PptxViewer filePath="/tmp/punct.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelector(".pptx-shape-text")).not.toBeNull();
+    });
+    const para = container.querySelector(".pptx-paragraph") as HTMLElement;
+    const runs = Array.from(para.querySelectorAll(":scope > span"));
+    expect(runs).toHaveLength(2);
+    const [normal, italic] = runs as HTMLElement[];
+    expect(normal.style.fontStyle).toBe("");
+    expect(normal.style.transform).toBe("");
+    expect(italic.style.fontStyle).toBe("normal");
+    expect(italic.style.display).toBe("inline-block");
+    expect(italic.style.transform).toBe("skewX(-12deg)");
+  });
+
+  it("表格单元格（Paragraphs 路径）不产出 .pptx-punct，保留 pre-wrap 自然折行", async () => {
+    const tableSlide: PptxSlide = {
+      title: "表格标点",
+      blocks: [],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "table",
+          x: 0,
+          y: 0,
+          w: 4_000_000,
+          h: 1_000_000,
+          table: {
+            colWidths: [4_000_000],
+            rows: [
+              {
+                height: 500_000,
+                cells: [
+                  {
+                    paragraphs: [
+                      { runs: [{ text: "甲（乙）丙", size: 14 }] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([tableSlide]);
+    const { container } = render(<PptxViewer filePath="/tmp/tbl.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelector(".pptx-table")).not.toBeNull();
+    });
+    expect(
+      container.querySelectorAll(".pptx-table .pptx-punct"),
+    ).toHaveLength(0);
+    const para = container.querySelector(
+      ".pptx-table .pptx-paragraph",
+    ) as HTMLElement;
+    expect(para.textContent).toBe("甲（乙）丙");
+    // 表格单元格走 Paragraphs 回退路径：保持 pre-wrap（自然折行），不套 pre。
+    expect(para.style.whiteSpace).toBe("");
+  });
+});
+
 describe("PptxViewer 图表 / SmartArt / OLE 渲染（pptx-element-coverage）", () => {
   const RICH_SLIDE: PptxSlide = {
     title: "富元素页",

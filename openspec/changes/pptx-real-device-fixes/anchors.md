@@ -1,7 +1,7 @@
 # 验收锚点 — pptx-real-device-fixes
 
-> 本 change 由用户 2026-12-24 / 2026-12-25（含第二轮）真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的源码事实（2026-12-24 / 2026-12-25）、用户真机反馈与显式设计决策（design.md D1–D15）。断言含具体期望值与来源。
-> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
+> 本 change 由用户 2026-12-24 / 2026-12-25（含第二轮、第三轮复测）真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的源码事实（2026-12-24 / 2026-12-25）、用户真机反馈与显式设计决策（design.md D1–D19）。断言含具体期望值与来源。
+> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
 
 ## R-1 pptx 内嵌图片在桌面端可见（对应 spec：pptx 内嵌图片在桌面端可见）
 
@@ -107,6 +107,8 @@
 
 ## R-11 pptx 断行标点压缩与避头尾
 
+> 修订注记（2026-12-25 第三轮 WPS 实证）：A-11.1 的「全角标点压缩 0.5em」已被 R-14 / A-14.1 推翻——WPS 页 42 实证标点按 1em 占宽。以下锚点保留为历史记录，实施以 R-14 为准。
+
 `charEmWidth` 对全角标点压缩 0.5em；`wrapRunsToLines` 加避头尾；泪滴形 teardrop 路径修正。
 
 | id | kind | claim | assert | source |
@@ -133,3 +135,49 @@
 | A-13.1 | exact | 活动页有 data-slide-active + 克制样式 | 正文活动页 slide section SHALL 带 `data-slide-active`，样式 SHALL 为低强度 outline / box-shadow（用既有 token，不抢眼），SHALL NOT 用高饱和 / 大面积色块 | 决策:D15 |
 | A-13.2 | state-machine | 翻页（含键盘）同步 | 翻页（含快捷键）时正文 `data-slide-active` 与右侧缩略图 is-active SHALL 同步指向同一页 | 决策:D15 |
 | A-13.3 | state-machine | 非活动页无该状态 | 非活动页 slide section SHALL NOT 带 `data-slide-active` | 决策:D15 |
+
+## R-14 pptx DOM 断行与估算一致（全角标点 1em + 避头尾悬挂 + 实测字宽 + 首行缩进容量 + pre 防二次折行）
+
+全角标点 SHALL 按 1em 占宽（不压缩，DOM 无 `.pptx-punct` 半宽渲染）；`wrapRunsToLines` SHALL 做避头尾悬挂（行头禁则 `）` `，` `。` 挂当前行行尾、行尾禁则 `（` 断点前移）；`charEmWidth` SHALL 用 PingFang SC 实测逐字宽表（AQKK=2.8em 等）；首行正 `indent` SHALL 计入首行容量（`boxW - marL - max(0,indent)`）；预排 `<p>` SHALL 加 `white-space: pre` 不二次折行。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-14.1 | exact | 全角标点 1em（不压缩） | `charEmWidth` SHALL 对全角标点（U+3000-303F / U+FF01-FF60 / 弯引号 / …）按 1em 估宽，SHALL NOT 压缩为 0.5em；DOM SHALL NOT 存在 `.pptx-punct` 半宽渲染（WPS 页 42 客户需求框 6 行转录实证标点按 1em 占宽） | 实测:WPS 截图转录（页 42，16pt、boxW=4235032 EMU）；决策:D16 修订 |
+| A-14.2 | state-machine | 避头尾悬挂 | `wrapRunsToLines` SHALL 让行头禁则字符（`）` `，` `。` 等）悬挂到当前行行尾，SHALL NOT 落在行头；行尾禁则字符（`（` 等）SHALL 断点前移，SHALL NOT 落行尾；信创页 39 `中信银行（大信创）` SHALL 为 1 行（闭区间 `）` 悬挂行尾，非半宽） | 实测:WPS 截图（页 39 一行）；决策:D16 修订 |
+| A-14.3 | state-machine | WPS 行断复现 | 协同页 42 para1 SHALL 3 行（`在非信创环境财务司、人事司等司局已在司局` / `范围内使用协同办公系统（公文、审批、文档` / `等）。`）、para2 SHALL 3 行（`在本次AQKK试点建设中，致远作为核心供应商，` / `承建总局13个司局的公文处理与协同办公系统` / `建设。`）；应用价值 bullet SHALL 断 `…替代，完` / `成了局内全部应用迁移或整合` | 实测:WPS 截图逐行转录（页 42）；决策:D16 修订 |
+| A-14.4 | exact | 首行正 indent 容量计入 | `layoutParagraphs` / `paraBlockHeightEmu` 与 `wrapRunsToLines` SHALL 支持首行容量 = `boxW - marL - max(0, indent)`（非圆点段），续行 = `boxW - marL`；页 26「2.把原有…」`indent=2.917cqw` SHALL 计入首行容量，SHALL NOT 因未计入致 DOM 二次折出 `库集` 孤行 | 实测:页 26 DOM probe；决策:D16 修订 |
+| A-14.5 | state-machine | 预排行不二次折行 | `RenderTreeLines` 预排 `<p>` SHALL 加 `white-space: pre`（不二次折行，残余几 px 悬挂标点自然溢出而不是被浏览器折行）；`Paragraphs` 回退（表格）SHALL 保持自然 `pre-wrap`；e2e 每个 `.pptx-paragraph` SHALL 只有 1 个 line box | 实测:DOM probe（19 个 `.pptx-paragraph` 跨 2 行而 JS 算 1 行）；决策:D16 修订 |
+| A-14.6 | exact | ASCII 实测字宽表 | `charEmWidth` SHALL 用 PingFang SC 实测逐字宽表（数字 / 大小写 / 常用标点，如 A .657…Q .767…W .93、AQKK=2.8em、数字 0.6 多数、1 .401、7 .547 等），SHALL NOT 用 0.62/0.52/0.56/0.35 近似分档或统一 0.5em 低估 PingFang 实际宽度 | 实测:PingFang SC 逐字标定；决策:D16 修订 |
+| A-14.7 | state-machine | spAutoFit 不缩字号且形状向下长高 | `spAutoFit` SHALL NOT 走 `normAutofit` 式二分缩字（文字保持原字号）；`buildRenderNode` SHALL 在渲染口径高度（`measureParagraphsHeightEmu` = `blockHeightEmu(..., 100)`）超过原 `boxH` 时把 `node.rect.h` 长高（顶边固定、向下），`ShapeNode` SHALL 以 `node.rect` 定位 / 定高（边框 / 底色随之长高）；页 42 客户需求 / 应用价值红框 SHALL 包住全部行（WPS 6 行），SHALL NOT 把字体缩到 99.12%（`fontScalePct=99.12`）而断行少一行；`normAutofit` SHALL 仍收缩 | 实测:WPS 对齐复测（页 42 字体 99.12%、5 行 vs WPS 6 行；`shape h=1672253` > `boxH=1580813`）；决策:D16 补丁 |
+| A-14.8 | state-machine | spaceBefore / spaceAfter 只在段首 / 段末行生效 | `layoutParagraphs` SHALL 把 `spaceBefore` 只挂段首行、`spaceAfter` 只挂段末行，SHALL NOT 复制到每个折行（否则 `RenderTreeLines` 每行一个 `<p>` 使段距按行重复、高度虚增，而 `paraBlockHeightEmu` 按段计一次） | 实测:WPS 对齐复测（段距按行重复致高度虚增）；决策:D16 补丁 |
+
+## R-15 pptx 组旋转 / flip 合成（泪滴形徽章朝向）
+
+`walk_sp_tree` 的 `Map` 合成组 `rot`（绕组框中心顺时针）与 flip；子形状 rotation = normalize(子 rot + 累计 rot)；slide27 泪滴 134.45+270→44.45° 尖角朝右。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-15.1 | exact | 组旋转合成 | `grpSp` 的 `xfrm rot` SHALL 绕组框中心顺时针合成；子形状 `rotation = normalize(xfrm.rot + 累计 rot)`；协同 slide27 泪滴形（自身 `rot=8067191`=134.45°）在组 `rot=16200000`=270° 下 SHALL 得 134.45+270=404.45→44.45°，尖角朝右（与 WPS 一致），SHALL NOT 只带自身 134.45° 朝下 | 实测:真实 deck 探针（slide27 组 xfrm rot=16200000、泪滴 rot=8067191）；决策:D17 |
+| A-15.2 | exact | 子形状 center 按组旋转映射 | 子形状 center SHALL 按组旋转映射，不对称子形状位置 SHALL 正确 | 决策:D17 |
+| A-15.3 | state-machine | flip 合成 | 组 flip SHALL 合成；至少无旋转 flip 组 SHALL 正确 | 决策:D17 |
+| A-15.4 | state-machine | 既有 rot=0 组行为不变 | `rot=0` 的组 SHALL 保持既有行为（只平移缩放），SHALL NOT 因本要求改变 | 决策:D17 |
+
+## R-16 pptx 斜体确定性斜切（WKWebView CJK 兜底）
+
+斜体 run 渲染为 `skewX(-12deg)`（font-style normal，inline-block）；非斜体不受影响；（商密）等 6 处斜体在真机可辨。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-16.1 | exact | 斜体 run 渲染为斜切 | 斜体 run SHALL 渲染为 `font-style: normal` + `display:inline-block` + `transform: skewX(-12deg)`（transform 不影响布局宽度），`RenderTreeLines` 与 `Paragraphs` 两路统一 | 实测:DOM probe（6 个斜体 span 已挂 `font-style: italic`、模型 italic=true 正确，真机 WKWebView 不倾斜）；决策:D18 |
+| A-16.2 | state-machine | 非斜体不受影响 | 非斜体 run SHALL 保持既有渲染（无 skewX / 无 inline-block 副作用） | 决策:D18 |
+| A-16.3 | state-machine | 真机可辨 | （商密）（蓝红）（大信创）（小信创）（中信创）（最大）等 6 处斜体 SHALL 在真机 WKWebView 可辨（需真机确认） | 实测:DOM probe（6 处）；决策:D18 |
+
+## R-17 pptx 正文页选中态可感知但不抢眼
+
+活动页 section 带 accent 环（token-only：color-mix --app-accent 45%）+ 轻阴影；与缩略图选中 / activeIndex 同步（含快捷键翻页）；非活动页无该状态。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-17.1 | exact | 活动页 accent 环 + 轻阴影 | 活动页 slide section SHALL 带 accent 环：`outline: 0.125rem solid color-mix(in srgb, var(--app-accent) 45%, transparent)` + `outline-offset: 0.25rem`，并带轻阴影 `0 0.25rem 1rem color-mix(in srgb, var(--app-accent) 12%, transparent)`（token-only，弱于缩略图 active），SHALL NOT 用几乎不可见的 `--app-accent-soft`（10% alpha） | 实测:DOM probe（`data-slide-active` 已挂 ACTIVE=1，但 `--app-accent-soft` 10% alpha + `--shadow-card` 3.5% 黑几乎不可见）；决策:D19 |
+| A-17.2 | state-machine | 与缩略图选中 / activeIndex 同步 | 翻页（含快捷键）时正文选中态与右侧缩略图 is-active / `activeIndex` SHALL 同步指向同一页 | 决策:D19 |
+| A-17.3 | state-machine | 非活动页无该状态 | 非活动页 slide section SHALL NOT 带该 accent 环状态 | 决策:D19 |

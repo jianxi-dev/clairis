@@ -358,6 +358,156 @@
           "source": "决策:D15"
         }
       ]
+    },
+    {
+      "id": "R-14",
+      "text": "pptx DOM 断行与估算一致（全角标点 1em + 避头尾悬挂 + 实测字宽 + 首行缩进容量 + pre 防二次折行）",
+      "anchors": [
+        {
+          "id": "A-14.1",
+          "claim": "全角标点 1em（不压缩）",
+          "kind": "exact",
+          "assert": "`charEmWidth` SHALL 对全角标点（U+3000-303F / U+FF01-FF60 / 弯引号 / …）按 1em 估宽，SHALL NOT 压缩为 0.5em；DOM SHALL NOT 存在 `.pptx-punct` 半宽渲染（WPS 页 42 客户需求框 6 行转录实证标点按 1em 占宽）",
+          "source": "实测:WPS 截图转录（页 42，16pt、boxW=4235032 EMU）；决策:D16 修订"
+        },
+        {
+          "id": "A-14.2",
+          "claim": "避头尾悬挂",
+          "kind": "state-machine",
+          "assert": "`wrapRunsToLines` SHALL 让行头禁则字符（`）` `，` `。` 等）悬挂到当前行行尾，SHALL NOT 落在行头；行尾禁则字符（`（` 等）SHALL 断点前移，SHALL NOT 落行尾；信创页 39 `中信银行（大信创）` SHALL 为 1 行（闭区间 `）` 悬挂行尾，非半宽）",
+          "source": "实测:WPS 截图（页 39 一行）；决策:D16 修订"
+        },
+        {
+          "id": "A-14.3",
+          "claim": "WPS 行断复现",
+          "kind": "state-machine",
+          "assert": "协同页 42 para1 SHALL 3 行（`在非信创环境财务司、人事司等司局已在司局` / `范围内使用协同办公系统（公文、审批、文档` / `等）。`）、para2 SHALL 3 行（`在本次AQKK试点建设中，致远作为核心供应商，` / `承建总局13个司局的公文处理与协同办公系统` / `建设。`）；应用价值 bullet SHALL 断 `…替代，完` / `成了局内全部应用迁移或整合`",
+          "source": "实测:WPS 截图逐行转录（页 42）；决策:D16 修订"
+        },
+        {
+          "id": "A-14.4",
+          "claim": "首行正 indent 容量计入",
+          "kind": "exact",
+          "assert": "`layoutParagraphs` / `paraBlockHeightEmu` 与 `wrapRunsToLines` SHALL 支持首行容量 = `boxW - marL - max(0, indent)`（非圆点段），续行 = `boxW - marL`；页 26「2.把原有…」`indent=2.917cqw` SHALL 计入首行容量，SHALL NOT 因未计入致 DOM 二次折出 `库集` 孤行",
+          "source": "实测:页 26 DOM probe；决策:D16 修订"
+        },
+        {
+          "id": "A-14.5",
+          "claim": "预排行不二次折行",
+          "kind": "state-machine",
+          "assert": "`RenderTreeLines` 预排 `<p>` SHALL 加 `white-space: pre`（不二次折行，残余几 px 悬挂标点自然溢出而不是被浏览器折行）；`Paragraphs` 回退（表格）SHALL 保持自然 `pre-wrap`；e2e 每个 `.pptx-paragraph` SHALL 只有 1 个 line box",
+          "source": "实测:DOM probe（19 个 `.pptx-paragraph` 跨 2 行而 JS 算 1 行）；决策:D16 修订"
+        },
+        {
+          "id": "A-14.6",
+          "claim": "ASCII 实测字宽表",
+          "kind": "exact",
+          "assert": "`charEmWidth` SHALL 用 PingFang SC 实测逐字宽表（数字 / 大小写 / 常用标点，如 A .657…Q .767…W .93、AQKK=2.8em、数字 0.6 多数、1 .401、7 .547 等），SHALL NOT 用 0.62/0.52/0.56/0.35 近似分档或统一 0.5em 低估 PingFang 实际宽度",
+          "source": "实测:PingFang SC 逐字标定；决策:D16 修订"
+        },
+        {
+          "id": "A-14.7",
+          "claim": "spAutoFit 不缩字号且形状向下长高",
+          "kind": "state-machine",
+          "assert": "`spAutoFit` SHALL NOT 走 `normAutofit` 式二分缩字（文字保持原字号）；`buildRenderNode` SHALL 在渲染口径高度（`measureParagraphsHeightEmu` = `blockHeightEmu(..., 100)`）超过原 `boxH` 时把 `node.rect.h` 长高（顶边固定、向下），`ShapeNode` SHALL 以 `node.rect` 定位 / 定高（边框 / 底色随之长高）；页 42 客户需求 / 应用价值红框 SHALL 包住全部行（WPS 6 行），SHALL NOT 把字体缩到 99.12%（`fontScalePct=99.12`）而断行少一行；`normAutofit` SHALL 仍收缩",
+          "source": "实测:WPS 对齐复测（页 42 字体 99.12%、5 行 vs WPS 6 行；`shape h=1672253` > `boxH=1580813`）；决策:D16 补丁"
+        },
+        {
+          "id": "A-14.8",
+          "claim": "spaceBefore / spaceAfter 只在段首 / 段末行生效",
+          "kind": "state-machine",
+          "assert": "`layoutParagraphs` SHALL 把 `spaceBefore` 只挂段首行、`spaceAfter` 只挂段末行，SHALL NOT 复制到每个折行（否则 `RenderTreeLines` 每行一个 `<p>` 使段距按行重复、高度虚增，而 `paraBlockHeightEmu` 按段计一次）",
+          "source": "实测:WPS 对齐复测（段距按行重复致高度虚增）；决策:D16 补丁"
+        }
+      ]
+    },
+    {
+      "id": "R-15",
+      "text": "pptx 组旋转 / flip 合成（泪滴形徽章朝向）",
+      "anchors": [
+        {
+          "id": "A-15.1",
+          "claim": "组旋转合成",
+          "kind": "exact",
+          "assert": "`grpSp` 的 `xfrm rot` SHALL 绕组框中心顺时针合成；子形状 `rotation = normalize(xfrm.rot + 累计 rot)`；协同 slide27 泪滴形（自身 `rot=8067191`=134.45°）在组 `rot=16200000`=270° 下 SHALL 得 134.45+270=404.45→44.45°，尖角朝右（与 WPS 一致），SHALL NOT 只带自身 134.45° 朝下",
+          "source": "实测:真实 deck 探针（slide27 组 xfrm rot=16200000、泪滴 rot=8067191）；决策:D17"
+        },
+        {
+          "id": "A-15.2",
+          "claim": "子形状 center 按组旋转映射",
+          "kind": "exact",
+          "assert": "子形状 center SHALL 按组旋转映射，不对称子形状位置 SHALL 正确",
+          "source": "决策:D17"
+        },
+        {
+          "id": "A-15.3",
+          "claim": "flip 合成",
+          "kind": "state-machine",
+          "assert": "组 flip SHALL 合成；至少无旋转 flip 组 SHALL 正确",
+          "source": "决策:D17"
+        },
+        {
+          "id": "A-15.4",
+          "claim": "既有 rot=0 组行为不变",
+          "kind": "state-machine",
+          "assert": "`rot=0` 的组 SHALL 保持既有行为（只平移缩放），SHALL NOT 因本要求改变",
+          "source": "决策:D17"
+        }
+      ]
+    },
+    {
+      "id": "R-16",
+      "text": "pptx 斜体确定性斜切（WKWebView CJK 兜底）",
+      "anchors": [
+        {
+          "id": "A-16.1",
+          "claim": "斜体 run 渲染为斜切",
+          "kind": "exact",
+          "assert": "斜体 run SHALL 渲染为 `font-style: normal` + `display:inline-block` + `transform: skewX(-12deg)`（transform 不影响布局宽度），`RenderTreeLines` 与 `Paragraphs` 两路统一",
+          "source": "实测:DOM probe（6 个斜体 span 已挂 `font-style: italic`、模型 italic=true 正确，真机 WKWebView 不倾斜）；决策:D18"
+        },
+        {
+          "id": "A-16.2",
+          "claim": "非斜体不受影响",
+          "kind": "state-machine",
+          "assert": "非斜体 run SHALL 保持既有渲染（无 skewX / 无 inline-block 副作用）",
+          "source": "决策:D18"
+        },
+        {
+          "id": "A-16.3",
+          "claim": "真机可辨",
+          "kind": "state-machine",
+          "assert": "（商密）（蓝红）（大信创）（小信创）（中信创）（最大）等 6 处斜体 SHALL 在真机 WKWebView 可辨（需真机确认）",
+          "source": "实测:DOM probe（6 处）；决策:D18"
+        }
+      ]
+    },
+    {
+      "id": "R-17",
+      "text": "pptx 正文页选中态可感知但不抢眼",
+      "anchors": [
+        {
+          "id": "A-17.1",
+          "claim": "活动页 accent 环 + 轻阴影",
+          "kind": "exact",
+          "assert": "活动页 slide section SHALL 带 accent 环：`outline: 0.125rem solid color-mix(in srgb, var(--app-accent) 45%, transparent)` + `outline-offset: 0.25rem`，并带轻阴影 `0 0.25rem 1rem color-mix(in srgb, var(--app-accent) 12%, transparent)`（token-only，弱于缩略图 active），SHALL NOT 用几乎不可见的 `--app-accent-soft`（10% alpha）",
+          "source": "实测:DOM probe（`data-slide-active` 已挂 ACTIVE=1，但 `--app-accent-soft` 10% alpha + `--shadow-card` 3.5% 黑几乎不可见）；决策:D19"
+        },
+        {
+          "id": "A-17.2",
+          "claim": "与缩略图选中 / activeIndex 同步",
+          "kind": "state-machine",
+          "assert": "翻页（含快捷键）时正文选中态与右侧缩略图 is-active / `activeIndex` SHALL 同步指向同一页",
+          "source": "决策:D19"
+        },
+        {
+          "id": "A-17.3",
+          "claim": "非活动页无该状态",
+          "kind": "state-machine",
+          "assert": "非活动页 slide section SHALL NOT 带该 accent 环状态",
+          "source": "决策:D19"
+        }
+      ]
     }
   ]
 }
