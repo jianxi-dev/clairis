@@ -1,0 +1,18 @@
+{
+  "states": [
+    {
+      "state": "decode-swaps",
+      "screenshot": ".artifacts/3203/03-decode-swaps-no-fade.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-25T04:10:33Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "error-fallback",
+      "screenshot": ".artifacts/3203/04-error-fallback.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-25T04:10:33Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
