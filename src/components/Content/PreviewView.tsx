@@ -1409,9 +1409,9 @@ function ImageViewer({
     // #3179：按设备像素比生成预览（Retina 960 CSS 宽需 1920 物理像素，默认 100% 才清晰）；
     // 预览未就绪前只显示占位，不让 35MP 原图先绘制（避免滚动空白/中途换 src 闪跳）。
     const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
-    // 内存/黑屏平衡：Retina 用 1600（≈84% 物理分辨率，明显比 960 清晰）；
-    // 原图只在放大时按需挂载，平时不驻留 35MP 解码位图。
-    const maxWidth = Math.min(Math.round(IMAGE_VIEW_BASE_MAX * dpr), 1600);
+    // #3203：上限 1600 → 1920。100% 显示宽 960×DPR2=1920 物理像素，1600 有 1.2×
+    // 放大发虚；1920 与物理像素 1:1，默认态即锐利。
+    const maxWidth = Math.min(Math.round(IMAGE_VIEW_BASE_MAX * dpr), 1920);
     void invoke<string | null>("read_image_preview", { path, maxWidth })
       .then((res) => {
         if (epoch !== previewEpochRef.current) return;
@@ -2379,17 +2379,13 @@ function ImageViewer({
   const scaleLabel = `${Math.round(scale * 100)}%`;
   const fullSrc = convertFileSrc(path);
   const needFull = !previewResolved || scale > 1.001 || !previewSrc;
-  // 常驻隐藏层的图片页签：sessionKey 与活动页签 id 不等即非活动，释放解码位图。
+  // 常驻隐藏层的图片页签：sessionKey 与活动页签 id 不等即非活动（仅用于重栅格化）。
   const active = sessionKey == null || sessionKey === tabId;
   const fullVisible = needFull && fullReady;
   const previewVisible =
     previewReady && !!previewSrc && !(needFull && fullReady);
-  // 原图常驻（#3196/#3199）：页签存活期间一直挂载（needFull=false 时仅隐藏），
-  // 再放大立即清晰、不重解码；切走页签（active=false）或换 path 才释放解码位图。
-  useEffect(() => {
-    if (active) return;
-    setFullReady(false);
-  }, [active]);
+  // 原图常驻（#3196/#3199/#3203）：解码位图随 keep-alive 层存活，切回页签原图
+  // 即时清晰、不再重解码；内存代价 ~140MB/张，页签关闭 → 层卸载即释放。
   // #3196：激活（false→true 或挂载即活动）时对根节点做一帧 blur(0px) 强制
   // 重栅格化。WKWebView 只在新 filter 变化时重画陈旧瓦片，长图/详设切换后
   // 偶发整层空白（先例：callout.ts 裁剪残影、imageCrop.ts）。rAF 清回并卸载取消。
@@ -2718,33 +2714,31 @@ function ImageViewer({
                 }}
               />
             )}
-            {active && (
-              <img
-                key={fullNonce}
-                ref={fullImgRef}
-                data-testid="image-preview-img"
-                src={fullSrc}
-                alt=""
-                draggable={false}
-                onLoad={onImgLoad}
-                onError={onImgError}
-                onDragStart={(e) => e.preventDefault()}
-                className={pinching ? IMAGE_VIEW_PINCHING_CLASS : undefined}
-                style={{
-                  position: "absolute",
-                  inset: 0,
-                  width: "100%",
-                  height: "100%",
-                  objectFit: "contain",
-                  transform: `rotate(${rotation}deg)`,
-                  transformOrigin: "center",
-                  zIndex: 1,
-                  visibility: fullVisible ? "visible" : "hidden",
-                  userSelect: "none",
-                  WebkitUserSelect: "none",
-                }}
-              />
-            )}
+            <img
+              key={fullNonce}
+              ref={fullImgRef}
+              data-testid="image-preview-img"
+              src={fullSrc}
+              alt=""
+              draggable={false}
+              onLoad={onImgLoad}
+              onError={onImgError}
+              onDragStart={(e) => e.preventDefault()}
+              className={pinching ? IMAGE_VIEW_PINCHING_CLASS : undefined}
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                objectFit: "contain",
+                transform: `rotate(${rotation}deg)`,
+                transformOrigin: "center",
+                zIndex: 1,
+                visibility: fullVisible ? "visible" : "hidden",
+                userSelect: "none",
+                WebkitUserSelect: "none",
+              }}
+            />
             {previewSrc && (
               <img
                 ref={previewImgRef}

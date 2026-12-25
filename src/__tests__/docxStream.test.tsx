@@ -301,7 +301,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     style.remove();
   });
 
-  it("渐现：多片 manifest 全部挂载完成后 DOM 片容器数 == manifest.slices.length", async () => {
+  it("渐现：打开只预取片 1，滚动近底逐片补齐到全片数（#3203 视口驱动）", async () => {
     mockStream({
       docx_stream_manifest: () =>
         Promise.resolve(
@@ -319,14 +319,41 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     await waitFor(() => {
       expect(container.textContent).toContain("Sample Fidelity Document");
     });
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    expect(body).not.toBeNull();
+    const scroller = body!;
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 5000,
+      configurable: true,
+    });
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 1000,
+      configurable: true,
+    });
+    // 打开后只预取片 1，不后台全量。
     await waitFor(
       () => {
-        expect(
-          container.querySelectorAll(".docx-slice[data-slice]"),
-        ).toHaveLength(5);
+        expect(container.querySelector('[data-slice="1"]')).not.toBeNull();
       },
       { timeout: 4000 },
     );
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
+    // 挂载成功不再后台续排下一片。
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
+    // 滚近底部（5000 - 4200 - 1000 = -200 <= 600）：每卷一次补挂下一片。
+    scroller.scrollTop = 4200;
+    for (const expected of [3, 4, 5]) {
+      scroller.dispatchEvent(new Event("scroll"));
+      await waitFor(
+        () => {
+          expect(
+            container.querySelectorAll(".docx-slice[data-slice]"),
+          ).toHaveLength(expected);
+        },
+        { timeout: 4000 },
+      );
+    }
     const indexes = Array.from(
       container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
     )
@@ -364,7 +391,15 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       value: 1000,
       configurable: true,
     });
-    // 近底部（5000 - 4200 - 1000 = -200 <= 600）：优先挂下一个未挂载片（片 1）。
+    // 近底部（5000 - 4200 - 1000 = -200 <= 600）：优先挂下一个未挂载片。
+    // #3203：打开后已预取片 1，且不再后台续排；这里补挂的是片 2。
+    await waitFor(
+      () => {
+        expect(container.querySelector('[data-slice="1"]')).not.toBeNull();
+      },
+      { timeout: 4000 },
+    );
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
     scroller.scrollTop = 4200;
     scroller.dispatchEvent(new Event("scroll"));
     await waitFor(
@@ -379,7 +414,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     expect(order.slice(0, 3)).toEqual([0, 1, 2]);
   });
 
-  it("滚动补片：持续滚动期间视口片也等停手恢复才挂载（#3201）", async () => {
+  it("滚动补片：持续滚动期间视口优先片绕过暂停立即挂载（#3203）", async () => {
     mockStream({
       docx_stream_manifest: () =>
         Promise.resolve(
@@ -408,26 +443,34 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       value: 1000,
       configurable: true,
     });
-    scroller.scrollTop = 4200;
-    scroller.dispatchEvent(new Event("scroll"));
-    // #3201：视口片不再绕过交互暂停。持续滚动（每 40ms 一次，<250ms resume
-    // 宽限）期间片 1 不得挂载；停手满 250ms 后由 resume 定时器挂载。
-    const keepScrolling = setInterval(
-      () => scroller.dispatchEvent(new Event("scroll")),
-      40,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(container.querySelector('[data-slice="1"]')).toBeNull();
-    clearInterval(keepScrolling);
+    // 先等片 1 预取完成（视口外默认只预取这 1 片，不后台续排）。
     await waitFor(
       () => {
         expect(container.querySelector('[data-slice="1"]')).not.toBeNull();
       },
-      { timeout: 1500 },
+      { timeout: 4000 },
     );
+    scroller.scrollTop = 4200;
+    scroller.dispatchEvent(new Event("scroll"));
+    // #3203：视口优先片（片 2）绕过交互暂停立即挂载（512KB 片 ~0.2s 阻塞
+    // 可接受），持续滚动期间即挂出，避免滚到边缘空白。
+    const keepScrolling = setInterval(
+      () => scroller.dispatchEvent(new Event("scroll")),
+      40,
+    );
+    try {
+      await waitFor(
+        () => {
+          expect(container.querySelector('[data-slice="2"]')).not.toBeNull();
+        },
+        { timeout: 1500 },
+      );
+    } finally {
+      clearInterval(keepScrolling);
+    }
   });
 
-  it("滚动补片：排队片在途时滚动，在途片完成后按序续挂（#3201 不再插队）", async () => {
+  it("滚动补片：在途片完成后视口优先片先挂（#3203 恢复插队）", async () => {
     let releaseSlice1: (v: ArrayBuffer) => void = () => {};
     const slice1Gate = new Promise<ArrayBuffer>((resolve) => {
       releaseSlice1 = resolve;
@@ -471,19 +514,24 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     });
     scroller.scrollTop = 4200;
     scroller.dispatchEvent(new Event("scroll"));
-    const keepScrolling = setInterval(
-      () => scroller.dispatchEvent(new Event("scroll")),
-      40,
+    await waitFor(
+      () => {
+        expect(
+          invokeMock.mock.calls.filter(([c]) => c === "docx_stream_slice").length,
+        ).toBeGreaterThanOrEqual(2);
+      },
     );
-    try {
-      releaseSlice1(fixtureBytes.slice().buffer);
-      // #3201：在途片 1 完成后视口片 2 已入队，但暂停门禁期间不得挂载；
-      // 停手满 250ms 的 resume 定时器才挂。
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(container.querySelector('[data-slice="2"]')).toBeNull();
-    } finally {
-      clearInterval(keepScrolling);
-    }
+    releaseSlice1(fixtureBytes.slice().buffer);
+    await waitFor(
+      () => {
+        expect(container.querySelector('[data-slice="1"]')).not.toBeNull();
+      },
+      { timeout: 2000 },
+    );
+    // #3203：片 1 完成后不再后台续排；再滚近底部才挂片 2。
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(container.querySelector('[data-slice="2"]')).toBeNull();
+    scroller.dispatchEvent(new Event("scroll"));
     await waitFor(
       () => {
         expect(container.querySelector('[data-slice="2"]')).not.toBeNull();
@@ -493,11 +541,11 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     const order = invokeMock.mock.calls
       .filter(([c]) => c === "docx_stream_slice")
       .map(([, a]) => (a as { index?: number } | undefined)?.index);
-    // 在途片 1 完成后跳过队列中重复的 1，按顺序挂片 2（不重复取片、不跳号）。
+    // 在途片 1 完成后跳过队列中重复的 1，滚动后按顺序挂片 2（不重复取片、不跳号）。
     expect(order.slice(0, 3)).toEqual([0, 1, 2]);
   });
 
-  it("跳号挂载后片容器仍按片序号串联（DOM 顺序稳定）", async () => {
+  it("逐片挂载后片容器仍按片序号串联（DOM 顺序稳定）", async () => {
     mockStream({
       docx_stream_manifest: () =>
         Promise.resolve(
@@ -525,31 +573,32 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       value: 1000,
       configurable: true,
     });
+    // 打开预取片 1；近底部（4000 - 3000 - 1000 = 0 <= 600）逐片补挂 2、3。
+    await waitFor(
+      () => {
+        expect(container.querySelector('[data-slice="1"]')).not.toBeNull();
+      },
+      { timeout: 4000 },
+    );
     scroller.scrollTop = 3000;
-    scroller.dispatchEvent(new Event("scroll"));
-    await waitFor(
-      () => {
-        expect(container.querySelector('[data-slice="3"]')).not.toBeNull();
-      },
-      { timeout: 4000 },
-    );
-    scroller.scrollTop = 1000;
-    scroller.dispatchEvent(new Event("scroll"));
-    await waitFor(
-      () => {
-        expect(
-          container.querySelectorAll(".docx-slice[data-slice]"),
-        ).toHaveLength(4);
-      },
-      { timeout: 4000 },
-    );
+    for (const expected of [3, 4]) {
+      scroller.dispatchEvent(new Event("scroll"));
+      await waitFor(
+        () => {
+          expect(
+            container.querySelectorAll(".docx-slice[data-slice]"),
+          ).toHaveLength(expected);
+        },
+        { timeout: 4000 },
+      );
+    }
     const domOrder = Array.from(
       container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
     ).map((el) => el.getAttribute("data-slice"));
     expect(domOrder).toEqual(["0", "1", "2", "3"]);
   });
 
-  it("用户交互暂停批量挂载：wheel 期间不推进队列，停手空闲后恢复", async () => {
+  it("用户交互暂停批量预取：wheel 期间不推进队列，停手空闲后恢复", async () => {
     mockStream({
       docx_stream_manifest: () =>
         Promise.resolve(
@@ -566,7 +615,6 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     const body = container.querySelector<HTMLElement>(".docx-body");
     expect(body).not.toBeNull();
     const scroller = body!;
-    // 用户持续滚轮交互期间：批量挂载保持暂停（片 1+ 不应挂载）。
     const wheel = () => scroller.dispatchEvent(new Event("wheel"));
     wheel();
     const keepWheeling = setInterval(wheel, 40);
@@ -581,18 +629,41 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     } finally {
       clearInterval(keepWheeling);
     }
-    // 停手后恢复，剩余片继续挂载。
+    // 停手后恢复：只预取片 1，不后台续排。
     await waitFor(
       () => {
-        expect(
-          container.querySelectorAll(".docx-slice[data-slice]"),
-        ).toHaveLength(4);
+        expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
+          2,
+        );
       },
       { timeout: 4000 },
     );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 4000,
+      configurable: true,
+    });
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 1000,
+      configurable: true,
+    });
+    // 滚近底部逐片补挂（4000 - 3000 - 1000 = 0 <= 600）。
+    scroller.scrollTop = 3000;
+    for (const expected of [3, 4]) {
+      scroller.dispatchEvent(new Event("scroll"));
+      await waitFor(
+        () => {
+          expect(
+            container.querySelectorAll(".docx-slice[data-slice]"),
+          ).toHaveLength(expected);
+        },
+        { timeout: 4000 },
+      );
+    }
   });
 
-  it("滚动暂停批量挂载：停住后空闲恢复", async () => {
+  it("滚动暂停批量预取：停住后空闲恢复", async () => {
     mockStream({
       docx_stream_manifest: () =>
         Promise.resolve(
@@ -633,6 +704,17 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     } finally {
       clearInterval(keepScrolling);
     }
+    await waitFor(
+      () => {
+        expect(container.querySelector('[data-slice="1"]')).not.toBeNull();
+      },
+      { timeout: 4000 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
+    // 滚近底部（4000 - 3000 - 1000 = 0 <= 600）才补挂片 2。
+    scroller.scrollTop = 3000;
+    scroller.dispatchEvent(new Event("scroll"));
     await waitFor(
       () => {
         expect(
@@ -689,7 +771,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     warn.mockRestore();
   });
 
-  it("页签隐藏（active=false）暂停后续分片挂载，切回可见续挂（#3156）", async () => {
+  it("页签隐藏（active=false）暂停后续分片挂载，切回只预取下一片，滚动补齐（#3156/#3203）", async () => {
     mockStream({
       docx_stream_manifest: () =>
         Promise.resolve(
@@ -709,25 +791,64 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     await waitFor(() => {
       expect(container.textContent).toContain("Sample Fidelity Document");
     });
+    // 打开只预取片 1（视口驱动，不后台全量）。
+    await waitFor(
+      () => {
+        expect(
+          container.querySelectorAll(".docx-slice[data-slice]"),
+        ).toHaveLength(2);
+      },
+      { timeout: 4000 },
+    );
+    await new Promise((r) => setTimeout(r, 150));
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
     // 切走（keep-alive 隐藏）立即暂停后台分片挂载。
     rerender(<DocxViewer filePath="/tmp/pause.docx" active={false} />);
     await new Promise((r) => setTimeout(r, 300));
     const paused = container.querySelectorAll(".docx-slice[data-slice]").length;
-    expect(paused).toBeLessThan(8);
+    expect(paused).toBe(2);
     await new Promise((r) => setTimeout(r, 400));
     expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
       paused,
     );
-    // 切回可见：续挂剩余片直到完整。
+    // 切回可见：只预取下一片（恰好多挂 1 片），不后台续挂。
     rerender(<DocxViewer filePath="/tmp/pause.docx" active />);
     await waitFor(
       () => {
         expect(
           container.querySelectorAll(".docx-slice[data-slice]"),
-        ).toHaveLength(8);
+        ).toHaveLength(paused + 1);
       },
-      { timeout: 8000 },
+      { timeout: 4000 },
     );
+    await new Promise((r) => setTimeout(r, 250));
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
+      paused + 1,
+    );
+    // 滚动近底（8000 - 7000 - 1000 = 0 <= 600）才逐片补齐剩余片。
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    expect(body).not.toBeNull();
+    const scroller = body!;
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 8000,
+      configurable: true,
+    });
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 1000,
+      configurable: true,
+    });
+    scroller.scrollTop = 7000;
+    for (let expected = paused + 2; expected <= 8; expected += 1) {
+      scroller.dispatchEvent(new Event("scroll"));
+      await waitFor(
+        () => {
+          expect(
+            container.querySelectorAll(".docx-slice[data-slice]"),
+          ).toHaveLength(expected);
+        },
+        { timeout: 4000 },
+      );
+    }
   }, 20000);
 
   it("单片取字节失败不中断后续片：失败片跳过、后续片仍挂载", async () => {
@@ -818,6 +939,26 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     await waitFor(() => {
       expect(container.textContent).toContain("Sample Fidelity Document");
     });
+    await waitFor(
+      () => {
+        expect(container.querySelector('[data-slice="1"]')).not.toBeNull();
+      },
+      { timeout: 4000 },
+    );
+    // 滚近底部才挂片 2（视口驱动，不再后台全量）。
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    expect(body).not.toBeNull();
+    const scroller = body!;
+    Object.defineProperty(scroller, "scrollHeight", {
+      value: 3000,
+      configurable: true,
+    });
+    Object.defineProperty(scroller, "clientHeight", {
+      value: 1000,
+      configurable: true,
+    });
+    scroller.scrollTop = 2000;
+    scroller.dispatchEvent(new Event("scroll"));
     await waitFor(
       () => {
         expect(
