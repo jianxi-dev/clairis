@@ -1444,6 +1444,14 @@
   overflow: hidden;
 }
 
+/* drawio 只读全幅（excalidraw-editor-2 1.2）：去掉 .viewer-scope 的正文列宽
+ * 与居中，铺满窗格内容宽（与 excalidraw 只读同口径）。仅 drawio 作用域，
+ * 其他 viewer 与 Markdown 正文列宽不变。 */
+.viewer-scope.drawio-readonly {
+  max-width: none;
+  margin-inline: 0;
+}
+
 .drawio-readonly {
   display: flex;
   flex-direction: column;
