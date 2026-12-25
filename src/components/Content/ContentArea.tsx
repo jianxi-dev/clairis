@@ -915,7 +915,8 @@ function ContentArea({
   const currentTabIdRef = useRef<string | null>(null);
   /** 当前页签的绝对路径：媒体导入要落在文档同级 assets/ 下。 */
   const tabPathRef = useRef<string | null>(null);
-  const restoredTabRef = useRef<string | null>(null);
+  /** 上次恢复过滚动位置的页签 id（#3205：按「每次激活」恢复，见 A-9 effect）。 */
+  const lastRestoredTabRef = useRef<string | null>(null);
   const currentModeRef = useRef<EditorMode>("preview");
   /** 本面板最近一次写进 store 的修订号（回声判定用，见 updateListener）。 */
   const lastWrittenRevisionRef = useRef(0);
@@ -1169,16 +1170,28 @@ function ContentArea({
     };
   }, [docxActive, docxLayerEl, docxKeptId, tab?.id, tab?.path]);
 
-  // Restore scroll position once per tab open/switch (A-9)
+  // 恢复滚动位置（A-9，#3205 起按「每次激活」而非「每页签一次」）。
+  // md/文本预览共用 .content-scroll；docx / image 走专用常驻层，激活期所有 md
+  // 外壳 display:none → 容器 scrollHeight 塌陷 → scrollTop 被钳 0。旧实现用
+  // restoredTabRef 保证每页签只恢复一次，于是第二次切回看到的是顶部。现在记
+  // 「上次恢复的页签」：切到别的页签再切回（tab.id 与记录不同）就重新恢复。
   useEffect(() => {
-    if (tab?.fileKind === "docx") return;
+    // docx / image 各有专用滚动层，位置由层自己保留（#3164 / #3179）。
+    if (tab?.fileKind === "docx" || tab?.fileKind === "image") return;
     if (editorMode !== "preview" || !tab?.path) return;
-    if (restoredTabRef.current === tab.id) return;
-    // 模式切换有自己的内容锚点恢复（#1678）；这条只服务「首次进入预览」，
-    // 有锚点时让位，否则会用 store 里的旧位置把我们刚恢复的视口覆盖掉。
+    if (lastRestoredTabRef.current === tab.id) return;
+    // 标记本次激活已处理：无记录 / 无容器时也不逐渲染重试（同旧实现的标记时机）。
+    lastRestoredTabRef.current = tab.id;
     if (modeScrollTextAnchorRef.current) {
-      restoredTabRef.current = tab.id;
-      return;
+      // 模式切换（同页签内 editorMode 变化）有内容锚点恢复，让位；但切页签
+      // （模式不变）时锚点不会被消费，会一直挂着挡死后续激活（#3205）——清空。
+      // prevTabIdRef 由下方「页签真正变化」effect 维护，A-9 先跑时读到旧值，
+      // 恰好等于「本次是否切了页签」。
+      if (prevTabIdRef.current !== tab.id) {
+        modeScrollTextAnchorRef.current = null;
+      } else {
+        return;
+      }
     }
     const el = scrollContainerRef.current;
     if (!el) return;
@@ -1189,8 +1202,8 @@ function ContentArea({
       el.clientHeight,
     );
     if (target === null) return;
-    el.scrollTop = target;
-    restoredTabRef.current = tab.id;
+    // 激活瞬间容器可能刚从 display:none 恢复、高度未落定（钳 0）；等容得下再落位。
+    restoreScrollWhenReady(el, target);
   }, [tab?.id, tab?.path, editorMode]);
 
   // 模式切换保位（#1515 / D2）：编辑/源码态滚在 CM6 的 `.cm-scroller`，预览态

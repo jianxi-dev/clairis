@@ -389,3 +389,75 @@ test("图片层也不被 LRU 挤出（切多个 md 页签后图片层节点同�
   expect(same).toBe(true);
   await page.screenshot({ path: path.join(ART, "07-image-lru-pin.png") });
 });
+
+test("md 页签轮番切换各自保留滚动位置（#3205 每次激活都恢复）", async ({
+  page,
+}) => {
+  await boot(page);
+  const tall = `# 长文\n\n${"这一段用于验证切走再切回仍停在原处。\n\n".repeat(400)}`;
+  const idA = await openFile(page, "/Users/test/ka-scroll-a.md", tall);
+  // 等 A 的预览正文渲染出来（此时 A 活动）。
+  await expect(
+    keepAlive(page, idA).locator(".preview-prose"),
+  ).not.toHaveCount(0, { timeout: 15000 });
+
+  // A 仍在活动态时滚到中部：程序设 scrollTop + 派发 scroll，走 200ms 防抖写 store。
+  // 必须在切走前滚——A 一旦 display:none，容器高度塌陷，设 scrollTop 会被钳 0。
+  await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>(".content-scroll");
+    if (!el) throw new Error("content-scroll 未布局");
+    el.scrollTop = 1500;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  const readSaved = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __biaoyue_store__: {
+              getState: () => {
+                scrollPositions: Record<
+                  string,
+                  { scrollPos: number; contentHeight: number }
+                >;
+              };
+            };
+          }
+        ).__biaoyue_store__.getState().scrollPositions[
+          "/Users/test/ka-scroll-a.md"
+        ]?.scrollPos ?? 0,
+    );
+  await expect.poll(readSaved, { timeout: 3000 }).toBeGreaterThan(1000);
+  const saved = await readSaved();
+
+  const idB = await openFile(page, "/Users/test/ka-scroll-b.md", "# 短\n\n正文");
+
+  // 切到 B 再切回 A：旧实现（每页签只恢复一次）会停在顶部。
+  await switchTab(page, idB);
+  await expect(keepAlive(page, idA)).toHaveAttribute(
+    "data-keep-alive-active",
+    "false",
+  );
+  await switchTab(page, idA);
+  await expect(keepAlive(page, idA)).toHaveAttribute(
+    "data-keep-alive-active",
+    "true",
+  );
+  // restoreScrollWhenReady 等容器高度落定，轮询到恢复完成。
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            document.querySelector<HTMLElement>(".content-scroll")?.scrollTop ??
+            0,
+        ),
+      { timeout: 3000 },
+    )
+    .toBeGreaterThan(1000);
+  const restored = await page.evaluate(
+    () => document.querySelector<HTMLElement>(".content-scroll")?.scrollTop ?? 0,
+  );
+  expect(Math.abs(restored - saved)).toBeLessThanOrEqual(50);
+  await page.screenshot({ path: path.join(ART, "08-md-scroll-restore.png") });
+});
