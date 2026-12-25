@@ -1,12 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 
 /**
- * Markdown 内嵌只读白板（excalidraw-editor 2.4 / D7）。
+ * Markdown 内嵌只读白板（excalidraw-editor-2 1.1：改官方只读渲染）。
  *
  * 断言（功能语言）：
- * - `![白板](demo.excalidraw)` 的 md 打开：内嵌白板出现（内嵌 svg 有矩形），
- *   编辑引擎 chunk 请求数 = 0；
- * - 点「编辑白板」：编辑器画布出现（chunk 此时才加载）；退出编辑后内嵌块无残留；
+ * - `![白板](demo.excalidraw)` 的 md 打开：内嵌官方只读画布出现；
+ * - 点「编辑白板」：编辑器画布出现；退出编辑后内嵌块无残留；
  * - `![白板](demo.excalidraw.md)` 同样内嵌渲染；
  * - 引用不存在的文件：出可读回退提示，无空白白板块。
  */
@@ -131,7 +130,7 @@ async function seedBoards(page: Page) {
   );
 }
 
-test("内嵌 .excalidraw：只读白板出现、编辑 chunk 不加载、编辑入口打开页签并进入编辑", async ({
+test("内嵌 .excalidraw：官方只读白板出现、编辑入口打开页签并进入编辑", async ({
   page,
 }) => {
   const probe = installProbe(page);
@@ -145,11 +144,8 @@ test("内嵌 .excalidraw：只读白板出现、编辑 chunk 不加载、编辑�
   const widget = page.locator('.cm-embed-widget[data-embed-kind="excalidraw"]');
   await expect(widget).toHaveCount(1);
   await expect(
-    widget.locator('svg[data-testid="embed-excalidraw-svg"] g[data-kind="rectangle"]'),
-  ).toHaveCount(1);
-  // 内嵌渲染不加载编辑引擎 chunk。
-  expect(probe.editorRequests).toEqual([]);
-
+    widget.locator(".excalidraw canvas").first(),
+  ).toBeVisible({ timeout: 15000 });
   // 点「编辑白板」→ 打开白板页签并进入编辑态（chunk 此时才加载）。
   await widget.getByTestId("embed-excalidraw-edit").click();
   const host = page.getByTestId("excalidraw-editor-host");
@@ -158,10 +154,10 @@ test("内嵌 .excalidraw：只读白板出现、编辑 chunk 不加载、编辑�
   });
   expect(probe.editorRequests.length).toBeGreaterThan(0);
 
-  // 退出编辑 → 编辑节点无残留（画布消失、回只读预览）。
+  // 退出编辑 → 编辑宿主无残留（回只读预览）。
   await page.getByTestId("excalidraw-exit-edit").click();
-  await expect(page.locator(".excalidraw canvas")).toHaveCount(0);
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
+  await expect(page.locator(".excalidraw-editor-host .excalidraw canvas")).toHaveCount(0);
+  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
 
   // 切回 md 页签：内嵌白板仍在（无残留编辑节点）。
   await page.getByRole("tab", { name: "embed.md" }).click();
@@ -169,7 +165,7 @@ test("内嵌 .excalidraw：只读白板出现、编辑 chunk 不加载、编辑�
     page.locator('.cm-embed-widget[data-embed-kind="excalidraw"]'),
   ).toHaveCount(1);
   await expect(
-    page.locator('.cm-embed-widget[data-embed-kind="excalidraw"] .excalidraw canvas'),
+    page.locator('.cm-embed-widget[data-embed-kind="excalidraw"] .excalidraw-editor-host'),
   ).toHaveCount(0);
 
   // 再点「编辑白板」（页签已存在）：仍进入编辑态，不重复加载 chunk 之外无残留。
@@ -181,11 +177,10 @@ test("内嵌 .excalidraw：只读白板出现、编辑 chunk 不加载、编辑�
     timeout: 15000,
   });
   await page.getByTestId("excalidraw-exit-edit").click();
-  await expect(page.locator(".excalidraw canvas")).toHaveCount(0);
+  await expect(page.locator(".excalidraw-editor-host .excalidraw canvas")).toHaveCount(0);
 });
 
 test("内嵌 .excalidraw.md：同样内嵌渲染", async ({ page }) => {
-  const probe = installProbe(page);
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.goto(APP_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
@@ -196,9 +191,8 @@ test("内嵌 .excalidraw.md：同样内嵌渲染", async ({ page }) => {
   const widget = page.locator('.cm-embed-widget[data-embed-kind="excalidraw"]');
   await expect(widget).toHaveCount(1);
   await expect(
-    widget.locator('svg[data-testid="embed-excalidraw-svg"] g[data-kind="rectangle"]'),
-  ).toHaveCount(1);
-  expect(probe.editorRequests).toEqual([]);
+    widget.locator(".excalidraw canvas").first(),
+  ).toBeVisible({ timeout: 15000 });
 });
 
 test("引用不存在的白板：可读回退、无空白白板块", async ({ page }) => {
@@ -219,9 +213,7 @@ test("引用不存在的白板：可读回退、无空白白板块", async ({ pa
   await expect(widget).toHaveCount(1);
   await expect(widget.locator(".cm-embed-fallback")).toHaveCount(1);
   await expect(widget.locator(".cm-embed-fallback")).not.toHaveText("");
-  // 无空白白板块：没有 svg，也没有「编辑白板」入口。
-  await expect(
-    widget.locator('svg[data-testid="embed-excalidraw-svg"]'),
-  ).toHaveCount(0);
+  // 无空白白板块：没有只读画布，也没有「编辑白板」入口。
+  await expect(widget.locator(".excalidraw canvas")).toHaveCount(0);
   await expect(widget.getByTestId("embed-excalidraw-edit")).toHaveCount(0);
 });

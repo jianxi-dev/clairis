@@ -1192,12 +1192,53 @@
   overflow-wrap: anywhere;
 }
 
-/* ── 3e+. excalidraw 编辑入口 + 编辑态宿主（excalidraw-editor 1.1）──────
- * 只读视图工具条上的「编辑」入口；点它动态加载官方编辑引擎（独立 chunk）。
- * 编辑态工具条（退出编辑）+ 官方画布容器。视觉数值取 design-system token
- * （--sf-ctrl-height / --radius-8 / --space-8 / --fs-12 / --app-surface /
- * --app-border / --shadow-card），见 docs/design/system/decisions.md 台账
- * 「excalidraw 编辑入口（excalidraw-editor）」。 */
+/* ── 3e+. excalidraw 官方只读视图 + 编辑入口（excalidraw-editor-2 1.1）──
+ * 预览挂官方引擎只读视图（viewModeEnabled）：全幅画布（不受正文阅读栏列宽
+ * 限制），背景只随应用亮/暗两色。工具条上的「编辑」入口动态加载编辑引擎。
+ * 视觉数值取 design-system token（--sf-ctrl-height / --radius-8 / --space-8 /
+ * --fs-12 / --app-surface / --app-border / --shadow-card）。 */
+
+/* 只读视图全幅：去掉 .viewer-scope 的正文列宽与居中，铺满窗格；高度吃满
+ * 可用区（官方画布需要非零高度，否则 canvas 量到 0）。 */
+.viewer-scope.excalidraw-readonly {
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: 0;
+  background: var(--app-bg);
+}
+
+.preview-shell[data-testid="excalidraw-viewer"] {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.excalidraw-readonly {
+  display: flex;
+  flex-direction: column;
+}
+
+.excalidraw-readonly-stage {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 70vh;
+}
+
+/* 官方只读宿主：撑满舞台；官方根节点默认高度 0（内部绝对定位画布）。 */
+.excalidraw-readonly-fill,
+.excalidraw-readonly-fill .excalidraw-readonly-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.excalidraw-readonly-fill .excalidraw-readonly-canvas > .excalidraw,
+.excalidraw-readonly-fill .excalidraw-readonly-canvas .excalidraw {
+  width: 100% !important;
+  height: 100% !important;
+  position: absolute !important;
+  inset: 0 !important;
+}
 
 .excalidraw-readonly-leading {
   display: flex;

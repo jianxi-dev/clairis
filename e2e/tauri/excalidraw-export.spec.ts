@@ -315,10 +315,9 @@ test("导出文件重新打开：白板出现且可进入编辑", async ({ page 
   });
   await openFile(page, "/Users/test/board.excalidraw.svg");
 
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
-  await expect(
-    page.locator('svg[data-testid="excalidraw-svg"] g[data-kind="rectangle"]'),
-  ).toHaveCount(1);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
   await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
   // 新页签从 display:none 切回时官方引擎挂载瞬间可能量到 0 尺寸；等容器稳定
   // 后再进编辑态（否则 canvas 保持 0x0）。

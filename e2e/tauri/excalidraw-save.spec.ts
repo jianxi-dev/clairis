@@ -68,7 +68,10 @@ async function enterEdit(page: Page) {
   const entry = page.getByTestId("excalidraw-edit-entry");
   await expect(entry).toHaveCount(1);
   await entry.click();
-  const canvas = page.locator(".excalidraw canvas");
+  // 交互层是 interactive canvas；并断言其唯一，避免 keep-alive 累积的只读
+  // 视图 canvas 被 .first() 误选（拖拽会画进只读视图）。
+  const canvas = page.locator(".excalidraw canvas.interactive");
+  await expect(canvas).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
   return canvas.first();
@@ -96,8 +99,13 @@ async function drawRectangle(
   await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7, {
     steps: 8,
   });
+  // 官方 pointermove 走 rAF 节流：松手前等一帧让最后一次位移提交，否则新元素
+  // 宽高仍是 0，松手时被官方静默丢弃（captureUpdate: NEVER，连 dirty 都不报）。
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
   await page.mouse.up();
-  await page.waitForTimeout(400);
+  await expect(host(page)).toHaveAttribute("data-dirty", "true");
 }
 
 test("⌘S 保存：元素 +1、调用数 1、跳过自动保存（A-2.1）", async ({ page }) => {
@@ -131,15 +139,15 @@ test("⌘S 保存：元素 +1、调用数 1、跳过自动保存（A-2.1）", as
   const parsed = JSON.parse(saved as string) as { elements: unknown[] };
   expect(parsed.elements.length).toBe(5);
 
-  // 编辑态退出，回只读预览并从磁盘刷新（可见新增的第二个矩形）。
+  // 编辑态退出，回只读预览并从磁盘刷新（官方只读画布重新可见）。
   await expect(host(page)).toHaveCount(0);
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
   await expect
     .poll(() => readCalls(page), { timeout: 3000 })
     .toBeGreaterThan(readsBefore);
-  await expect(
-    page.locator('svg[data-testid="excalidraw-svg"] g[data-kind="rectangle"]'),
-  ).toHaveCount(2);
+  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
 
   // 再等过 2s 自动保存窗口：调用数不得再增。
   await page.waitForTimeout(2300);
@@ -204,7 +212,9 @@ test("取消：不写盘、磁盘 SHA 不变、回只读预览", async ({ page }
 
   await page.getByTestId("excalidraw-cancel-edit").click();
   await expect(host(page)).toHaveCount(0);
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
   await expect
     .poll(() => readCalls(page), { timeout: 3000 })
     .toBeGreaterThan(readsBefore);

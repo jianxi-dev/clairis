@@ -42,9 +42,12 @@ import { resolveScrollTarget } from "../../utils/scrollPosition";
 import { useStore } from "../../stores/index";
 import { excalidrawErrorMessage } from "../../components/Content/excalidrawSaveBridge";
 import {
-  renderExcalidrawStaticSvg,
-  type ExcalidrawScene,
-} from "../../components/Content/excalidrawStaticSvg";
+  mountExcalidrawReadonly,
+  resolveExcalidrawTheme,
+  type ExcalidrawReadonlyTheme,
+} from "../../components/Content/ExcalidrawReadonlyView";
+import type { ExcalidrawScene } from "../../components/Content/excalidrawTypes";
+import { useEditorStore } from "../../stores/editorStore";
 import {
   PREVIEW_DEFAULT_H,
   PREVIEW_DEFAULT_W,
@@ -790,13 +793,12 @@ function renderMarkdownBody(
 }
 
 /**
- * excalidraw：读受控静态场景 → 内嵌只读 SVG（复用 ExcalidrawViewer 的静态渲染
- * 几何，不加载编辑引擎 chunk）。读失败出可读回退，不留空白白板块。
+ * excalidraw：读受控静态场景 → 内嵌官方只读视图（`viewModeEnabled`，与页签预览
+ * 同一组件）。读失败出可读回退，不留空白白板块。
  */
 function renderExcalidrawBody(
   body: HTMLElement,
   filePath: string | null,
-  markerScope: string,
   onReady?: () => void,
 ): void {
   if (!filePath) {
@@ -819,13 +821,15 @@ function renderExcalidrawBody(
       const host = document.createElement("div");
       host.className = "cm-embed-excalidraw";
       host.dataset.testid = "embed-excalidraw";
-      host.appendChild(
-        renderExcalidrawStaticSvg({
-          scene,
-          markerScope,
-          testId: "embed-excalidraw-svg",
-        }),
+      const themePref = useEditorStore.getState().config.theme ?? "system";
+      const theme: ExcalidrawReadonlyTheme = resolveExcalidrawTheme(
+        themePref,
+        window.matchMedia("(prefers-color-scheme: dark)"),
       );
+      const canvas = document.createElement("div");
+      canvas.className = "cm-embed-excalidraw-canvas";
+      host.appendChild(canvas);
+      const unmount = mountExcalidrawReadonly(canvas, scene, theme);
       const entry = document.createElement("button");
       entry.type = "button";
       entry.className = "cm-embed-excalidraw-edit";
@@ -838,6 +842,13 @@ function renderExcalidrawBody(
       });
       host.appendChild(entry);
       body.replaceChild(host, loading);
+      const observer = new MutationObserver(() => {
+        if (!host.isConnected) {
+          observer.disconnect();
+          unmount();
+        }
+      });
+      observer.observe(body, { childList: true, subtree: true });
       onReady?.();
     })
     .catch((e: unknown) => {
@@ -1092,12 +1103,7 @@ export class FileEmbedWidget extends WidgetType {
       return;
     }
     if (this._kind === "excalidraw") {
-      renderExcalidrawBody(
-        body,
-        this._resolution?.filePath ?? null,
-        `embed-${this._from}`,
-        onReady,
-      );
+      renderExcalidrawBody(body, this._resolution?.filePath ?? null, onReady);
       return;
     }
     if (this._kind === "html") {

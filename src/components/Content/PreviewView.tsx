@@ -39,9 +39,11 @@ import { buildResizeHandles } from "../../editors/decorations/resizeHandles";
 import { registerPreviewMediaHandleLayer } from "./previewMediaSelection";
 import { anchorFromGrid, clampPreviewSize } from "../../lib/previewAnchor";
 import {
-  renderExcalidrawStaticSvg,
-  type ExcalidrawScene,
-} from "./excalidrawStaticSvg";
+  mountExcalidrawReadonly,
+  resolveExcalidrawTheme,
+  type ExcalidrawReadonlyTheme,
+} from "./ExcalidrawReadonlyView";
+import type { ExcalidrawScene } from "./excalidrawTypes";
 import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
 import {
   isCapabilityEnabled,
@@ -603,9 +605,9 @@ async function hydratePreviewEmbeds(
 }
 
 /**
- * 预览态内嵌白板（excalidraw-editor 2.4）：读受控静态场景 → 填只读 SVG + 块内
- * 「编辑白板」入口（与编辑态 `.cm-embed-excalidraw` 同构，不加载编辑 chunk）。
- * 读不到出可读回退，不留空白白板块。
+ * 预览态内嵌白板（excalidraw-editor-2 1.1）：读受控静态场景 → 挂官方只读视图
+ * （与页签预览、编辑态内嵌同一组件）+ 块内「编辑白板」入口。读不到出可读回退，
+ * 不留空白白板块。
  */
 async function hydratePreviewExcalidrawEmbeds(
   root: HTMLElement,
@@ -635,13 +637,22 @@ async function hydratePreviewExcalidrawEmbeds(
         path: readPath,
       });
       if (!host.isConnected) return;
-      host.replaceChildren(
-        renderExcalidrawStaticSvg({
-          scene,
-          markerScope: `preview-${readPath.replace(/[^A-Za-z0-9_-]/g, "")}`,
-          testId: "preview-embed-excalidraw-svg",
-        }),
+      const themePref = useEditorStore.getState().config.theme ?? "system";
+      const theme: ExcalidrawReadonlyTheme = resolveExcalidrawTheme(
+        themePref,
+        window.matchMedia("(prefers-color-scheme: dark)"),
       );
+      const canvas = document.createElement("div");
+      canvas.className = "preview-embed-excalidraw-canvas";
+      host.replaceChildren(canvas);
+      const unmount = mountExcalidrawReadonly(canvas, scene, theme);
+      const observer = new MutationObserver(() => {
+        if (!host.isConnected) {
+          observer.disconnect();
+          unmount();
+        }
+      });
+      observer.observe(root, { childList: true, subtree: true });
       const entry = document.createElement("button");
       entry.type = "button";
       entry.className = "preview-embed-excalidraw-edit";

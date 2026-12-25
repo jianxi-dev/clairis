@@ -1857,17 +1857,27 @@ html[data-pane-resizing] .cm-content * {
   text-align: center;
 }
 
-/* 内嵌只读白板（excalidraw-editor 2.4）：静态 SVG + 块内「编辑白板」入口。
+/* 内嵌官方只读白板（excalidraw-editor-2 1.1）：全幅 + 块内「编辑白板」入口。
  * 视觉数值取 design-system token，见 decisions.md 台账「Markdown 内嵌白板」。 */
 .cm-embed-excalidraw {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   padding: var(--space-8);
 }
 
-.cm-embed-excalidraw svg {
-  display: block;
+.cm-embed-excalidraw-canvas {
+  position: relative;
   width: 100%;
-  height: auto;
-  max-height: 70vh;
+  height: 100%;
+  min-height: 70vh;
+}
+
+.cm-embed-excalidraw-canvas .excalidraw {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
 }
 
 .cm-embed-excalidraw-edit {

@@ -238,23 +238,20 @@ test("xmind 渲染：根主题加粗，子主题缩进（计算样式 / 几何�
   await page.screenshot({ path: `${ART}/04-xmind-computed.png` });
 });
 
-// ── 5. excalidraw：SVG 画布非零尺寸 + 元素几何 ────────────────────────
-test("excalidraw 渲染：SVG 画布非零尺寸，含矩形 / 椭圆 / 文本 / 箭头（几何）", async ({
+// ── 5. excalidraw：官方只读画布非零尺寸 + 全幅 ──────────────────────────
+test("excalidraw 渲染：官方只读画布非零尺寸且全幅（几何）", async ({
   page,
 }) => {
   await boot(page);
   await openFile(page, "/Users/test/board.excalidraw", "");
 
   await expect(page.getByTestId("excalidraw-viewer-content")).toHaveCount(1);
-  const svg = page.getByTestId("excalidraw-svg");
-  await expect(svg).toHaveCount(1);
-  await expect(svg).toContainText("你好，标月");
+  const canvas = page.locator(".excalidraw canvas").first();
+  await expect(canvas).toBeVisible({ timeout: 15000 });
 
-  // 几何：SVG 画布有非零渲染尺寸（width/height > 0）。
+  // 几何：官方画布有非零渲染尺寸（width/height > 0）。
   const box = await page.evaluate(() => {
-    const el = document.querySelector(
-      '[data-testid="excalidraw-svg"]',
-    ) as SVGElement | null;
+    const el = document.querySelector(".excalidraw canvas") as HTMLElement | null;
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return { w: Math.round(r.width), h: Math.round(r.height) };
@@ -263,17 +260,14 @@ test("excalidraw 渲染：SVG 画布非零尺寸，含矩形 / 椭圆 / 文本 /
   expect(box!.w).toBeGreaterThan(0);
   expect(box!.h).toBeGreaterThan(0);
 
-  // 元素几何：矩形 / 椭圆 / 文本 / 箭头各一（data-kind）。
-  const kinds = await page.evaluate(() => {
-    const els = Array.from(
-      document.querySelectorAll('[data-testid="excalidraw-svg"] [data-kind]'),
-    ) as Element[];
-    return els.map((e) => e.getAttribute("data-kind"));
+  // 全幅：只读作用域 max-width 为 none。
+  const maxWidth = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="excalidraw-viewer-content"]',
+    ) as HTMLElement | null;
+    return el ? getComputedStyle(el).maxWidth : null;
   });
-  expect(kinds).toContain("rectangle");
-  expect(kinds).toContain("ellipse");
-  expect(kinds).toContain("text");
-  expect(kinds).toContain("arrow");
+  expect(maxWidth).toBe("none");
 
   await page.screenshot({ path: `${ART}/05-excalidraw-computed.png` });
 });
