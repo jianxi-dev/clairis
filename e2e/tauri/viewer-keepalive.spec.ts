@@ -461,3 +461,167 @@ test("md 页签轮番切换各自保留滚动位置（#3205 每次激活都恢�
   expect(Math.abs(restored - saved)).toBeLessThanOrEqual(50);
   await page.screenshot({ path: path.join(ART, "08-md-scroll-restore.png") });
 });
+
+test("两个 docx 轮番切换各自保留滚动位置（#3207 每面板常驻上限 2）", async ({
+  page,
+}) => {
+  await boot(page);
+  const idA = await openFile(page, "/Users/test/ka-docx-a.docx");
+  await expect(
+    page.locator(`[data-docx-layer="${idA}"]`).getByTestId("docx-viewer-content"),
+  ).toContainText("Sample Fidelity Document", { timeout: 20000 });
+  const idB = await openFile(page, "/Users/test/ka-docx-b.docx");
+  await expect(
+    page.locator(`[data-docx-layer="${idB}"]`).getByTestId("docx-viewer-content"),
+  ).toContainText("Sample Fidelity Document", { timeout: 20000 });
+  // 两个 docx 各有独立专用层，同时挂载。
+  await expect(page.locator("[data-docx-layer]")).toHaveCount(2);
+  await expect(page.locator(`[data-docx-layer="${idA}"]`)).toHaveCount(1);
+  await expect(page.locator(`[data-docx-layer="${idB}"]`)).toHaveCount(1);
+
+  const scrollLayer = (id: string, ratio: number) =>
+    page.evaluate(
+      ([tabId, r]) => {
+        const el = document.querySelector<HTMLElement>(
+          `[data-docx-layer="${tabId}"]`,
+        );
+        if (!el) throw new Error(`docx 层缺失: ${tabId}`);
+        // 滚到层可滚动区间的给定比例（夹具高度小，绝对值会被钳）。
+        const max = Math.max(0, el.scrollHeight - el.clientHeight);
+        el.scrollTop = Math.round(max * r);
+        el.dispatchEvent(new Event("scroll"));
+      },
+      [id, ratio] as const,
+    );
+
+  const layerTop = (id: string) =>
+    page.evaluate(
+      (tabId) =>
+        document.querySelector<HTMLElement>(`[data-docx-layer="${tabId}"]`)
+          ?.scrollTop ?? -1,
+      id,
+    );
+
+  // A 活动时滚到中部，等防抖写 store。
+  await switchTab(page, idA);
+  await expect(
+    page.locator(`[data-docx-layer="${idA}"]`),
+  ).toHaveAttribute("data-keep-alive-active", "true");
+  await scrollLayer(idA, 0.8);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            (
+              window as unknown as {
+                __biaoyue_store__: {
+                  getState: () => {
+                    scrollPositions: Record<
+                      string,
+                      { scrollPos: number; contentHeight: number }
+                    >;
+                  };
+                };
+              }
+            ).__biaoyue_store__.getState().scrollPositions[
+              "/Users/test/ka-docx-a.docx"
+            ]?.scrollPos ?? 0,
+        ),
+      { timeout: 3000 },
+    )
+    .toBeGreaterThan(100);
+  const topA = await layerTop(idA);
+
+  // 切到 B 滚到另一处，再切回 A：A 的层应仍在原处（未被 B 的层挤掉重挂）。
+  await switchTab(page, idB);
+  await scrollLayer(idB, 0.4);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            (
+              window as unknown as {
+                __biaoyue_store__: {
+                  getState: () => {
+                    scrollPositions: Record<
+                      string,
+                      { scrollPos: number; contentHeight: number }
+                    >;
+                  };
+                };
+              }
+            ).__biaoyue_store__.getState().scrollPositions[
+              "/Users/test/ka-docx-b.docx"
+            ]?.scrollPos ?? 0,
+        ),
+      { timeout: 3000 },
+    )
+    .toBeGreaterThan(50);
+
+  await switchTab(page, idA);
+  await expect
+    .poll(() => layerTop(idA), { timeout: 3000 })
+    .toBe(topA);
+  // 两层仍在（#3207 修复前会互相淘汰 → 只剩 1 层）。
+  await expect(page.locator("[data-docx-layer]")).toHaveCount(2);
+
+  await switchTab(page, idB);
+  const topB = await layerTop(idB);
+  expect(topB).toBeGreaterThan(50);
+  await expect(page.locator("[data-docx-layer]")).toHaveCount(2);
+  await page.screenshot({ path: path.join(ART, "09-docx-two-layers.png") });
+});
+
+test("防抖保存不覆盖新页签位置（#3207 竞态回归）", async ({ page }) => {
+  await boot(page);
+  const tall = `# 长文\n\n${"这一段用于验证切页签后旧定时器不覆盖新页签位置。\n\n".repeat(
+    400,
+  )}`;
+  const idA = await openFile(page, "/Users/test/ka-race-a.md", tall);
+  await expect(
+    keepAlive(page, idA).locator(".preview-prose"),
+  ).not.toHaveCount(0, { timeout: 15000 });
+
+  const readSaved = (p: string) =>
+    page.evaluate(
+      (path) =>
+        (
+          window as unknown as {
+            __biaoyue_store__: {
+              getState: () => {
+                scrollPositions: Record<
+                  string,
+                  { scrollPos: number; contentHeight: number }
+                >;
+              };
+            };
+          }
+        ).__biaoyue_store__.getState().scrollPositions[path]?.scrollPos ?? 0,
+      p,
+    );
+
+  // A 活动时滚到中部，等防抖把 A 的位置落盘（与 #3205 同口径）。
+  await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>(".content-scroll");
+    if (!el) throw new Error("content-scroll 未布局");
+    el.scrollTop = 2000;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await expect.poll(() => readSaved("/Users/test/ka-race-a.md"), {
+    timeout: 3000,
+  }).toBeGreaterThan(1500);
+
+  // 切到 B 再切回 A：A 的保存值必须仍是自己事件时快照的 ~2000，
+  // 不得被「新页签 id + 旧容器钳 0 位置」覆盖。
+  const idB = await openFile(page, "/Users/test/ka-race-b.md", "# 短\n\n正文");
+  await switchTab(page, idB);
+  await page.waitForTimeout(400);
+  const savedA = await readSaved("/Users/test/ka-race-a.md");
+  expect(savedA).toBeGreaterThan(1500);
+  // B 的位置不应被写成 A 的值（旧实现会把 A 的定时器写到 B 上）。
+  const savedB = await readSaved("/Users/test/ka-race-b.md");
+  expect(savedB).toBe(0);
+  await page.screenshot({ path: path.join(ART, "10-race-no-clobber.png") });
+});

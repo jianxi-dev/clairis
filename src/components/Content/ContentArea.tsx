@@ -771,17 +771,26 @@ function ContentArea({
   // docx 专用常驻滚动层（#3164）：19 万节点 DOM 量级下，WKWebView 对
   // display:none↔display:contents 的切换本身要 1–6s 全量布局；改为始终挂载、
   // 独立滚动容器的绝对层，切页签只改 opacity/z-index/pointer-events（不触发
-  // 布局），scrollTop 天然保留。同一面板只保留最近 1 个 docx 页签。
+  // 布局），scrollTop 天然保留。#3207：上限 1 → 2，两个 docx 页签轮番切换时
+  // 不再互相淘汰重挂（各回首页）；与 KEEP_ALIVE_HEAVY_MAX=2 对齐，更多 docx
+  // 仍按最旧优先淘汰。
   const docxKeptIds = liveKeptIds.filter((id) => tabs[id]?.fileKind === "docx");
-  while (docxKeptIds.length > 1) {
+  while (docxKeptIds.length > 2) {
     const evict = docxKeptIds.shift()!;
     if (evict === activeViewerTabId) continue;
     const at = liveKeptIds.indexOf(evict);
     if (at >= 0) liveKeptIds.splice(at, 1);
   }
   keptViewerIdsRef.current = liveKeptIds;
-  const docxKeptId = docxKeptIds[0] ?? null;
-  const docxActive = !!docxKeptId && docxKeptId === activeViewerTabId;
+  // #3207：docxKeptIds 每次渲染都是新数组（filter），不能直接作 effect 依赖——
+  // 否则 store 任意变更重渲染都会跑 cleanup 清掉待发防抖定时器，保存被丢弃；
+  // 用 join 出的字符串 key 作依赖（同 imageKeptKey 写法）。
+  const docxKeptKey = docxKeptIds.join(",");
+  // 每个常驻 docx 各有独立专用层；只有「活动 docx」那一层是激活态。
+  const docxActive =
+    !!activeViewerTabId &&
+    tabs[activeViewerTabId]?.fileKind === "docx" &&
+    docxKeptIds.includes(activeViewerTabId);
   // 图片页签同理走专用常驻层（#3179）：35MP 长图切 display 会触发 WKWebView
   // 重排/重栅格化（偶发 5s）；层只切 z-index，被不透明 .content-scroll 遮盖。
   const imageKeptIds = liveKeptIds.filter(
@@ -792,9 +801,34 @@ function ContentArea({
       ? activeViewerTabId
       : null;
   const hasActiveDedicatedLayer = docxActive || activeImageKeptId !== null;
-  const [docxLayerEl, setDocxLayerEl] = useState<HTMLDivElement | null>(null);
-  const bindDocxLayer = useCallback((el: HTMLDivElement | null) => {
-    setDocxLayerEl((prev) => (prev === el ? prev : el));
+  // #3207：docx 专用层按页签 id 各持一份（上限 2），每层独立注册/注销。
+  // 用稳定 ref 回调（按 id 缓存）：内联箭头每次渲染都是新函数，React 会先
+  // 以 null 再以元素调用，触发 setDocxLayerEls 死循环。
+  const [docxLayerEls, setDocxLayerEls] = useState<
+    Map<string, HTMLDivElement>
+  >(new Map());
+  const docxLayerBindRef = useRef(
+    new Map<string, (el: HTMLDivElement | null) => void>(),
+  );
+  const bindDocxLayer = useCallback((tabId: string) => {
+    let fn = docxLayerBindRef.current.get(tabId);
+    if (!fn) {
+      fn = (el: HTMLDivElement | null) => {
+        setDocxLayerEls((prev) => {
+          const next = new Map(prev);
+          if (el) {
+            if (next.get(tabId) === el) return prev;
+            next.set(tabId, el);
+          } else {
+            if (!next.has(tabId)) return prev;
+            next.delete(tabId);
+          }
+          return next;
+        });
+      };
+      docxLayerBindRef.current.set(tabId, fn);
+    }
+    return fn;
   }, []);
 
   // #3201：DEV-only 生命周期探针。真机「docx 仍偶发重载 / 滚动跳顶部」无探针
@@ -826,31 +860,34 @@ function ContentArea({
   useEffect(() => {
     viewerLogRef.current({
       ev: "docx-kept",
-      id: docxKeptId,
-      active: docxActive,
-      scrollTop: docxLayerEl?.scrollTop ?? null,
+      ids: docxKeptKey,
+      active: docxActive ? activeViewerTabId : null,
+      scrollTop: activeViewerTabId
+        ? (docxLayerEls.get(activeViewerTabId)?.scrollTop ?? null)
+        : null,
     });
-  }, [docxKeptId, docxActive, docxLayerEl]);
+  }, [docxKeptKey, docxActive, activeViewerTabId, docxLayerEls]);
   useEffect(() => {
     const writeLog = viewerLogRef.current;
     return () => {
       writeLog({
         ev: "docx-kept",
-        id: null,
-        active: false,
+        ids: "",
+        active: null,
         scrollTop: null,
       });
     };
   }, []);
   useEffect(() => {
-    if (!docxKeptId) return;
+    if (!docxActive || !activeViewerTabId) return;
+    const el = docxLayerEls.get(activeViewerTabId);
     viewerLogRef.current({
       ev: "docx-active",
-      active: docxActive,
-      scrollTop: docxLayerEl?.scrollTop ?? null,
-      scrollHeight: docxLayerEl?.scrollHeight ?? null,
+      active: true,
+      scrollTop: el?.scrollTop ?? null,
+      scrollHeight: el?.scrollHeight ?? null,
     });
-  }, [docxActive, docxKeptId, docxLayerEl]);
+  }, [docxActive, activeViewerTabId, docxLayerEls]);
   const imageKeptKey = imageKeptIds.join(",");
   const prevImageKeptKeyRef = useRef(imageKeptKey);
   useEffect(() => {
@@ -910,7 +947,12 @@ function ContentArea({
   const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(
     null,
   );
-  const activeScrollEl = docxActive ? docxLayerEl : scrollContainer;
+  // docx 活动时面板滚动元素取该 docx 自己的专用层（#3207：多 docx 层）。
+  const activeDocxLayerEl =
+    docxActive && activeViewerTabId
+      ? (docxLayerEls.get(activeViewerTabId) ?? null)
+      : null;
+  const activeScrollEl = activeDocxLayerEl ?? scrollContainer;
   const currentKindRef = useRef<FileKind | null>(null);
   const currentTabIdRef = useRef<string | null>(null);
   /** 当前页签的绝对路径：媒体导入要落在文档同级 assets/ 下。 */
@@ -1046,13 +1088,17 @@ function ContentArea({
     let timer: ReturnType<typeof setTimeout> | null = null;
     const onScroll = () => {
       if (timer) clearTimeout(timer);
+      // #3207：在事件时快照页签与位置，而不是在定时器触发时读。切页签后旧
+      // 页签的待发定时器会在新页签上触发，把「新页签 id + 旧容器位置」写进
+      // store，覆盖新页签刚保存的真实位置 → 下次切回恢复到顶部。docx /
+      // image 各有专用滚动层自管位置，共享容器被钳 0 的滚动不得写入。
+      const tabId = currentTabIdRef.current;
+      const kind = tabId ? useStore.getState().tabs[tabId]?.fileKind : null;
+      if (!tabId || kind === "docx" || kind === "image") return;
+      const pos = el.scrollTop;
+      const height = el.scrollHeight;
       timer = setTimeout(() => {
-        const tabId = currentTabIdRef.current;
-        if (tabId) {
-          useStore
-            .getState()
-            .updateScrollPos(tabId, el.scrollTop, el.scrollHeight);
-        }
+        useStore.getState().updateScrollPos(tabId, pos, height);
       }, 200);
     };
     el.addEventListener("scroll", onScroll, { passive: true });
@@ -1063,39 +1109,62 @@ function ContentArea({
   }, [panelId]);
 
   // docx 专用层滚动持久化（A-9）：滚动容器独立于 .content-scroll。
+  // #3207：每个常驻 docx 层各挂监听，按自己的页签 id 保存。
   useEffect(() => {
-    const el = docxLayerEl;
-    if (!el || !docxKeptId) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const onScroll = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        useStore
-          .getState()
-          .updateScrollPos(docxKeptId, el.scrollTop, el.scrollHeight);
-      }, 200);
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
+    // 依赖 docxKeptKey（字符串）而非每渲染新建的 docxKeptIds 数组：否则每次
+    // 重渲染都会清掉待发防抖定时器，滚动保存被丢弃（#3207）。
+    const ids = docxKeptKey ? docxKeptKey.split(",") : [];
+    if (ids.length === 0) return;
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    const cleanups: Array<() => void> = [];
+    for (const id of ids) {
+      const el = docxLayerEls.get(id);
+      if (!el) continue;
+      const onScroll = () => {
+        const prev = timers.get(id);
+        if (prev) clearTimeout(prev);
+        const pos = el.scrollTop;
+        const height = el.scrollHeight;
+        timers.set(
+          id,
+          setTimeout(() => {
+            useStore.getState().updateScrollPos(id, pos, height);
+          }, 200),
+        );
+      };
+      el.addEventListener("scroll", onScroll, { passive: true });
+      cleanups.push(() => el.removeEventListener("scroll", onScroll));
+    }
     return () => {
-      el.removeEventListener("scroll", onScroll);
-      if (timer) clearTimeout(timer);
+      for (const id of timers.keys()) {
+        const t = timers.get(id);
+        if (t) clearTimeout(t);
+      }
+      timers.clear();
+      for (const fn of cleanups) fn();
     };
-  }, [docxLayerEl, docxKeptId]);
+  }, [docxKeptKey, docxLayerEls]);
 
   // #3201：docx 层偶发回到顶部（真机「滚动有时跳到顶部」，无探针日志）。
   // 常规恢复 effect 只在首次激活跑一次；这条守卫覆盖「层已激活但 scrollTop
   // 被重置为 0」：每次激活仅一次，store 有保存位置且内容高度足够时回填。
-  const docxScrollGuardRef = useRef(false);
+  // #3207：多 docx 层时按页签 id 各记一次激活守卫。
+  const docxScrollGuardRef = useRef<Set<string>>(new Set());
+  const guardedDocxIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!docxActive) {
-      docxScrollGuardRef.current = false;
-      return;
+    // 活动 docx 层切换：离开的层清掉守卫，下次激活可再回填（#3207 多 docx 层）。
+    const activeId = docxActive ? activeViewerTabId : null;
+    const prevId = guardedDocxIdRef.current;
+    if (prevId && prevId !== activeId) {
+      docxScrollGuardRef.current.delete(prevId);
     }
-    if (docxScrollGuardRef.current) return;
-    const el = docxLayerEl;
-    if (!el || !docxKeptId || !tab?.path || tab.id !== docxKeptId) return;
+    guardedDocxIdRef.current = activeId;
+    if (!activeId) return;
+    if (docxScrollGuardRef.current.has(activeId)) return;
+    const el = docxLayerEls.get(activeId);
+    if (!el || !tab?.path || tab.id !== activeId) return;
     if (el.scrollTop !== 0) {
-      docxScrollGuardRef.current = true;
+      docxScrollGuardRef.current.add(activeId);
       return;
     }
     const record = useStore.getState().scrollPositions[tab.path];
@@ -1105,7 +1174,7 @@ function ContentArea({
       el.clientHeight,
     );
     if (target === null || target <= 0) {
-      docxScrollGuardRef.current = true;
+      docxScrollGuardRef.current.add(activeId);
       return;
     }
     let tries = 0;
@@ -1115,7 +1184,7 @@ function ContentArea({
       const max = Math.max(0, el.scrollHeight - el.clientHeight);
       if (max >= target || tries >= 3) {
         if (max >= target) el.scrollTop = target;
-        docxScrollGuardRef.current = true;
+        docxScrollGuardRef.current.add(activeId);
         return;
       }
       tries += 1;
@@ -1125,40 +1194,45 @@ function ContentArea({
     return () => {
       if (timer) clearTimeout(timer);
     };
-  }, [docxActive, docxLayerEl, docxKeptId, tab?.id, tab?.path]);
+  }, [docxActive, activeViewerTabId, docxLayerEls, tab?.id, tab?.path]);
 
   // docx 层首次激活时恢复上次滚动位置（内容高度未就绪时重试几次）。
-  const restoredDocxTabRef = useRef<string | null>(null);
+  // #3207：按页签 id 各记一次已恢复。
+  const restoredDocxTabRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (!docxActive || !docxLayerEl || !tab?.path || tab.id !== docxKeptId)
+    if (
+      !docxActive ||
+      !activeViewerTabId ||
+      !tab?.path ||
+      tab.id !== activeViewerTabId
+    )
       return;
-    if (restoredDocxTabRef.current === tab.id) return;
+    const el = docxLayerEls.get(activeViewerTabId);
+    if (!el) return;
+    if (restoredDocxTabRef.current.has(tab.id)) return;
     const record = useStore.getState().scrollPositions[tab.path];
     const target = resolveScrollTarget(
       record,
-      docxLayerEl.scrollHeight,
-      docxLayerEl.clientHeight,
+      el.scrollHeight,
+      el.clientHeight,
     );
     if (target === null) {
-      restoredDocxTabRef.current = tab.id;
+      restoredDocxTabRef.current.add(tab.id);
       return;
     }
     if (target === 0) {
-      docxLayerEl.scrollTop = 0;
-      restoredDocxTabRef.current = tab.id;
+      el.scrollTop = 0;
+      restoredDocxTabRef.current.add(tab.id);
       return;
     }
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const apply = () => {
-      if (!docxLayerEl.isConnected) return;
-      const max = Math.max(
-        0,
-        docxLayerEl.scrollHeight - docxLayerEl.clientHeight,
-      );
+      if (!el.isConnected) return;
+      const max = Math.max(0, el.scrollHeight - el.clientHeight);
       if (target <= max || tries >= 10) {
-        docxLayerEl.scrollTop = Math.min(target, max);
-        restoredDocxTabRef.current = tab.id;
+        el.scrollTop = Math.min(target, max);
+        restoredDocxTabRef.current.add(tab.id);
         return;
       }
       tries += 1;
@@ -1168,7 +1242,7 @@ function ContentArea({
     return () => {
       if (timer) clearTimeout(timer);
     };
-  }, [docxActive, docxLayerEl, docxKeptId, tab?.id, tab?.path]);
+  }, [docxActive, activeViewerTabId, docxLayerEls, tab?.id, tab?.path]);
 
   // 恢复滚动位置（A-9，#3205 起按「每次激活」而非「每页签一次」）。
   // md/文本预览共用 .content-scroll；docx / image 走专用常驻层，激活期所有 md
@@ -2218,33 +2292,39 @@ function ContentArea({
           <ReadingProgressInk scrollEl={activeScrollEl} />
         )}
       </div>
-      {docxKeptId && tabs[docxKeptId] && (
-        <div
-          ref={bindDocxLayer}
-          className="docx-keepalive-layer"
-          data-keep-alive-tab={docxKeptId}
-          data-keep-alive-active={docxActive ? "true" : "false"}
-          data-docx-layer={docxKeptId}
-          style={{
-            position: "absolute",
-            inset: 0,
-            overflow: "auto",
-            overflowAnchor: "none",
-            overscrollBehavior: "contain",
-            background: "var(--app-bg)",
-            // #3175：只切 z-index，绝不改 opacity / pointer-events / aria-hidden
-            //（后两者继承/触发 AX 重算，会让 WKWebView 重建整棵 19 万节点子树）。
-            zIndex: docxActive ? 5 : 0,
-          }}
-        >
-          <DocxViewer
-            key={docxKeptId}
-            filePath={tabs[docxKeptId].path}
-            sessionKey={docxKeptId}
-            active={docxActive}
-          />
-        </div>
-      )}
+      {docxKeptIds.map((id) => {
+        const docxTab = tabs[id];
+        if (!docxTab) return null;
+        const active = id === activeViewerTabId;
+        return (
+          <div
+            key={`docx-layer-${id}`}
+            ref={bindDocxLayer(id)}
+            className="docx-keepalive-layer"
+            data-keep-alive-tab={id}
+            data-keep-alive-active={active ? "true" : "false"}
+            data-docx-layer={id}
+            style={{
+              position: "absolute",
+              inset: 0,
+              overflow: "auto",
+              overflowAnchor: "none",
+              overscrollBehavior: "contain",
+              background: "var(--app-bg)",
+              // #3175：只切 z-index，绝不改 opacity / pointer-events / aria-hidden
+              //（后两者继承/触发 AX 重算，会让 WKWebView 重建整棵 19 万节点子树）。
+              zIndex: active ? 5 : 0,
+            }}
+          >
+            <DocxViewer
+              key={id}
+              filePath={docxTab.path}
+              sessionKey={id}
+              active={active}
+            />
+          </div>
+        );
+      })}
       {imageKeptIds.map((id) => {
         const imageTab = tabs[id];
         if (!imageTab) return null;
