@@ -1161,7 +1161,10 @@ function appendZoomLog(line: Record<string, unknown>): void {
         ).catch(() => null);
         const prev = existing?.content ?? "";
         const combined = `${prev}${chunk}\n`;
-        const kept = combined.split("\n").filter(Boolean).slice(-ZOOM_LOG_KEEP_LINES);
+        const kept = combined
+          .split("\n")
+          .filter(Boolean)
+          .slice(-ZOOM_LOG_KEEP_LINES);
         await invoke("save_file", {
           path: ZOOM_LOG_PATH,
           content: `${kept.join("\n")}\n`,
@@ -1257,8 +1260,17 @@ function computePinchTarget(
   const maxTop = Math.max(0, newH + 32 - clientH);
   // #3192：锚点缺省为视口中心（无捏合中点时保持旧行为）；有中点时用中点，
   // 并夹进视口内，出视口的中点退化为边缘锚点。
-  const anchorX = clampScroll(ax ?? clientW / 2, clientW);
-  const anchorY = clampScroll(ay ?? clientH / 2, clientH);
+  // #3228：ax/ay 是「中点 − 容器 padding 16」的视口局部偏移（见手势/滚轮捕获处），
+  // 而下面提交公式把 anchorX 当视口局部坐标消费（left + fx·newW − anchorX），
+  // 必须补回 16 才是指针/中点真实视口位置；否则每次手势/滚轮提交内容向左上漂 16px。
+  const anchorX = clampScroll(
+    ax === undefined ? clientW / 2 : ax + 16,
+    clientW,
+  );
+  const anchorY = clampScroll(
+    ay === undefined ? clientH / 2 : ay + 16,
+    clientH,
+  );
   const scrollLeft =
     newW <= contentW ? 0 : clampScroll(left + fx * newW - anchorX, maxLeft);
   const scrollTop =
@@ -1367,11 +1379,16 @@ function ImagePreview({
 }) {
   const [fullscreen, setFullscreen] = useState(false);
   const activeTabId = useStore((s) => s.activeTabId);
+  // #3230：查看器自有页签 id 优先（常驻层的 sessionKey），全局 activeTabId 只用于
+  // 「本层是否活动」判定。分栏时全局 id 是聚焦格的页签，若拿它当 tabId 用，
+  // 切图/键盘会改到另一格的页签文件。
+  const ownTabId = sessionKey ?? activeTabId;
   return (
     <ImageViewer
       path={path}
       mode={fullscreen ? "fullscreen" : "pane"}
-      tabId={activeTabId}
+      tabId={ownTabId}
+      activeTabId={activeTabId}
       sessionKey={sessionKey}
       onExit={() => setFullscreen(false)}
       onFullscreenChange={setFullscreen}
@@ -1383,14 +1400,20 @@ function ImageViewer({
   path,
   mode,
   tabId,
+  activeTabId,
   sessionKey,
   onExit,
   onFullscreenChange,
 }: {
   path: string;
   mode: "pane" | "fullscreen";
-  /** 独立图片页签 id：切图后同步页签 path/title（内联图片无此 id，不同步）。 */
+  /**
+   * 查看器自有页签 id：切图同步 path/title、isActivePane 判定（内联图片无此 id）。
+   * #3230：必须是本查看器所在页签，不能是全局 activeTabId（分栏时会指向另一格）。
+   */
   tabId?: string | null;
+  /** 全局活动页签 id：仅用于「本层是否活动」判定（重栅格化/探针）。 */
+  activeTabId?: string | null;
   /** 页签级会话键：与 tabId 不等即本查看器不在活动页签（常驻隐藏层）。 */
   sessionKey?: string | null;
   onExit?: () => void;
@@ -2589,8 +2612,9 @@ function ImageViewer({
   const scaleLabel = `${Math.round(scale * 100)}%`;
   const fullSrc = convertFileSrc(path);
   const needFull = !previewResolved || scale > 1.001 || !previewSrc;
-  // 常驻隐藏层的图片页签：sessionKey 与活动页签 id 不等即非活动（仅用于重栅格化）。
-  const active = sessionKey == null || sessionKey === tabId;
+  // 常驻隐藏层的图片页签：sessionKey 与「全局活动页签」不等即非活动（仅用于重栅格化）。
+  // #3230：比较对象是全局 activeTabId（缺省回落 tabId），不是查看器自有 tabId。
+  const active = sessionKey == null || sessionKey === (activeTabId ?? tabId);
   const fullVisible = needFull && fullReady;
   const previewVisible =
     previewReady && !!previewSrc && !(needFull && fullReady);
@@ -2769,13 +2793,17 @@ function ImageViewer({
   // 占位/错误逻辑照常恢复；首次打开 loadedSrc 为 null，行为不变。
   const hasLeavingFrame =
     !!loadedSrc && !fullVisible && !previewVisible && !fullFailed;
+  // #3228：appReturning 只在「确实没有任何图片层可见」时才允许占位——图片已可见
+  // 时占位作为 flex 兄弟与画面并排，会挤开画面闪一下（切回应用时明显）。
+  const nothingVisible =
+    !fullVisible && !previewVisible && !tinySrc && !fullFailed;
   const showPlaceholder =
     !hasLeavingFrame &&
-    (appReturning ||
+    ((appReturning && nothingVisible) ||
       !previewResolved ||
       (!!previewSrc && !previewReady) ||
       (imgLoading && !loadedSrc) ||
-      (!fullVisible && !previewVisible && !tinySrc && !fullFailed));
+      nothingVisible);
   const atMin = scale <= IMAGE_VIEW_MIN_SCALE + 1e-6;
   const atMax = scale >= IMAGE_VIEW_MAX_SCALE - 1e-6;
 
