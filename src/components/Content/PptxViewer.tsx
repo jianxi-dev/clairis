@@ -1989,7 +1989,7 @@ function SlideCanvas({
       style={{
         aspectRatio: `${width} / ${height}`,
         backgroundColor: bgTranslucent
-          ? "#FFFFFF"
+          ? "var(--pptx-fixed-paper)"
           : (slide.background ?? "var(--pptx-fixed-paper)"),
         backgroundImage,
         backgroundSize: "cover",

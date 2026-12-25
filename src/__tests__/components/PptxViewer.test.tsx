@@ -1511,7 +1511,7 @@ describe("PptxViewer 图表 / SmartArt / OLE 渲染（pptx-element-coverage）",
       expect(container.querySelector(".pptx-slide-canvas")).toBeTruthy(),
     );
     const canvas = container.querySelector(".pptx-slide-canvas") as HTMLElement;
-    expect(canvas.style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(canvas.style.backgroundColor).toBe("var(--pptx-fixed-paper)");
     expect(canvas.style.background).toBe("");
     expect(canvas.style.backgroundImage).toContain("linear-gradient");
     // jsdom 把 #F2F2F2B3 归一化为 rgba(242, 242, 242, 0.7)。
