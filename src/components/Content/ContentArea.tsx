@@ -650,8 +650,12 @@ function restoreScrollWhenReady(
   requestAnimationFrame(tick);
 }
 
-/** 查看器页签 keep-alive 上限（每面板最近访问的 N 个查看器页签，按 LRU 淘汰）。 */
-const KEEP_ALIVE_VIEWER_MAX = 4;
+/**
+ * 查看器页签 keep-alive 上限（每面板最近访问的 N 个查看器页签，按 LRU 淘汰）。
+ * #3203：4 → 6。docx / image 免淘汰后只剩 2 槽，pptx/md 互挤重挂（切回 ~10s）；
+ * 6 = docx + image + 4 个 LRU 槽。
+ */
+const KEEP_ALIVE_VIEWER_MAX = 6;
 /** 重型文档查看器（DOM 体量可达 19 万节点）另限最多保活 2 个，防内存叠加超预算。 */
 const KEEP_ALIVE_HEAVY_MAX = 2;
 const HEAVY_VIEWER_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([

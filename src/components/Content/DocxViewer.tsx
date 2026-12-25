@@ -172,12 +172,14 @@ export default function DocxViewer({
   const sliceStyleHostRef = useRef<HTMLDivElement | null>(null);
   const sliceQueueRef = useRef<number[]>([]);
   const sliceMountingRef = useRef(false);
+  /** 已失败片不再重试（否则每次激活都重挂同一片，无限失败循环）。 */
+  const sliceFailedRef = useRef<Set<number>>(new Set());
   const idleCancelRef = useRef<(() => void) | null>(null);
   const interactionPauseRef = useRef(false);
   const mountedRef = useRef<Set<number>>(new Set());
   /** #3201：激活恢复的延迟定时器（隐藏 / 卸载 / 路径切换时清掉）。 */
   const activationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** 滚动命中的视口片：插到队首，与批量挂载同受交互暂停门禁（停手后挂出即清，#3201）。 */
+  /** 滚动命中的视口片：插到队首并标优先，绕过交互暂停立即挂载（#3203；#3201 曾改为同受门禁）。 */
   const prioritySliceRef = useRef<number | null>(null);
   /** 结构单元（锚点/表格版面/大纲）晚到时就地补齐已挂载片；由 backfillStructure 同步。 */
   const backfillStructureRef = useRef<() => void>(() => {});
@@ -312,6 +314,7 @@ export default function DocxViewer({
         // 渲染到一半失败：移除半成品片容器，避免空白 / 残缺区块残留。
         host?.remove();
         if (token !== renderToken.current) return;
+        sliceFailedRef.current.add(index);
         log.warn("DocxViewer", `渲染 docx 分片 ${index} 失败，跳过该片`, e);
       } finally {
         bytes = null;
@@ -327,10 +330,11 @@ export default function DocxViewer({
   const pumpSliceQueue = useCallback(() => {
     // 页签不可见（keep-alive 隐藏）时整体暂停：不在后台抢主线程（#3156）。
     if (!activeRef.current) return;
-    // #3201：视口补片与批量挂载同样受交互暂停门禁。原实现让视口片绕过暂停，
-    // 慢速滚动时 ~0.4s 的片渲染直接卡住主线程（真机滚动卡顿）；改为排队后
-    // 等 250ms 停手由 resume 定时器挂载，滚动更顺。
-    if (interactionPauseRef.current) return;
+    // 交互暂停只挡「队列后续推进」；视口优先片（滚动近底插入）立即挂载，
+    // 绕过暂停——#3203：512KB 片阻塞约 0.2s，可接受；若也等 250ms 停手，
+    // 用户滚到边缘会看到空白。非优先片仍受门禁（停手后由 resume 定时器挂）。
+    const hasPriority = prioritySliceRef.current !== null;
+    if (interactionPauseRef.current && !hasPriority) return;
     if (sliceMountingRef.current) return;
     let next: number | undefined;
     while (sliceQueueRef.current.length > 0) {
@@ -350,6 +354,25 @@ export default function DocxViewer({
       if (token !== renderToken.current) return;
       // 挂载期间页签被切走：不续排；切回可见由 active effect 续上。
       if (!activeRef.current) return;
+      // #3203：视口驱动——挂载成功后不再后台续排下一片（否则打开后仍会逐片
+      // 把全部剩余片挂满：33/64 片 × ~0.2–0.4s 占用主线程，点击与切回仍被
+      // 阻塞）。下一片只在滚动近底（onScroll 标优先）或重新激活时预取。
+      // 例外：本次片失败时跳过失败片、再预取下一未挂载片，避免坏片卡住后续补齐。
+      if (
+        sliceQueueRef.current.length === 0 &&
+        sliceFailedRef.current.has(next)
+      ) {
+        const manifest = manifestRef.current;
+        if (manifest) {
+          const nextUnmounted = manifest.slices.find(
+            (s) =>
+              s.index !== 0 &&
+              !mountedRef.current.has(s.index) &&
+              !sliceFailedRef.current.has(s.index),
+          );
+          if (nextUnmounted) sliceQueueRef.current.push(nextUnmounted.index);
+        }
+      }
       if (sliceQueueRef.current.length > 0) {
         idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
       }
@@ -360,15 +383,26 @@ export default function DocxViewer({
     pumpSliceQueueRef.current = pumpSliceQueue;
   }, [pumpSliceQueue]);
 
+  // #3203：只预取「下一个未挂载片」1 片，不再把全部未挂载片一次入队，也
+  // 不在挂载成功后后台续排（见 pumpSliceQueue）。后续片只在滚动近底时插队
+  // 挂载（onScroll）或重新激活时再预取 1 片。
   const startSliceProgression = useCallback(() => {
     if (!activeRef.current) return;
     const manifest = manifestRef.current;
     if (!manifest || manifest.slices.length <= 1) return;
     const mounted = mountedRef.current;
-    sliceQueueRef.current = manifest.slices
-      .map((s) => s.index)
-      .filter((i) => i !== 0 && !mounted.has(i));
-    if (sliceQueueRef.current.length === 0) return;
+    const nextUnmounted = manifest.slices.find(
+      (s) =>
+        s.index !== 0 &&
+        !mounted.has(s.index) &&
+        !sliceFailedRef.current.has(s.index),
+    );
+    if (nextUnmounted === undefined) return;
+    // 追加而非覆盖：滚动近底已 unshift 的优先片必须留在队首（#3203）。
+    if (!sliceQueueRef.current.includes(nextUnmounted.index)) {
+      sliceQueueRef.current.push(nextUnmounted.index);
+    }
+    idleCancelRef.current?.();
     idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
   }, []);
 
@@ -387,9 +421,9 @@ export default function DocxViewer({
   }, [cancelOutlineRebuild]);
 
   // 活动态切换（keep-alive 隐藏 / 显示）：隐藏立即取消后续分片调度（在途片完成
-  // 后也不再续排，见 pumpSliceQueue）；重新可见时续挂未挂载片（#3156）。
+  // 后也不再续排，见 pumpSliceQueue）；重新可见时预取下一片（#3156/#3203）。
   // #3201：重新激活先等 ~300ms 再调度——后台分片若与点击/切页签同时恢复，
-  // 首片 ~0.4s 渲染会挡住这些交互（真机「点击其他文档也卡」）。
+  // 首片渲染会挡住这些交互（真机「点击其他文档也卡」）。
   useEffect(() => {
     if (!active) {
       idleCancelRef.current?.();
@@ -487,6 +521,7 @@ export default function DocxViewer({
     slice0UnitsRef.current = null;
     manifestRef.current = null;
     mountedRef.current = new Set();
+    sliceFailedRef.current = new Set();
     cancelSliceProgression();
 
     if (!filePath) {
@@ -653,23 +688,25 @@ export default function DocxViewer({
       // 片 0 首帧尚未完成时只暂停，不抢首帧渲染；首帧完成后再按视口补片。
       if (!mountedRef.current.has(0)) return;
       // #3179：未挂载片没有高度，不能用「已挂载高度比例 × 全文档块数」估算目标
-      //（滚一点就跳到尾部片、中间永远不挂 → 空白）。改为：距底部 1.5 屏高内
+      //（滚一点就跳到尾部片、中间永远不挂 → 空白）。改为：距底部一定屏高内
       // 就优先挂下一个未挂载片（按文档顺序），持续滚动逐片补齐，避免跳号与空白。
-      // #3201：边距放大到 1.5 屏高，让用户到达边缘前就把下一片排队（配合暂停
-      // 门禁，片在停手后的空闲窗口挂载，不再贴着视口边缘抢主线程）。
+      // #3203：边距回到 0.6 屏高（#3201 曾放大到 1.5 屏，配合当时的全量队列；
+      // 现在只预取 1 片，过大边距会让用户还没到底就白挂一片）。
       const nearBottom =
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
-        Math.max(200, Math.round(scroller.clientHeight * 1.5));
+        Math.max(200, Math.round(scroller.clientHeight * 0.6));
       if (!nearBottom) return;
       const next = manifest.slices.find(
-        (s) => !mountedRef.current.has(s.index),
+        (s) =>
+          !mountedRef.current.has(s.index) &&
+          !sliceFailedRef.current.has(s.index),
       );
       if (!next) return;
       const target = next.index;
       const queue = sliceQueueRef.current;
       const at = queue.indexOf(target);
       if (at >= 0) queue.splice(at, 1);
-      // 暂停只挡队列后续推进，视口片插队后立即挂载（滚动处 ≤2s 可见）。
+      // 视口片插队首并标优先：绕过交互暂停立即挂载（见 pumpSliceQueue）。
       queue.unshift(target);
       prioritySliceRef.current = target;
       pumpSliceQueueRef.current();

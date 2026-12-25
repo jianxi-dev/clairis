@@ -217,8 +217,10 @@ test("图片查看器切走再切回复用同一 img 节点；HTML iframe 不重
   });
 });
 
-test("docx 切走后暂停后续分片挂载，切回续挂完整（#3156）", async ({ page }) => {
-  const slices = Array.from({ length: 8 }, (_, i) => ({
+test("docx 切走后暂停后续分片挂载，切回只预取下一片，滚动再补齐（#3156/#3203 视口驱动）", async ({
+  page,
+}) => {
+  const slices = Array.from({ length: 10 }, (_, i) => ({
     index: i,
     blockCount: 3,
     blockIndexStart: i * 3,
@@ -244,26 +246,48 @@ test("docx 切走后暂停后续分片挂载，切回续挂完整（#3156）", a
     "Sample Fidelity Document",
     { timeout: 20000 },
   );
-  // 首帧一出现即切到其它页签：后台分片应停住（不再增长）。
+  const sliceCount = () =>
+    page.locator('[data-docx-layer] .docx-slice[data-slice]').count();
+  // 打开只预取片 1（片 0 首帧 + 下一片），不后台全量。
+  await expect.poll(sliceCount, { timeout: 8000 }).toBe(2);
+
+  // 切到其它页签：后台分片停住（不再后台续挂）。
   const idMd = await openFile(page, "/Users/test/ka-pause-other.md", "# 别处");
   await expect(keepAlive(page, idDocx)).toHaveAttribute(
     "data-keep-alive-active",
     "false",
   );
   await page.waitForTimeout(300);
-  const paused = await page.locator(".docx-slice[data-slice]").count();
-  expect(paused).toBeLessThan(8);
+  const paused = await sliceCount();
+  expect(paused).toBe(2);
   await page.waitForTimeout(700);
-  expect(await page.locator(".docx-slice[data-slice]").count()).toBe(paused);
+  expect(await sliceCount()).toBe(paused);
   await page.screenshot({
     path: path.join(ART, "05-docx-paused-background.png"),
   });
 
-  // 切回 docx：续挂剩余片直到 8 片齐全。
+  // 切回：只预取下一片（恰好多挂 1 片，不是全部）。
   await switchTab(page, idDocx);
-  await expect(page.locator(".docx-slice[data-slice]")).toHaveCount(8, {
-    timeout: 20000,
-  });
+  await expect.poll(sliceCount, { timeout: 8000 }).toBe(paused + 1);
+  await page.waitForTimeout(600);
+  expect(await sliceCount()).toBe(paused + 1);
+
+  // 滚动近底才继续逐片补齐（视口驱动）。
+  for (let expected = paused + 2; expected <= paused + 3; expected += 1) {
+    await page.evaluate(() => {
+      const body = document.querySelector<HTMLElement>(".docx-body");
+      let cur: HTMLElement | null = body?.parentElement ?? null;
+      while (cur) {
+        if (/(auto|scroll)/.test(getComputedStyle(cur).overflowY)) {
+          cur.scrollTop = cur.scrollHeight;
+          cur.dispatchEvent(new Event("scroll"));
+          return;
+        }
+        cur = cur.parentElement;
+      }
+    });
+    await expect.poll(sliceCount, { timeout: 8000 }).toBe(expected);
+  }
   // 同时确保 md 页签仍在（keep-alive 未受损）。
   await expect(keepAlive(page, idMd)).toHaveCount(1);
 });

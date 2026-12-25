@@ -159,7 +159,9 @@ function hasDocxScroller(page: Page) {
   });
 }
 
-test("渐现：首帧后片容器数随挂载单调增长到全片数", async ({ page }) => {
+test("渐现：打开只预取片 1，滚动近底逐片补齐到全片数（#3203 视口驱动）", async ({
+  page,
+}) => {
   await bootMultiSlice(page, 150);
   await openDocx(page, "/Users/test/progress.docx");
 
@@ -169,16 +171,24 @@ test("渐现：首帧后片容器数随挂载单调增长到全片数", async ({
   });
   await expect(content.locator('[data-slice="0"]')).toHaveCount(1);
 
-  const counts: number[] = [];
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    const n = await content.locator(".docx-slice[data-slice]").count();
-    if (counts[counts.length - 1] !== n) counts.push(n);
-    if (n >= 5) break;
-    await page.waitForTimeout(80);
+  // 打开后只预取片 1（片 0 首帧 + 下一片），不后台全量。
+  await expect(content.locator(".docx-slice[data-slice]")).toHaveCount(2, {
+    timeout: 8000,
+  });
+  const counts: number[] = [2];
+  await page.waitForTimeout(600);
+  expect(await content.locator(".docx-slice[data-slice]").count()).toBe(2);
+
+  // 滚近底部逐片补挂：每卷一次 +1，直到全片数。
+  for (let expected = 3; expected <= 5; expected += 1) {
+    expect(await scrollDocxBy(page, 1)).toBe(true);
+    await expect(content.locator(".docx-slice[data-slice]")).toHaveCount(
+      expected,
+      { timeout: 8000 },
+    );
+    counts.push(expected);
   }
-  expect(counts[counts.length - 1]).toBe(5);
-  expect(counts.length).toBeGreaterThanOrEqual(3);
+  expect(counts).toEqual([2, 3, 4, 5]);
   const increasing = counts.every((n, i) => i === 0 || n > counts[i - 1]);
   expect(increasing).toBe(true);
   await expect(content.locator(".docx-error")).toHaveCount(0);
@@ -227,6 +237,17 @@ test("滚动到底：全部片挂载、DOM 增长到全量无缺失", async ({ p
   );
 
   expect(await scrollDocxBy(page, 1)).toBe(true);
+  // #3203 视口驱动：打开预取片 1；滚近底部逐片补齐（每卷一次 +1）。
+  await expect(content.locator(".docx-slice[data-slice]")).toHaveCount(2, {
+    timeout: 8000,
+  });
+  for (let expected = 3; expected <= 5; expected += 1) {
+    expect(await scrollDocxBy(page, 1)).toBe(true);
+    await expect(content.locator(".docx-slice[data-slice]")).toHaveCount(
+      expected,
+      { timeout: 8000 },
+    );
+  }
 
   await expect(content.locator(".docx-slice[data-slice]")).toHaveCount(5, {
     timeout: 6000,

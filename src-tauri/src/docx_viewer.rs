@@ -724,13 +724,14 @@ pub async fn read_docx_structure_document(
 // `w:tbl` / 空 `w:p`），保证 manifest 的 blockIndex 与 `DocxStructureUnit[]`
 // 逐块对齐；片边界只按字节累计，不重写 XML 语义。
 
-/// 每片累计原始 XML 字节上限（#3179：3MB → 1.5MB → 1MB，单片渲染约 0.25–0.35s，
-/// 滚动补片/后台挂载/点击响应更不卡；总片数增加但取片已 STORED/缓存，整体仍更快）。
-pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 1_000_000;
+/// 每片累计原始 XML 字节上限（#3179：3MB → 1.5MB → 1MB；#3203：1MB → 512KB，
+/// 单片主线程阻塞约 0.2s——配合「每空闲窗口只预取 1 片」的视口驱动挂载，
+/// 点击/切页签不再被后台全量挂载拖住）。
+pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 512_000;
 
 /// 首片累计原始 XML 字节上限（#3118）：首帧只负责尽快把首屏画出来，首片从
 /// 3MB 缩到 600KB，减少 Rust 片 zip 组装与前端 docx-preview 首帧渲染量；
-/// 其余片仍按 `DOCX_STREAM_SLICE_BYTES`（3MB）预算。
+/// 其余片仍按 `DOCX_STREAM_SLICE_BYTES` 预算。
 pub(crate) const DOCX_STREAM_FIRST_SLICE_BYTES: u64 = 600_000;
 
 /// 片 zip 内单个媒体条目大小上限（与 `MAX_ZIP_FILE_BYTES` 同口径，防 zip bomb）。
@@ -3909,7 +3910,7 @@ mod tests {
 
     #[test]
     fn stream_manifest_first_slice_uses_smaller_budget() {
-        // #3118：首片按 600KB 预算（首开首帧更快），其余片仍 3MB。
+        // #3118：首片按 600KB 预算（首开首帧更快）；#3203：其余片按 512KB。
         let mut body = String::from("<w:document><w:body>");
         for i in 0..40 {
             body.push_str(&format!(
@@ -3924,9 +3925,9 @@ mod tests {
             manifest.slices[0].block_count, 2,
             "首片 600KB 预算：200KB/201KB 两段已 401KB，第三段 202KB 会超预算"
         );
-        assert!(
-            manifest.slices[1].block_count > manifest.slices[0].block_count,
-            "后续片按 3MB 预算，块数应明显大于首片"
+        assert_eq!(
+            manifest.slices[1].block_count, 2,
+            "后续片 512KB 预算：202KB/203KB 两段 405KB，第三段 204KB 会超预算"
         );
         let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
         assert_eq!(total, 40);
