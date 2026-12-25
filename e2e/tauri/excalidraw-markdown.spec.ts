@@ -87,9 +87,13 @@ async function enterEdit(page: Page) {
   const entry = page.getByTestId("excalidraw-edit-entry");
   await expect(entry).toHaveCount(1);
   await entry.click();
-  const canvas = page.locator(".excalidraw canvas");
+  // 交互层是 interactive canvas（static 是渲染层，不接事件）。
+  const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  // 只读视图与编辑宿主各自挂载官方 canvas；断言交互画布唯一，避免 keep-alive
+  // 累积的只读视图 canvas 被 .first() 误选（拖拽会画进只读视图）。
+  await expect(page.locator(".excalidraw canvas.interactive")).toHaveCount(1);
   return canvas.first();
 }
 
@@ -103,18 +107,52 @@ async function drawRectangle(
       const label = el.closest("label") ?? (el as HTMLElement);
       (label as HTMLElement).click();
     });
+    // 等工具选中（radio checked）再画，避免点击与拖拽竞态。
+    await expect(tool.first()).toBeChecked();
   } else {
     await page.keyboard.press("2");
   }
   await page.waitForTimeout(200);
   const box = (await canvas.boundingBox())!;
+  if (!box || box.width < 50 || box.height < 50) {
+    throw new Error(`编辑画布尺寸异常：${JSON.stringify(box)}`);
+  }
+  const interactiveCount = await page
+    .locator(".excalidraw-editor-canvas .excalidraw canvas.interactive")
+    .count();
+  if (interactiveCount !== 1) {
+    throw new Error(`编辑宿主内交互画布数量异常：${interactiveCount}`);
+  }
+  const toolState = await page.evaluate(() => {
+    const host = document.querySelector(
+      '[data-testid="excalidraw-editor-host"]',
+    ) as HTMLElement | null;
+    const canvas = document.querySelector(
+      ".excalidraw-editor-canvas .excalidraw canvas.interactive",
+    ) as HTMLElement | null;
+    return {
+      hostRect: host?.getBoundingClientRect().toJSON() ?? null,
+      canvasRect: canvas?.getBoundingClientRect().toJSON() ?? null,
+      win: { w: window.innerWidth, h: window.innerHeight },
+    };
+  });
+  if (!toolState.canvasRect || toolState.canvasRect.width < 50) {
+    throw new Error(`画布几何异常：${JSON.stringify(toolState)}`);
+  }
   await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.55);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7, {
     steps: 8,
   });
+  // 官方 pointermove 走 rAF 节流：松手前等一帧让最后一次位移提交，否则新元素
+  // 宽高仍是 0，松手时被官方静默丢弃（captureUpdate: NEVER，连 dirty 都不报）。
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
   await page.mouse.up();
-  await page.waitForTimeout(400);
+  await expect(host(page)).toHaveAttribute("data-dirty", "true");
+  // 诊断：读官方 scene 元素数（经 excalidrawAPI 不可达，用静态画布像素间接
+  // 判断新增矩形是否落上：在预期落点区域采样非背景像素）。
 }
 
 /** 注入一份 `.excalidraw.md` 磁盘样本（mock 的 read 路径据此渲染）。 */
@@ -161,11 +199,10 @@ test("compressed-json：预览 → 编辑 → ⌘S 保存 → 重开解析出新
   await seedDisk(page, md);
   await openFile(page, "/Users/test/board.excalidraw.md");
 
-  // 只读预览：白板出现且节点 ≥1。
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
-  await expect(
-    page.locator('svg[data-testid="excalidraw-svg"] g[data-kind="rectangle"]'),
-  ).toHaveCount(1);
+  // 只读预览：官方只读画布可见。
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
 
   const canvas = await enterEdit(page);
   await expect(host(page)).toHaveAttribute("data-dirty", "false");
@@ -187,11 +224,11 @@ test("compressed-json：预览 → 编辑 → ⌘S 保存 → 重开解析出新
   }, disk as string);
   expect(decoded.elements.length).toBe(2);
 
-  // 重开（退出编辑回只读）后可见新增矩形。
+  // 重开（退出编辑回只读）后只读画布重新可见。
   await expect(host(page)).toHaveCount(0);
-  await expect(
-    page.locator('svg[data-testid="excalidraw-svg"] g[data-kind="rectangle"]'),
-  ).toHaveCount(2);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
 });
 
 test("json：预览 → 编辑 → 保存往返，明文块保持不变", async ({ page }) => {
@@ -217,19 +254,51 @@ test("json：预览 → 编辑 → 保存往返，明文块保持不变", async 
   await seedDisk(page, md);
   await openFile(page, "/Users/test/board-json.excalidraw.md");
 
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
   const canvas = await enterEdit(page);
   await drawRectangle(page, canvas);
+  // 等真实交互落定（dirty）再保存，避免画矩形与保存竞态。
+  await expect(host(page)).toHaveAttribute("data-dirty", "true");
+  await page.waitForTimeout(600);
   await page.keyboard.press("Meta+s");
   await expect.poll(() => saveCalls(page), { timeout: 3000 }).toBe(1);
+  // 保存成功后编辑态退出（onSaved → stopEditing），等只读预览回挂载。
+  await expect(host(page)).toHaveCount(0);
 
   const disk = await diskText(page);
   expect(disk).toContain("```json");
-  const decoded = await page.evaluate((t) => {
-    const body = t.split("```json")[1].split("```")[0];
-    return JSON.parse(body);
-  }, disk as string);
-  expect(decoded.elements.length).toBe(2);
+  const savedCount = await page.evaluate(() => {
+    const calls = (window as unknown as {
+      __biaoyue_excalidraw_save_calls__: { content: string }[];
+    }).__biaoyue_excalidraw_save_calls__;
+    try {
+      return (JSON.parse(calls.at(-1)?.content ?? "{}").elements as unknown[])
+        .length;
+    } catch {
+      return -1;
+    }
+  });
+  // 保存内容本身应含新增矩形（若为 1，说明画布未提交就保存）。
+  expect(savedCount).toBe(2);
+  // 轮询到落盘元素 +1（保存写盘与读取之间存在异步窗口）。
+  await expect
+    .poll(
+      async () => {
+        const d = await diskText(page);
+        if (!d) return 0;
+        const body = d.split("```json")[1]?.split("```")[0];
+        if (!body) return 0;
+        try {
+          return (JSON.parse(body).elements as unknown[]).length;
+        } catch {
+          return 0;
+        }
+      },
+      { timeout: 5000 },
+    )
+    .toBe(2);
 });
 
 test("保存后 frontmatter 与 Drawing 块外字节严格不变", async ({ page }) => {
@@ -314,7 +383,9 @@ test("locked：无编辑入口 + 可读提示", async ({ page }) => {
   await openFile(page, "/Users/test/locked.excalidraw.md");
 
   // 只读预览可见，但无编辑入口，给可读锁定提示。
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
   await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
   await expect(page.getByTestId("excalidraw-readonly-reason")).toContainText(
     "锁定",

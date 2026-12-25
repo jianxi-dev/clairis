@@ -1395,9 +1395,12 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   flex-shrink: 0;
 }
 
-/* 内嵌只读白板（excalidraw-editor 2.4）：静态 SVG + 块内「编辑白板」入口。
- * 视觉数值取 design-system token，见 decisions.md 台账「Markdown 内嵌白板」。 */
+/* 内嵌官方只读白板（excalidraw-editor-2 1.1）：全幅（不受正文列宽限制）+
+ * 块内「编辑白板」入口。视觉数值取 design-system token，见 decisions.md 台账
+ * 「Markdown 内嵌白板」。 */
 .preview-content .preview-embed-excalidraw {
+  width: 100%;
+  max-width: none;
   padding: var(--space-8);
   border: 0.0625rem solid var(--app-border);
   border-radius: var(--radius-8);
@@ -1405,11 +1408,17 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
   box-shadow: var(--shadow-card);
 }
 
-.preview-content .preview-embed-excalidraw svg {
-  display: block;
+.preview-content .preview-embed-excalidraw-canvas {
+  position: relative;
   width: 100%;
-  height: auto;
-  max-height: 70vh;
+  min-height: 70vh;
+}
+
+.preview-content .preview-embed-excalidraw-canvas .excalidraw {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
 }
 
 .preview-content .preview-embed-excalidraw-edit {

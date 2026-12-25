@@ -94,9 +94,20 @@ async function enterEdit(page: Page) {
   const entry = page.getByTestId("excalidraw-edit-entry");
   await expect(entry).toHaveCount(1);
   await entry.click();
-  const canvas = page.locator(".excalidraw canvas");
+  // 交互层是 interactive canvas；并断言其唯一，避免 keep-alive 累积的只读
+  // 视图 canvas 被 .first() 误选（拖拽会画进只读视图）。
+  const canvas = page.locator(".excalidraw canvas.interactive");
+  await expect(canvas).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  // keep-alive 累积的旧编辑宿主会让保存桥指向旧实例的 scene；断言唯一。
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
+  const readonlyHosts = await page
+    .getByTestId("excalidraw-readonly-host")
+    .count();
+  if (readonlyHosts !== 0) {
+    throw new Error(`编辑态残留只读宿主：${readonlyHosts}`);
+  }
   return canvas.first();
 }
 
@@ -120,8 +131,13 @@ async function drawRectangle(
   await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7, {
     steps: 8,
   });
+  // 官方 pointermove 走 rAF 节流：松手前等一帧让最后一次位移提交，否则新元素
+  // 宽高仍是 0，松手时被官方静默丢弃（captureUpdate: NEVER，连 dirty 都不报）。
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
   await page.mouse.up();
-  await page.waitForTimeout(400);
+  await expect(host(page)).toHaveAttribute("data-dirty", "true");
 }
 
 /** 在页面上下文构造官方格式的 SVG / PNG 样本（mock 的编解码与 Rust 同口径）。 */
@@ -192,10 +208,9 @@ test("SVG：预览 → 编辑 → ⌘S 保存 → 重开解析出新增元素且
   await seedImage(page, "/Users/test/board.excalidraw.svg", SCENE);
   await openFile(page, "/Users/test/board.excalidraw.svg");
 
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
-  await expect(
-    page.locator('svg[data-testid="excalidraw-svg"] g[data-kind="rectangle"]'),
-  ).toHaveCount(1);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
 
   const canvas = await enterEdit(page);
   await expect(host(page)).toHaveAttribute("data-dirty", "false");
@@ -213,9 +228,9 @@ test("SVG：预览 → 编辑 → ⌘S 保存 → 重开解析出新增元素且
 
   // 重开（退出编辑回只读）后可见新增矩形。
   await expect(host(page)).toHaveCount(0);
-  await expect(
-    page.locator('svg[data-testid="excalidraw-svg"] g[data-kind="rectangle"]'),
-  ).toHaveCount(2);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
 });
 
 test("PNG：预览 → 编辑 → 保存 → 重开解析出新增元素且仍是合法 PNG", async ({
@@ -228,17 +243,22 @@ test("PNG：预览 → 编辑 → 保存 → 重开解析出新增元素且仍�
   await seedImage(page, "/Users/test/board.excalidraw.png", SCENE);
   await openFile(page, "/Users/test/board.excalidraw.png");
 
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
-  await expect(
-    page.locator('svg[data-testid="excalidraw-svg"] g[data-kind="rectangle"]'),
-  ).toHaveCount(1);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
 
   const canvas = await enterEdit(page);
   await drawRectangle(page, canvas);
   await expect(host(page)).toHaveAttribute("data-dirty", "true");
 
+  // 保存前再等一帧：确保画布提交（导出走异步 toBlob，元素读自 scene）。
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
   await page.keyboard.press("Meta+s");
   await expect.poll(() => saveCalls(page), { timeout: 5000 }).toBe(1);
+  // 保存成功后编辑态退出，等只读预览回挂载再读盘。
+  await expect(host(page)).toHaveCount(0);
 
   const disk = await diskText(page);
   expect(disk).toBeTruthy();
@@ -250,12 +270,16 @@ test("PNG：预览 → 编辑 → 保存 → 重开解析出新增元素且仍�
     return head.every((b, i) => binary.charCodeAt(i) === b);
   }, disk);
   expect(signatureOk).toBe(true);
-  expect(await embeddedSceneElementCount(page, "/Users/test/board.excalidraw.png")).toBe(2);
+  const savedSceneCount = await embeddedSceneElementCount(
+    page,
+    "/Users/test/board.excalidraw.png",
+  );
+  expect(savedSceneCount).toBe(2);
 
   await expect(host(page)).toHaveCount(0);
-  await expect(
-    page.locator('svg[data-testid="excalidraw-svg"] g[data-kind="rectangle"]'),
-  ).toHaveCount(2);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
 });
 
 test("无内嵌 scene 的 SVG：图片可见 + 可读提示 + 无编辑入口", async ({
@@ -295,7 +319,9 @@ test("取消编辑：磁盘字节不变", async ({ page }) => {
 
   await page.getByTestId("excalidraw-cancel-edit").click();
   await expect(host(page)).toHaveCount(0);
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
 
   expect(await saveCalls(page)).toBe(0);
   expect(await diskSha(page)).toBe(shaBefore);

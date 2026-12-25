@@ -1,43 +1,29 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
-import {
-  useMemo,
-  useState,
-  useEffect,
-  useRef,
-  useCallback,
-  useLayoutEffect,
-  useId,
-} from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores/index";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
 import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
-import {
-  renderExcalidrawStaticSvg,
-  sceneBounds,
-  diagnosticLabel,
-  type ExcalidrawDiagnostic,
-  type ExcalidrawElement,
-  type ExcalidrawFile,
-  type ExcalidrawScene,
-} from "./excalidrawStaticSvg";
+import ExcalidrawReadonlyView from "./ExcalidrawReadonlyView";
+import type {
+  ExcalidrawElement,
+  ExcalidrawFile,
+  ExcalidrawDiagnostic,
+  ExcalidrawScene,
+} from "./excalidrawTypes";
 
 /**
- * excalidraw 只读查看（format-readonly-diagrams task3）。
+ * excalidraw 只读查看 + 编辑入口（excalidraw-editor-2 1.1）。
  *
- * 后端 `read_excalidraw_document` 把 `.excalidraw` JSON 解析为受控静态场景
- * 节点（`elements[]`：类型 + 位置 / 尺寸 / 颜色 / 文本 / 点集），本组件直接
- * 渲染为只读 SVG：
- * - 不进 CM6、不经 Markdown 中间表示、不注入任意 HTML（零执行）；
- * - 无 contenteditable、无编辑 / 保存入口、不发起网络请求；
- * - 绑定文字（containerId）在容器内按对齐规则居中/换行，不再沿用保存时
- *   存储的 x/y（不同来源的文件里绑定文字坐标可能以容器中心存盘）；
- * - 按 viewBox 自适应，支持查看缩放（⌘+/-/0、捏合、Ctrl/⌘+滚轮与工具条）；
- * - 深色主题下按 Excalidraw 官方深色手段做画布颜色反转（html.dark 滤镜）；
- * - 样式走独立只读作用域（.viewer-scope，见 styles/viewers.css），不依赖
- *   Markdown 预览的 .preview-content 通用排版。
+ * 预览挂官方引擎只读视图（`ExcalidrawReadonlyView`，`viewModeEnabled`）：
+ * - 保真优先：压感 / 字体 / 填充等由官方引擎渲染，不再有「N 项不支持元素」；
+ * - 背景只随应用亮/暗两色（覆盖 scene 的 viewBackgroundColor）；
+ * - 全幅画布（无正文阅读栏列宽限制）；
+ * - 无编辑工具条、无保存入口、不进编辑链路（保存 / ⌘S 只在编辑态）。
+ *
+ * 点「编辑」才动态加载编辑宿主（独立 chunk），读原始源码（base_sha256）。
  */
 
 export type {
@@ -45,7 +31,7 @@ export type {
   ExcalidrawFile,
   ExcalidrawDiagnostic,
   ExcalidrawScene,
-} from "./excalidrawStaticSvg";
+} from "./excalidrawTypes";
 
 /** 路径是否为图片容器（`.excalidraw.svg` / `.excalidraw.png`）。 */
 function isExcalidrawImagePath(path: string): boolean {
@@ -73,10 +59,6 @@ export default function ExcalidrawViewer({
   const [scene, setScene] = useState<ExcalidrawScene | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [dragging, setDragging] = useState(false);
-  const [baseSize, setBaseSize] = useState({ width: 0, height: 0 });
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   // 编辑态（excalidraw-editor 1.1）：默认只读；点「编辑」才动态加载官方引擎。
   // 1.2：进入编辑前读原始源码（read_excalidraw_source），保留 base_sha256 供保存冲突校验。
   const [editing, setEditing] = useState(false);
@@ -96,46 +78,52 @@ export default function ExcalidrawViewer({
   // 图片查看 + 可读提示，无编辑入口（2.2 / D4）。
   const [plainImage, setPlainImage] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
-  const dragRef = useRef<{
-    id: number;
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
-  } | null>(null);
   const { zoom, zoomIn, zoomOut, reset, attachContainer } =
     useViewerZoom(sessionKey);
-  const markerScope = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const themePref = useEditorStore((s) => s.config.theme ?? "system");
-
   // 换文件 / 退出编辑时重置编辑态，避免把上一张图的编辑状态带到新画布。
   useEffect(() => {
-    setPan({ x: 0, y: 0 });
-    setDragging(false);
-    setDiagnosticsOpen(false);
     setEditing(false);
     setEditorModule(null);
     setEditorError(null);
     setEditSource(null);
     setReadonlyReason(null);
-    dragRef.current = null;
   }, [filePath]);
 
   // 解析应用主题 → 官方编辑器 "light" / "dark"（system 跟随系统深色外观）。
+  // 解析应用主题 → 官方 "light" / "dark"（system 跟随系统深色外观）。只读预览
+  // 与编辑态共用同一解析：主题切换时重挂载只读视图以换背景色。
+  // 应用主题由 useConfig.applyTheme 落到 html 的 class（dark / warm）：记录整个
+  // class 串作为签名（亮→暖背景色也变，只看 dark 布尔会漏掉暖主题切换）。
+  const [themeSignature, setThemeSignature] = useState(
+    () =>
+      typeof document === "undefined"
+        ? ""
+        : document.documentElement.className,
+  );
+  const resolvedTheme: "light" | "dark" = themeSignature
+    .split(/\s+/)
+    .includes("dark")
+    ? "dark"
+    : "light";
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => setThemeSignature(document.documentElement.className);
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    mq.addEventListener("change", sync);
+    return () => {
+      observer.disconnect();
+      mq.removeEventListener("change", sync);
+    };
+  }, []);
   useEffect(() => {
     if (!editing) return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const resolve = (): "light" | "dark" => {
-      const dark =
-        themePref === "dark" ||
-        (themePref !== "light" && themePref !== "warm" && mq.matches);
-      return dark ? "dark" : "light";
-    };
-    setEditorTheme(resolve());
-    const onChange = () => setEditorTheme(resolve());
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, [editing, themePref]);
+    setEditorTheme(resolvedTheme);
+  }, [editing, resolvedTheme]);
 
   useEffect(() => {
     if (!filePath) {
@@ -192,15 +180,7 @@ export default function ExcalidrawViewer({
     };
   }, [filePath]);
 
-  const elements = useMemo(
-    () => (scene?.elements ?? []).filter((el) => !el.isDeleted),
-    [scene],
-  );
-  const bounds = useMemo(() => sceneBounds(elements), [elements]);
-  const diagnostics = useMemo(() => scene?.diagnostics ?? [], [scene]);
-
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLDivElement | null>(null);
   const bindViewport = useCallback(
     (node: HTMLDivElement | null) => {
       viewportRef.current = node;
@@ -208,54 +188,6 @@ export default function ExcalidrawViewer({
     },
     [attachContainer],
   );
-  const bindCanvas = useCallback((node: HTMLDivElement | null) => {
-    canvasRef.current = node;
-  }, []);
-
-  // 基准尺寸 = 100% 布局下 svg 撑开的宽高（宽随容器，高按 viewBox 比例并受
-  // 70vh 上限约束）；缩放时按 base×zoom 显式撑开 sizer 的布局尺寸。
-  useLayoutEffect(() => {
-    const node = viewportRef.current;
-    if (!node) return;
-    const measure = () => {
-      const width = node.clientWidth;
-      if (width <= 0) return;
-      const height = Math.min(
-        (width * bounds.height) / bounds.width,
-        window.innerHeight * 0.7,
-      );
-      setBaseSize((prev) =>
-        Math.abs(prev.width - width) > 0.5 ||
-        Math.abs(prev.height - height) > 0.5
-          ? { width, height }
-          : prev,
-      );
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [bounds]);
-
-  const zoomed = zoom !== 1 && baseSize.width > 0 && baseSize.height > 0;
-
-  // 静态 SVG 由共享渲染器绘制（与 Markdown 内嵌白板同一份几何），挂在 canvas 内，
-  // 缩放 / 平移仍由外层包裹层负责。场景变化时重绘。
-  useEffect(() => {
-    const node = canvasRef.current;
-    if (!node) return;
-    node.replaceChildren(
-      renderExcalidrawStaticSvg({
-        scene: { elements, files: scene?.files ?? [], diagnostics },
-        markerScope,
-        testId: "excalidraw-svg",
-      }),
-    );
-  }, [elements, scene, diagnostics, markerScope]);
 
   // 点「编辑」：先读原始源码（拿 base_sha256），再动态 import 编辑宿主（独立
   // chunk，读路径不加载），加载完成后挂载。读失败给出可读错误，不进编辑态。
@@ -448,11 +380,7 @@ export default function ExcalidrawViewer({
           zoom={zoom}
           onZoomIn={zoomIn}
           onZoomOut={zoomOut}
-          onReset={() => {
-            reset();
-            setPan({ x: 0, y: 0 });
-            setDiagnosticsOpen(false);
-          }}
+          onReset={reset}
           leading={
             <div className="excalidraw-readonly-leading">
               {readonlyReason ? (
@@ -484,123 +412,25 @@ export default function ExcalidrawViewer({
                   {editorError}
                 </span>
               ) : null}
-              {diagnostics.length > 0 ? (
-                <>
-                  <span
-                    className="excalidraw-diagnostics-badge"
-                    data-testid="excalidraw-diagnostics"
-                    role="button"
-                    tabIndex={0}
-                    aria-expanded={diagnosticsOpen}
-                    onClick={() => setDiagnosticsOpen((v) => !v)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setDiagnosticsOpen((v) => !v);
-                      }
-                    }}
-                  >
-                    {diagnostics.length} 项不支持元素
-                  </span>
-                  {diagnosticsOpen ? (
-                    <ul
-                      className="excalidraw-diagnostics-list"
-                      data-testid="excalidraw-diagnostics-list"
-                    >
-                      {diagnostics.map((d, i) => (
-                        <li key={i}>
-                          <strong>{diagnosticLabel(d.kind)}</strong>
-                          <span>{d.detail}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </>
-              ) : null}
             </div>
           }
         />
-        {elements.length === 0 ? (
-          <p style={{ color: "var(--viewer-ink-3)" }}>（空白画布）</p>
-        ) : (
-          <div
-            className="excalidraw-viewport"
-            ref={bindViewport}
-            data-testid="excalidraw-viewport"
-            data-dragging={dragging ? "true" : "false"}
-            data-zoomed={zoomed ? "true" : "false"}
-            onPointerDown={(event) => {
-              if (dragRef.current) return;
-              if (event.pointerType === "mouse" && event.button !== 0) return;
-              if (event.pointerType === "touch" && !event.isPrimary) return;
-              dragRef.current = {
-                id: event.pointerId,
-                startX: event.clientX,
-                startY: event.clientY,
-                originX: pan.x,
-                originY: pan.y,
-              };
-              setDragging(true);
-              try {
-                event.currentTarget.setPointerCapture(event.pointerId);
-              } catch {
-                // jsdom / 不支持 pointer capture 的环境忽略
-              }
-              event.preventDefault();
-            }}
-            onPointerMove={(event) => {
-              const drag = dragRef.current;
-              if (!drag || drag.id !== event.pointerId) return;
-              setPan({
-                x: drag.originX + (event.clientX - drag.startX),
-                y: drag.originY + (event.clientY - drag.startY),
-              });
-            }}
-            onPointerUp={(event) => {
-              const drag = dragRef.current;
-              if (!drag || drag.id !== event.pointerId) return;
-              dragRef.current = null;
-              setDragging(false);
-              try {
-                event.currentTarget.releasePointerCapture(event.pointerId);
-              } catch {
-                // 忽略
-              }
-            }}
-            onPointerCancel={(event) => {
-              const drag = dragRef.current;
-              if (!drag || drag.id !== event.pointerId) return;
-              dragRef.current = null;
-              setDragging(false);
-            }}
-          >
-            <div
-              className="excalidraw-sizer"
-              style={
-                zoomed
-                  ? {
-                      width: baseSize.width * zoom,
-                      height: baseSize.height * zoom,
-                    }
-                  : undefined
-              }
-            >
-              <div
-                className="excalidraw-canvas"
-                ref={bindCanvas}
-                style={{
-                  ...(zoomed
-                    ? { width: baseSize.width, height: baseSize.height }
-                    : {}),
-                  transform:
-                    zoom !== 1 || pan.x !== 0 || pan.y !== 0
-                      ? `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
-                      : undefined,
-                }}
-              />
-            </div>
-          </div>
-        )}
+        <div
+          className="excalidraw-readonly-stage"
+          ref={bindViewport}
+          data-testid="excalidraw-readonly-stage"
+        >
+          {scene && scene.elements.length > 0 ? (
+            <ExcalidrawReadonlyView
+              key={`${filePath ?? ""}-${themeSignature}-${resolvedTheme}`}
+              scene={scene}
+              theme={resolvedTheme}
+              className="excalidraw-readonly-fill"
+            />
+          ) : (
+            <p style={{ color: "var(--viewer-ink-3)" }}>（空白画布）</p>
+          )}
+        </div>
       </div>
     </div>
   );

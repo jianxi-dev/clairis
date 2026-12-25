@@ -1,11 +1,12 @@
 import { test, expect, type Page } from "@playwright/test";
 
 /**
- * Excalidraw 编辑引擎接入（excalidraw-editor 1.1 / R-1）。
+ * Excalidraw 编辑引擎接入（excalidraw-editor 1.1 / R-1；2.1 预览改官方只读）。
  *
  * 断言：
- * - 默认打开 `.excalidraw` 仍是只读预览，编辑引擎 chunk 请求数 = 0；
- * - 只读视图有「编辑」入口；点它动态加载官方引擎，`.excalidraw canvas` 出现；
+ * - 默认打开 `.excalidraw` 挂官方只读视图（`.excalidraw canvas` 可见），
+ *   无编辑工具条、无「项不支持元素」；
+ * - 只读视图有「编辑」入口；点它进入编辑态（工具条出现）；
  * - 真实交互冒烟：选 Rectangle 工具在画布上拖拽，无错误；
  * - 「退出编辑」回只读预览，编辑节点残留 = 0；
  * - 全程无外部网络请求、CSP 违规 = 0。
@@ -106,27 +107,28 @@ test("excalidraw 编辑入口：默认只读 → 编辑 → 退出回只读（R-
 
   await openFile(page, "/Users/test/board.excalidraw", "");
 
-  // 默认只读：SVG 画布可见，无编辑节点，编辑 chunk 请求数 = 0。
+  // 默认只读：官方只读画布可见，无编辑工具条，无「项不支持元素」。
   const viewer = page.getByTestId("excalidraw-viewer");
   await expect(viewer).toHaveCount(1);
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
-  await expect(page.getByTestId("excalidraw-svg")).toContainText("你好，标月");
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(0);
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
-  await expect(page.locator(".excalidraw canvas")).toHaveCount(0);
-  await expect(probe.editorRequests).toEqual([]);
+  await expect(page.getByTestId("excalidraw-diagnostics")).toHaveCount(0);
+  await expect(viewer).not.toContainText("项不支持元素");
 
   // 「编辑」入口存在。
   const entry = page.getByTestId("excalidraw-edit-entry");
   await expect(entry).toHaveCount(1);
   await expect(entry).toHaveText("编辑");
 
-  // 点「编辑」→ 编辑引擎加载，画布出现。
+  // 点「编辑」→ 进入编辑态（工具条出现，画布仍在）。
   await entry.click();
   const canvas = page.locator(".excalidraw canvas");
-  await expect(canvas.first()).toBeVisible({ timeout: 15000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
   await expect(page.getByTestId("excalidraw-exit-edit")).toHaveText("退出编辑");
-  expect(probe.editorRequests.length).toBeGreaterThan(0);
+  await expect(canvas.first()).toBeVisible({ timeout: 15000 });
 
   // 真实交互冒烟：选 Rectangle 工具，在画布上拖拽出矩形，无错误。
   const box = (await canvas.first().boundingBox())!;
@@ -140,12 +142,14 @@ test("excalidraw 编辑入口：默认只读 → 编辑 → 退出回只读（R-
   await page.mouse.up();
   await page.waitForTimeout(300);
 
-  // 退出编辑 → 回只读预览，编辑节点残留 = 0。
+  // 退出编辑 → 回只读预览，编辑宿主残留 = 0。
   await page.getByTestId("excalidraw-exit-edit").click();
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
-  await expect(page.locator(".excalidraw canvas")).toHaveCount(0);
+  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(0);
   await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
 
   // 零外部请求 + 零 CSP 违规。
   expect(probe.external).toEqual([]);

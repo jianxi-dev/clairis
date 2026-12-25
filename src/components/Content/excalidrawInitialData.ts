@@ -1,21 +1,23 @@
 /**
- * 只读场景 → Excalidraw 编辑态 `initialData` 的纯映射（excalidraw-editor 1.1）。
+ * 只读场景 → Excalidraw 官方 `initialData` 的纯映射（excalidraw-editor 1.1 / 2.1）。
  *
  * 输入是后端 `read_excalidraw_document` 返回的受控静态场景（`ExcalidrawScene`，
  * 见 `ExcalidrawViewer.tsx` 的类型），输出是官方 `Excalidraw` 组件的
- * `initialData`（`ImportedDataState`）。1.1 只读接入：把已加载的场景节点映射成
- * 可编辑元素，让官方编辑器直接渲染同一张画布。
+ * `initialData`（`ImportedDataState`）。只读预览与编辑态共用同一份映射：
+ * - 只读预览（2.1）：官方引擎 `viewModeEnabled` 挂载，背景强制应用主题色；
+ * - 编辑态（1.1）：同一映射喂给官方编辑器。
  *
  * 纯函数、无 React / 无副作用，单测直接覆盖（`excalidrawInitialData.test.ts`）。
  * 映射原则：
  * - 保留 x / y / width / height / angle / 颜色 / strokeStyle / text / fontSize /
- *   points / 箭头 / 圆角 / 透明度 / 种子；
+ *   points / 箭头 / 圆角 / 透明度 / 种子 / 压感；
  * - `id` 缺失时生成稳定 id（`scene-<index>`），避免官方 restore 丢弃无 id 元素；
  * - 省略 null / undefined，不写进产物；
  * - 只映射受控类型（rectangle / ellipse / diamond / text / arrow / line /
- *   freedraw / image），其余（未知 / frame）不进编辑态（与只读视图一致）。
+ *   freedraw / image），其余（未知 / frame）不进官方视图。
  */
 
+import type { ComponentProps, ComponentType } from "react";
 import type { ExcalidrawElement, ExcalidrawScene } from "./ExcalidrawViewer";
 
 /** 官方 `FontFamilyValues`（数字常量）。 */
@@ -234,6 +236,32 @@ export function mapElement(
 /** 官方元素的最小结构类型（序列化 / 读取场景元素用）。 */
 export type ExcalidrawElementData = Record<string, unknown>;
 
+/** 官方引擎模块的最小面（只读视图与编辑态共用同一 chunk 加载器）。 */
+export interface ExcalidrawModule {
+  Excalidraw: ComponentType<ComponentProps<typeof import("@excalidraw/excalidraw").Excalidraw>>;
+  serializeAsJSON: (
+    elements: readonly ExcalidrawElementData[],
+    appState: Record<string, unknown>,
+    files: Record<string, unknown>,
+    type: "local" | "database",
+  ) => string;
+}
+
+const MODULE_CACHE: { current: ExcalidrawModule | null } = { current: null };
+
+/**
+ * 动态加载官方引擎（`@excalidraw/excalidraw` + 其 CSS）。只读预览与编辑态
+ * 共用：同一 chunk，缓存命中后不再重复 import。
+ */
+export async function loadExcalidraw(): Promise<ExcalidrawModule> {
+  if (MODULE_CACHE.current) return MODULE_CACHE.current;
+  const mod =
+    (await import("@excalidraw/excalidraw")) as unknown as ExcalidrawModule;
+  await import("@excalidraw/excalidraw/index.css");
+  MODULE_CACHE.current = mod;
+  return mod;
+}
+
 export interface MappedInitialData {
   type: "excalidraw";
   version: 2;
@@ -251,9 +279,13 @@ export interface MappedInitialData {
 /**
  * 把只读场景映射为官方 `initialData`。空画布返回空 elements。
  * `files` 从场景的 `files[]`（dataURL）转成官方 `BinaryFiles`。
+ *
+ * `viewBackgroundColor` 由调用方给：只读预览传当前应用主题背景色（`--app-bg`，
+ * 不取 scene 里的自定义底色），编辑态沿用同一映射。默认 `"#ffffff"` 保持既有行为。
  */
 export function mapSceneToInitialData(
   scene: ExcalidrawScene | null,
+  viewBackgroundColor: string,
 ): MappedInitialData {
   const elements: Record<string, unknown>[] = [];
   const files: Record<string, unknown> = {};
@@ -289,7 +321,7 @@ export function mapSceneToInitialData(
     source: "biaoyue",
     elements,
     appState: {
-      viewBackgroundColor: "white",
+      viewBackgroundColor,
       gridSize: null,
       gridStep: null,
       gridModeEnabled: false,

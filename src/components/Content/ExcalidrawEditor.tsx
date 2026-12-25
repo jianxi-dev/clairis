@@ -8,7 +8,11 @@ import {
   unregisterExcalidrawSave,
 } from "./excalidrawSaveBridge";
 import { mergeExcalidrawSavedScene } from "./excalidrawMerge";
-import type { ExcalidrawElementData } from "./excalidrawInitialData";
+import {
+  loadExcalidraw,
+  type ExcalidrawElementData,
+  type ExcalidrawModule,
+} from "./excalidrawInitialData";
 import { useStore } from "../../stores/index";
 import {
   exportExcalidrawImage,
@@ -48,20 +52,6 @@ function excalidrawExportDefaultName(
 
 type ExcalidrawTheme = "light" | "dark";
 
-interface ExcalidrawProps {
-  initialData: unknown;
-  theme: ExcalidrawTheme;
-  UIOptions?: Record<string, unknown>;
-  excalidrawAPI?: (api: ExcalidrawImperativeAPI) => void;
-  onChange?: (
-    elements: readonly ExcalidrawElementData[],
-    appState: Record<string, unknown>,
-    files: Record<string, unknown>,
-  ) => void;
-}
-
-type ExcalidrawComponent = (props: ExcalidrawProps) => JSX.Element;
-
 interface ExcalidrawImperativeAPI {
   getSceneElements: () => readonly ExcalidrawElementData[];
   getAppState: () => Record<string, unknown>;
@@ -85,26 +75,7 @@ function sceneFingerprint(elements: unknown): string {
     .join("|");
 }
 
-interface EditorModule {
-  Excalidraw: ExcalidrawComponent;
-  serializeAsJSON: (
-    elements: readonly ExcalidrawElementData[],
-    appState: Record<string, unknown>,
-    files: Record<string, unknown>,
-    type: "local" | "database",
-  ) => string;
-}
-
-const MODULE_CACHE: { current: EditorModule | null } = { current: null };
-
-async function loadExcalidraw(): Promise<EditorModule> {
-  if (MODULE_CACHE.current) return MODULE_CACHE.current;
-  const mod =
-    (await import("@excalidraw/excalidraw")) as unknown as EditorModule;
-  await import("@excalidraw/excalidraw/index.css");
-  MODULE_CACHE.current = mod;
-  return mod;
-}
+type EditorModule = ExcalidrawModule;
 
 export interface ExcalidrawEditorProps {
   tabId: string;

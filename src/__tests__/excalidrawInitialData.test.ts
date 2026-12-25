@@ -248,16 +248,25 @@ describe("excalidrawInitialData 纯映射", () => {
         { id: "f1", mimeType: "image/png", dataURL: "data:image/png;base64,AAAA" },
       ],
     };
-    const data = mapSceneToInitialData(scene);
+    const data = mapSceneToInitialData(scene, "#ffffff");
     expect(data.type).toBe("excalidraw");
     expect(data.elements).toHaveLength(2);
     expect(data.elements.map((e) => e.id)).toEqual(["keep", "t"]);
     expect(data.files).toHaveProperty("f1");
-    expect(data.appState.viewBackgroundColor).toBe("white");
+    expect(data.appState.viewBackgroundColor).toBe("#ffffff");
 
-    const empty = mapSceneToInitialData({ elements: [] });
+    const empty = mapSceneToInitialData({ elements: [] }, "#ffffff");
     expect(empty.elements).toEqual([]);
     expect(empty.files).toEqual({});
+  });
+
+  it("mapSceneToInitialData：背景色由调用方给（只读预览传主题两色）", () => {
+    expect(mapSceneToInitialData({ elements: [] }, "#121212").appState.viewBackgroundColor).toBe(
+      "#121212",
+    );
+    expect(mapSceneToInitialData({ elements: [] }, "#ffffff").appState.viewBackgroundColor).toBe(
+      "#ffffff",
+    );
   });
 
   it("id 冲突时合成稳定 id，不丢元素", () => {
@@ -267,7 +276,7 @@ describe("excalidrawInitialData 纯映射", () => {
         EL({ id: "dup", kind: "ellipse" }),
       ],
     };
-    const data = mapSceneToInitialData(scene);
+    const data = mapSceneToInitialData(scene, "#ffffff");
     expect(data.elements).toHaveLength(2);
     expect(data.elements[0].id).toBe("dup");
     expect(data.elements[1].id).not.toBe("dup");

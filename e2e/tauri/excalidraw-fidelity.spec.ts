@@ -74,7 +74,10 @@ async function enterEdit(page: Page) {
   const entry = page.getByTestId("excalidraw-edit-entry");
   await expect(entry).toHaveCount(1);
   await entry.click();
-  const canvas = page.locator(".excalidraw canvas");
+  // 交互层是 interactive canvas；并断言其唯一，避免 keep-alive 累积的只读
+  // 视图 canvas 被 .first() 误选（拖拽会画进只读视图）。
+  const canvas = page.locator(".excalidraw canvas.interactive");
+  await expect(canvas).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 60000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
   return canvas.first();
@@ -102,8 +105,13 @@ async function drawRectangle(
   await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.7, {
     steps: 8,
   });
+  // 官方 pointermove 走 rAF 节流：松手前等一帧让最后一次位移提交，否则新元素
+  // 宽高仍是 0，松手时被官方静默丢弃（captureUpdate: NEVER，连 dirty 都不报）。
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
   await page.mouse.up();
-  await page.waitForTimeout(400);
+  await expect(host(page)).toHaveAttribute("data-dirty", "true");
 }
 
 test("保存合并保真：source 与未知顶层字段保留、序列化字段胜出（A-3.1）", async ({
@@ -196,7 +204,9 @@ test("保存合并保真：source 与未知顶层字段保留、序列化字段�
   const disk = await diskText(page);
   expect(JSON.parse(disk as string).source).toBe("orig-md-source.excalidraw");
   await expect(host(page)).toHaveCount(0);
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(1);
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
   expect(consoleErrors).toEqual([]);
 });
 
@@ -217,7 +227,7 @@ test("超限错误态可读、无白屏；5MB 白板可编辑保存（A-3.1）",
   await expect(viewer).toHaveCount(1);
   await expect(viewer).toContainText("超过上限");
   await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
-  await expect(page.getByTestId("excalidraw-svg")).toHaveCount(0);
+  await expect(page.locator(".excalidraw canvas")).toHaveCount(0);
 
   // 5MB 白板：大负载放在顶层自定义字段（避免只读预览 / 编辑器文本换行卡死），
   // 元素本身保持普通矩形。进入编辑 → 画矩形 → 保存成功，落盘仍 > 5MB。
@@ -273,6 +283,10 @@ test("超限错误态可读、无白屏；5MB 白板可编辑保存（A-3.1）",
   const canvas = await enterEdit(page);
   await drawRectangle(page, canvas);
   await expect(host(page)).toHaveAttribute("data-dirty", "true");
+  // 5MB 场景的 sha256 是同步长任务，会阻塞 rAF；保存前再等一帧确保画布提交。
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
   await page.getByTestId("excalidraw-save").click();
   // 5MB 的 mock sha256 是同步长任务，主线程被占时 page.evaluate 会排队；
   // 页面内轮询一次来回，等保存落定且编辑态退出后一次性取回结果。
