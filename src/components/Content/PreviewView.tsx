@@ -1124,6 +1124,48 @@ const IMAGE_VIEW_THUMB_KEY = "biaoyue:image-thumb-size";
 const ZOOM_PROBE_KEY = "biaoyue:zoom-probe";
 const ZOOM_PROBE_WINDOW_MS = 500;
 const IMAGE_VIEW_PINCHING_CLASS = "is-pinching";
+// #3211：真机缩放探针落盘（DEV-only）。滚轮/捏合/切图的几何与帧序列追加到
+// /tmp/biaoyue-zoom.log，供下一轮按真机数据标定 deltaY→factor 常数（0.00037 是
+// 盲标，WKWebView 与 Chromium 事件尺度不同）。
+const ZOOM_LOG_PATH = "/tmp/biaoyue-zoom.log";
+const ZOOM_LOG_MAX_LINES = 80;
+const zoomLogState = {
+  lines: 0,
+  buf: [] as string[],
+  timer: null as ReturnType<typeof setTimeout> | null,
+};
+
+/**
+ * #3211 探针追加：行入缓冲，定时（0ms）批量落盘——读一次旧内容 + 写一次，
+ * 每会话最多 80 行（超出丢弃）。写火异步合并，错误全吞。
+ */
+function appendZoomLog(line: Record<string, unknown>): void {
+  if (!import.meta.env.DEV) return;
+  if (zoomLogState.lines >= ZOOM_LOG_MAX_LINES) return;
+  zoomLogState.lines += 1;
+  zoomLogState.buf.push(JSON.stringify({ t: Date.now(), ...line }));
+  if (zoomLogState.timer !== null) return;
+  zoomLogState.timer = setTimeout(() => {
+    zoomLogState.timer = null;
+    const chunk = zoomLogState.buf.join("\n");
+    zoomLogState.buf = [];
+    void (async () => {
+      try {
+        const existing = await invoke<{ content?: string }>(
+          "open_file_direct",
+          { path: ZOOM_LOG_PATH },
+        ).catch(() => null);
+        const prev = existing?.content ?? "";
+        await invoke("save_file", {
+          path: ZOOM_LOG_PATH,
+          content: `${prev}${chunk}\n`,
+        });
+      } catch {
+        /* 落盘失败静默：探针绝不影响主流程 */
+      }
+    })();
+  }, 0);
+}
 
 function clampViewerScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
@@ -1392,16 +1434,27 @@ function ImageViewer({
   const blankProbeLastRef = useRef(0);
   const fullImgRef = useRef<HTMLImageElement | null>(null);
   const previewImgRef = useRef<HTMLImageElement | null>(null);
+  // #3211：探针读取的镜像 ref（避免探针逻辑依赖 React 状态闭包）。
+  const naturalSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const loadedSrcRef = useRef<string | null>(null);
+  const switchFrameTimerRef = useRef<number | null>(null);
+  const switchFrameStartRef = useRef(0);
   useEffect(() => {
     previewEpochRef.current += 1;
     const epoch = previewEpochRef.current;
+    // #3211：路径变更即停掉上一张的 switch-frame 采样链。
+    if (switchFrameTimerRef.current !== null) {
+      window.clearTimeout(switchFrameTimerRef.current);
+      switchFrameTimerRef.current = null;
+    }
     setPreviewSrc(null);
     setTinySrc(null);
     setPreviewReady(false);
     setPreviewResolved(!isTauriEnv());
-    setNaturalSize(null);
+    // #3211：切图保留上一帧与旧尺寸（R-6「切图加载期保留上一帧」的正确实现）。
+    // 旧帧 + 旧 naturalSize 作为「离场画面」撑住包装层，新图就绪（预览或原图）
+    // 才撤下；不再清空 → 不再出现「旧图收缩到无 → 占位 → 新图放大回缩」。
     setFullReady(false);
-    setLoadedSrc(null);
     setImgLoading(true);
     setFullFailed(false);
     fullRetriedRef.current = false;
@@ -1473,6 +1526,8 @@ function ImageViewer({
   const wheelRafRef = useRef<number | null>(null);
   const wheelPendingDeltaRef = useRef(0);
   const wheelCommitTimerRef = useRef<number | null>(null);
+  // #3211：滚轮帧探针节流（40ms 一行）。
+  const lastWheelFrameAtRef = useRef(0);
   // 滚轮会话：几何与捏合共用（computePinchTarget），锚点固定在视口中心。
   const wheelSessionRef = useRef<{
     geo: {
@@ -1511,6 +1566,9 @@ function ImageViewer({
   } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [pinching, setPinching] = useState(false);
+  // #3211：滚轮会话预览期也挂 will-change（与捏合同），提示 WKWebView 提前
+  // 建合成层，避免逐帧重栅格化 35MP 位图。
+  const [wheelPreviewing, setWheelPreviewing] = useState(false);
   // 同目录图片列表（design D2）：只扫一次，切图复用；读取失败/空则隐藏切换。
   const [folderImages, setFolderImages] = useState<string[]>([]);
   // 缩略图抽屉（design D5）：开合与单元格尺寸；尺寸持久化到 localStorage。
@@ -1522,6 +1580,8 @@ function ImageViewer({
   const beginZoomProbe = useZoomProbe(containerRef, wrapperRef);
   scaleRef.current = scale;
   rotationRef.current = rotation;
+  naturalSizeRef.current = naturalSize;
+  loadedSrcRef.current = loadedSrc;
 
   const closeCtxMenu = useCallback(() => setCtxMenu(null), []);
 
@@ -1774,6 +1834,7 @@ function ImageViewer({
       gestureGeoRef.current = null;
       gestureCleanupRef.current = true;
       setPinching(false);
+      setWheelPreviewing(false);
       const box = wrapperRef.current;
       if (box) {
         box.style.transform = "";
@@ -1783,7 +1844,7 @@ function ImageViewer({
       zoomAnchorRef.current = null;
       setScale(1);
       setRotation(0);
-      setNaturalSize(null);
+      // #3211：不清 naturalSize —— 旧尺寸撑住包装层到新图就绪（epoch effect 同样保留）。
       setImgLoading(true);
       const stage = containerRef.current;
       if (stage) {
@@ -1795,6 +1856,39 @@ function ImageViewer({
         st.setTabPath(tabId, nextPath);
         st.setTabTitle(tabId, nextPath.split("/").pop() || nextPath);
       }
+      appendZoomLog({ ev: "switch", from: path, to: nextPath });
+      switchFrameStartRef.current = Date.now();
+      const tick = (): void => {
+        const el = viewerRef.current;
+        const box = wrapperRef.current;
+        if (!el || !box) return;
+        const vis = (t: string): boolean => {
+          const img = el.querySelector(t) as HTMLImageElement | null;
+          if (!img) return false;
+          const s = getComputedStyle(img);
+          const r = img.getBoundingClientRect();
+          return s.visibility !== "hidden" && r.width > 0 && r.height > 0;
+        };
+        appendZoomLog({
+          ev: "switch-frame",
+          path: nextPath,
+          scale: scaleRef.current,
+          naturalSize: naturalSizeRef.current,
+          wrapperRect: box.getBoundingClientRect().toJSON(),
+          visible: {
+            full: vis('[data-testid="image-preview-img"]'),
+            preview: vis('[data-testid="image-preview-lowres"]'),
+            tiny: vis('[data-testid="image-preview-tiny"]'),
+            leaving: vis('[data-testid="image-preview-previous"]'),
+          },
+        });
+        if (Date.now() - switchFrameStartRef.current < 1200) {
+          switchFrameTimerRef.current = window.setTimeout(tick, 120);
+        } else {
+          switchFrameTimerRef.current = null;
+        }
+      };
+      switchFrameTimerRef.current = window.setTimeout(tick, 120);
     },
     [path, tabId],
   );
@@ -1851,6 +1945,14 @@ function ImageViewer({
     gestureGeoRef.current = null;
     setScale(nextScale);
     beginZoomProbe(nextScale);
+    const stage = containerRef.current;
+    appendZoomLog({
+      ev: "pinch-commit",
+      scale: nextScale,
+      scrollLeft: stage?.scrollLeft ?? 0,
+      scrollTop: stage?.scrollTop ?? 0,
+      boxRect: wrapperRef.current?.getBoundingClientRect().toJSON() ?? null,
+    });
   }, [beginZoomProbe]);
 
   // #3199：滚轮停顿提交。把会话累积的目标倍率/目标几何一次性落到 React
@@ -1863,6 +1965,7 @@ function ImageViewer({
     }
     const session = wheelSessionRef.current;
     wheelSessionRef.current = null;
+    setWheelPreviewing(false);
     if (!session) return;
     const box = wrapperRef.current;
     if (!session.target || session.targetScale === scaleRef.current) {
@@ -1877,6 +1980,14 @@ function ImageViewer({
     gestureCleanupRef.current = true;
     setScale(session.targetScale);
     beginZoomProbe(session.targetScale);
+    const stage = containerRef.current;
+    appendZoomLog({
+      ev: "wheel-commit",
+      scale: session.targetScale,
+      scrollLeft: stage?.scrollLeft ?? 0,
+      scrollTop: stage?.scrollTop ?? 0,
+      boxRect: wrapperRef.current?.getBoundingClientRect().toJSON() ?? null,
+    });
   }, [beginZoomProbe]);
 
   // Ctrl/⌘+滚轮缩放；普通滚轮不拦截（滚动）。手势只作用于本页签容器。
@@ -1898,7 +2009,11 @@ function ImageViewer({
       // deltaY<0 为放大。累积到同帧一次性映射，避免逐事件连乘 runaway。
       const raw = event.deltaY;
       const normalized =
-        event.deltaMode === 1 ? raw * 16 : event.deltaMode === 2 ? raw * 400 : raw;
+        event.deltaMode === 1
+          ? raw * 16
+          : event.deltaMode === 2
+            ? raw * 400
+            : raw;
       const stage = containerRef.current;
       const box = wrapperRef.current;
       if (!stage || !box) return;
@@ -1936,6 +2051,24 @@ function ImageViewer({
           target: null,
         };
         wheelSessionRef.current = session;
+        setWheelPreviewing(true);
+        appendZoomLog({
+          ev: "wheel-start",
+          path,
+          scale: scaleRef.current,
+          geo: {
+            imgW: session.geo.imgW,
+            imgH: session.geo.imgH,
+            layoutLeft: session.geo.layoutLeft,
+            layoutTop: session.geo.layoutTop,
+            scrollLeftAtStart: session.geo.scrollLeftAtStart,
+            scrollTopAtStart: session.geo.scrollTopAtStart,
+            ax: session.geo.ax,
+            ay: session.geo.ay,
+            fx: session.geo.fx,
+            fy: session.geo.fy,
+          },
+        });
       }
       session.totalDelta += normalized;
       if (wheelRafRef.current === null) {
@@ -1976,6 +2109,18 @@ function ImageViewer({
           const tx = target.tx - (geo.imgW / 2) * (1 - target.r) - 16;
           const ty = target.ty - (geo.imgH / 2) * (1 - target.r) - 16;
           box.style.transform = `translate(${tx}px, ${ty}px) scale(${target.r})`;
+          const now = performance.now();
+          if (now - lastWheelFrameAtRef.current >= 40) {
+            lastWheelFrameAtRef.current = now;
+            appendZoomLog({
+              ev: "wheel-frame",
+              targetScale: s.targetScale,
+              r: target.r,
+              tx,
+              ty,
+              transform: box.style.transform,
+            });
+          }
         });
       }
       // 停顿即提交：每次滚轮事件重置定时器。
@@ -2035,6 +2180,25 @@ function ImageViewer({
         box.classList.add(IMAGE_VIEW_PINCHING_CLASS);
       }
       setPinching(true);
+      appendZoomLog({
+        ev: "pinch-start",
+        path,
+        scale: scaleRef.current,
+        geo: gestureGeoRef.current
+          ? {
+              imgW: gestureGeoRef.current.imgW,
+              imgH: gestureGeoRef.current.imgH,
+              layoutLeft: gestureGeoRef.current.layoutLeft,
+              layoutTop: gestureGeoRef.current.layoutTop,
+              scrollLeftAtStart: gestureGeoRef.current.scrollLeftAtStart,
+              scrollTopAtStart: gestureGeoRef.current.scrollTopAtStart,
+              ax: gestureGeoRef.current.ax,
+              ay: gestureGeoRef.current.ay,
+              fx: gestureGeoRef.current.fx,
+              fy: gestureGeoRef.current.fy,
+            }
+          : null,
+      });
     };
     const onGestureChange = (event: Event): void => {
       if (!isInside(event.target)) return;
@@ -2076,6 +2240,18 @@ function ImageViewer({
         const tx = target.tx - (geo.imgW / 2) * (1 - target.r) - 16;
         const ty = target.ty - (geo.imgH / 2) * (1 - target.r) - 16;
         box.style.transform = `translate(${tx}px, ${ty}px) scale(${target.r})`;
+        const now = performance.now();
+        if (now - lastWheelFrameAtRef.current >= 40) {
+          lastWheelFrameAtRef.current = now;
+          appendZoomLog({
+            ev: "pinch-frame",
+            targetScale: gesturePendingScaleRef.current,
+            r: target.r,
+            tx,
+            ty,
+            transform: box.style.transform,
+          });
+        }
       });
     };
     const onGestureEnd = (event: Event): void => {
@@ -2104,7 +2280,14 @@ function ImageViewer({
       // 重挂（如 fullscreen 切换）前落盘未提交的滚轮缩放，避免丢失。
       commitWheel();
     };
-  }, [applyScale, commitGesture, commitWheel, baseWidth, baseHeight, fullscreen]);
+  }, [
+    applyScale,
+    commitGesture,
+    commitWheel,
+    baseWidth,
+    baseHeight,
+    fullscreen,
+  ]);
 
   const rotateBy = useCallback((delta: number) => {
     setRotation((prev) => (((prev + delta) % 360) + 360) % 360);
@@ -2408,6 +2591,16 @@ function ImageViewer({
       if (el.isConnected) el.style.filter = "";
     };
   }, [active]);
+  // #3211：卸载时停掉 switch-frame 采样链。
+  useEffect(
+    () => () => {
+      if (switchFrameTimerRef.current !== null) {
+        window.clearTimeout(switchFrameTimerRef.current);
+        switchFrameTimerRef.current = null;
+      }
+    },
+    [],
+  );
   // #3196：DEV-only 空白异常探针。活动页签每 1s 检查一次：若图片层既无可见
   // 内容（原图/预览/微缩图）、也无占位、也无错误块，或视口中心被层外元素遮盖
   //（#3199：DOM 有内容但被另一层盖住 → 画布空白）→ 判为异常空白，把现场
@@ -2448,7 +2641,8 @@ function ImageViewer({
         const cy = vr.top + vr.height / 2;
         const topEl = document.elementFromPoint(cx, cy);
         const covered = !!topEl && !el.contains(topEl);
-        const anomaly = (!hasContent && !hasPlaceholder && !hasError) || covered;
+        const anomaly =
+          (!hasContent && !hasPlaceholder && !hasError) || covered;
         if (!anomaly || !lastAnomaly) {
           lastAnomaly = anomaly;
           return;
@@ -2459,9 +2653,7 @@ function ImageViewer({
         blankProbeLastRef.current = now;
         const layer = el.closest(".image-keepalive-layer");
         const scrollEl = document.querySelector(".content-scroll");
-        const layerRect = layer
-          ? layer.getBoundingClientRect().toJSON()
-          : null;
+        const layerRect = layer ? layer.getBoundingClientRect().toJSON() : null;
         const viewerRect = el.getBoundingClientRect().toJSON();
         const line = JSON.stringify({
           t: now,
@@ -2542,7 +2734,8 @@ function ImageViewer({
     !previewResolved ||
     (!!previewSrc && !previewReady) ||
     (imgLoading && !loadedSrc) ||
-    (!fullVisible && !previewVisible && !tinySrc && !fullFailed);
+    // #3211：有上一帧（loadedSrc）时占位不再并排出现，避免「旧帧 + 灰块」同框。
+    (!fullVisible && !previewVisible && !tinySrc && !fullFailed && !loadedSrc);
   const atMin = scale <= IMAGE_VIEW_MIN_SCALE + 1e-6;
   const atMax = scale >= IMAGE_VIEW_MAX_SCALE - 1e-6;
 
@@ -2606,7 +2799,7 @@ function ImageViewer({
             position: "relative",
           }}
         >
-          {imgLoading && loadedSrc && (
+          {loadedSrc && !fullVisible && !previewVisible && !fullFailed && (
             <img
               data-testid="image-preview-previous"
               src={loadedSrc}
@@ -2689,6 +2882,8 @@ function ImageViewer({
               lineHeight: 0,
               width: rendered.width > 0 ? rendered.width : baseWidth,
               height: rendered.height > 0 ? rendered.height : baseHeight,
+              // #3211：仅手势/滚轮预览期提示合成层（常驻会在尺寸变化时留旧纹理帧）。
+              willChange: pinching || wheelPreviewing ? "transform" : undefined,
             }}
           >
             {/* 微缩图层（240px，几十 KB）：应用切回/大位图重解码期间先显示它，
@@ -2715,7 +2910,7 @@ function ImageViewer({
               />
             )}
             <img
-              key={fullNonce}
+              key={`${path}#${fullNonce}`}
               ref={fullImgRef}
               data-testid="image-preview-img"
               src={fullSrc}
@@ -2749,6 +2944,14 @@ function ImageViewer({
                 aria-hidden="true"
                 onLoad={(e) => {
                   const el = e.currentTarget;
+                  // #3211：预览与原图同宽高比（sips 保比例），预览就绪即把包装层
+                  // 切到新图比例，撤下旧帧的同一刻无 letterbox 空档。
+                  if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                    setNaturalSize({
+                      width: el.naturalWidth,
+                      height: el.naturalHeight,
+                    });
+                  }
                   const done = () => setPreviewReady(true);
                   if (typeof el.decode === "function") {
                     void el.decode().then(done).catch(done);

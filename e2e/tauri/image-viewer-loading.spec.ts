@@ -26,8 +26,18 @@ const PNG_A = makePngDataUrl(2400, 1600, [90, 140, 200]);
 const PNG_B = makePngDataUrl(2400, 1600, [200, 90, 90]);
 
 const DIR = [
-  { path: "/Users/test/pic-1.png", name: "pic-1.png", kind: "image", target: "" },
-  { path: "/Users/test/pic-2.png", name: "pic-2.png", kind: "image", target: "" },
+  {
+    path: "/Users/test/pic-1.png",
+    name: "pic-1.png",
+    kind: "image",
+    target: "",
+  },
+  {
+    path: "/Users/test/pic-2.png",
+    name: "pic-2.png",
+    kind: "image",
+    target: "",
+  },
 ];
 
 interface BridgeWindow extends Window {
@@ -41,9 +51,11 @@ async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   // convertFileSrc → 本地 http 代理：img.src 变为 http 地址，可被 route 延迟。
   await page.addInitScript((proxy) => {
-    const internals = (window as unknown as {
-      __TAURI_INTERNALS__: { convertFileSrc: (p: string) => string };
-    }).__TAURI_INTERNALS__;
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__: { convertFileSrc: (p: string) => string };
+      }
+    ).__TAURI_INTERNALS__;
     internals.convertFileSrc = (p: string) =>
       `${proxy}/${encodeURIComponent(p)}`;
   }, PROXY);
@@ -143,7 +155,9 @@ test("切图加载期保留上一帧（非空白），就绪后直接替换且�
   const img = page.getByTestId("image-preview-img");
   await img.waitFor({ timeout: 10000, state: "visible" });
   await expect
-    .poll(async () => (await readImgState(page)).naturalWidth, { timeout: 8000 })
+    .poll(async () => (await readImgState(page)).naturalWidth, {
+      timeout: 8000,
+    })
     .toBeGreaterThan(0);
 
   const before = await readImgState(page);
@@ -167,18 +181,18 @@ test("切图加载期保留上一帧（非空白），就绪后直接替换且�
   const loading = await readImgState(page);
   // 上一帧（pic-1）仍在，或至少有占位；不得整页空白。
   const keepsPrevious =
-    loading.currentSrc.includes("pic-1") || loading.previousSrc.includes("pic-1");
+    loading.currentSrc.includes("pic-1") ||
+    loading.previousSrc.includes("pic-1");
   const hasPlaceholder = loading.placeholderCount > 0;
   expect(keepsPrevious || hasPlaceholder).toBe(true);
 
-  await page.screenshot({ path: path.join(ART, "02-switch-keeps-previous.png") });
+  await page.screenshot({
+    path: path.join(ART, "02-switch-keeps-previous.png"),
+  });
 
   // 就绪后：img 可见、计算 opacity 严格 1、无淡入 transition。
   await expect
-    .poll(
-      async () => (await readImgState(page)).currentSrc,
-      { timeout: 8000 },
-    )
+    .poll(async () => (await readImgState(page)).currentSrc, { timeout: 8000 })
     .toContain("pic-2");
   await expect(img).toBeVisible();
 
@@ -187,7 +201,9 @@ test("切图加载期保留上一帧（非空白），就绪后直接替换且�
   // 无淡入：transition 不含 opacity 过渡（none 或不声明 opacity）。
   expect(ready.transition).not.toMatch(/opacity/);
 
-  await page.screenshot({ path: path.join(ART, "03-decode-swaps-no-fade.png") });
+  await page.screenshot({
+    path: path.join(ART, "03-decode-swaps-no-fade.png"),
+  });
 });
 
 test("首次打开加载期显示占位（非空白），就绪后占位消失、无淡入", async ({
@@ -215,19 +231,106 @@ test("首次打开加载期显示占位（非空白），就绪后占位消失�
   // 加载期：占位可见（非空白）。
   const placeholder = page.getByTestId("image-preview-placeholder");
   await expect(placeholder).toBeVisible({ timeout: 3000 });
-  await page.screenshot({ path: path.join(ART, "01-first-open-placeholder.png") });
+  await page.screenshot({
+    path: path.join(ART, "01-first-open-placeholder.png"),
+  });
 
   // 就绪后：占位消失，img 可见、opacity 1、无淡入。
   await expect(placeholder).toHaveCount(0, { timeout: 8000 });
   const img = page.getByTestId("image-preview-img");
   await expect(img).toBeVisible();
   await expect
-    .poll(async () => (await readImgState(page)).naturalWidth, { timeout: 8000 })
+    .poll(async () => (await readImgState(page)).naturalWidth, {
+      timeout: 8000,
+    })
     .toBeGreaterThan(0);
 
   const ready = await readImgState(page);
   expect(ready.opacity).toBe("1");
   expect(ready.transition).not.toMatch(/opacity/);
+});
+
+test("切图期间旧帧原尺寸保留（无收缩）", async ({ page }) => {
+  await boot(page);
+
+  // pic-1 立即就绪；pic-2 延迟 2s —— 加载期被稳定拉长，便于采样旧帧几何。
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("pic-2")) {
+      await new Promise((r) => setTimeout(r, 2000));
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: Buffer.from(PNG_B.split(",")[1], "base64"),
+      });
+      return;
+    }
+    if (url.includes("pic-1")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: Buffer.from(PNG_A.split(",")[1], "base64"),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await openImage(page, "pic-1.png");
+  const img = page.getByTestId("image-preview-img");
+  await img.waitFor({ timeout: 10000, state: "visible" });
+  await expect
+    .poll(async () => (await readImgState(page)).naturalWidth, {
+      timeout: 8000,
+    })
+    .toBeGreaterThan(0);
+
+  // 切前包装层几何（旧帧 + 旧尺寸的稳定态）。
+  const beforeRect = await page.evaluate(() => {
+    const box = document.querySelector('[data-testid="image-preview-img"]')
+      ?.parentElement as HTMLElement;
+    const r = box.getBoundingClientRect();
+    return { w: r.width, h: r.height };
+  });
+
+  await page.getByTestId("image-view-next").click();
+
+  // 加载期：旧帧仍在，且包装层矩形与切前一致（±2px）—— 不收缩、不塌成占位。
+  await expect
+    .poll(
+      async () => {
+        const leaving = page.getByTestId("image-preview-previous");
+        const visible = await leaving.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const s = getComputedStyle(el);
+          return r.width > 0 && r.height > 0 && s.visibility !== "hidden";
+        });
+        if (!visible) return false;
+        const r = await page.evaluate(() => {
+          const box = document.querySelector(
+            '[data-testid="image-preview-img"]',
+          )?.parentElement as HTMLElement;
+          const b = box.getBoundingClientRect();
+          return { w: b.width, h: b.height };
+        });
+        return (
+          Math.abs(r.w - beforeRect.w) <= 2 && Math.abs(r.h - beforeRect.h) <= 2
+        );
+      },
+      { timeout: 3000, intervals: [30] },
+    )
+    .toBe(true);
+
+  await page.screenshot({ path: path.join(ART, "05-switch-no-shrink.png") });
+
+  // 就绪后：旧帧撤下，新图可见。
+  await expect
+    .poll(async () => (await readImgState(page)).currentSrc, { timeout: 8000 })
+    .toContain("pic-2");
+  await expect(page.getByTestId("image-preview-previous")).toHaveCount(0, {
+    timeout: 3000,
+  });
+  await expect(img).toBeVisible();
 });
 
 test("加载失败走既有回退：不残留占位/旧帧假象", async ({ page }) => {
@@ -237,7 +340,11 @@ test("加载失败走既有回退：不残留占位/旧帧假象", async ({ page
   await page.route(`${PROXY}/**`, async (route) => {
     const url = route.request().url();
     if (url.includes("pic-2")) {
-      await route.fulfill({ status: 404, contentType: "text/plain", body: "no" });
+      await route.fulfill({
+        status: 404,
+        contentType: "text/plain",
+        body: "no",
+      });
       return;
     }
     if (url.includes("pic-1")) {
@@ -253,7 +360,9 @@ test("加载失败走既有回退：不残留占位/旧帧假象", async ({ page
 
   await openImage(page, "pic-1.png");
   await expect
-    .poll(async () => (await readImgState(page)).naturalWidth, { timeout: 8000 })
+    .poll(async () => (await readImgState(page)).naturalWidth, {
+      timeout: 8000,
+    })
     .toBeGreaterThan(0);
 
   await page.getByTestId("image-view-next").click();
