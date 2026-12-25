@@ -1249,13 +1249,16 @@ function ContentArea({
   // 外壳 display:none → 容器 scrollHeight 塌陷 → scrollTop 被钳 0。旧实现用
   // restoredTabRef 保证每页签只恢复一次，于是第二次切回看到的是顶部。现在记
   // 「上次恢复的页签」：切到别的页签再切回（tab.id 与记录不同）就重新恢复。
+  // #3209：记录必须反映每一次激活，含 docx/image——它们提前 return，但其激活
+  // 同样让共享容器塌陷钳 0；若记录不更新，md→图片→md 时守卫会误判「同页签未
+  // 被动过」而跳过恢复。用进入本 effect 前的值判断「同页签」。
   useEffect(() => {
+    const prevRestoredTabId = lastRestoredTabRef.current;
+    lastRestoredTabRef.current = tab?.id ?? null;
     // docx / image 各有专用滚动层，位置由层自己保留（#3164 / #3179）。
     if (tab?.fileKind === "docx" || tab?.fileKind === "image") return;
     if (editorMode !== "preview" || !tab?.path) return;
-    if (lastRestoredTabRef.current === tab.id) return;
-    // 标记本次激活已处理：无记录 / 无容器时也不逐渲染重试（同旧实现的标记时机）。
-    lastRestoredTabRef.current = tab.id;
+    if (prevRestoredTabId === tab.id) return;
     if (modeScrollTextAnchorRef.current) {
       // 模式切换（同页签内 editorMode 变化）有内容锚点恢复，让位；但切页签
       // （模式不变）时锚点不会被消费，会一直挂着挡死后续激活（#3205）——清空。

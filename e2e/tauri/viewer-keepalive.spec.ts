@@ -462,6 +462,76 @@ test("md 页签轮番切换各自保留滚动位置（#3205 每次激活都恢�
   await page.screenshot({ path: path.join(ART, "08-md-scroll-restore.png") });
 });
 
+test("md → 图片 → md 仍恢复滚动位置（#3209）", async ({ page }) => {
+  await boot(page);
+  const tall = `# 长文\n\n${"这一段用于验证被图片页签隔开后仍停在原处。\n\n".repeat(400)}`;
+  const idA = await openFile(page, "/Users/test/ka-img-cycle-a.md", tall);
+  await expect(
+    keepAlive(page, idA).locator(".preview-prose"),
+  ).not.toHaveCount(0, { timeout: 15000 });
+
+  await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>(".content-scroll");
+    if (!el) throw new Error("content-scroll 未布局");
+    el.scrollTop = 1500;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  const readSaved = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __biaoyue_store__: {
+              getState: () => {
+                scrollPositions: Record<
+                  string,
+                  { scrollPos: number; contentHeight: number }
+                >;
+              };
+            };
+          }
+        ).__biaoyue_store__.getState().scrollPositions[
+          "/Users/test/ka-img-cycle-a.md"
+        ]?.scrollPos ?? 0,
+    );
+  await expect.poll(readSaved, { timeout: 3000 }).toBeGreaterThan(1000);
+  const saved = await readSaved();
+
+  // 打开图片页签并切过去：其激活让共享容器塌陷钳 0。
+  const idImg = await openFile(page, "/Users/test/ka-img-cycle.png");
+  await expect(
+    page.getByTestId("image-preview-scroll"),
+  ).toBeVisible({ timeout: 15000 });
+  await switchTab(page, idImg);
+  await expect(keepAlive(page, idA)).toHaveAttribute(
+    "data-keep-alive-active",
+    "false",
+  );
+
+  // 切回 A：必须重新恢复（旧守卫因记录未随图片激活更新而误判同页签 → 顶部）。
+  await switchTab(page, idA);
+  await expect(keepAlive(page, idA)).toHaveAttribute(
+    "data-keep-alive-active",
+    "true",
+  );
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            document.querySelector<HTMLElement>(".content-scroll")?.scrollTop ??
+            0,
+        ),
+      { timeout: 3000 },
+    )
+    .toBeGreaterThan(1000);
+  const restored = await page.evaluate(
+    () => document.querySelector<HTMLElement>(".content-scroll")?.scrollTop ?? 0,
+  );
+  expect(Math.abs(restored - saved)).toBeLessThanOrEqual(50);
+  await page.screenshot({ path: path.join(ART, "11-md-img-md-restore.png") });
+});
+
 test("两个 docx 轮番切换各自保留滚动位置（#3207 每面板常驻上限 2）", async ({
   page,
 }) => {
