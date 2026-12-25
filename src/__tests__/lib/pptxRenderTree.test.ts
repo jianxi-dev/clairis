@@ -69,6 +69,119 @@ describe("pptxRenderTree（PPTX 纯数据 RenderTree / #2983）", () => {
     expect(charEmWidth("\n")).toBe(0);
   });
 
+  it("字宽：全角标点压缩为半格（D12 标点压缩）", () => {
+    // 全角字母数字仍占一格，只有标点压缩。
+    for (const ch of ["（", "）", "，", "。", "、", "；", "：", "？", "！", "％"]) {
+      expect(charEmWidth(ch)).toBe(0.5);
+    }
+    expect(charEmWidth("Ａ")).toBe(1);
+    expect(charEmWidth("０")).toBe(1);
+    // 破折号按 1em 保留（语义为占满一格的长划）。
+    expect(charEmWidth("—")).toBe(1);
+  });
+
+  it("断行：中信银行（大信创）在真实框宽下一行，闭括号不孤行（D12 实证）", () => {
+    // 信创 deck slide13：16pt，boxW=1929120，marL=143996 → 可用 1785124。
+    const runs = [
+      run("中信银行", { size: 16, color: "#262626" }),
+      run("（大信创）", { size: 16, color: "#262626", italic: true }),
+    ];
+    const lines = wrapRunsToLines(runs, 1_785_124);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].map((r) => r.text).join("")).toBe("中信银行（大信创）");
+    // 斜体 run 不被合并进前一个普通 run（D13）。
+    expect(lines[0]).toHaveLength(2);
+    expect(lines[0][1].italic).toBe(true);
+  });
+
+  it("断行：行头禁则——闭区间标点悬挂上行行尾，不落行头（D12 避头尾）", () => {
+    const unit = 16 * EMU_PER_PT;
+    // 前 10 字正好填满一行，第 11 字是 ， —— 悬挂后留在上行行尾。
+    const lines = wrapRunsToLines(
+      [run("甲乙丙丁戊己庚辛壬癸，子丑寅卯", { size: 16 })],
+      unit * 10,
+    );
+    expect(lines).toHaveLength(2);
+    expect(lines[0].map((r) => r.text).join("")).toBe("甲乙丙丁戊己庚辛壬癸，");
+    expect(lines[1].map((r) => r.text).join("")).toBe("子丑寅卯");
+  });
+
+  it("断行：行尾禁则——开括号不留行尾，断点前移（D12 避头尾）", () => {
+    const unit = 16 * EMU_PER_PT;
+    const lines = wrapRunsToLines(
+      [run("甲乙丙丁戊己庚辛壬癸（子丑寅卯", { size: 16 })],
+      unit * 10,
+    );
+    expect(lines).toHaveLength(2);
+    expect(lines[0].map((r) => r.text).join("")).toBe("甲乙丙丁戊己庚辛壬癸");
+    expect(lines[1].map((r) => r.text).join("")).toBe("（子丑寅卯");
+  });
+
+  it("断行：协同 slide42 客户需求框 para1 在真实框宽下 2 行且文本不丢（D12 实证）", () => {
+    const boxW = 4_235_032; // shape w=4417912 - 左右内距 91440×2
+    const para1 = [
+      run("在", { size: 16 }),
+      run("非信创环境财务司、人事司等司局", { size: 16, bold: true }),
+      run("已在司局范围内使用协同办公系统（公文、审批、文档等）。", { size: 16 }),
+    ];
+    const l1 = wrapRunsToLines(para1, boxW);
+    expect(l1).toHaveLength(2);
+    expect(l1.map((l) => l.map((r) => r.text).join("")).join("")).toBe(
+      para1.map((r) => r.text).join(""),
+    );
+    // 加粗 run 不被并入普通 run（D13）。
+    expect(l1[0][1].bold).toBe(true);
+  });
+
+  it("断行：协同 slide42 客户需求框 para2 行头不落闭区间标点（D12 避头尾）", () => {
+    const boxW = 4_235_032;
+    const para2 = [
+      run("在本次", { size: 16 }),
+      run("AQKK", { size: 16 }),
+      run("试点建设中，致远作为核心供应商，", { size: 16 }),
+      run("承建总局", { size: 16, color: "#C00000" }),
+      run("13", { size: 16, color: "#C00000" }),
+      run("个司局的公文处理与协同办公系统建设", { size: 16, color: "#C00000" }),
+      run("。", { size: 16 }),
+    ];
+    const l2 = wrapRunsToLines(para2, boxW);
+    // 文本不丢。
+    expect(l2.map((l) => l.map((r) => r.text).join("")).join("")).toBe(
+      para2.map((r) => r.text).join(""),
+    );
+    // 行头不得出现闭区间标点（WPS 把 ， 挂在行尾）。
+    for (const line of l2) {
+      const first = line[0]?.text[0] ?? "";
+      expect(["）", "，", "。", "、", "；", "：", "？", "！"]).not.toContain(first);
+    }
+  });
+
+  it("断行：相邻同字号同色 run 合并时保留 italic / bold / underline（D13）", () => {
+    const size = 16;
+    const base = { size, color: "#262626" };
+    const italicRun = wrapRunsToLines(
+      [run("普通", base), run("斜体", { ...base, italic: true })],
+      estimateTextEmu("普通斜体", size),
+    );
+    expect(italicRun).toHaveLength(1);
+    expect(italicRun[0]).toHaveLength(2);
+    expect(italicRun[0][1].italic).toBe(true);
+
+    const boldRun = wrapRunsToLines(
+      [run("普通", base), run("粗体", { ...base, bold: true })],
+      estimateTextEmu("普通粗体", size),
+    );
+    expect(boldRun[0]).toHaveLength(2);
+    expect(boldRun[0][1].bold).toBe(true);
+
+    const ulRun = wrapRunsToLines(
+      [run("普通", base), run("下划线", { ...base, underline: true })],
+      estimateTextEmu("普通下划线", size),
+    );
+    expect(ulRun[0]).toHaveLength(2);
+    expect(ulRun[0][1].underline).toBe(true);
+  });
+
   it("字宽：估算宽度 = em × sizePt × 12700", () => {
     expect(estimateTextEmu("中A", 18)).toBe(1.5 * 18 * EMU_PER_PT);
     expect(estimateTextEmu("", 18)).toBe(0);

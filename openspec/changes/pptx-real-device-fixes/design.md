@@ -1,6 +1,6 @@
 # 设计 — pptx-real-device-fixes
 
-> 本 change 由用户 2026-12-24 / 2026-12-25 真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。输入对账见 `docs/requirements/pptx-real-device-fixes/requirements.md` 的「输入对账（7 条）」。本 change 叠加在未合并的 `feat/format-fidelity-c`（分支 `fix/pptx-real-device-fixes` @ 81e4203a）之上，同一 worktree。
+> 本 change 由用户 2026-12-24 / 2026-12-25（含第二轮）真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。输入对账见 `docs/requirements/pptx-real-device-fixes/requirements.md` 的「输入对账（14 条）」。本 change 叠加在未合并的 `feat/format-fidelity-c`（分支 `fix/pptx-real-device-fixes` @ 81e4203a）之上，同一 worktree。
 
 ## Context（现状与实测）
 
@@ -13,6 +13,15 @@
 7. **图表失真（2026-12-25）**：协同办公 slide6 本应用渲染成 3 个白底圆角卡片写「Region 1」，WPS 渲染成 3 个蓝灰圆环（带图标 / 标题）。deck 该页有 3 个 `<c:pieChart>`（chart1/2/3），系列「Region 1」、分类 2013/2014、值 [80,20]/[50,59]/[30,70]、系列色 C4C4C4、`c:dPt` 高亮色（如 4472C4）、chartSpace `spPr` noFill/ln noFill、无 `<c:legend>`；每个图表后画一个白色自定义几何圆把中心遮成圆环。根因见 D8。
 8. **页面背景发灰（2026-12-25）**：协同办公全部截图本应用背景取样 `#B2B2B3`，WPS `#F6F6F6`。deck slideMaster2 背景 `bg1 lumMod 95000 + alpha 70000` → Rust `background:"#F2F2F2B3"`；内联后 70% 灰叠在深色应用底 `#1a1b1e` 上 → `#B2B2B3`，叠在白纸上才是 `#F6F6F6`。根因见 D9。
 9. **OLE Visio 预览（2026-12-25，已知限制）**：协同办公 slide11 是 `<p:graphicFrame>` + `<mc:AlternateContent>` 内的 `<p:oleObj progId="Visio.Drawing.15">`（嵌入 `ppt/embeddings/oleObject1.bin` / Visio vsdx），fallback `<p:pic>` 引用 `ppt/media/image17.emf`（733KB Windows EMF/EMF+）。WPS 原生渲染 EMF；本应用 WebView 无法渲染 EMF，保留 OLE 卡片 + 工具栏「用系统应用打开」。记为 Non-goal，不在本 change 修复。
+
+**2026-12-25 第二轮现状与实测（7 条反馈）**：
+
+10. **画布下方多余文字（幻影文本）**：两个根因叠加。① quick-xml 0.39 把 `&amp;` / `&gt;` 作为独立 `Event::GeneralRef` 发出，`parse_slide` 只有 Text 分支 + `Ok(_)` 静默丢弃 → 协同 deck slide29 块文本 `产品&团队` → `产品团队`、`党政->金融` → `党政-金融`，与形状文本不一致（截图实证 3 条：产品团队 / 《等保国密信创》 / 行业：党政-金融…）。同根因扩散：`docx_viewer` 两处文本收集同样丢实体（`R&amp;D` → `RD`）。旁证：xlsx_viewer 已有 GeneralRef 还原 helper（438 行）、pptx_render 自定义解析器已处理，只有这两处漏。② `parse_slide` 收集**所有**文本节点而非仅 `<a:t>` → 致远 deck slide14/15/17 的 `<p:timing>` 里 `<p:attrName>` 文本（`style.visibility` / `ppt_x` / `ppt_y`，slide15 实测 31+9+9 个）聚成块文本 → 画布下方 4 行垃圾串（截图 1 实证）。根因见 D11 / D12。
+11. **大媒体库丢图**：致远 COP deck（230 页 / 108MB / 365 媒体 / zip 顺序中大量 1-7MB 图片）——`extract_pptx_parts` 媒体字节循环受 `MAX_PPTX_MEDIA_TOTAL_BYTES=32MB` 预算按 zip 顺序读满即停，后续条目不进 `parts.media` → `parse_pic_shape` 的 `contains_key` 检查失败 → `missing-media` 诊断（chip「媒体·暂不支持」，slide15 六图、slide1 封面）且 **pic 形状整体被丢弃**。而 #3054 后图片按需加载（`resolve_pptx_image`），解析期无需字节。根因见 D10。
+12. **斜体丢失 + 括号换行**：① `wrapRunsToLines` 的 pushChar / pushSpace 合并条件只比 sizePt + color → 「中国核工业」(普通) 与「（商密）」(italic 同号同色) 合并后斜体丢失（模型里 italic:true 存在、渲染层 fontStyle 映射完好——问题只在合并）；bold / underline 同理。② 信创 deck slide13 `中信银行（大信创）`（16pt、boxW=1929120、marL=143996）断成 `中信银行（大信创` + `）` 孤行；WPS 一行（全角标点压缩半格 8em=1625600 ≤ 1785124）。协同 deck slide42 para2 我们 3 行且 `，` 行头；WPS 2 行。根因见 D13 / D14。
+13. **图形错位（泪滴形）**：协同 slide27 左上角徽章本应用=不规则团块 vs WPS=带尖角水滴徽章。根因是**泪滴形 teardrop preset 的路径画错**（现路径尖角朝上居中，OOXML teardrop 尖角在右上）+ `rot=8067191`（=134.45°）旋转后朝向差异。归入 D13 同批修复（任务 14）。
+14. **媒体暂不支持提示**：同第 11 条（大媒体库丢图触发 `missing-media` 诊断）。
+15. **正文页选中态缺失**：缩略图已有 is-active 高亮，正文滚动流无选中指示；按快捷键翻页时右侧缩略图选中不同步。根因见 D15。
 
 ## Goals / Non-Goals
 
@@ -27,6 +36,12 @@
 - D7：项目符号段落首行单圆点、续行无圆点且对齐 marL，圆点画在形状内。
 - D8：图表保真（`c:dPt` 点色 / 图例开关 / 无边框透明 / 饼图满框）。
 - D9：半透明页面背景在白底上合成（`SlideCanvas` 恒白底 + 背景层）。
+- D10：大媒体库图片不再丢失（`media_names` 名集判定 + 背景图定向补读）。
+- D11：pptx / docx 文本实体还原（quick-xml `GeneralRef` 分支）。
+- D12：动画属性文本不进块（`parse_slide` a:t 上下文门控）。
+- D13：断行标点压缩 + 避头尾（`charEmWidth` 0.5em + `wrapRunsToLines` 禁则）。
+- D14：跨 run 样式保真（合并条件补 italic / bold / underline）。
+- D15：正文页选中态与缩略图同步（`data-slide-active` + 克制样式）。
 
 **Non-Goals**
 
@@ -37,6 +52,9 @@
 - 不改非圆点段落的既有 `marginLeft` / `textIndent` 行为。
 - 不为旧 mock 图表模型（无 `pointColors` / `showLegend` / `framed`）改变卡片 / 图例行为。
 - 不渲染 EMF / EMF+（协同办公 slide11 OLE Visio 预览保留 OLE 卡片 + 「用系统应用打开」入口）。
+- 不把字节缓存总预算 32MB 提高（保留预算，改用名集判定 + 按需提取）。
+- 断行不做逐字形精确度量：标点压缩 / 避头尾为 PowerPoint / WPS 默认近似，±1 字符残余差异（如 slide27「严」字位）记为已知近似，需真机确认。
+- 不改 docx 除实体还原外的任何行为（只补两处 `GeneralRef`）。
 - 不改 `openspec/specs/` 主规格。
 
 ## 决策
@@ -145,18 +163,82 @@
 - **缩略图同样处理**。
 - **验收**：computed 背景为白 + 存在背景层；e2e 用 `background:"#F2F2F2B3"` 断言视觉为 `#F6F6F6`（非 `#B2B2B3` 透出深色底）；见 anchors A-8.1..A-8.2。
 
+### D10 大媒体库图片不再丢失（media_names + 按需提取）
+
+现状：`extract_pptx_parts` 的媒体字节循环受 `MAX_PPTX_MEDIA_TOTAL_BYTES=32MB` 预算限制，按 zip 顺序读满即停；致远 COP deck（230 页 / 108MB / 365 媒体 / zip 顺序中大量 1-7MB 图片）在预算耗尽后，后续条目不进 `parts.media`。`parse_pic_shape` 用 `parts.media.contains_key(entry)` 判定存在性 → 失败 → 产 `missing-media` 诊断且 **pic 形状整体被丢弃**（slide1 封面、slide15 六图）。而 #3054 后图片改为按需加载（`resolve_pptx_image`），解析期本不需要字节。
+
+决策：
+
+- **`PptxParts` 增 `media_names`**：全量条目名集合（零字节，只读 zip central directory），不受 32MB 预算限制。
+- **`parse_pic_shape` 用名集判定存在性**：字节缺失仍产 image shape + entry（前端按需 `resolve_pptx_image`），不再产 `missing-media`；条目真缺失（名集也没有）仍报 `missing-media`。
+- **背景图定向补读**：背景图需字节做 base64，在 `extract_pptx_parts` 末尾对 master / layout / slide `<p:bg>` 引用的条目做定向补读（单文件仍限 `MAX_PPTX_MEDIA_FILE_BYTES=8MB`，不受总预算限制）。
+- **预算保留**：字节缓存总预算 32MB 不变，避免大 deck 内存膨胀。
+- **已知限制不变**：OLE EMF 预览仍为卡片。
+- **验收**：Rust 单测覆盖「字节缺失但名集存在 → 产 image + entry、无 missing-media」「条目真缺失 → 报 missing-media」「背景图引用条目被补读」；见 anchors A-9.1..A-9.3。
+
+### D11 pptx / docx 文本实体还原（quick-xml GeneralRef）
+
+现状：quick-xml 0.39 把 `&amp;` / `&gt;` 作为独立 `Event::GeneralRef` 发出；`parse_slide` 只有 Text 分支 + `Ok(_)` 静默丢弃 → 协同 deck slide29 块文本 `产品&团队` → `产品团队`、`党政->金融` → `党政-金融`，与形状文本不一致 → 画布下方幻影文本（截图实证 3 条）。同根因扩散：`docx_viewer` 两处文本收集同样丢实体（`R&amp;D` → `RD`）。旁证：xlsx_viewer 已有 GeneralRef 还原 helper（438 行）、pptx_render 自定义解析器已处理，只有这两处漏。
+
+决策：
+
+- **`parse_slide` 补 `GeneralRef` 分支**：实体还原（`amp` / `lt` / `gt` / `quot` / `apos` / 命名实体）+ 数字引用（`&#NN;` / `&#xHH;`），与 xlsx_viewer 的 helper 语义一致。
+- **`docx_viewer` 两处同补**：文本收集处补 `GeneralRef` 还原，`R&amp;D` → `R&D` 保真；其余行为不变。
+- **验收**：Rust 单测覆盖 `&amp;` / `&gt;` / 数字引用进块文本；幻影消除；见 anchors A-10.1 / A-10.3。
+
+### D12 动画属性文本不进块（a:t 上下文门控）
+
+现状：`parse_slide` 收集**所有**文本节点而非仅 `<a:t>` → 致远 deck slide14/15/17 的 `<p:timing>` 里 `<p:attrName>` 文本（`style.visibility` / `ppt_x` / `ppt_y`，slide15 实测 31+9+9 个）聚成块文本 → 画布下方 4 行垃圾串（截图 1 实证）。
+
+决策：
+
+- **a:t 上下文门控**：仅 `<a:t>` 内文本参与块聚合（含 D11 的 GeneralRef 还原）；`<p:attrName>` 等非 a:t 文本不进块。
+- **验收**：Rust 单测覆盖「含 `<p:timing>` 的 slide 不产 attrName 块文本」；见 anchors A-10.2。
+
+### D13 断行标点压缩 + 避头尾（含泪滴形路径）
+
+现状：信创 deck slide13 `中信银行（大信创）`（16pt、boxW=1929120、marL=143996）断成 `中信银行（大信创` + `）` 孤行；WPS 一行（全角标点压缩半格 8em=1625600 ≤ 1785124）。协同 deck slide42 para2 我们 3 行且 `，` 行头；WPS 2 行。另：协同 slide27 左上角泪滴形徽章路径画错（现尖角朝上居中，OOXML teardrop 尖角在右上）+ `rot=8067191`（134.45°）旋转后朝向差异。
+
+决策：
+
+- **`charEmWidth` 标点压缩**：对 U+3000-303F / U+FF01-FF60 / 弯引号 / … 压缩为 0.5em（PowerPoint / WPS 默认标点挤压近似）。
+- **`wrapRunsToLines` 避头尾**：行头禁则字符（`）` `，` 等）悬挂到前行行尾、行尾禁则字符（`（` 等）提前断行；单次回退防死循环。
+- **泪滴形 teardrop 路径**：按 OOXML preset 定义修正路径（尖角在右上），与 `rot` 旋转叠加后朝向与 WPS 一致。
+- **已知近似**：±1 字符残余差异（如 slide27「严」字位）记录为已知近似，需真机确认。
+- **验收**：单测覆盖全角标点按半格估宽（`中信银行（大信创）` 一行）、行头禁则（`）` `，` 不落行头）、行尾禁则（`（` 不落行尾）、teardrop 路径尖角位置；e2e 断行对照；见 anchors A-11.1..A-11.4。
+
+### D14 跨 run 样式保真（italic / bold / underline）
+
+现状：`wrapRunsToLines` 的 pushChar / pushSpace 合并条件只比 sizePt + color → 「中国核工业」(普通) 与「（商密）」(italic 同号同色) 合并后斜体丢失（模型里 italic:true 存在、渲染层 fontStyle 映射完好——问题只在合并）；bold / underline 同理。
+
+决策：
+
+- **合并条件补齐**：pushChar / pushSpace 合并条件补 italic / bold / underline 相等（原只比 sizePt + color）。
+- **验收**：单测覆盖「同号同色相邻 run 合并不丢斜体 / 加粗 / 下划线」；见 anchors A-12.1。
+
+### D15 正文页选中态与缩略图同步
+
+现状：缩略图已有 is-active 高亮，正文滚动流无选中指示；按快捷键翻页时右侧缩略图选中不同步。
+
+决策：
+
+- **正文 slide section 传 `active={i===activeIndex}`**：渲染 `data-slide-active` + 克制样式（低强度 outline / box-shadow，用既有 token），与缩略图选中同步。
+- **视觉锚点**：先查 design-system spec 既有选中条款，无则 `decisions.md` append 一行（ledger 部件）。
+- **数据面**：无（纯样式，无配置字段 / 存储）。
+- **验收**：见 anchors A-13.1..A-13.3。
+
 ## 数据面
 
-> 本 change **不引入新的可配置面**：`assetProtocol.scope` 是 Tauri 安全白名单（决定哪些本地路径可经 asset protocol 读取），非用户可配置字段、非数据面文件；不新增配置字段、不新增存储、不改主题 / 图标 / 菜单 / 轮盘。脚本 `cw-data-surface.sh new` 因 design / proposal / tasks 正文出现「白名单」「菜单」等关键词而命中信号，故按契约补六栏表；表中「存储 / 回滚」为「无写入」，真实改动落在规格 / 校验 / 桥接 / 消费四行。D5-D9 同样不引入配置字段 / 存储（D5 改页签 id 传递、D6 改形状分类、D7 改段落布局、D8 改图表字段与渲染、D9 改背景合成层，均无用户可配置面）。
+> 本 change **不引入新的可配置面**：`assetProtocol.scope` 是 Tauri 安全白名单（决定哪些本地路径可经 asset protocol 读取），非用户可配置字段、非数据面文件；不新增配置字段、不新增存储、不改主题 / 图标 / 菜单 / 轮盘。脚本 `cw-data-surface.sh new` 因 design / proposal / tasks 正文出现「白名单」「菜单」等关键词而命中信号，故按契约补六栏表；表中「存储 / 回滚」为「无写入」，真实改动落在规格 / 校验 / 桥接 / 消费四行。D5-D9 与 D10-D15 同样不引入配置字段 / 存储（D10 改媒体名集判定与补读、D11 改实体还原、D12 改文本门控、D13 改断行与路径、D14 改合并条件、D15 改选中态样式，均无用户可配置面）。
 
 | 落点 | 位置 | 载体/符号 | 判据 |
 |---|---|---|---|
-| 规格 | D1,D2,D3,D5,D6,D7,D8,D9 | — | 图片 asset URL + `$TEMP/**` scope / 表格单元格段落入覆盖集 / `nvGrpSpPr`·`grpSpPr` 跳过 / 隐藏图片页签不拦截方向键 / 项目符号首行单符号 + 续行对齐 / flowChart* 按形状渲染 / 图表点色·图例·边框 / 半透明背景白底合成，写入 `openspec/specs/reading/spec.md` |
-| 存储 | 无（只读，不落盘） | 无（不写用户数据、不改配置） | 不新增配置字段、不新增数据面文件；`assetProtocol.scope` 为安全白名单，非用户可配置面；D5-D9 无配置字段 / 存储 |
+| 规格 | D1,D2,D3,D5,D6,D7,D8,D9,D10,D11,D12,D13,D14,D15 | — | 图片 asset URL + `$TEMP/**` scope / 表格单元格段落入覆盖集 / `nvGrpSpPr`·`grpSpPr` 跳过 / 隐藏图片页签不拦截方向键 / 项目符号首行单符号 + 续行对齐 / flowChart* 按形状渲染 / 图表点色·图例·边框 / 半透明背景白底合成 / 大媒体库名集判定 + 背景图补读 / quick-xml 实体还原 / a:t 门控 / 标点压缩 + 避头尾 / run 合并样式保真 / 正文页选中态，写入 `openspec/specs/reading/spec.md` |
+| 存储 | 无（只读，不落盘） | 无（不写用户数据、不改配置） | 不新增配置字段、不新增数据面文件；`assetProtocol.scope` 为安全白名单，非用户可配置面；D5-D9 与 D10-D15 无配置字段 / 存储 |
 | 校验 | `src-tauri/tauri.conf.json` | `assetProtocol.scope` | scope 含 `"$TEMP/**"`；CSP `img-src` 已含 `asset:`，无需改 |
-| 桥接 | `src/components/Content/PptxViewer.tsx` / `PreviewView.tsx` / `src/lib/pptxTextLayout.ts` | `usePptxImageMap` / `shapeTexts` / `ImagePreview`·`sessionKey` / `layoutParagraphs` / `RenderTreeLines`·`Paragraphs`·`ChartNode`·`SlideCanvas` | 图片路径经 `convertFileSrc` 转 asset URL；`shapeTexts` 并入表格单元格段落；图片查看器用自有页签 id；段落圆点只在首行且预留 marL；图表点色 / 图例 / 边框 / 饼图满框；背景恒白底 + 背景层 |
-| 消费 | `src-tauri/src/pptx_render.rs` | `walk_sp_tree` / `parse_sp_shape`·`is_line_preset` / `parse_chart_xml` | 跳过 `nvGrpSpPr` / `grpSpPr`，真实未知元素仍产 `unknown-element`；flowChart* 解析为 shape、真线 preset 与 cxnSp 仍为 line；图表产出 `pointColors` / `showLegend` / `framed` |
-| 回滚 | 无（只读） | 缺省即「无此功能」 | 不写文件、不写配置；移除接线即缺省（图片回裸路径破图、表格回重复倾倒、诊断回固定 +2、隐藏图片页签回拦截方向键、圆点回每行重复且出框、flowChart* 回当成线、图表回灰扇区白卡、背景回透出深色底） |
+| 桥接 | `src/components/Content/PptxViewer.tsx` / `PreviewView.tsx` / `src/lib/pptxTextLayout.ts` / `src/styles/viewers.css` | `usePptxImageMap` / `shapeTexts` / `ImagePreview`·`sessionKey` / `layoutParagraphs`·`charEmWidth`·`wrapRunsToLines` / `RenderTreeLines`·`Paragraphs`·`ChartNode`·`SlideCanvas`·正文 slide section | 图片路径经 `convertFileSrc` 转 asset URL；`shapeTexts` 并入表格单元格段落；图片查看器用自有页签 id；段落圆点只在首行且预留 marL；图表点色 / 图例 / 边框 / 饼图满框；背景恒白底 + 背景层；标点压缩 / 避头尾 / run 合并样式；正文页 `data-slide-active` 选中态 |
+| 消费 | `src-tauri/src/pptx_render.rs` / `pptx_viewer.rs` / `docx_viewer.rs` | `walk_sp_tree` / `parse_sp_shape`·`is_line_preset` / `parse_chart_xml` / `parse_slide`·`parse_pic_shape` / `PptxParts`·`media_names`·`extract_pptx_parts` / docx 文本收集 | 跳过 `nvGrpSpPr` / `grpSpPr`，真实未知元素仍产 `unknown-element`；flowChart* 解析为 shape、真线 preset 与 cxnSp 仍为 line；图表产出 `pointColors` / `showLegend` / `framed`；`parse_slide` 补 GeneralRef + a:t 门控；`parse_pic_shape` 用 `media_names` 判定 + 背景图定向补读；docx 两处补实体还原 |
+| 回滚 | 无（只读） | 缺省即「无此功能」 | 不写文件、不写配置；移除接线即缺省（图片回裸路径破图、表格回重复倾倒、诊断回固定 +2、隐藏图片页签回拦截方向键、圆点回每行重复且出框、flowChart* 回当成线、图表回灰扇区白卡、背景回透出深色底、大媒体库回丢图、幻影文本回泄漏、斜体回丢失、标点回不压缩、选中态回无） |
 
 > 若实现中确需把 `assetProtocol.scope` 做成用户可配置（当前设计明确不做），则按 `docs/agents/data-surface.md` 补真实落点并跑 `cw-data-surface.sh new|tickets|diff`；届时本节结论作废。
 
@@ -195,3 +277,10 @@
 | 2026-12-25 | D8 图表 `pointColors` / `showLegend` / `framed` + 饼图满框 + 点色覆盖 + 条件图例 / 边框 | 协同 slide6 WPS 圆环 vs 本应用白卡；deck 有 3 个 pieChart + c:dPt + 无 legend + spPr noFill |
 | 2026-12-25 | D9 `SlideCanvas` 恒白底 + 背景层（url / linear-gradient / fillToCss） | 协同截图背景 `#B2B2B3` vs WPS `#F6F6F6`；master2 `bg1 lumMod95000 alpha70000` → `#F2F2F2B3` 叠深色底 |
 | 2026-12-25 | OLE Visio（slide11 EMF/EMF+）记为 Non-goal / 已知限制，不声称修复 | WebView 无法渲染 EMF；WPS 原生渲染；需独立 Windows 元文件渲染器，超出本 change 范围 |
+| 2026-12-25（第二轮） | D10 `PptxParts` 增 `media_names`（全量名集，零字节）；`parse_pic_shape` 用名集判定存在性；背景图定向补读；32MB 字节预算保留 | 致远 COP deck 230 页 / 108MB / 365 媒体，zip 顺序读满 32MB 即停 → slide1 封面 / slide15 六图 pic 整体丢弃 + missing-media；#3054 后图片按需加载，解析期无需字节 |
+| 2026-12-25（第二轮） | D11 `parse_slide` 补 quick-xml `GeneralRef` 分支（实体 + 数字引用）；`docx_viewer` 两处同补 | quick-xml 0.39 发 `Event::GeneralRef`，`parse_slide` 只有 Text 分支 + `Ok(_)` 静默丢弃 → 协同 slide29 `产品&团队`→`产品团队` 幻影；xlsx_viewer 438 行已有 helper、pptx_render 自定义解析器已处理，只这两处漏 |
+| 2026-12-25（第二轮） | D12 `parse_slide` 改 a:t 上下文门控（仅 `<a:t>` 内文本进块） | 致远 slide14/15/17 `<p:timing>` 的 `<p:attrName>`（style.visibility 31 / ppt_x 9 / ppt_y 9）聚成块文本 → 画布下方 4 行垃圾串 |
+| 2026-12-25（第二轮） | D13 `charEmWidth` 对全角标点压缩 0.5em + `wrapRunsToLines` 避头尾（单次回退）；泪滴形 teardrop 路径修正 | 信创 slide13 `中信银行（大信创）` 断孤行（WPS 8em=1625600 ≤ 1785124）；协同 slide42 para2 3 行 vs WPS 2 行；slide27 泪滴形尖角朝上居中 vs OOXML 尖角右上 + rot=8067191 |
+| 2026-12-25（第二轮） | D14 `wrapRunsToLines` 合并条件补齐 italic / bold / underline 相等 | 「中国核工业」(普通) 与「（商密）」(italic 同号同色) 合并后斜体丢失；模型 italic:true 存在、渲染层 fontStyle 映射完好，问题只在合并 |
+| 2026-12-25（第二轮） | D15 正文 slide section 传 `active`，渲染 `data-slide-active` + 克制样式，与缩略图选中同步 | 缩略图已有 is-active 高亮，正文滚动流无选中指示；按快捷键翻页时右侧缩略图选中不同步 |
+| 2026-12-25（第二轮） | 断行 ±1 字符残余差异（如 slide27「严」字位）记为已知近似，需真机确认；OLE EMF 维持已知限制 | 标点压缩 / 避头尾为 PowerPoint / WPS 默认近似，非逐字形精确度量 |

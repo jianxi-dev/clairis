@@ -19,10 +19,43 @@ export const EMU_PER_PT = 12_700;
 /** normAutofit 收缩下限（百分比）。 */
 export const MIN_FONT_SCALE_PCT = 25;
 
-/** 单字符 em 宽度：CJK / 全角 1.0，ASCII 半角 0.5（控制符 / 空白按 0）。 */
+/** 行头禁则：闭区间标点，断行点落在其上时悬挂于上行行尾，不另起一行。 */
+const LINE_HEAD_FORBIDDEN = new Set([
+  "）", "】", "」", "』", "〉", "》", "］", "，", "。", "、", "；", "：",
+  "？", "！", "…", "％", "”", "’",
+]);
+
+/** 行尾禁则：开区间标点 / 左引号，不得留在行尾，断点前移到其之前。 */
+const LINE_TAIL_FORBIDDEN = new Set([
+  "（", "【", "「", "『", "〈", "《", "［", "“", "‘",
+]);
+
+/**
+ * 全角标点压缩（D12）：PowerPoint / WPS 默认把全角标点压到半格。
+ * 只压标点，不压全角字母数字（Ａ-Ｚ / ０-９ 仍占一格）。
+ * `—`（U+2014 破折号）按 1em 保留：其语义是占满一格的长划，压缩会让
+ * 连续破折号严重偏窄；取舍在此注明。
+ */
+function isCompressedPunct(code: number): boolean {
+  if (code >= 0x3000 && code <= 0x303f) return true; // 、。〃〈〉《》「」『』【】〔〕
+  if (code === 0xff08 || code === 0xff09) return true; // （）
+  if (code === 0xff0c || code === 0xff0e) return true; // ，．
+  if (code === 0xff1a || code === 0xff1b) return true; // ：；
+  if (code === 0xff1f || code === 0xff01) return true; // ？！
+  if (code === 0xff05) return true; // ％
+  return code === 0x2018 || code === 0x2019 || code === 0x201c || code === 0x201d;
+}
+
+/**
+ * 单字符 em 宽度：CJK / 全角 1.0，ASCII 半角 0.5（控制符 / 空白按 0）。
+ * 标点压缩后，全角标点按 0.5em（见 isCompressedPunct）。
+ */
 export function charEmWidth(ch: string): number {
   if (ch === "\t" || ch === "\n" || ch === "\r") return 0;
   const code = ch.codePointAt(0) ?? 0;
+  if (isCompressedPunct(code)) return 0.5;
+  // U+2014 破折号：语义为占满一格的长划，不压缩。
+  if (code === 0x2014) return 1;
   if (code >= 0x2e80) return 1;
   return 0.5;
 }
@@ -76,16 +109,59 @@ export function wrapRunsToLines(
   let wordEmu = 0;
   let wordRun: PptxRenderRun = { text: "" };
 
+  const EPS = 1;
+  const fits = (w: number): boolean => w <= boxWEmu + EPS;
+
+  const appendToLine = (
+    target: PptxRenderRun[],
+    run: PptxRenderRun,
+    ch: string,
+  ): void => {
+    const last = target[target.length - 1];
+    if (
+      last &&
+      last.sizePt === run.sizePt &&
+      last.color === run.color &&
+      last.italic === run.italic &&
+      last.bold === run.bold &&
+      last.underline === run.underline
+    ) {
+      target[target.length - 1] = { ...last, text: last.text + ch };
+    } else {
+      target.push({ ...run, text: ch });
+    }
+  };
+
+  /**
+   * 避头尾（D12）：断点前一字符是「行尾禁则」（开括号 / 开引号）时，
+   * 把断点前移到该字符之前——该行末字符随断行进入新行首。
+   * 只在断点处回退一次，不逐字回溯（避免死循环）。
+   */
   const breakLine = (): void => {
-    if (current.length > 0) {
+    if (current.length === 0) return;
+    const last = current[current.length - 1];
+    const prev = last.text[last.text.length - 1];
+    if (prev && LINE_TAIL_FORBIDDEN.has(prev)) {
+      const rest = last.text.slice(0, -1);
+      if (rest) current[current.length - 1] = { ...last, text: rest };
+      else current.pop();
+      lines.push(current);
+      // 回退字符随断行进入新行首，其宽度必须计入新行，否则后续断行
+      // 会以为新行是空的而少算一格（D12 行尾禁则）。
+      const sizePt = last.sizePt ?? 18;
+      current = [{ ...last, text: prev }];
+      width = charEmWidth(prev) * sizePt * EMU_PER_PT;
+    } else {
       lines.push(current);
       current = [];
       width = 0;
     }
   };
 
-  const EPS = 1;
-  const fits = (w: number): boolean => w <= boxWEmu + EPS;
+  /**
+   * 把已累积的半角词推进当前行（词优先断行）。词内不含全角字符，
+   * 故不涉及避头尾；仅按宽度断行。
+   */
   const flushWord = (): void => {
     if (!word) return;
     if (!fits(width + wordEmu) && current.length > 0) breakLine();
@@ -98,27 +174,30 @@ export function wrapRunsToLines(
   const pushSpace = (run: PptxRenderRun): void => {
     const w = 0.5 * (run.sizePt ?? 18) * EMU_PER_PT;
     if (!fits(width + w) && current.length > 0) return;
-    const last = current[current.length - 1];
-    if (last && last.sizePt === run.sizePt && last.color === run.color) {
-      current[current.length - 1] = { ...last, text: last.text + " " };
-    } else {
-      current.push({ ...run, text: " " });
-    }
+    appendToLine(current, run, " ");
     width += w;
   };
 
+  /**
+   * 逐字推进（全角 + 压缩标点）：标点压缩后 ，。等宽 0.5em，与半角字母
+   * 同宽，若混进词里就永远不会触发避头尾。故凡是「压缩标点」或「全角」，
+   * 都逐字走这里，才能判定行头 / 行尾禁则。
+   */
   const pushChar = (run: PptxRenderRun, ch: string, em: number): void => {
     const sizePt = run.sizePt ?? 18;
     const w = em * sizePt * EMU_PER_PT;
-    if (!fits(width + w) && current.length > 0) breakLine();
-    const last = current[current.length - 1];
-    if (last && last.sizePt === sizePt && last.color === run.color) {
-      current[current.length - 1] = { ...last, text: last.text + ch };
-    } else {
-      current.push({ ...run, text: ch });
+    const overflow = !fits(width + w) && current.length > 0;
+    // 行头禁则：本字符装不下时悬挂到当前行行尾（WPS/PPT 行为），再断行；
+    // 装得下就正常入行，不强制断行——否则每遇标点就断，行数虚高。
+    if (overflow && LINE_HEAD_FORBIDDEN.has(ch)) {
+      appendToLine(current, run, ch);
+      breakLine();
+      return;
     }
+    if (overflow) breakLine();
+    appendToLine(current, run, ch);
     width += w;
-  };
+  }
 
   for (const run of normalized) {
     for (const hard of splitHardLines([run])) {
@@ -126,7 +205,11 @@ export function wrapRunsToLines(
         wordRun = { ...piece, text: "" };
         for (const ch of piece.text) {
           const em = charEmWidth(ch);
-          if (em >= 1) {
+          const code = ch.codePointAt(0) ?? 0;
+          // 全角（含破折号）与压缩标点逐字推进：标点压缩后与半角同宽，
+          // 若并入词中就永远不会触发避头尾（D12）。
+          const perChar = em >= 1 || isCompressedPunct(code);
+          if (perChar) {
             flushWord();
             pushChar(piece, ch, em);
           } else if (ch === " ") {

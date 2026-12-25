@@ -1,7 +1,7 @@
 # 验收锚点 — pptx-real-device-fixes
 
-> 本 change 由用户 2026-12-24 / 2026-12-25 真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的源码事实（2026-12-24 / 2026-12-25）、用户真机反馈与显式设计决策（design.md D1–D9）。断言含具体期望值与来源。
-> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 轮次五条 ADDED Requirement。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
+> 本 change 由用户 2026-12-24 / 2026-12-25（含第二轮）真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的源码事实（2026-12-24 / 2026-12-25）、用户真机反馈与显式设计决策（design.md D1–D15）。断言含具体期望值与来源。
+> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
 
 ## R-1 pptx 内嵌图片在桌面端可见（对应 spec：pptx 内嵌图片在桌面端可见）
 
@@ -84,3 +84,52 @@
 |---|---|---|---|---|
 | A-8.1 | exact | 画布底色取不透明白；不透明背景直接作底色 | `SlideCanvas` SHALL 在半透明（带 alpha）背景时设 `backgroundColor:"#FFFFFF"`，SHALL 在不透明背景时直接以该色为 `backgroundColor`，SHALL NOT 为不透明背景铺 `linear-gradient` 层 | 实测:probe;决策:D9 |
 | A-8.2 | state-machine | 半透明背景合成正确 | 有 `backgroundImage` 时 SHALL 用 `url(...)` 背景层；渐变 fill SHALL 用 `fillToCss`；半透明实色背景 SHALL 用 `linear-gradient(color,color)` 叠在白底上；`background:"#F2F2F2B3"` 合成后视觉 SHALL 为 `#F6F6F6`（WPS 一致），SHALL NOT 为 `#B2B2B3`（透出深色底）；缩略图同样适用 | 实测:probe;决策:D9 |
+
+## R-9 pptx 大媒体库图片不再丢失（media_names + 按需提取）
+
+`PptxParts` 增全量条目名集合；`parse_pic_shape` 用名集判定存在性（字节缺失仍产 image + entry、无 `missing-media`）；背景图定向补读；条目真缺失仍报 `missing-media`。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-9.1 | state-machine | 名集判定存在性 | `parse_pic_shape` SHALL 用 `PptxParts.media_names`（全量条目名集合，零字节，不受 `MAX_PPTX_MEDIA_TOTAL_BYTES=32MB` 预算限制）判定条目存在性；字节缺失但名集存在时 SHALL 仍产 image shape + entry（前端按需 `resolve_pptx_image`），SHALL NOT 产 `missing-media` 诊断、SHALL NOT 丢弃 pic 形状（致远 COP deck 230 页 / 108MB / 365 媒体，slide1 封面 / slide15 六图） | 实测:probe;决策:D10 |
+| A-9.2 | state-machine | 背景图定向补读 | `extract_pptx_parts` 末尾 SHALL 对 master / layout / slide `<p:bg>` 引用的条目做定向补读（需字节做 base64），单文件仍限 `MAX_PPTX_MEDIA_FILE_BYTES=8MB`，不受总预算限制；字节缓存总预算 32MB SHALL 保留 | 实测:probe;决策:D10 |
+| A-9.3 | state-machine | 条目真缺失仍报 missing-media | 条目名不在 `media_names`（真缺失）时 SHALL 仍产 `missing-media` 诊断，SHALL NOT 静默丢失 | 决策:D10 |
+
+## R-10 pptx / docx 文本实体与动画属性不再泄漏
+
+`parse_slide` 补 quick-xml `GeneralRef` 分支（实体 + 数字引用）；改 a:t 上下文门控（仅 `<a:t>` 内文本进块）；`docx_viewer` 两处同补实体还原。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-10.1 | state-machine | 实体进块文本（幻影消除） | `parse_slide` SHALL 处理 quick-xml 0.39 的 `Event::GeneralRef`（`amp` / `lt` / `gt` / `quot` / `apos` / 命名实体 + 数字引用 `&#NN;` / `&#xHH;`），使协同 deck slide29 的 `产品&团队` / `党政->金融` 保真进块文本，SHALL NOT 因 `Ok(_)` 静默丢弃而产出 `产品团队` / `党政-金融` 幻影文本 | 实测:probe;决策:D11 |
+| A-10.2 | state-machine | 非 a:t 文本不进块 | `parse_slide` SHALL 只做 a:t 上下文门控——仅 `<a:t>` 内文本（含 GeneralRef 还原）参与块聚合；致远 deck slide14/15/17 `<p:timing>` 的 `<p:attrName>` 文本（`style.visibility` / `ppt_x` / `ppt_y`，slide15 实测 31+9+9 个）SHALL NOT 聚成块文本（画布下方 4 行垃圾串消除） | 实测:probe;决策:D12 |
+| A-10.3 | state-machine | docx 实体保真 | `docx_viewer` 两处文本收集 SHALL 补 `GeneralRef` 还原，使 `R&amp;D` 保真为 `R&D`；其余行为 SHALL 不变 | 实测:probe;决策:D11 |
+
+## R-11 pptx 断行标点压缩与避头尾
+
+`charEmWidth` 对全角标点压缩 0.5em；`wrapRunsToLines` 加避头尾；泪滴形 teardrop 路径修正。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-11.1 | exact | 全角标点按半格估宽 | `charEmWidth` SHALL 对 U+3000-303F / U+FF01-FF60 / 弯引号 / … 压缩为 0.5em；信创 deck slide13 `中信银行（大信创）`（16pt、boxW=1929120、marL=143996）SHALL 一行（8em=1625600 ≤ 1785124），SHALL NOT 断成 `中信银行（大信创` + `）` 孤行 | 实测:probe;决策:D13 |
+| A-11.2 | state-machine | 行头禁则 | `wrapRunsToLines` SHALL 让行头禁则字符（`）` `，` 等）悬挂到前行行尾，SHALL NOT 落在行头（协同 deck slide42 para2 `，` 不落行头） | 实测:probe;决策:D13 |
+| A-11.3 | state-machine | 行尾禁则 | `wrapRunsToLines` SHALL 让行尾禁则字符（`（` 等）提前断行，SHALL NOT 落在行尾；单次回退防死循环 | 实测:probe;决策:D13 |
+| A-11.4 | exact | 泪滴形 teardrop 路径 | teardrop preset 路径 SHALL 按 OOXML 定义（尖角在右上），与 `rot=8067191`（=134.45°）旋转叠加后朝向 SHALL 与 WPS 一致（协同 slide27 左上角徽章），SHALL NOT 尖角朝上居中成不规则团块 | 实测:probe;决策:D13 |
+
+## R-12 pptx 跨 run 样式保真（italic / bold / underline）
+
+`wrapRunsToLines` 的合并条件补齐 italic / bold / underline 相等。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-12.1 | state-machine | 合并不丢样式 | `wrapRunsToLines` 的 pushChar / pushSpace 合并条件 SHALL 补齐 italic / bold / underline 相等（原只比 sizePt + color）；「中国核工业」(普通) 与「（商密）」(italic 同号同色) 合并后 SHALL 保真斜体，bold / underline 同理 | 实测:probe;决策:D14 |
+
+## R-13 pptx 正文页选中态与缩略图同步
+
+正文 slide section 传 `active`，渲染 `data-slide-active` + 克制样式，与缩略图选中同步。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-13.1 | exact | 活动页有 data-slide-active + 克制样式 | 正文活动页 slide section SHALL 带 `data-slide-active`，样式 SHALL 为低强度 outline / box-shadow（用既有 token，不抢眼），SHALL NOT 用高饱和 / 大面积色块 | 决策:D15 |
+| A-13.2 | state-machine | 翻页（含键盘）同步 | 翻页（含快捷键）时正文 `data-slide-active` 与右侧缩略图 is-active SHALL 同步指向同一页 | 决策:D15 |
+| A-13.3 | state-machine | 非活动页无该状态 | 非活动页 slide section SHALL NOT 带 `data-slide-active` | 决策:D15 |

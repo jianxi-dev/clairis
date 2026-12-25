@@ -2047,6 +2047,7 @@ function TextSlideFallback({ slide }: { slide: PptxSlide }) {
 function StructuredSlide({
   slide,
   index,
+  active,
   onOpenMedia,
   onOpenOle,
   slideRef,
@@ -2054,6 +2055,7 @@ function StructuredSlide({
 }: {
   slide: PptxSlide;
   index: number;
+  active: boolean;
   onOpenMedia?: (shape: PptxShape) => void;
   onOpenOle?: (ole: PptxOle) => void;
   slideRef: (node: HTMLElement | null) => void;
@@ -2062,10 +2064,11 @@ function StructuredSlide({
   const { title, blocks } = uncoveredSlideText(slide);
   return (
     <section
-      className="pptx-slide pptx-slide-structured"
+      className={`pptx-slide pptx-slide-structured${active ? " pptx-slide-active" : ""}`}
       data-testid="pptx-slide"
       ref={slideRef}
       data-slide-index={index}
+      data-slide-active={active ? "true" : undefined}
     >
       <div className="pptx-slide-number" aria-hidden="true">
         {index + 1}
@@ -2892,6 +2895,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     key={i}
                     slide={slide}
                     index={i}
+                    active={i === activeIndex}
                     onOpenMedia={openMedia}
                     onOpenOle={openOle}
                     imageSrcMap={imageSrcMap}

@@ -281,6 +281,39 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
     });
   });
 
+  it("正文页选中态：第 N 页 section 带 data-slide-active，翻页后同步（D14）", async () => {
+    invokeMock.mockResolvedValue(STRUCTURED);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/real.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide"]'),
+      ).toHaveLength(2);
+    });
+    const activeSections = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>('[data-testid="pptx-slide"]'),
+      ).filter((el) => el.dataset.slideActive === "true");
+    expect(activeSections()).toHaveLength(1);
+    expect(activeSections()[0].dataset.slideIndex).toBe("0");
+    // 缩略图选中态同步（既有行为不变）。
+    expect(
+      container.querySelectorAll(".pptx-thumbnail.is-active"),
+    ).toHaveLength(1);
+
+    getByTestId("pptx-next").click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 2 页");
+    });
+    const after = activeSections();
+    expect(after).toHaveLength(1);
+    expect(after[0].dataset.slideIndex).toBe("1");
+    expect(
+      container.querySelectorAll(".pptx-thumbnail.is-active"),
+    ).toHaveLength(1);
+  });
+
   it("preview-scale 放大 .pptx-slides，工具条缩放值同步更新", async () => {
     invokeMock.mockResolvedValue(STRUCTURED);
     const { container } = render(<PptxViewer filePath="/tmp/real.pptx" />);

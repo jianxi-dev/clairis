@@ -186,4 +186,19 @@ describe("几何正确性抽样", () => {
     // 10 个 L 段（外 + 内交替）
     expect(d?.match(/ L /g)?.length).toBe(9);
   });
+
+  it("teardrop 尖角在右上 (1,0)，含大弧段", () => {
+    const d = presetGeometrySvgPath("teardrop", 1000, 1000);
+    expect(d?.startsWith("M 500.00 0.00 L 1000.00 0.00 L 1000.00 500.00 A")).toBe(
+      true,
+    );
+    expect(d).toContain(" A 500.00 500.00 0 1 1");
+    expect(d).not.toMatch(BAD_TOKEN);
+  });
+
+  it("tear 别名与 teardrop 同路径", () => {
+    expect(presetGeometrySvgPath("tear", 1000, 1000)).toBe(
+      presetGeometrySvgPath("teardrop", 1000, 1000),
+    );
+  });
 });

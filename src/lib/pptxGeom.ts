@@ -517,7 +517,8 @@ export function presetGeometrySvgPath(
       ].join(" ");
     case "tear":
     case "teardrop":
-      return `M ${P(0.5, 0, w, h)} C ${P(0.8, 0.3, w, h)} ${P(1, 0.55, w, h)} ${P(1, 0.7, w, h)} A ${P(0.5, 0.5, w, h)} 0 0 1 ${P(0, 0.7, w, h)} C ${P(0, 0.55, w, h)} ${P(0.2, 0.3, w, h)} ${P(0.5, 0, w, h)} Z`;
+      // OOXML teardrop：圆的右上象限被两条直线取代，尖角在包围盒右上角 (1,0)。
+      return `M ${P(0.5, 0, w, h)} L ${P(1, 0, w, h)} L ${P(1, 0.5, w, h)} A ${(0.5 * w).toFixed(2)} ${(0.5 * h).toFixed(2)} 0 1 1 ${P(0.5, 0, w, h)} Z`;
     case "wave":
       return `M ${P(0, 0.5, w, h)} C ${P(0.15, 0.2, w, h)} ${P(0.3, 0.8, w, h)} ${P(0.5, 0.5, w, h)} C ${P(0.7, 0.2, w, h)} ${P(0.85, 0.8, w, h)} ${P(1, 0.5, w, h)} L ${P(1, 0.7, w, h)} C ${P(0.85, 1, w, h)} ${P(0.7, 0.4, w, h)} ${P(0.5, 0.7, w, h)} C ${P(0.3, 1, w, h)} ${P(0.15, 0.4, w, h)} ${P(0, 0.7, w, h)} Z`;
     case "doublewave":

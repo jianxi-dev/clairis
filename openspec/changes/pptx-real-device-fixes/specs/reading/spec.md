@@ -151,3 +151,93 @@ pptx 内嵌图片的本地缓存路径（`resolve_pptx_image` 返回的临时目
 
 - **WHEN** 渲染 `background:"#F2F2F2B3"` 的幻灯片（含缩略图）
 - **THEN** SHALL 存在背景层（`url(...)` / `linear-gradient(color,color)` / `fillToCss`），合成后视觉 SHALL 为 `#F6F6F6`，SHALL NOT 为 `#B2B2B3`
+
+### Requirement: pptx 大媒体库图片不再丢失（media_names + 按需提取）
+
+`PptxParts` SHALL 增全量条目名集合 `media_names`（零字节，读 zip central directory，不受 `MAX_PPTX_MEDIA_TOTAL_BYTES=32MB` 预算限制）。`parse_pic_shape` SHALL 用名集判定条目存在性：字节缺失但名集存在时仍产 image shape + entry（前端按需 `resolve_pptx_image`），SHALL NOT 产 `missing-media` 诊断、SHALL NOT 丢弃 pic 形状。`extract_pptx_parts` 末尾 SHALL 对 master / layout / slide `<p:bg>` 引用的条目做定向补读（需字节做 base64，单文件仍限 `MAX_PPTX_MEDIA_FILE_BYTES=8MB`，不受总预算限制）；字节缓存总预算 32MB SHALL 保留。条目真缺失（名集也没有）时 SHALL 仍产 `missing-media` 诊断。
+
+#### Scenario: 名集判定存在性
+
+- **WHEN** 打开一份大媒体库 deck（如致远 COP-A8 230 页 / 108MB / 365 媒体，zip 顺序中大量 1-7MB 图片），媒体字节预算在 zip 顺序中读满 32MB 即停
+- **THEN** 后续条目（如 slide1 封面、slide15 六图）SHALL 仍产 image shape + entry，SHALL NOT 产 `missing-media`、SHALL NOT 因 `contains_key` 失败而丢弃 pic 形状
+
+#### Scenario: 背景图定向补读
+
+- **WHEN** master / layout / slide 的 `<p:bg>` 引用某媒体条目而该条目未在字节预算内
+- **THEN** `extract_pptx_parts` SHALL 在末尾对该条目定向补读（单文件 ≤ 8MB），使背景图可产 base64；字节缓存总预算 SHALL 仍为 32MB
+
+#### Scenario: 条目真缺失仍报 missing-media
+
+- **WHEN** 某 pic 条目名不在 `media_names`（真缺失）
+- **THEN** SHALL 仍产 `missing-media` 诊断，SHALL NOT 静默丢失
+
+### Requirement: pptx / docx 文本实体与动画属性不再泄漏
+
+`parse_slide` SHALL 处理 quick-xml 0.39 的 `Event::GeneralRef`（实体还原 `amp` / `lt` / `gt` / `quot` / `apos` / 命名实体 + 数字引用 `&#NN;` / `&#xHH;`），使 `&amp;` / `&gt;` 等保真进块文本，SHALL NOT 因 `Ok(_)` 静默丢弃而产出幻影文本。`parse_slide` SHALL 只做 a:t 上下文门控——仅 `<a:t>` 内文本（含 GeneralRef 还原）参与块聚合，`<p:attrName>` 等非 a:t 文本 SHALL NOT 聚成块文本。`docx_viewer` 两处文本收集 SHALL 补 `GeneralRef` 还原（`R&amp;D` → `R&D` 保真），其余行为 SHALL 不变。
+
+#### Scenario: 实体进块文本（幻影消除）
+
+- **WHEN** 解析含 `&amp;` / `&gt;` 的 slide（如协同 deck slide29 `产品&团队` / `党政->金融`）
+- **THEN** 块文本 SHALL 保真为 `产品&团队` / `党政->金融`，SHALL NOT 产出 `产品团队` / `党政-金融` 幻影文本
+
+#### Scenario: 非 a:t 文本不进块
+
+- **WHEN** 解析含 `<p:timing>` 的 slide（如致远 deck slide14/15/17，slide15 `<p:attrName>` 实测 style.visibility=31 / ppt_x=9 / ppt_y=9）
+- **THEN** `<p:attrName>` 文本 SHALL NOT 聚成块文本（画布下方 4 行垃圾串消除）
+
+#### Scenario: docx 实体保真
+
+- **WHEN** 解析含 `R&amp;D` 的 docx
+- **THEN** 文本 SHALL 保真为 `R&D`；其余行为 SHALL 不变
+
+### Requirement: pptx 断行标点压缩与避头尾
+
+`charEmWidth` SHALL 对 U+3000-303F / U+FF01-FF60 / 弯引号 / … 压缩为 0.5em（PowerPoint / WPS 默认标点挤压近似）。`wrapRunsToLines` SHALL 加避头尾：行头禁则字符（`）` `，` 等）悬挂到前行行尾、行尾禁则字符（`（` 等）提前断行；单次回退防死循环。teardrop preset 路径 SHALL 按 OOXML 定义（尖角在右上），与 `rot` 旋转叠加后朝向与 WPS 一致。±1 字符残余差异为已知近似，需真机确认。
+
+#### Scenario: 全角标点按半格估宽
+
+- **WHEN** 断行含全角标点的文本（如信创 deck slide13 `中信银行（大信创）`，16pt、boxW=1929120、marL=143996）
+- **THEN** 全角标点 SHALL 按 0.5em 估宽（8em=1625600 ≤ 1785124），SHALL 一行显示，SHALL NOT 断成 `中信银行（大信创` + `）` 孤行
+
+#### Scenario: 行头禁则
+
+- **WHEN** 断行后某视觉行行头为禁则字符（如协同 deck slide42 para2 的 `，`）
+- **THEN** 该字符 SHALL 悬挂到前行行尾，SHALL NOT 落在行头
+
+#### Scenario: 行尾禁则
+
+- **WHEN** 断行后某视觉行行尾为禁则字符（如 `（`）
+- **THEN** 该字符 SHALL 提前断行，SHALL NOT 落在行尾
+
+#### Scenario: 泪滴形 teardrop 路径
+
+- **WHEN** 渲染 `prst=teardrop` 的形状（如协同 slide27 左上角徽章，`rot=8067191` = 134.45°）
+- **THEN** 路径 SHALL 尖角在右上（OOXML 定义），旋转后朝向 SHALL 与 WPS 一致，SHALL NOT 尖角朝上居中成不规则团块
+
+### Requirement: pptx 跨 run 样式保真（italic / bold / underline）
+
+`wrapRunsToLines` 的 pushChar / pushSpace 合并条件 SHALL 补齐 italic / bold / underline 相等（原只比 sizePt + color）。同号同色相邻 run 合并后 SHALL 保真斜体 / 加粗 / 下划线（如「中国核工业」普通与「（商密）」italic 同号同色合并后斜体不丢）。
+
+#### Scenario: 合并不丢样式
+
+- **WHEN** 相邻 run 同号同色但样式不同（如普通 + italic）并满足合并条件
+- **THEN** 合并后 SHALL 保真 italic / bold / underline，SHALL NOT 丢失样式
+
+### Requirement: pptx 正文页选中态与缩略图同步
+
+正文 slide section SHALL 传 `active={i===activeIndex}` 并渲染 `data-slide-active` + 克制样式（低强度 outline / box-shadow，用既有 token，不抢眼），与缩略图 is-active 选中同步。翻页（含快捷键）时二者 SHALL 同步指向同一页；非活动页 SHALL NOT 带 `data-slide-active`。
+
+#### Scenario: 活动页有 data-slide-active + 克制样式
+
+- **WHEN** 正文滚动流渲染活动页
+- **THEN** 活动页 slide section SHALL 带 `data-slide-active`，样式 SHALL 为低强度 outline / box-shadow（既有 token），SHALL NOT 用高饱和 / 大面积色块
+
+#### Scenario: 翻页（含键盘）同步
+
+- **WHEN** 翻页（含快捷键）切换活动页
+- **THEN** 正文 `data-slide-active` 与右侧缩略图 is-active SHALL 同步指向同一页
+
+#### Scenario: 非活动页无该状态
+
+- **WHEN** 渲染非活动页
+- **THEN** slide section SHALL NOT 带 `data-slide-active`

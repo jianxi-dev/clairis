@@ -1602,7 +1602,9 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
         .or_else(|| blip.attr("r:link"))
         .or_else(|| blip.attr("link"))?;
     let entry = ctx.rels.get(embed)?;
-    if !ctx.parts.media.contains_key(entry) {
+    // 存在性判据用 media_names（零字节名集）而非 media 字节缓存：图片按需加载，
+    // 解析期不需要字节；32MB 预算截断的后段条目仍在名集内（D10）。
+    if !ctx.parts.media_names.contains(entry) {
         let c_nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("cNvPr"));
         ctx.diagnose_at(
             "missing-media",

@@ -230,6 +230,134 @@
           "source": "实测:probe;决策:D9"
         }
       ]
+    },
+    {
+      "id": "R-9",
+      "text": "pptx 大媒体库图片不再丢失（media_names + 按需提取）",
+      "anchors": [
+        {
+          "id": "A-9.1",
+          "claim": "名集判定存在性",
+          "kind": "state-machine",
+          "assert": "`parse_pic_shape` SHALL 用 `PptxParts.media_names`（全量条目名集合，零字节，不受 `MAX_PPTX_MEDIA_TOTAL_BYTES=32MB` 预算限制）判定条目存在性；字节缺失但名集存在时 SHALL 仍产 image shape + entry（前端按需 `resolve_pptx_image`），SHALL NOT 产 `missing-media` 诊断、SHALL NOT 丢弃 pic 形状（致远 COP deck 230 页 / 108MB / 365 媒体，slide1 封面 / slide15 六图）",
+          "source": "实测:probe;决策:D10"
+        },
+        {
+          "id": "A-9.2",
+          "claim": "背景图定向补读",
+          "kind": "state-machine",
+          "assert": "`extract_pptx_parts` 末尾 SHALL 对 master / layout / slide `<p:bg>` 引用的条目做定向补读（需字节做 base64），单文件仍限 `MAX_PPTX_MEDIA_FILE_BYTES=8MB`，不受总预算限制；字节缓存总预算 32MB SHALL 保留",
+          "source": "实测:probe;决策:D10"
+        },
+        {
+          "id": "A-9.3",
+          "claim": "条目真缺失仍报 missing-media",
+          "kind": "state-machine",
+          "assert": "条目名不在 `media_names`（真缺失）时 SHALL 仍产 `missing-media` 诊断，SHALL NOT 静默丢失",
+          "source": "决策:D10"
+        }
+      ]
+    },
+    {
+      "id": "R-10",
+      "text": "pptx / docx 文本实体与动画属性不再泄漏",
+      "anchors": [
+        {
+          "id": "A-10.1",
+          "claim": "实体进块文本（幻影消除）",
+          "kind": "state-machine",
+          "assert": "`parse_slide` SHALL 处理 quick-xml 0.39 的 `Event::GeneralRef`（`amp` / `lt` / `gt` / `quot` / `apos` / 命名实体 + 数字引用 `&#NN;` / `&#xHH;`），使协同 deck slide29 的 `产品&团队` / `党政->金融` 保真进块文本，SHALL NOT 因 `Ok(_)` 静默丢弃而产出 `产品团队` / `党政-金融` 幻影文本",
+          "source": "实测:probe;决策:D11"
+        },
+        {
+          "id": "A-10.2",
+          "claim": "非 a:t 文本不进块",
+          "kind": "state-machine",
+          "assert": "`parse_slide` SHALL 只做 a:t 上下文门控——仅 `<a:t>` 内文本（含 GeneralRef 还原）参与块聚合；致远 deck slide14/15/17 `<p:timing>` 的 `<p:attrName>` 文本（`style.visibility` / `ppt_x` / `ppt_y`，slide15 实测 31+9+9 个）SHALL NOT 聚成块文本（画布下方 4 行垃圾串消除）",
+          "source": "实测:probe;决策:D12"
+        },
+        {
+          "id": "A-10.3",
+          "claim": "docx 实体保真",
+          "kind": "state-machine",
+          "assert": "`docx_viewer` 两处文本收集 SHALL 补 `GeneralRef` 还原，使 `R&amp;D` 保真为 `R&D`；其余行为 SHALL 不变",
+          "source": "实测:probe;决策:D11"
+        }
+      ]
+    },
+    {
+      "id": "R-11",
+      "text": "pptx 断行标点压缩与避头尾",
+      "anchors": [
+        {
+          "id": "A-11.1",
+          "claim": "全角标点按半格估宽",
+          "kind": "exact",
+          "assert": "`charEmWidth` SHALL 对 U+3000-303F / U+FF01-FF60 / 弯引号 / … 压缩为 0.5em；信创 deck slide13 `中信银行（大信创）`（16pt、boxW=1929120、marL=143996）SHALL 一行（8em=1625600 ≤ 1785124），SHALL NOT 断成 `中信银行（大信创` + `）` 孤行",
+          "source": "实测:probe;决策:D13"
+        },
+        {
+          "id": "A-11.2",
+          "claim": "行头禁则",
+          "kind": "state-machine",
+          "assert": "`wrapRunsToLines` SHALL 让行头禁则字符（`）` `，` 等）悬挂到前行行尾，SHALL NOT 落在行头（协同 deck slide42 para2 `，` 不落行头）",
+          "source": "实测:probe;决策:D13"
+        },
+        {
+          "id": "A-11.3",
+          "claim": "行尾禁则",
+          "kind": "state-machine",
+          "assert": "`wrapRunsToLines` SHALL 让行尾禁则字符（`（` 等）提前断行，SHALL NOT 落在行尾；单次回退防死循环",
+          "source": "实测:probe;决策:D13"
+        },
+        {
+          "id": "A-11.4",
+          "claim": "泪滴形 teardrop 路径",
+          "kind": "exact",
+          "assert": "teardrop preset 路径 SHALL 按 OOXML 定义（尖角在右上），与 `rot=8067191`（=134.45°）旋转叠加后朝向 SHALL 与 WPS 一致（协同 slide27 左上角徽章），SHALL NOT 尖角朝上居中成不规则团块",
+          "source": "实测:probe;决策:D13"
+        }
+      ]
+    },
+    {
+      "id": "R-12",
+      "text": "pptx 跨 run 样式保真（italic / bold / underline）",
+      "anchors": [
+        {
+          "id": "A-12.1",
+          "claim": "合并不丢样式",
+          "kind": "state-machine",
+          "assert": "`wrapRunsToLines` 的 pushChar / pushSpace 合并条件 SHALL 补齐 italic / bold / underline 相等（原只比 sizePt + color）；「中国核工业」(普通) 与「（商密）」(italic 同号同色) 合并后 SHALL 保真斜体，bold / underline 同理",
+          "source": "实测:probe;决策:D14"
+        }
+      ]
+    },
+    {
+      "id": "R-13",
+      "text": "pptx 正文页选中态与缩略图同步",
+      "anchors": [
+        {
+          "id": "A-13.1",
+          "claim": "活动页有 data-slide-active + 克制样式",
+          "kind": "exact",
+          "assert": "正文活动页 slide section SHALL 带 `data-slide-active`，样式 SHALL 为低强度 outline / box-shadow（用既有 token，不抢眼），SHALL NOT 用高饱和 / 大面积色块",
+          "source": "决策:D15"
+        },
+        {
+          "id": "A-13.2",
+          "claim": "翻页（含键盘）同步",
+          "kind": "state-machine",
+          "assert": "翻页（含快捷键）时正文 `data-slide-active` 与右侧缩略图 is-active SHALL 同步指向同一页",
+          "source": "决策:D15"
+        },
+        {
+          "id": "A-13.3",
+          "claim": "非活动页无该状态",
+          "kind": "state-machine",
+          "assert": "非活动页 slide section SHALL NOT 带 `data-slide-active`",
+          "source": "决策:D15"
+        }
+      ]
     }
   ]
 }

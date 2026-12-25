@@ -745,6 +745,15 @@
   border-bottom: 0;
 }
 
+/* 正文页选中态（D14）：与右侧缩略图选中同步，强度刻意低于缩略图
+ * （缩略图是 --app-accent 实边 + soft 底；正文页只描边 + 轻阴影）。 */
+.pptx-slide-active {
+  outline: 0.0625rem solid var(--app-accent-soft);
+  outline-offset: 0.25rem;
+  border-radius: var(--viewer-radius);
+  box-shadow: var(--shadow-card);
+}
+
 /* 结构化页的标题 / 文本块条（#3012）：画布上方标题、下方正文，需与画布留白。 */
 .pptx-slide-structured .pptx-title {
   margin-top: 0.8em;

@@ -8,7 +8,7 @@
 //! 三条 `MAX_ZIP_*` 常量）：拒绝对路径 / `..` 穿越 / symlink 条目，条目数 /
 //! 单文件 / 总字节三条上限防 zip bomb。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -161,7 +161,16 @@ pub struct PptxParts {
     /// 表格样式表 XML。
     pub table_styles_xml: Option<String>,
     /// 已读取的图片媒体：条目名 → 原始字节。
+    ///
+    /// 受 `MAX_PPTX_MEDIA_TOTAL_BYTES` 总预算限制，大媒体库（如 365 个媒体的
+    /// 演示）按 zip 顺序读满即停，后面条目不在此表中。
     pub media: HashMap<String, Vec<u8>>,
+    /// zip 内全部图片媒体条目名（零字节，仅记名）。
+    ///
+    /// 图片已按需加载（`resolve_pptx_image` 独立提取，不经此结构），解析期只需
+    /// 知道「条目存在」即可产出 `image_entry`；存在性判据用本集合而非 `media`
+    /// 字节缓存，避免 32MB 预算截断把后段图片误判为缺失（D10）。
+    pub media_names: HashSet<String>,
     /// 图表 XML：条目名 → 原文（`ppt/charts/*.xml`，不含 `_rels`）。
     pub charts: HashMap<String, String>,
     /// SmartArt 图表数据 XML：条目名 → 原文（`ppt/diagrams/*.xml`，不含 `_rels`）。
@@ -188,6 +197,8 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
     let mut wanted: Vec<String> = Vec::new();
     let mut media_names: Vec<String> = Vec::new();
     let mut seen: HashMap<String, ()> = HashMap::new();
+    // 全部图片媒体条目名（含字节未读的）：存在性判据与字节缓存分离（D10）。
+    let mut all_media_names: HashSet<String> = HashSet::new();
 
     for index in 0..entry_count {
         let name = match archive.by_index(index) {
@@ -214,6 +225,7 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
                 wanted.push(name);
             }
         } else if is_media_image(&name) && seen.insert(name.clone(), ()).is_none() {
+            all_media_names.insert(name.clone());
             media_names.push(name);
         }
     }
@@ -309,33 +321,35 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
     }
 
     // 图片媒体单独限额读取：失败 / 超限跳过该图，不让整份演示失败。
+    // 注意：32MB 总预算读满即停，后面条目只留名不读字节（D10）。
     let mut media_total: u64 = 0;
     for name in media_names {
         if media_total >= MAX_PPTX_MEDIA_TOTAL_BYTES {
             break;
         }
-        let mut entry = match archive.by_name(&name) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        if !is_safe_entry_name(&name) || entry.is_symlink() {
-            continue;
+        if let Some(buf) = read_media_entry(&mut archive, &name, media_total) {
+            media_total += buf.len() as u64;
+            parts.media.insert(name, buf);
         }
-        let declared = entry.size();
-        if declared > MAX_PPTX_MEDIA_FILE_BYTES {
-            continue;
-        }
-        let room = MAX_PPTX_MEDIA_FILE_BYTES.min(MAX_PPTX_MEDIA_TOTAL_BYTES - media_total);
-        let mut buf = Vec::new();
-        if entry.by_ref().take(room + 1).read_to_end(&mut buf).is_err() {
-            continue;
-        }
-        if buf.len() as u64 > room {
-            continue;
-        }
-        media_total += buf.len() as u64;
-        parts.media.insert(name, buf);
     }
+
+    // 定向补读背景图（D10）：master / layout / slide 的 `<p:bg>` 仍需字节做
+    // base64。解析已收进 parts 的 XML，取出背景 blip 对应的媒体条目，对「在名集
+    // 内但字节缺失」的条目补读——不受 32MB 总预算限制（每份演示背景图至多几个），
+    // 单文件仍受 MAX_PPTX_MEDIA_FILE_BYTES 限制；只读，失败跳过。
+    let bg_entries = background_media_entries(&parts);
+    for name in bg_entries {
+        if parts.media.contains_key(&name) {
+            continue;
+        }
+        if !all_media_names.contains(&name) {
+            continue;
+        }
+        if let Some(buf) = read_media_entry(&mut archive, &name, 0) {
+            parts.media.insert(name, buf);
+        }
+    }
+    parts.media_names = all_media_names;
 
     if parts.presentation_xml.is_empty() {
         return Err(validation(
@@ -345,6 +359,160 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
     }
 
     Ok(parts)
+}
+
+/// `ppt/slides/slide1.xml` → `ppt/slides/_rels/slide1.xml.rels`。
+fn rels_name_for(entry: &str) -> String {
+    let (dir, file) = entry.rsplit_once('/').unwrap_or(("", entry));
+    format!("{dir}/_rels/{file}.rels")
+}
+
+/// 关系目标 → zip 条目名（相对 `base_dir` 解析；绝对目标去前导斜杠）。
+fn resolve_rel_target_name(base_dir: &str, target: &str) -> Option<String> {
+    let target = target.trim().replace('\\', "/");
+    if target.starts_with('/') {
+        return Some(target.trim_start_matches('/').to_string());
+    }
+    let mut stack: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                stack.pop()?;
+            }
+            p => stack.push(p),
+        }
+    }
+    Some(stack.join("/"))
+}
+
+/// 读单个图片媒体条目：受单文件上限约束，累计已读字节超总预算时返回 None。
+fn read_media_entry(
+    archive: &mut zip::ZipArchive<std::fs::File>,
+    name: &str,
+    media_total: u64,
+) -> Option<Vec<u8>> {
+    let mut entry = archive.by_name(name).ok()?;
+    if !is_safe_entry_name(name) || entry.is_symlink() {
+        return None;
+    }
+    let declared = entry.size();
+    if declared > MAX_PPTX_MEDIA_FILE_BYTES {
+        return None;
+    }
+    let room = MAX_PPTX_MEDIA_FILE_BYTES.min(MAX_PPTX_MEDIA_TOTAL_BYTES - media_total);
+    let mut buf = Vec::new();
+    entry.by_ref().take(room + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= room).then_some(buf)
+}
+
+/// 从已收进 parts 的 master / layout / slide XML 中收集 `<p:bg>` 引用的媒体条目名。
+///
+/// 只解析 XML 结构（不读字节），返回去重后的条目名集合。
+fn background_media_entries(parts: &PptxParts) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut collect = |xml: &str, rels: Option<&String>, entry: &str| {
+        let base_dir = entry.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        collect_bg_media_entries(xml, rels, base_dir, &mut out);
+    };
+    for (entry, xml) in &parts.masters {
+        collect(xml, parts.master_rels.get(&rels_name_for(entry)), entry);
+    }
+    for (entry, xml) in &parts.layouts {
+        collect(xml, parts.layout_rels.get(&rels_name_for(entry)), entry);
+    }
+    for (entry, xml) in &parts.slides {
+        collect(xml, parts.slide_rels.get(entry), entry);
+    }
+    out
+}
+
+fn collect_bg_media_entries(
+    xml: &str,
+    rels_xml: Option<&String>,
+    base_dir: &str,
+    out: &mut HashSet<String>,
+) {
+    use quick_xml::events::Event;
+
+    let Some(rels_xml) = rels_xml else {
+        return;
+    };
+    let mut rels: HashMap<String, String> = HashMap::new();
+    let mut reader = quick_xml::Reader::from_str(rels_xml);
+    reader.config_mut().trim_text(false);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Empty(e)) if e.local_name().as_ref() == b"Relationship" => {
+                let mut id = None;
+                let mut target = None;
+                let mut is_image = false;
+                for attr in e.attributes().flatten() {
+                    let key = String::from_utf8_lossy(attr.key.as_ref()).to_ascii_lowercase();
+                    let value = String::from_utf8_lossy(&attr.value).into_owned();
+                    match key.as_str() {
+                        "id" => id = Some(value),
+                        "target" => target = Some(value),
+                        "type" => is_image = value.ends_with("/image"),
+                        _ => {}
+                    }
+                }
+                if let (Some(id), Some(target)) = (id, target) {
+                    if is_image {
+                        if let Some(path) = resolve_rel_target_name(base_dir, &target) {
+                            rels.insert(id, path);
+                        }
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    if rels.is_empty() {
+        return;
+    }
+
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    let mut bg_depth: Option<usize> = None;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let name = e.local_name();
+                if let Some(depth) = bg_depth {
+                    bg_depth = Some(depth + 1);
+                    if name.as_ref() == b"blip" {
+                        for attr in e.attributes().flatten() {
+                            let key =
+                                String::from_utf8_lossy(attr.key.as_ref()).to_ascii_lowercase();
+                            if key == "r:embed" || key == "embed" {
+                                let rid = String::from_utf8_lossy(&attr.value).into_owned();
+                                if let Some(entry) = rels.get(&rid) {
+                                    out.insert(entry.clone());
+                                }
+                            }
+                        }
+                    }
+                } else if name.as_ref() == b"bg" {
+                    bg_depth = Some(1);
+                }
+            }
+            Ok(Event::End(_)) => {
+                if let Some(depth) = bg_depth {
+                    if depth <= 1 {
+                        bg_depth = None;
+                    } else {
+                        bg_depth = Some(depth - 1);
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
 }
 
 fn is_slide_rels_entry(name: &str) -> bool {
@@ -1023,26 +1191,25 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
     let mut cur_para = String::new();
     // 已进入标题形状：其后同一形状内的 `<a:t>` 归标题，直到该形状闭合。
     let mut in_title_shape = false;
-    let mut depth = 0usize;
+    // 只收 `<a:t>` 内部文本：`<p:timing>` 里 `<p:attrName>`（style.visibility /
+    // ppt_x / ppt_y）等泄漏成块文本的问题由此根除（D11）。
+    let mut in_a_t = false;
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) => {
-                depth += 1;
-                match e.local_name().as_ref() {
-                    b"p" => cur_para.clear(),
-                    b"t" => {}
-                    b"ph" => {
-                        if let Some(kind) = attr_value(e.attributes(), "type") {
-                            let kind = kind.trim().to_ascii_lowercase();
-                            if (kind == "title" || kind == "ctrtitle") && !in_title_shape {
-                                in_title_shape = true;
-                            }
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"t" => in_a_t = true,
+                b"p" => cur_para.clear(),
+                b"ph" => {
+                    if let Some(kind) = attr_value(e.attributes(), "type") {
+                        let kind = kind.trim().to_ascii_lowercase();
+                        if (kind == "title" || kind == "ctrtitle") && !in_title_shape {
+                            in_title_shape = true;
                         }
                     }
-                    _ => {}
                 }
-            }
+                _ => {}
+            },
             Ok(Event::Empty(e)) => {
                 if e.local_name().as_ref() == b"ph" {
                     if let Some(kind) = attr_value(e.attributes(), "type") {
@@ -1053,23 +1220,23 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
                     }
                 }
             }
-            Ok(Event::Text(e)) => {
+            Ok(Event::Text(e)) if in_a_t => {
                 let text = e
                     .xml_content()
                     .map(|c| c.into_owned())
                     .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()).into_owned());
-                if in_title_shape {
-                    if let Some(t) = title.as_mut() {
-                        t.push_str(&text);
-                    } else {
-                        title = Some(text);
-                    }
-                } else {
-                    cur_para.push_str(&text);
-                }
+                push_slide_text(&mut title, &mut cur_para, in_title_shape, text);
+            }
+            // quick-xml 0.39 把 `&amp;` 等实体作为独立 Event::GeneralRef 发出，
+            // 不还原会丢字符（`产品&团队` → `产品团队`，D11）。
+            Ok(Event::GeneralRef(e)) if in_a_t => {
+                push_slide_text(&mut title, &mut cur_para, in_title_shape, general_ref_text(&e));
             }
             Ok(Event::End(e)) => {
                 let name = e.local_name();
+                if name.as_ref() == b"t" {
+                    in_a_t = false;
+                }
                 if name.as_ref() == b"p" {
                     let block = collapse_whitespace(&cur_para);
                     if !block.is_empty() && !blocks.contains(&block) {
@@ -1081,7 +1248,6 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
                 if matches!(name.as_ref(), b"sp" | b"pic" | b"graphicFrame") {
                     in_title_shape = false;
                 }
-                depth = depth.saturating_sub(1);
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
@@ -1108,6 +1274,38 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
         .map(|t| collapse_whitespace(&t))
         .filter(|t| !t.is_empty());
     (title, blocks)
+}
+
+/// 把一段 `<a:t>` 文本按当前是否标题形状分流。
+fn push_slide_text(
+    title: &mut Option<String>,
+    cur_para: &mut String,
+    in_title_shape: bool,
+    text: String,
+) {
+    if in_title_shape {
+        title.get_or_insert_with(String::new).push_str(&text);
+    } else {
+        cur_para.push_str(&text);
+    }
+}
+
+/// 还原 `Event::GeneralRef`（`&amp;` / `&#10;` 等）为文本。
+fn general_ref_text(e: &quick_xml::events::BytesRef<'_>) -> String {
+    if let Ok(Some(ch)) = e.resolve_char_ref() {
+        return ch.to_string();
+    }
+    let name = e.decode().map(|c| c.into_owned()).unwrap_or_default();
+    match name.as_str() {
+        "amp" => "&".to_string(),
+        "lt" => "<".to_string(),
+        "gt" => ">".to_string(),
+        "quot" => "\"".to_string(),
+        "apos" => "'".to_string(),
+        other => quick_xml::escape::unescape(&format!("&{other};"))
+            .map(|c| c.into_owned())
+            .unwrap_or_default(),
+    }
 }
 
 /// 折叠连续空白为单个空格并去首尾。
@@ -3133,5 +3331,188 @@ mod tests {
         assert!(json.contains("\"showLegend\":false"), "got {json}");
         assert!(json.contains("\"framed\":true"), "got {json}");
     }
-}
 
+    // ── D10：大媒体库丢图 ─────────────────────────────────────
+
+    fn slide_with_pic(embed: &str) -> String {
+        format!(
+            r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+              <p:pic>
+                <p:nvPicPr><p:cNvPr id="2" name="封面"/></p:nvPicPr>
+                <p:blipFill><a:blip r:embed="{embed}"/></p:blipFill>
+                <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr>
+              </p:pic>
+            </p:spTree></p:cSld></p:sld>"#
+        )
+    }
+
+    fn slide_rels_for(embed: &str, target: &str) -> String {
+        format!(
+            r#"<?xml version="1.0"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="{embed}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="{target}"/>
+            </Relationships>"#
+        )
+    }
+
+    #[test]
+    fn media_names_contains_all_media_entries_even_beyond_budget() {
+        // 名集记录全部图片条目，不受 32MB 字节预算截断影响。
+        let dir = temp_dir("media-names");
+        let path = dir.path().join("sample.pptx");
+        let mut entries = sample_entries();
+        entries.push(("ppt/media/image1.png", b"\x89PNG\r\n\x1a\n"));
+        entries.push(("ppt/media/image2.png", b"\x89PNG\r\n\x1a\n"));
+        build_zip(&path, &entries);
+
+        let parts = extract_pptx_parts(&path).expect("应解包");
+        assert!(parts.media_names.contains("ppt/media/image1.png"));
+        assert!(parts.media_names.contains("ppt/media/image2.png"));
+        assert!(parts.media.contains_key("ppt/media/image1.png"));
+    }
+
+    #[test]
+    fn pic_with_entry_in_name_set_but_no_bytes_still_renders() {
+        // 条目在名集内但字节未读（预算截断）：仍产 image_entry，不丢形状。
+        let dir = temp_dir("pic-nonbytes");
+        let path = dir.path().join("sample.pptx");
+        let slide = slide_with_pic("rId1");
+        let rels = slide_rels_for("rId1", "../media/image9.png");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                ("ppt/slides/_rels/slide1.xml.rels", rels.as_bytes()),
+                ("ppt/media/image9.png", b"\x89PNG\r\n\x1a\n"),
+            ],
+        );
+
+        let slides = parse_pptx_document(&path).expect("应解析");
+        let pics: Vec<_> = slides[0]
+            .shapes
+            .iter()
+            .filter(|s| s.kind == "image")
+            .collect();
+        assert_eq!(
+            pics.len(),
+            1,
+            "图片不应因缺字节被丢：shapes={:?} diags={:?}",
+            slides[0].shapes,
+            slides[0].diagnostics
+        );
+        assert_eq!(
+            pics[0].image_entry.as_deref(),
+            Some("ppt/media/image9.png")
+        );
+        assert!(
+            !slides[0]
+                .diagnostics
+                .iter()
+                .any(|d| d.kind == "missing-media"),
+            "名集内条目不应报 missing-media：{:?}",
+            slides[0].diagnostics
+        );
+    }
+
+    #[test]
+    fn pic_with_unknown_entry_still_reports_missing_media() {
+        // 条目确实不存在（名集也没有）：保留 missing-media 诊断，不静默。
+        let dir = temp_dir("pic-missing");
+        let path = dir.path().join("sample.pptx");
+        let slide = slide_with_pic("rId1");
+        let rels = slide_rels_for("rId1", "media/image_absent.png");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                ("ppt/slides/_rels/slide1.xml.rels", rels.as_bytes()),
+            ],
+        );
+
+        let slides = parse_pptx_document(&path).expect("应解析");
+        assert!(
+            slides[0]
+                .diagnostics
+                .iter()
+                .any(|d| d.kind == "missing-media"),
+            "不存在的条目应报 missing-media：{:?}",
+            slides[0].diagnostics
+        );
+    }
+
+    #[test]
+    fn bg_image_entry_beyond_budget_is_read_targeted() {
+        // master 背景图条目在名集内但字节被预算截断：定向补读后仍有 data URL。
+        let dir = temp_dir("bg-reread");
+        let path = dir.path().join("sample.pptx");
+        let master = r#"<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld>
+            <p:bg><p:bgPr><a:blipFill><a:blip r:embed="rIdBg"/></a:blipFill></p:bgPr></p:bg>
+          </p:cSld></p:sldMaster>"#;
+        let master_rels = r#"<?xml version="1.0"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rIdBg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/bg.png"/>
+            </Relationships>"#;
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sld>"#;
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slideMasters/slideMaster1.xml", master.as_bytes()),
+                (
+                    "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+                    master_rels.as_bytes(),
+                ),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                ("ppt/media/bg.png", b"\x89PNG\r\n\x1a\n"),
+            ],
+        );
+
+        let parts = extract_pptx_parts(&path).expect("应解包");
+        assert!(
+            parts.media.contains_key("ppt/media/bg.png"),
+            "背景图应被定向补读：{:?}",
+            parts.media.keys().collect::<Vec<_>>()
+        );
+    }
+
+    // ── D11：quick-xml 0.39 实体丢失 / timing 泄漏 ─────────────
+
+    #[test]
+    fn slide_text_restores_entities_and_excludes_timing_attrs() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><a:txBody><a:p><a:r><a:t>产品&amp;团队</a:t></a:r></a:p></a:txBody></p:sp>
+          <p:sp><a:txBody><a:p><a:r><a:t>党政-&gt;金融</a:t></a:r></a:p></a:txBody></p:sp>
+        </p:spTree></p:cSld>
+        <p:timing><p:tnLst><p:par><p:attrName>style.visibility</p:attrName></p:par></p:tnLst></p:timing>
+        </p:sld>"#;
+        let mut state = PptxParseState::default();
+        let (_title, blocks) = parse_slide(slide, &mut state);
+        assert!(
+            blocks.iter().any(|b| b.contains('&')),
+            "实体 & 应还原：{blocks:?}"
+        );
+        assert!(
+            blocks.iter().any(|b| b.contains('>')),
+            "实体 > 应还原：{blocks:?}"
+        );
+        assert!(
+            !blocks.iter().any(|b| b.contains("style.visibility")),
+            "timing attrName 不应泄漏成块文本：{blocks:?}"
+        );
+    }
+
+    #[test]
+    fn slide_title_text_restores_entities() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="1" name="t"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><a:txBody><a:p><a:r><a:t>A&amp;B</a:t></a:r></a:p></a:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let mut state = PptxParseState::default();
+        let (title, _blocks) = parse_slide(slide, &mut state);
+        assert_eq!(title.as_deref(), Some("A&B"), "标题实体应还原");
+    }
+}

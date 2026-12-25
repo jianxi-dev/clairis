@@ -295,6 +295,27 @@ fn heading_level(style: &str) -> Option<u8> {
     (1..=6).contains(&level).then_some(level)
 }
 
+/// 还原 `Event::GeneralRef`（`&amp;` / `&#10;` 等）为文本。
+///
+/// quick-xml 0.39 把实体作为独立事件发出，只处理 `Event::Text` 会丢字符
+/// （`R&amp;D` → `RD`，D11）。
+fn general_ref_text(e: &quick_xml::events::BytesRef<'_>) -> String {
+    if let Ok(Some(ch)) = e.resolve_char_ref() {
+        return ch.to_string();
+    }
+    let name = e.decode().map(|c| c.into_owned()).unwrap_or_default();
+    match name.as_str() {
+        "amp" => "&".to_string(),
+        "lt" => "<".to_string(),
+        "gt" => ">".to_string(),
+        "quot" => "\"".to_string(),
+        "apos" => "'".to_string(),
+        other => quick_xml::escape::unescape(&format!("&{other};"))
+            .map(|c| c.into_owned())
+            .unwrap_or_default(),
+    }
+}
+
 /// 解析 `word/styles.xml`：`w:styleId` → `w:name@w:val`（trim + 小写 + unescape）。
 ///
 /// 数字 `pStyle`（如 `2`）只是样式 id，真实语义在样式名（`heading 1`）里；缺此
@@ -2147,6 +2168,11 @@ fn parse_structure_paragraph(
                     r.text.push_str(&text);
                 }
             }
+            Ok(Event::GeneralRef(e)) => {
+                if let Some(r) = cur_run.as_mut() {
+                    r.text.push_str(&general_ref_text(&e));
+                }
+            }
             Ok(Event::End(e)) => {
                 let name = e.local_name();
                 if name.as_ref() == b"p" {
@@ -2685,6 +2711,11 @@ fn parse_paragraph(
                         .map(|c| c.into_owned())
                         .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()).into_owned());
                     r.text.push_str(&text);
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if let Some(r) = cur_run.as_mut() {
+                    r.text.push_str(&general_ref_text(&e));
                 }
             }
             Ok(Event::End(e)) => {
@@ -4195,5 +4226,34 @@ mod tests {
         ));
         assert_eq!(units[1].heading_path, vec!["一级标题", "1.1 二级标题"]);
         assert_eq!(units[2].kind, DocxStructureKind::Paragraph);
+    }
+
+    #[test]
+    fn parse_paragraph_restores_general_ref_entities() {
+        // quick-xml 0.39 把 `&amp;` 发成独立事件，不还原会丢字符（D11）。
+        let xml = r#"<w:document><w:body>
+            <w:p><w:r><w:t>R&amp;D</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let blocks = parse_document_xml(xml).unwrap();
+        match &blocks[0] {
+            DocBlock::Paragraph { runs, .. } => {
+                assert_eq!(runs[0].text, "R&D", "实体应还原");
+            }
+            other => panic!("应为段落，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_structure_paragraph_restores_general_ref_entities() {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:r><w:t>A&amp;B&lt;C&gt;D</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let units = parse_document_structure(xml).expect("parse");
+        match &units[0].body {
+            DocxStructureBody::Paragraph { runs, .. } => {
+                assert_eq!(runs[0].text, "A&B<C>D", "实体应还原");
+            }
+            other => panic!("应为段落，got {other:?}"),
+        }
     }
 }
