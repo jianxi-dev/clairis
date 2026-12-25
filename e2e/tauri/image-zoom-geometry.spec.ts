@@ -26,8 +26,18 @@ const FULL_ASPECT = 1200 / 4800;
 const FULL2_ASPECT = 2000 / 1500;
 
 const DIR = [
-  { path: "/Users/test/long-1.png", name: "long-1.png", kind: "image", target: "" },
-  { path: "/Users/test/long-2.png", name: "long-2.png", kind: "image", target: "" },
+  {
+    path: "/Users/test/long-1.png",
+    name: "long-1.png",
+    kind: "image",
+    target: "",
+  },
+  {
+    path: "/Users/test/long-2.png",
+    name: "long-2.png",
+    kind: "image",
+    target: "",
+  },
 ];
 
 interface BridgeWindow extends Window {
@@ -44,9 +54,11 @@ function pngBody(dataUrl: string): Buffer {
 async function boot(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.addInitScript((proxy) => {
-    const internals = (window as unknown as {
-      __TAURI_INTERNALS__: { convertFileSrc: (p: string) => string };
-    }).__TAURI_INTERNALS__;
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__: { convertFileSrc: (p: string) => string };
+      }
+    ).__TAURI_INTERNALS__;
     internals.convertFileSrc = (p: string) =>
       `${proxy}/${encodeURIComponent(p)}`;
   }, PROXY);
@@ -81,9 +93,8 @@ async function wrapperRect(
     ) as HTMLElement | null;
     const box =
       el ??
-      (document.querySelector(
-        '[data-testid="image-preview-img"]',
-      )?.parentElement as HTMLElement | null);
+      (document.querySelector('[data-testid="image-preview-img"]')
+        ?.parentElement as HTMLElement | null);
     const r = (box as HTMLElement).getBoundingClientRect();
     return { x: r.x, y: r.y, w: r.width, h: r.height };
   });
@@ -267,30 +278,36 @@ test("捏合预览与提交后位置一致（不跑偏）", async ({ page }) => 
   });
   const target = page.locator('[data-testid="image-preview-img"]');
 
-  await page.evaluate(({ mx, my }) => {
-    const el = document.querySelector(
-      '[data-testid="image-preview-img"]',
-    ) as HTMLElement;
-    const start = new Event("gesturestart", { bubbles: false });
-    Object.assign(start, { clientX: mx, clientY: my });
-    el.dispatchEvent(start);
-    const change = new Event("gesturechange", { bubbles: false });
-    Object.assign(change, { clientX: mx, clientY: my, scale: 1.6 });
-    el.dispatchEvent(change);
-  }, { mx: mid.x, my: mid.y });
+  await page.evaluate(
+    ({ mx, my }) => {
+      const el = document.querySelector(
+        '[data-testid="image-preview-img"]',
+      ) as HTMLElement;
+      const start = new Event("gesturestart", { bubbles: false });
+      Object.assign(start, { clientX: mx, clientY: my });
+      el.dispatchEvent(start);
+      const change = new Event("gesturechange", { bubbles: false });
+      Object.assign(change, { clientX: mx, clientY: my, scale: 1.6 });
+      el.dispatchEvent(change);
+    },
+    { mx: mid.x, my: mid.y },
+  );
 
   await page.waitForTimeout(120);
   const during = await wrapperRect(page);
   await page.screenshot({ path: path.join(ART, "03-pinch-preview.png") });
 
-  await page.evaluate(({ mx, my }) => {
-    const el = document.querySelector(
-      '[data-testid="image-preview-img"]',
-    ) as HTMLElement;
-    const end = new Event("gestureend", { bubbles: false });
-    Object.assign(end, { clientX: mx, clientY: my });
-    el.dispatchEvent(end);
-  }, { mx: mid.x, my: mid.y });
+  await page.evaluate(
+    ({ mx, my }) => {
+      const el = document.querySelector(
+        '[data-testid="image-preview-img"]',
+      ) as HTMLElement;
+      const end = new Event("gestureend", { bubbles: false });
+      Object.assign(end, { clientX: mx, clientY: my });
+      el.dispatchEvent(end);
+    },
+    { mx: mid.x, my: mid.y },
+  );
 
   await page.waitForTimeout(150);
   const after = await wrapperRect(page);
@@ -312,6 +329,114 @@ test("捏合预览与提交后位置一致（不跑偏）", async ({ page }) => 
   expect(after.y + after.h > stageRect.y).toBe(true);
   expect(after.y < stageRect.y + stageRect.h).toBe(true);
   await expect(target).toBeVisible();
+});
+
+test("捏合锚点在非中心时提交后内容点仍在视口原位（#3228-a）", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  for (let i = 0; i < 3; i += 1) await wheelZoom(page, -120);
+  await expect
+    .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
+    .toBe(1200);
+  await page.waitForTimeout(150);
+
+  // 非中心锚点（25%, 30%）：避开中心才能暴露 #3228-a 的 16px 偏移。
+  const geo = await page.evaluate(() => {
+    const stage = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const r = stage.getBoundingClientRect();
+    const box = document.querySelector('[data-testid="image-preview-img"]')
+      ?.parentElement as HTMLElement;
+    const midX = r.left + r.width * 0.25;
+    const midY = r.top + r.height * 0.3;
+    return {
+      stageLeft: r.left,
+      stageTop: r.top,
+      midX,
+      midY,
+      // 手势前该视口点对应图片布局盒上的内容比例。
+      fx:
+        (stage.scrollLeft + (midX - r.left - 16) - box.offsetLeft) /
+        box.offsetWidth,
+      fy:
+        (stage.scrollTop + (midY - r.top - 16) - box.offsetTop) /
+        box.offsetHeight,
+    };
+  });
+
+  await page.evaluate(
+    ({ mx, my }) => {
+      const el = document.querySelector(
+        '[data-testid="image-preview-img"]',
+      ) as HTMLElement;
+      const start = new Event("gesturestart", { bubbles: false });
+      Object.assign(start, { clientX: mx, clientY: my });
+      el.dispatchEvent(start);
+      const change = new Event("gesturechange", { bubbles: false });
+      Object.assign(change, { clientX: mx, clientY: my, scale: 1.5 });
+      el.dispatchEvent(change);
+    },
+    { mx: geo.midX, my: geo.midY },
+  );
+  await page.waitForTimeout(120);
+  await page.evaluate(
+    ({ mx, my }) => {
+      const el = document.querySelector(
+        '[data-testid="image-preview-img"]',
+      ) as HTMLElement;
+      const end = new Event("gestureend", { bubbles: false });
+      Object.assign(end, { clientX: mx, clientY: my });
+      el.dispatchEvent(end);
+    },
+    { mx: geo.midX, my: geo.midY },
+  );
+  await page.waitForTimeout(200);
+
+  // 不变式：提交后该内容点仍在手势中点的视口位置（±2px）；旧实现偏 16px。
+  // 用 getBoundingClientRect（含 transform）直接取视口坐标，避免 offsetLeft 与
+  // 滚动补偿之间的坐标系混淆。
+  const after = await page.evaluate(() => {
+    const box = document.querySelector('[data-testid="image-preview-img"]')
+      ?.parentElement as HTMLElement;
+    const stage = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const r = box.getBoundingClientRect();
+    return {
+      rectLeft: r.left,
+      rectTop: r.top,
+      rectW: r.width,
+      rectH: r.height,
+      stageLeft: stage.getBoundingClientRect().left,
+      stageTop: stage.getBoundingClientRect().top,
+    };
+  });
+  const localX = after.rectLeft + geo.fx * after.rectW;
+  const localY = after.rectTop + geo.fy * after.rectH;
+  expect(Math.abs(localX - geo.midX)).toBeLessThan(2);
+  expect(Math.abs(localY - geo.midY)).toBeLessThan(2);
+  await page.screenshot({ path: path.join(ART, "13-pinch-anchor.png") });
 });
 
 test("切图后旧宽高比不残留（新图就绪前不闪旧比例）", async ({ page }) => {
@@ -394,7 +519,11 @@ test("原图首次失败自动重试一次后可见（不永久空白）", async
     }
     fullAttempts += 1;
     if (fullAttempts === 1) {
-      await route.fulfill({ status: 404, contentType: "text/plain", body: "no" });
+      await route.fulfill({
+        status: 404,
+        contentType: "text/plain",
+        body: "no",
+      });
       return;
     }
     await new Promise((r) => setTimeout(r, 800));
@@ -446,7 +575,9 @@ test("ctrl+滚轮小步缩放不飙到最大", async ({ page }) => {
   await page.waitForTimeout(400);
   const small = await scalePercent(page);
   expect(small).toBeLessThanOrEqual(135);
-  await page.screenshot({ path: path.join(ART, "07-trackpad-small-steps.png") });
+  await page.screenshot({
+    path: path.join(ART, "07-trackpad-small-steps.png"),
+  });
 
   // 鼠标滚轮三格（deltaY=-120）：每帧最多 1.25，仍应 ≤200%。
   await wheelBurst(page, -120, 3);
@@ -501,7 +632,11 @@ test("原图终态失败显示错误态并可重试", async ({ page }) => {
     const url = route.request().url();
     if (url.includes("preview=1") || url.includes("preview.png")) {
       if (!fullOk) {
-        await route.fulfill({ status: 404, contentType: "text/plain", body: "no" });
+        await route.fulfill({
+          status: 404,
+          contentType: "text/plain",
+          body: "no",
+        });
         return;
       }
       await route.fulfill({
@@ -512,7 +647,11 @@ test("原图终态失败显示错误态并可重试", async ({ page }) => {
       return;
     }
     if (!fullOk) {
-      await route.fulfill({ status: 404, contentType: "text/plain", body: "no" });
+      await route.fulfill({
+        status: 404,
+        contentType: "text/plain",
+        body: "no",
+      });
       return;
     }
     await new Promise((r) => setTimeout(r, 800));
