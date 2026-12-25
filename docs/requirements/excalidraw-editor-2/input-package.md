@@ -2,7 +2,7 @@
 
 ## 来源可追溯
 
-- **规格票**：GitHub issue [#3217](https://github.com/jianxi-dev/clairis/issues/3217)；`## 输入对账（12 条）` 评论已确认（2026-12-25 用户「其他默认」+ 补充：白板背景适配亮/暗主题、多语言默认中文、draw.io 也全幅、macOS md 等恢复快捷键 Cmd 也要好使、捏合缩放联动（滚轮不联动）、#5 文字错位可能保存后自动修正）。
+- **规格票**：GitHub issue [#3217](https://github.com/jianxi-dev/clairis/issues/3217)；`## 输入对账（12 条）` 评论已确认（2026-12-25 用户「其他默认」+ 补充：白板背景跟随应用主题色（亮/暗/暖）、多语言默认中文、draw.io 也全幅、macOS md 等恢复快捷键 Cmd 也要好使、捏合缩放联动（滚轮不联动）、#5 文字错位可能保存后自动修正）。
 - **前置 change**：excalidraw-editor（归档 `openspec/changes/archive/2026-12-24-excalidraw-editor/`，spec issue #3161 已关）。
 - **一手证据（用户截图，已直读）**：
   - `/Users/mason/Desktop/手绘内容的文件预览态显示糊.png`：预览工具栏显示「871 项不支持元素」，871 条 freedraw 笔迹淡而糊。

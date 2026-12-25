@@ -10,7 +10,7 @@ excalidraw-editor（1.1–3.1，已归档 `2026-12-24-excalidraw-editor`）交�
 
 ## What Changes
 
-- **官方只读渲染**：excalidraw 页签预览与 Markdown 内嵌白板统一改为挂载官方 `@excalidraw/excalidraw` 只读视图（`viewModeEnabled`），撤下静态自定义渲染器与「不支持元素」告警；背景只随应用亮/暗主题两色（不取 scene 底色）；excalidraw 预览全幅画布（无阅读栏宽度限制），draw.io 预览同步全幅。
+- **官方只读渲染**：excalidraw 页签预览与 Markdown 内嵌白板统一改为挂载官方 `@excalidraw/excalidraw` 只读视图（`viewModeEnabled`），撤下静态自定义渲染器与「不支持元素」告警；背景跟随本应用当前主题色（亮/暗/暖主题的 `--app-bg` 背景，不取 scene 底色）；excalidraw 预览全幅画布（无阅读栏宽度限制），draw.io 预览同步全幅。
 - **`.md` 白板内容识别**：打开 `.md` 时嗅探 frontmatter `excalidraw-plugin:` + `## Drawing` 块，命中按 excalidraw md 容器打开（文件名不变，不按 Markdown 渲染）；打开对话框 / 拖入 / 文件树同口径；普通 `.md` 不受影响。
 - **编辑交互修正**：保存成功后留在编辑态（dirty 清零、可继续编辑）；删除工具栏「导出 SVG / 导出 PNG」按钮（官方引擎菜单导出保留）；撤销/重做快捷键在 excalidraw 编辑态内（Ctrl/Cmd+Z、Shift+Z）与 macOS 下 md 编辑器 Cmd 变体均生效。
 - **内嵌白板修复**：Markdown `![alt](x.excalidraw)` 不再显示「无法读取白板」，正常显示只读白板 + 「编辑白板」；缺失/损坏保持可读回退。

@@ -10,9 +10,9 @@
 ## 1. 预览与识别
 
 - [ ] 1.1 `[change=excalidraw-editor-2/1.1]` excalidraw 预览改官方只读渲染 + 主题背景 + 全幅画布（含内嵌改官方只读）
-  - 用户可见结果：打开带 871 条压感手绘的 `.excalidraw` 预览立即显示与编辑态一致的笔迹，无「871 项不支持元素」；背景随应用亮/暗两色（不取场景底色）；预览铺满窗格（无阅读栏宽度限制）
-  - 实现：`ExcalidrawViewer.tsx` 预览与 `ExcalidrawEditor` 共用官方只读视图（`viewModeEnabled`、无编辑 UI、无保存链路），撤下 `excalidrawStaticSvg` 静态渲染与诊断计数；背景强制主题亮/暗色（`viewBackgroundColor` 覆盖）；预览容器全幅（去 `max-width` 约束）；`fileEmbed.ts` 内嵌白板同步改官方只读渲染
-  - e2e：`e2e/tauri/excalidraw-preview.spec.ts`（官方只读渲染保真、无「不支持元素」、亮/暗主题背景、全幅宽度）；既有 excalidraw 系列回归
+  - 用户可见结果：打开带 871 条压感手绘的 `.excalidraw` 预览立即显示与编辑态一致的笔迹，无「871 项不支持元素」；背景跟随应用当前主题背景色（亮/暗/暖主题 `--app-bg`，不取场景底色）；预览铺满窗格（无阅读栏宽度限制）
+  - 实现：`ExcalidrawViewer.tsx` 预览与 `ExcalidrawEditor` 共用官方只读视图（`viewModeEnabled`、无编辑 UI、无保存链路），撤下 `excalidrawStaticSvg` 静态渲染与诊断计数；背景强制当前主题背景色（`viewBackgroundColor` 覆盖为 `--app-bg` 计算值）；预览容器全幅（去 `max-width` 约束）；`fileEmbed.ts` 内嵌白板同步改官方只读渲染
+  - e2e：`e2e/tauri/excalidraw-preview.spec.ts`（官方只读渲染保真、无「不支持元素」、亮/暗/暖主题背景、全幅宽度）；既有 excalidraw 系列回归
   - 视觉锚点：design-system:§7.1 控件密度
 - [ ] 1.2 `[change=excalidraw-editor-2/1.2]` draw.io 预览全幅画布
   - 用户可见结果：打开 `.drawio` 预览铺满窗格宽度（无阅读栏宽度限制），缩放/平移/页面切换保留

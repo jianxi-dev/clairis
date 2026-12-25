@@ -4,12 +4,12 @@
 
 ## R-1 官方只读预览、主题与全幅
 
-预览与内嵌改官方只读渲染；背景亮/暗两色；excalidraw 与 draw.io 预览全幅。
+预览与内嵌改官方只读渲染；背景跟随应用当前主题色（--app-bg）；excalidraw 与 draw.io 预览全幅。
 
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-1.1 | state-machine | 预览官方只读渲染保真 | 打开含 10+ 条带 pressures 的 freedraw 场景 `.excalidraw`：预览笔迹与编辑态一致；页面不含「项不支持元素」文案（计数 = 0）；无编辑工具条 / 输入框 | 输入对账 #3;decision D1 |
-| A-1.2 | exact | 背景随亮/暗主题两色 | light 主题下白板背景 = 亮色（`#ffffff`/亮 token）；dark 主题下 = 暗色 token；夹具 scene `viewBackgroundColor` 为红色时预览与编辑背景 SHALL NOT 显示红色 | 输入对账 #5;decision D2 |
+| A-1.2 | exact | 背景跟随应用主题色 | 在亮 / 暗 / 暖三个应用主题下白板背景 = 当前主题 `--app-bg` 计算值（暖色纸面 `#f2e9da`、亮 `#f7f7f6`、暗 `#131316`）；夹具 scene `viewBackgroundColor` 为红色时预览与编辑背景 SHALL NOT 显示红色 | 输入对账 #5;decision D2 |
 | A-1.3 | exact | excalidraw 预览全幅 | excalidraw 预览内容容器 `max-width` 为 none（宽度 = 窗格内容宽度，无 800px 等列宽上限） | 输入对账 #4;decision D3 |
 | A-1.4 | exact | draw.io 预览全幅 | `.drawio` 预览容器 `max-width: none`（无 800px 列宽上限），宽度 = 窗格内容宽度 | 输入对账 #4 补充;decision D3 |
 

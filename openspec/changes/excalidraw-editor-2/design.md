@@ -11,7 +11,7 @@ excalidraw-editor 第一轮交付：默认只读预览用自定义静态 SVG（`
 **Goals**
 
 - 官方只读渲染替换静态渲染（excalidraw 页签预览 + Markdown 内嵌），压感手绘保真、无「不支持元素」告警。
-- 主题背景（仅亮/暗两色，不取 scene 底色）、excalidraw 与 draw.io 预览全幅画布。
+- 主题背景（跟随应用当前主题背景色：亮 / 暗 / 暖等全部主题，不取 scene 底色）、excalidraw 与 draw.io 预览全幅画布。
 - 裸 `.md` 白板按内容识别为 excalidraw 容器；普通 `.md` 不受影响。
 - 保存后留编辑态；撤销/重做在 excalidraw 内与 macOS md 的 Cmd 变体均生效；删工具栏导出按钮；内嵌「无法读取白板」修复；分屏捏合缩放隔离；`langCode` 默认中文并预留多语言。
 
@@ -29,9 +29,9 @@ excalidraw-editor 第一轮交付：默认只读预览用自定义静态 SVG（`
 
 替代方案：补全静态渲染器（否决——freedraw pressures/复杂元素长期漂移，保真成本高）。
 
-### D2 主题背景（亮/暗两色）
+### D2 主题背景（跟随应用主题色）
 
-白板背景只由应用主题决定：light 主题用亮色画布底、dark 主题用暗色画布底（CSS token / 官方 `theme` prop + `appState.viewBackgroundColor` 强制覆盖）；预览与编辑一致。**不采用** scene 文件自带的 `viewBackgroundColor`（用户原话：「白板背景要适配主题，显示只是暗和亮色」）。
+白板背景 SHALL 跟随**本应用当前主题的背景色**：读取当前生效的主题背景 token（`--app-bg`，随 `:root` 亮色 / `.dark` / `.warm` 暖纸面自动变化），经 `appState.viewBackgroundColor` 强制覆盖；官方 `theme` prop 仍取 light/dark 以匹配引擎明暗渲染；预览与编辑一致。**不采用** scene 文件自带的 `viewBackgroundColor`（用户原话：「白板背景要适配主题，显示只是暗和亮色」→ 补充：「主题色要跟随本应用的主题色，不只是暗亮，现在已经有亮/暗背景了」）。
 
 ### D3 全幅画布（excalidraw + draw.io）
 
@@ -76,5 +76,5 @@ excalidraw 预览与 draw.io 预览容器的最大宽度约束移除（`max-widt
 | 存储 | 无新增持久化字段 | 不适用（零新 schema） | 不写配置文件，不新增数据文件 |
 | 校验 | 打开流程内容嗅探（D4） | fileKind 嗅探（excalidraw-plugin frontmatter） | 只读检验文件头，不落配置 |
 | 桥接 | ExcalidrawEditor langCode（D10） | preferredExcalidrawLang() | 读取既有语言设置，缺省 `zh-CN`；无新命令 |
-| 消费 | 视图层主题（D2） | 现有亮/暗主题 token | 只消费现有主题变量，不新增 token |
+| 消费 | 视图层主题（D2） | 现有主题背景 token（--app-bg） | 只消费现有主题变量，不新增 token |
 | 回滚 | 无迁移、无快照需求 | git revert 回退 | 缺省回落旧行为（官方默认主题随 app / 无 langCode 时默认），不破坏既有配置 |

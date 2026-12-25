@@ -2,7 +2,7 @@
 
 ### Requirement: excalidraw 只读查看
 
-应用 SHALL 支持打开 excalidraw 白板，**默认**为只读预览：默认预览 SHALL 以官方引擎只读视图（`viewModeEnabled`，无编辑工具条）渲染场景，SHALL NOT 使用自定义静态 SVG 近似渲染；手绘压感笔迹（freedraw + pressures）与全部受支持元素 SHALL 保真显示，SHALL NOT 显示「N 项不支持元素」告警。只读预览背景 SHALL 仅随应用亮 / 暗主题两色，SHALL NOT 采用场景文件自带的 `viewBackgroundColor`；预览 SHALL 全幅画布显示（不受正文阅读栏宽度限制）。默认预览 SHALL NOT 编辑、SHALL NOT 存回；只读视图 SHALL 提供显式「编辑」入口进入编辑态。损坏 / 非 excalidraw / 超限文件 SHALL 显示可读错误态。
+应用 SHALL 支持打开 excalidraw 白板，**默认**为只读预览：默认预览 SHALL 以官方引擎只读视图（`viewModeEnabled`，无编辑工具条）渲染场景，SHALL NOT 使用自定义静态 SVG 近似渲染；手绘压感笔迹（freedraw + pressures）与全部受支持元素 SHALL 保真显示，SHALL NOT 显示「N 项不支持元素」告警。只读预览背景 SHALL 跟随应用当前主题的背景色（亮 / 暗 / 暖等各主题主题背景 token），SHALL NOT 采用场景文件自带的 `viewBackgroundColor`；预览 SHALL 全幅画布显示（不受正文阅读栏宽度限制）。默认预览 SHALL NOT 编辑、SHALL NOT 存回；只读视图 SHALL 提供显式「编辑」入口进入编辑态。损坏 / 非 excalidraw / 超限文件 SHALL 显示可读错误态。
 
 #### Scenario: 扩展名与内容检测
 
@@ -41,7 +41,7 @@
 
 ### Requirement: excalidraw 只读 view 模式
 
-excalidraw 页签默认 SHALL 为只读预览类：默认 SHALL 以官方引擎只读视图（`viewModeEnabled`）渲染，SHALL NOT 挂载可编辑编辑器（Edit 态工具栏 / 可编辑画布）、SHALL NOT 可切编辑 / 源码模式、SHALL NOT 可保存或自动保存回写；只读视图 SHALL 提供「编辑」入口进入编辑态（见「excalidraw 编辑会话与保存」）。只读预览 SHALL 全幅画布（无正文阅读栏宽度限制），背景 SHALL 随应用亮 / 暗主题。打开失败（损坏 / 非 excalidraw / 超限）SHALL 显示可读错误态。
+excalidraw 页签默认 SHALL 为只读预览类：默认 SHALL 以官方引擎只读视图（`viewModeEnabled`）渲染，SHALL NOT 挂载可编辑编辑器（Edit 态工具栏 / 可编辑画布）、SHALL NOT 可切编辑 / 源码模式、SHALL NOT 可保存或自动保存回写；只读视图 SHALL 提供「编辑」入口进入编辑态（见「excalidraw 编辑会话与保存」）。只读预览 SHALL 全幅画布（无正文阅读栏宽度限制），背景 SHALL 跟随应用当前主题的背景色。打开失败（损坏 / 非 excalidraw / 超限）SHALL 显示可读错误态。
 
 #### Scenario: 不挂载编辑器
 
@@ -192,7 +192,7 @@ Markdown 正文 SHALL 支持 `![alt](x.excalidraw)` / `![alt](x.excalidraw.md)` 
 
 ### Requirement: excalidraw 编辑器语言与主题
 
-excalidraw 编辑器界面语言 SHALL 由语言设置函数决定、默认中文（`zh-CN`），语言资源 SHALL 从本地包加载（零远程请求）；后续语言切换 SHALL 仅改语言设置，无需改引擎调用。白板背景（预览与编辑）SHALL 仅随应用亮 / 暗主题取亮色 / 暗色，SHALL NOT 采用场景自带 `viewBackgroundColor`。
+excalidraw 编辑器界面语言 SHALL 由语言设置函数决定、默认中文（`zh-CN`），语言资源 SHALL 从本地包加载（零远程请求）；后续语言切换 SHALL 仅改语言设置，无需改引擎调用。白板背景（预览与编辑）SHALL 跟随应用当前主题的背景色（亮 / 暗 / 暖等各主题背景 token），SHALL NOT 采用场景自带 `viewBackgroundColor`。
 
 #### Scenario: 默认中文界面
 
@@ -204,10 +204,10 @@ excalidraw 编辑器界面语言 SHALL 由语言设置函数决定、默认中�
 - **WHEN** 语言设置切换为其他受支持语言（如 `en`）
 - **THEN** 引擎界面 SHALL 使用该语言（本 change 仅预留读取入口，默认 `zh-CN`）；语言包加载 SHALL NOT 发起远程请求
 
-#### Scenario: 背景随亮/暗主题
+#### Scenario: 背景跟随应用主题色
 
-- **WHEN** 应用主题为亮色或暗色时打开 excalidraw（场景自带 `viewBackgroundColor` 为其他颜色）
-- **THEN** 白板背景 SHALL 显示应用亮 / 暗主题两色之一，SHALL NOT 显示场景自定义底色
+- **WHEN** 应用主题为亮色 / 暗色 / 暖色任一时打开 excalidraw（场景自带 `viewBackgroundColor` 为其他颜色）
+- **THEN** 白板背景 SHALL 显示当前应用主题的背景色（如暖色纸面 `#f2e9da`），SHALL NOT 显示场景自定义底色
 
 ### Requirement: excalidraw 分屏缩放隔离
 

@@ -7,7 +7,7 @@
 对已交付的 excalidraw 编辑能力做一批体验修正（9 条用户反馈 + 4 条补充）：
 
 1. **官方只读预览**：excalidraw 页签预览与 Markdown 内嵌白板统一挂载官方引擎只读视图（`viewModeEnabled`），撤下自定义静态 SVG 渲染器与「N 项不支持元素」告警；压感手绘（freedraw pressures）等全部元素保真显示。
-2. **主题背景 + 全幅画布**：白板背景只随应用亮/暗主题（两色，不取文件 scene 的 `viewBackgroundColor`）；excalidraw 预览全幅（无阅读栏宽度限制）；draw.io 预览同样全幅。
+2. **主题背景 + 全幅画布**：白板背景跟随本应用当前主题的背景色（亮/暗/暖等主题 token，不取文件 scene 的 `viewBackgroundColor`）；excalidraw 预览全幅（无阅读栏宽度限制）；draw.io 预览同样全幅。
 3. **`.md` 白板识别**：扩展名 `.md` 但内容为 Obsidian Excalidraw（frontmatter `excalidraw-plugin:` + `## Drawing` 块）时按白板页签打开（文件名不变）；打开对话框 / 拖入 / 文件树同口径；普通 `.md` 不受影响。
 4. **保存与快捷键**：⌘S 保存成功后留在编辑态（dirty 清零、可继续编辑）；excalidraw 编辑态内 Ctrl/Cmd+Z 撤销、Shift+Z 重做生效；macOS 下 md 等编辑器的 Cmd 撤销/重做生效。
 5. **导出按钮移除**：删除编辑态工具栏「导出 SVG」「导出 PNG」按钮（官方引擎菜单导出保留）。
