@@ -619,9 +619,7 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
     await waitFor(() =>
       expect(container.querySelector(".pptx-slide-canvas")).toBeTruthy(),
     );
-    const canvas = container.querySelector(
-      ".pptx-slide-canvas",
-    ) as HTMLElement;
+    const canvas = container.querySelector(".pptx-slide-canvas") as HTMLElement;
     expect(canvas.style.backgroundImage).toBe(
       "linear-gradient(0deg, rgb(17, 17, 17) 0.00%, rgb(34, 34, 34) 100.00%)",
     );
@@ -658,9 +656,9 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
     await waitFor(() =>
       expect(container.querySelector(".pptx-placeholder-card")).toBeTruthy(),
     );
-    expect(container.querySelector(".pptx-placeholder-card")?.textContent).toContain(
-      "不支持的效果",
-    );
+    expect(
+      container.querySelector(".pptx-placeholder-card")?.textContent,
+    ).toContain("不支持的效果");
     expect(
       container.querySelector('[data-testid="pptx-diagnostics"]')?.textContent,
     ).toContain("1 项不支持元素");
@@ -698,7 +696,9 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
       ).toHaveLength(3);
     });
     const chips = Array.from(
-      container.querySelectorAll<HTMLElement>('[data-testid="pptx-placeholder-card"]'),
+      container.querySelectorAll<HTMLElement>(
+        '[data-testid="pptx-placeholder-card"]',
+      ),
     );
     // chip 只锚位置，不带形状矩形宽高（否则又变成覆盖层）。
     for (const chip of chips) {
@@ -724,13 +724,19 @@ describe("PptxViewer 缩略图 / 演示 / 视频 / 段落格式", () => {
       container.querySelectorAll(".pptx-thumb-placeholder-card"),
     ).toHaveLength(0);
     expect(
-      container.querySelector('[data-testid="pptx-thumbnail"] .pptx-placeholder-card'),
+      container.querySelector(
+        '[data-testid="pptx-thumbnail"] .pptx-placeholder-card',
+      ),
     ).toBeNull();
   });
 });
 
 describe("PptxViewer 演示入场动画", () => {
-  const shapeWithId = (shapeId: number, y: number, text: string): PptxShape => ({
+  const shapeWithId = (
+    shapeId: number,
+    y: number,
+    text: string,
+  ): PptxShape => ({
     kind: "shape",
     shapeId,
     x: 0,
@@ -825,7 +831,10 @@ describe("PptxViewer 演示入场动画", () => {
         blocks: [],
         width: 12192000,
         height: 6858000,
-        shapes: [shapeWithId(1, 0, "静态对象"), shapeWithId(2, 1000000, "自动出现")],
+        shapes: [
+          shapeWithId(1, 0, "静态对象"),
+          shapeWithId(2, 1000000, "自动出现"),
+        ],
       },
     ];
     slides[0].animations = [
@@ -901,8 +910,16 @@ describe("PptxViewer 不支持元素诊断占位", () => {
         },
       ],
       diagnostics: [
-        { kind: "chart", shapeId: "9", detail: "图表 / SmartArt / OLE（销售图表）暂不支持" },
-        { kind: "unsupported-geometry", shapeId: "11", detail: "不支持的预设几何：weirdCustomPrst" },
+        {
+          kind: "chart",
+          shapeId: "9",
+          detail: "图表 / SmartArt / OLE（销售图表）暂不支持",
+        },
+        {
+          kind: "unsupported-geometry",
+          shapeId: "11",
+          detail: "不支持的预设几何：weirdCustomPrst",
+        },
       ],
     },
     {
@@ -943,7 +960,9 @@ describe("PptxViewer 不支持元素诊断占位", () => {
 
   it("诊断徽标计数严格等于当前页诊断数，点击展开列表", async () => {
     invokeMock.mockResolvedValue(DIAG_SLIDES);
-    const { container, getByTestId } = render(<PptxViewer filePath="/tmp/diag.pptx" />);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/diag.pptx" />,
+    );
     await waitFor(() => {
       expect(getByTestId("pptx-diagnostics")).toBeTruthy();
     });
@@ -1158,7 +1177,9 @@ describe("PptxViewer 图表 / SmartArt / OLE 渲染（pptx-element-coverage）",
     invokeMock.mockResolvedValue([RICH_SLIDE]);
     const { container } = render(<PptxViewer filePath="/tmp/rich.pptx" />);
     await waitFor(() =>
-      expect(container.querySelector('[data-testid="pptx-chart"]')).not.toBeNull(),
+      expect(
+        container.querySelector('[data-testid="pptx-chart"]'),
+      ).not.toBeNull(),
     );
     const chart = container.querySelector('[data-testid="pptx-chart"]')!;
     expect(chart.textContent).toContain("季度销售");
@@ -1168,6 +1189,192 @@ describe("PptxViewer 图表 / SmartArt / OLE 渲染（pptx-element-coverage）",
     expect(chart.textContent).toContain("二季度");
     expect(chart.querySelector("svg")).not.toBeNull();
     expect(chart.querySelectorAll("rect").length).toBeGreaterThan(0);
+  });
+
+  it("项目符号悬挂缩进：每段一个圆点、显式宽度、无负 textIndent、续行对齐 marL", async () => {
+    const marL = 171_450;
+    const bulletPara = {
+      bullet: "●",
+      marginLeft: marL,
+      indent: -marL,
+      runs: [{ text: "协同办公场景说明文字需要折行显示", size: 14 }],
+    };
+    const slide: PptxSlide = {
+      title: "悬挂",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 914_400,
+          y: 914_400,
+          w: 1_500_000,
+          h: 800_000,
+          padding: [34_290, 68_580, 34_290, 68_580],
+          paragraphs: [bulletPara, { ...bulletPara }],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/bullet.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelectorAll(".pptx-bullet").length).toBeGreaterThan(
+        0,
+      ),
+    );
+    const text = container.querySelector(".pptx-shape-text") as HTMLElement;
+    const paragraphs = Array.from(text.querySelectorAll(".pptx-paragraph"));
+    const bullets = Array.from(text.querySelectorAll(".pptx-bullet"));
+    // 每段恰好一个圆点（不是每个可视行一个）。
+    expect(bullets).toHaveLength(2);
+    expect(paragraphs.length).toBeGreaterThan(2);
+    // 圆点有显式非零宽度（悬挂单元格），且段落不用负 text-indent。
+    const bulletStyle = bullets[0] as HTMLElement;
+    expect(bulletStyle.style.display).toBe("inline-block");
+    expect(bulletStyle.style.width).not.toBe("");
+    expect(parseFloat(bulletStyle.style.width)).toBeGreaterThan(0);
+    expect(bulletStyle.style.marginRight).toBe("0px");
+    for (const p of paragraphs) {
+      const el = p as HTMLElement;
+      expect(el.style.textIndent).toBe("");
+    }
+    // 首行 marginLeft = hangingStart = 0（marL + indent），圆点占满到 marL。
+    const firstLine = paragraphs[0] as HTMLElement;
+    expect(parseFloat(firstLine.style.marginLeft)).toBe(0);
+    // 续行无圆点，且左缩进 = marL（与首行文字对齐）。
+    const continuation = paragraphs[1] as HTMLElement;
+    expect(continuation.querySelector(".pptx-bullet")).toBeNull();
+    expect(continuation.style.marginLeft).toBe(
+      `${((marL / 12192000) * 100).toFixed(3)}cqw`,
+    );
+  });
+
+  it("饼图：pointColors 逐点着色 + showLegend:false 不渲染图例 + framed:false 去卡片框", async () => {
+    const slide: PptxSlide = {
+      title: "圆环",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "chart",
+          shapeId: 31,
+          x: 0,
+          y: 0,
+          w: 6000000,
+          h: 3000000,
+          chart: {
+            kind: "pie",
+            categories: ["2013", "2014"],
+            showLegend: false,
+            framed: false,
+            series: [
+              {
+                name: "Region 1",
+                color: "#C4C4C4",
+                values: [80, 20],
+                pointColors: [null, "#4472C4"],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/pie.pptx" />);
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-testid="pptx-chart"]'),
+      ).not.toBeNull(),
+    );
+    const chart = container.querySelector(
+      '[data-testid="pptx-chart"]',
+    ) as HTMLElement;
+    const paths = chart.querySelectorAll("svg path");
+    expect(paths).toHaveLength(2);
+    const fills = Array.from(paths).map((p) => p.getAttribute("fill"));
+    expect(fills).toContain("#C4C4C4");
+    expect(fills).toContain("#4472C4");
+    expect(chart.querySelector(".pptx-chart-legend")).toBeNull();
+    // framed:false：无内边距 / 无边框 / 透明底 / 无圆角。
+    expect(chart.style.padding).toBe("0px");
+    expect(chart.style.borderStyle).toBe("none");
+    expect(chart.style.background).toBe("transparent");
+    expect(chart.style.borderRadius).toBe("0px");
+    // 饼图占满方形画框（否则被后画的白色圆形自定义几何整块盖住）。
+    expect(chart.querySelector("svg")?.getAttribute("viewBox")).toBe(
+      "0 0 100 100",
+    );
+  });
+
+  it("旧图表模型（无新字段）：仍渲染图例与卡片框", async () => {
+    const slide: PptxSlide = {
+      title: "旧图",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "chart",
+          shapeId: 32,
+          x: 0,
+          y: 0,
+          w: 6000000,
+          h: 3000000,
+          chart: {
+            kind: "pie",
+            categories: ["甲", "乙"],
+            series: [{ name: "系列A", values: [60, 40], color: "#4472C4" }],
+          },
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/pie-old.pptx" />);
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-testid="pptx-chart"]'),
+      ).not.toBeNull(),
+    );
+    const chart = container.querySelector(
+      '[data-testid="pptx-chart"]',
+    ) as HTMLElement;
+    expect(chart.querySelector(".pptx-chart-legend")).not.toBeNull();
+    expect(chart.textContent).toContain("系列A");
+    expect(chart.style.border).toBe("");
+    expect(chart.style.background).toBe("");
+  });
+
+  it("幻灯片半透明底色：白底 + 渐变层叠，不透出深色 chrome", async () => {
+    const slide: PptxSlide = {
+      title: "灰底",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      background: "#F2F2F2B3",
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          paragraphs: [{ runs: [{ text: "x", size: 12 }] }],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/bg-alpha.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-slide-canvas")).toBeTruthy(),
+    );
+    const canvas = container.querySelector(".pptx-slide-canvas") as HTMLElement;
+    expect(canvas.style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(canvas.style.background).toBe("");
+    expect(canvas.style.backgroundImage).toContain("linear-gradient");
+    // jsdom 把 #F2F2F2B3 归一化为 rgba(242, 242, 242, 0.7)。
+    expect(canvas.style.backgroundImage).toContain("rgba(242, 242, 242, 0.7)");
   });
 
   it("SmartArt 节点按顺序全部可见（含换行）", async () => {
@@ -1194,9 +1401,13 @@ describe("PptxViewer 图表 / SmartArt / OLE 渲染（pptx-element-coverage）",
     });
     const { container } = render(<PptxViewer filePath="/tmp/rich.pptx" />);
     await waitFor(() =>
-      expect(container.querySelector('[data-testid="pptx-ole"]')).not.toBeNull(),
+      expect(
+        container.querySelector('[data-testid="pptx-ole"]'),
+      ).not.toBeNull(),
     );
-    const ole = container.querySelector('[data-testid="pptx-ole"]') as HTMLElement;
+    const ole = container.querySelector(
+      '[data-testid="pptx-ole"]',
+    ) as HTMLElement;
     expect(ole.textContent).toContain("预算表.xlsx");
     expect(ole.textContent).toContain("点击用外部应用打开");
     ole.click();
@@ -1232,15 +1443,19 @@ describe("PptxViewer 图表 / SmartArt / OLE 渲染（pptx-element-coverage）",
     invokeMock.mockResolvedValue([slide]);
     const { container } = render(<PptxViewer filePath="/tmp/ole-miss.pptx" />);
     await waitFor(() =>
-      expect(container.querySelector('[data-testid="pptx-ole"]')).not.toBeNull(),
+      expect(
+        container.querySelector('[data-testid="pptx-ole"]'),
+      ).not.toBeNull(),
     );
-    const ole = container.querySelector('[data-testid="pptx-ole"]') as HTMLElement;
+    const ole = container.querySelector(
+      '[data-testid="pptx-ole"]',
+    ) as HTMLElement;
     expect(ole.textContent).toContain("缺少内嵌对象");
     ole.click();
     await waitFor(() =>
-      expect(container.querySelector(".pptx-media-notice")?.textContent).toContain(
-        "无法打开",
-      ),
+      expect(
+        container.querySelector(".pptx-media-notice")?.textContent,
+      ).toContain("无法打开"),
     );
     expect(invokeMock).not.toHaveBeenCalledWith(
       "resolve_pptx_embedding",
@@ -1249,9 +1464,9 @@ describe("PptxViewer 图表 / SmartArt / OLE 渲染（pptx-element-coverage）",
     expect(
       container.querySelectorAll('[data-testid="pptx-placeholder-card"]'),
     ).toHaveLength(0);
-    expect(container.querySelector('[data-testid="pptx-diagnostics"]')?.textContent).toContain(
-      "1 项不支持元素",
-    );
+    expect(
+      container.querySelector('[data-testid="pptx-diagnostics"]')?.textContent,
+    ).toContain("1 项不支持元素");
   });
 });
 
@@ -1341,7 +1556,9 @@ describe("PptxViewer 非演示模式键盘翻页", () => {
     );
     const input = document.createElement("input");
     document.body.appendChild(input);
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
     await Promise.resolve();
     expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页");
     input.remove();
@@ -1353,11 +1570,7 @@ describe("PptxViewer 非演示模式键盘翻页", () => {
     await waitFor(() =>
       expect(getByTestId("pptx-slide-index").textContent).toBe("第 1 / 2 页"),
     );
-    const modifiers = [
-      { metaKey: true },
-      { ctrlKey: true },
-      { altKey: true },
-    ];
+    const modifiers = [{ metaKey: true }, { ctrlKey: true }, { altKey: true }];
     for (const mod of modifiers) {
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "ArrowRight", ...mod }),
@@ -1489,7 +1702,9 @@ describe("PptxViewer 诊断列表富化与定位（pptx-element-coverage）", ()
     );
     await waitFor(() => expect(getByTestId("pptx-diagnostics")).toBeTruthy());
     getByTestId("pptx-diagnostics").click();
-    await waitFor(() => expect(getByTestId("pptx-diagnostics-list")).toBeTruthy());
+    await waitFor(() =>
+      expect(getByTestId("pptx-diagnostics-list")).toBeTruthy(),
+    );
     const item = container.querySelector(".pptx-diagnostics-list li")!;
     expect(item.textContent).toContain("第 1 页");
     expect(item.textContent).toContain("形状 #7");
@@ -1530,7 +1745,9 @@ describe("PptxViewer 结构化页未覆盖标题 / 文本块（#3012）", () => 
     ]);
     const { container } = render(<PptxViewer filePath="/tmp/uncovered.pptx" />);
     await waitFor(() =>
-      expect(container.querySelector('[data-testid="pptx-title"]')).not.toBeNull(),
+      expect(
+        container.querySelector('[data-testid="pptx-title"]'),
+      ).not.toBeNull(),
     );
     const slide = container.querySelector(
       '[data-testid="pptx-slide"]',
@@ -1584,7 +1801,9 @@ describe("PptxViewer 结构化页未覆盖标题 / 文本块（#3012）", () => 
     ]);
     const { container } = render(<PptxViewer filePath="/tmp/dup-block.pptx" />);
     await waitFor(() =>
-      expect(container.querySelector('[data-testid="pptx-block"]')).not.toBeNull(),
+      expect(
+        container.querySelector('[data-testid="pptx-block"]'),
+      ).not.toBeNull(),
     );
     const blocks = Array.from(
       container.querySelectorAll('[data-testid="pptx-block"]'),
@@ -1621,9 +1840,13 @@ describe("PptxViewer 结构化页未覆盖标题 / 文本块（#3012）", () => 
         shapes: [tableShape, shape("正文块X")],
       },
     ]);
-    const { container } = render(<PptxViewer filePath="/tmp/table-text.pptx" />);
+    const { container } = render(
+      <PptxViewer filePath="/tmp/table-text.pptx" />,
+    );
     await waitFor(() =>
-      expect(container.querySelector('[data-testid="pptx-table"]')).not.toBeNull(),
+      expect(
+        container.querySelector('[data-testid="pptx-table"]'),
+      ).not.toBeNull(),
     );
     const blocks = Array.from(
       container.querySelectorAll('[data-testid="pptx-block"]'),
@@ -1649,7 +1872,8 @@ describe("PptxViewer 高保真预览（LibreOffice 可选包）", () => {
   it("detect 返回路径：按钮出现；点击转换成功派发 open-document-path", async () => {
     invokeMock.mockImplementation((cmd: string) => {
       if (cmd === "read_pptx_document") return Promise.resolve([HIFI_SLIDE]);
-      if (cmd === "detect_libreoffice") return Promise.resolve("/usr/bin/soffice");
+      if (cmd === "detect_libreoffice")
+        return Promise.resolve("/usr/bin/soffice");
       if (cmd === "convert_pptx_hifi") return Promise.resolve("/tmp/x.pdf");
       return Promise.reject(new Error(`unexpected ${cmd}`));
     });
@@ -1680,7 +1904,8 @@ describe("PptxViewer 高保真预览（LibreOffice 可选包）", () => {
     });
     invokeMock.mockImplementation((cmd: string) => {
       if (cmd === "read_pptx_document") return Promise.resolve([HIFI_SLIDE]);
-      if (cmd === "detect_libreoffice") return Promise.resolve("/usr/bin/soffice");
+      if (cmd === "detect_libreoffice")
+        return Promise.resolve("/usr/bin/soffice");
       if (cmd === "convert_pptx_hifi") return pending;
       return Promise.reject(new Error(`unexpected ${cmd}`));
     });
@@ -1705,13 +1930,13 @@ describe("PptxViewer 高保真预览（LibreOffice 可选包）", () => {
       <PptxViewer filePath="/tmp/hifi.pptx" />,
     );
     await waitFor(() =>
-      expect(container.querySelector('[data-testid="pptx-slide-canvas"]')).not.toBeNull(),
+      expect(
+        container.querySelector('[data-testid="pptx-slide-canvas"]'),
+      ).not.toBeNull(),
     );
     await waitFor(() =>
       expect(
-        invokeMock.mock.calls.some(
-          (args) => args[0] === "detect_libreoffice",
-        ),
+        invokeMock.mock.calls.some((args) => args[0] === "detect_libreoffice"),
       ).toBe(true),
     );
     expect(queryByTestId("pptx-hifi")).toBeNull();
@@ -1725,8 +1950,10 @@ describe("PptxViewer 高保真预览（LibreOffice 可选包）", () => {
       height: 6858000,
     };
     invokeMock.mockImplementation((cmd: string) => {
-      if (cmd === "read_pptx_document") return Promise.resolve([TEXT_ONLY_SLIDE]);
-      if (cmd === "detect_libreoffice") return Promise.resolve("/usr/bin/soffice");
+      if (cmd === "read_pptx_document")
+        return Promise.resolve([TEXT_ONLY_SLIDE]);
+      if (cmd === "detect_libreoffice")
+        return Promise.resolve("/usr/bin/soffice");
       return Promise.reject(new Error(`unexpected ${cmd}`));
     });
     const { getByTestId, queryByTestId } = render(
@@ -1746,7 +1973,8 @@ describe("PptxViewer 高保真预览（LibreOffice 可选包）", () => {
       height: 6858000,
     };
     invokeMock.mockImplementation((cmd: string) => {
-      if (cmd === "read_pptx_document") return Promise.resolve([TEXT_ONLY_SLIDE]);
+      if (cmd === "read_pptx_document")
+        return Promise.resolve([TEXT_ONLY_SLIDE]);
       if (cmd === "detect_libreoffice") return Promise.resolve(null);
       return Promise.reject(new Error(`unexpected ${cmd}`));
     });
@@ -1754,13 +1982,13 @@ describe("PptxViewer 高保真预览（LibreOffice 可选包）", () => {
       <PptxViewer filePath="/tmp/text-only-off.pptx" />,
     );
     await waitFor(() =>
-      expect(container.querySelector('[data-testid="pptx-slide"]')).not.toBeNull(),
+      expect(
+        container.querySelector('[data-testid="pptx-slide"]'),
+      ).not.toBeNull(),
     );
     await waitFor(() =>
       expect(
-        invokeMock.mock.calls.some(
-          (args) => args[0] === "detect_libreoffice",
-        ),
+        invokeMock.mock.calls.some((args) => args[0] === "detect_libreoffice"),
       ).toBe(true),
     );
     expect(queryByTestId("pptx-hifi")).toBeNull();
@@ -1769,7 +1997,8 @@ describe("PptxViewer 高保真预览（LibreOffice 可选包）", () => {
   it("转换失败：提示可读错误并清除加载态", async () => {
     invokeMock.mockImplementation((cmd: string) => {
       if (cmd === "read_pptx_document") return Promise.resolve([HIFI_SLIDE]);
-      if (cmd === "detect_libreoffice") return Promise.resolve("/usr/bin/soffice");
+      if (cmd === "detect_libreoffice")
+        return Promise.resolve("/usr/bin/soffice");
       if (cmd === "convert_pptx_hifi") return Promise.reject("转换超时");
       return Promise.reject(new Error(`unexpected ${cmd}`));
     });
@@ -1783,9 +2012,9 @@ describe("PptxViewer 高保真预览（LibreOffice 可选包）", () => {
         "转换超时",
       ),
     );
-    expect(
-      (getByTestId("pptx-hifi") as HTMLButtonElement).disabled,
-    ).toBe(false);
+    expect((getByTestId("pptx-hifi") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
     expect(getByTestId("pptx-hifi").textContent).toBe("高保真预览");
   });
 });
@@ -1807,9 +2036,7 @@ describe("PptxViewer 用系统应用打开", () => {
   it("含页 deck：按钮常驻且文案正确", async () => {
     invokeMock.mockResolvedValue([EXT_SLIDE]);
     const { getByTestId } = render(<PptxViewer filePath="/tmp/ext.pptx" />);
-    await waitFor(() =>
-      expect(getByTestId("pptx-open-external")).toBeTruthy(),
-    );
+    await waitFor(() => expect(getByTestId("pptx-open-external")).toBeTruthy());
     expect(getByTestId("pptx-open-external").textContent).toBe(
       "用系统应用打开",
     );
@@ -1822,9 +2049,7 @@ describe("PptxViewer 用系统应用打开", () => {
       return Promise.reject(new Error(`unexpected ${cmd}`));
     });
     const { getByTestId } = render(<PptxViewer filePath="/tmp/ext.pptx" />);
-    await waitFor(() =>
-      expect(getByTestId("pptx-open-external")).toBeTruthy(),
-    );
+    await waitFor(() => expect(getByTestId("pptx-open-external")).toBeTruthy());
     getByTestId("pptx-open-external").click();
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("open_file_external", {
@@ -1842,9 +2067,7 @@ describe("PptxViewer 用系统应用打开", () => {
     const { container, getByTestId } = render(
       <PptxViewer filePath="/tmp/ext.pptx" />,
     );
-    await waitFor(() =>
-      expect(getByTestId("pptx-open-external")).toBeTruthy(),
-    );
+    await waitFor(() => expect(getByTestId("pptx-open-external")).toBeTruthy());
     getByTestId("pptx-open-external").click();
     await waitFor(() =>
       expect(container.querySelector(".pptx-media-notice")?.textContent).toBe(
@@ -1863,9 +2086,7 @@ describe("PptxViewer 用系统应用打开", () => {
     const { container, getByTestId } = render(
       <PptxViewer filePath="/tmp/ext.pptx" />,
     );
-    await waitFor(() =>
-      expect(getByTestId("pptx-open-external")).toBeTruthy(),
-    );
+    await waitFor(() => expect(getByTestId("pptx-open-external")).toBeTruthy());
     getByTestId("pptx-open-external").click();
     await waitFor(() =>
       expect(container.querySelector(".pptx-media-notice")?.textContent).toBe(
@@ -1883,9 +2104,7 @@ describe("PptxViewer 用系统应用打开", () => {
     const { getByTestId, queryByTestId } = render(
       <PptxViewer filePath="/tmp/ext-nolibre.pptx" />,
     );
-    await waitFor(() =>
-      expect(getByTestId("pptx-open-external")).toBeTruthy(),
-    );
+    await waitFor(() => expect(getByTestId("pptx-open-external")).toBeTruthy());
     expect(queryByTestId("pptx-hifi")).toBeNull();
   });
 });

@@ -169,9 +169,14 @@ function paraBlockHeightEmu(
     ...r,
     size: (r.size && r.size > 0 ? r.size : 18) * (scalePct / 100),
   }));
-  const lineCount = wrapRunsToLines(scaledRuns, boxWEmu).length;
+  // marL>0 时正文从 marL 起排，可用宽度相应缩减（与 layoutParagraphs 一致）。
+  const reserve = Math.max(0, para.marginLeft ?? 0);
+  const lineCount = wrapRunsToLines(
+    scaledRuns,
+    Math.max(1, boxWEmu - reserve),
+  ).length;
   const sizes = runs.map((r) => runSizePt(r));
-  const maxPt = sizes.length > 0 ? Math.max(...sizes) : para.endSize ?? 18;
+  const maxPt = sizes.length > 0 ? Math.max(...sizes) : (para.endSize ?? 18);
   // 固定行距（pt）随字号缩放；百分比行距与字号无关（倍率 × 缩放后字号）。
   const lineEmu =
     para.lineSpacingPt && para.lineSpacingPt > 0
@@ -215,7 +220,8 @@ export function normAutofit(
   const minScale = Math.max(1, opts.minFontScalePct ?? MIN_FONT_SCALE_PCT);
   const fits = (scalePct: number): boolean =>
     blockHeightEmu(paragraphs, boxWEmu, scalePct) <= boxHEmu;
-  if (fits(100)) return { fontScalePct: 100, lnSpcReductionPct: 0, overflow: false };
+  if (fits(100))
+    return { fontScalePct: 100, lnSpcReductionPct: 0, overflow: false };
 
   let lo = minScale;
   let hi = 100;
@@ -253,7 +259,8 @@ export function layoutParagraphs(
       ? {
           fontScalePct: explicitScale,
           lnSpcReductionPct: 0,
-          overflow: blockHeightEmu(paragraphs, safeBoxW, explicitScale) > safeBoxH,
+          overflow:
+            blockHeightEmu(paragraphs, safeBoxW, explicitScale) > safeBoxH,
         }
       : autofitEnabled
         ? normAutofit(paragraphs, safeBoxW, safeBoxH, opts)
@@ -261,27 +268,37 @@ export function layoutParagraphs(
   const scale = fit.fontScalePct;
   const lines: PptxRenderLine[] = [];
   for (const para of paragraphs) {
+    // marL>0 时正文从 marL 起排，可用宽度相应缩减（与 paraBlockHeightEmu 一致，
+    // 否则 autofit 行数估算与实际断行宽度不符）。
+    const reserve = Math.max(0, para.marginLeft ?? 0);
     // 断行按缩放后字号：与 normAutofit 的行数估算一致，否则渲染行数与
     // 收缩判定各说各话（视觉行数与实际装下的行数不符）。
     const scaledRuns = (para.runs ?? []).map((r) => ({
       ...r,
       size: (r.size && r.size > 0 ? r.size : 18) * (scale / 100),
     }));
-    const wrapped = wrapRunsToLines(scaledRuns, safeBoxW);
-    for (const runLine of wrapped) {
+    const wrapped = wrapRunsToLines(
+      scaledRuns,
+      Math.max(1, safeBoxW - reserve),
+    );
+    wrapped.forEach((runLine, lineIndex) => {
       lines.push({
         runs: runLine,
         align: normAlign(para.align),
-        bullet: para.bullet ?? undefined,
+        // bullet / indent 只属于段落首行：续行若重复会每行都画一个项目符号
+        // （真机 slide6 的「矩形 143」被画成 3 个圆点），且负 indent 在
+        // WebKit 下会把首行项目符号甩到形状边框外。
+        bullet: lineIndex === 0 ? (para.bullet ?? undefined) : undefined,
+        indent: lineIndex === 0 ? (para.indent ?? undefined) : undefined,
+        // marginLeft 每行保留：续行左缘对齐 marL（悬挂缩进的文字列）。
         marginLeft: para.marginLeft ?? undefined,
-        indent: para.indent ?? undefined,
         tabs: para.tabs && para.tabs.length > 0 ? para.tabs : undefined,
         spaceBefore: para.spaceBefore ?? undefined,
         spaceAfter: para.spaceAfter ?? undefined,
         lineSpacing: para.lineSpacing ?? undefined,
         lineSpacingPt: para.lineSpacingPt ?? undefined,
       });
-    }
+    });
   }
   return {
     lines,

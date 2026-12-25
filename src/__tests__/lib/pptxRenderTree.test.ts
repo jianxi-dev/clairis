@@ -22,7 +22,10 @@ const run = (text: string, extra: Partial<PptxRun> = {}): PptxRun => ({
   ...extra,
 });
 
-const para = (runs: PptxRun[], extra: Partial<PptxParagraph> = {}): PptxParagraph => ({
+const para = (
+  runs: PptxRun[],
+  extra: Partial<PptxParagraph> = {},
+): PptxParagraph => ({
   runs,
   ...extra,
 });
@@ -38,7 +41,10 @@ const shape = (extra: Partial<PptxShape> = {}): PptxShape => ({
 
 describe("pptxRenderTree（PPTX 纯数据 RenderTree / #2983）", () => {
   it("几何：幻灯片尺寸缺失时回落 16:9 兜底 EMU", () => {
-    const tree = buildPptxRenderTree({ width: null, height: null } as PptxSlide);
+    const tree = buildPptxRenderTree({
+      width: null,
+      height: null,
+    } as PptxSlide);
     expect(tree.widthEmu).toBe(12_192_000);
     expect(tree.heightEmu).toBe(6_858_000);
   });
@@ -117,7 +123,9 @@ describe("pptxRenderTree（PPTX 纯数据 RenderTree / #2983）", () => {
     const maxPt = Math.max(
       ...layout.lines.flatMap((l) => l.runs.map((r) => r.sizePt ?? 18)),
     );
-    expect(lineCount * maxPt * 1.2 * EMU_PER_PT).toBeLessThanOrEqual(800_000 + 1);
+    expect(lineCount * maxPt * 1.2 * EMU_PER_PT).toBeLessThanOrEqual(
+      800_000 + 1,
+    );
   });
 
   it("autofit：极端长文本收敛到下限 25% 且标记溢出", () => {
@@ -134,7 +142,10 @@ describe("pptxRenderTree（PPTX 纯数据 RenderTree / #2983）", () => {
 
   it("渐变：2 stop 线性渐变结构可表达并由 fill 类型区分", () => {
     // 现状 Rust 端压成单色；此断言锁定类型契约供 2.3 票接入真实渐变。
-    const solid: { type: "solid"; color: string } = { type: "solid", color: "#112233" };
+    const solid: { type: "solid"; color: string } = {
+      type: "solid",
+      color: "#112233",
+    };
     const grad = {
       type: "linearGradient" as const,
       stops: [
@@ -152,7 +163,10 @@ describe("pptxRenderTree（PPTX 纯数据 RenderTree / #2983）", () => {
       shapes: [shape({ fill: { type: "solid", color: "#abcdef" } })],
     } as PptxSlide);
     const noFill = buildPptxRenderTree({ shapes: [shape()] } as PptxSlide);
-    expect(withFill.nodes[0].style.fill).toEqual({ type: "solid", color: "#abcdef" });
+    expect(withFill.nodes[0].style.fill).toEqual({
+      type: "solid",
+      color: "#abcdef",
+    });
     expect(noFill.nodes[0].style.fill).toEqual({ type: "none" });
   });
 
@@ -352,13 +366,21 @@ describe("pptxRenderTree autofit 接线（#2988）", () => {
   it("CJK 断行：RenderTree 行数随框宽收敛，文本严格保留", () => {
     const body = "中文字符测试".repeat(10);
     const narrow = buildPptxRenderTree({
-      shapes: [shape({ w: 500_000, h: 1_000_000, paragraphs: [para([run(body)])] })],
+      shapes: [
+        shape({ w: 500_000, h: 1_000_000, paragraphs: [para([run(body)])] }),
+      ],
     } as PptxSlide);
     const wide = buildPptxRenderTree({
-      shapes: [shape({ w: 5_000_000, h: 1_000_000, paragraphs: [para([run(body)])] })],
+      shapes: [
+        shape({ w: 5_000_000, h: 1_000_000, paragraphs: [para([run(body)])] }),
+      ],
     } as PptxSlide);
-    const narrowText = narrow.nodes[0].text!.lines.flatMap((l) => l.runs.map((r) => r.text)).join("");
-    const wideText = wide.nodes[0].text!.lines.flatMap((l) => l.runs.map((r) => r.text)).join("");
+    const narrowText = narrow.nodes[0]
+      .text!.lines.flatMap((l) => l.runs.map((r) => r.text))
+      .join("");
+    const wideText = wide.nodes[0]
+      .text!.lines.flatMap((l) => l.runs.map((r) => r.text))
+      .join("");
     expect(narrowText).toBe(body);
     expect(wideText).toBe(body);
     expect(narrow.nodes[0].text!.lines.length).toBeGreaterThan(
@@ -390,5 +412,90 @@ describe("pptxRenderTree autofit 接线（#2988）", () => {
     expect(line.lineSpacing).toBe(1.5);
     expect(line.spaceBefore).toBe(2);
     expect(line.spaceAfter).toBe(3);
+  });
+});
+
+describe("pptxRenderTree 项目符号悬挂缩进（真机 slide6 / slide14）", () => {
+  it("marL>0 缩减可用宽度：同一文本比 marL=0 断出更多行", () => {
+    const body = "矩形 143 协同办公场景说明文字";
+    const marL = 285_750;
+    const boxW = 1_400_000;
+    const withMarL = layoutParagraphs(
+      [
+        para([run(body, { size: 14 })], {
+          marginLeft: marL,
+          indent: -marL,
+          bullet: "●",
+        }),
+      ],
+      boxW,
+      10_000_000,
+    );
+    const noMarL = layoutParagraphs(
+      [para([run(body, { size: 14 })])],
+      boxW,
+      10_000_000,
+    );
+    expect(withMarL.lines.length).toBeGreaterThan(noMarL.lines.length);
+  });
+
+  it("项目符号只在首行：续行无 bullet / indent，保留 marginLeft", () => {
+    const body = "矩形 143 协同办公场景说明文字";
+    const marL = 285_750;
+    const layout = layoutParagraphs(
+      [
+        para([run(body, { size: 14 })], {
+          marginLeft: marL,
+          indent: -marL,
+          bullet: "●",
+        }),
+      ],
+      1_400_000,
+      10_000_000,
+    );
+    expect(layout.lines.length).toBeGreaterThan(1);
+    expect(layout.lines[0].bullet).toBe("●");
+    expect(layout.lines[0].indent).toBe(-marL);
+    expect(layout.lines[0].marginLeft).toBe(marL);
+    for (const cont of layout.lines.slice(1)) {
+      expect(cont.bullet).toBeUndefined();
+      expect(cont.indent).toBeUndefined();
+      expect(cont.marginLeft).toBe(marL);
+    }
+    // 文本不丢失：所有行拼回原文。
+    const text = layout.lines
+      .flatMap((l) => l.runs.map((r) => r.text))
+      .join("");
+    expect(text).toBe(body);
+  });
+
+  it("单行段落仍保留 bullet / indent / marginLeft（旧断言不回归）", () => {
+    const layout = layoutParagraphs(
+      [
+        para([run("短")], {
+          marginLeft: 171_450,
+          indent: -171_450,
+          bullet: "●",
+        }),
+      ],
+      1_000_000,
+      500_000,
+    );
+    expect(layout.lines).toHaveLength(1);
+    expect(layout.lines[0].bullet).toBe("●");
+    expect(layout.lines[0].indent).toBe(-171_450);
+    expect(layout.lines[0].marginLeft).toBe(171_450);
+  });
+
+  it("marL=0 / 缺省：行为与旧版一致（无缩进、bullet 正常）", () => {
+    const layout = layoutParagraphs(
+      [para([run("项目符号")], { bullet: "●" })],
+      1_000_000,
+      500_000,
+    );
+    expect(layout.lines).toHaveLength(1);
+    expect(layout.lines[0].bullet).toBe("●");
+    expect(layout.lines[0].marginLeft).toBeUndefined();
+    expect(layout.lines[0].indent).toBeUndefined();
   });
 });

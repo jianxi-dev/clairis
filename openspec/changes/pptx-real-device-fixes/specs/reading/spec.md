@@ -56,3 +56,98 @@ pptx 内嵌图片的本地缓存路径（`resolve_pptx_image` 返回的临时目
 
 - **WHEN** `p:spTree` 内出现真正未识别的元素（非 `nvGrpSpPr` / `grpSpPr`）
 - **THEN** SHALL 仍产出 `unknown-element` 诊断与占位，SHALL NOT 被静默吞掉
+
+### Requirement: pptx 隐藏图片页签不再拦截方向键
+
+隐藏（keep-alive）的图片查看器 SHALL 用自有页签 id 判定活动态，SHALL NOT 因全局活动页签 id 误判而于 window capture 阶段拦截方向键。pptx 页签激活时 ArrowRight / ArrowLeft SHALL 正常翻页且不改变活动页签路径 / `fileKind`；ArrowUp / ArrowDown SHALL NOT 改变活动页签路径。活动图片页签的 ArrowRight SHALL 仍切到同目录下一张图（同一页签内切换）。
+
+#### Scenario: 隐藏图片页签用自有页签 id
+
+- **WHEN** 检查 `PreviewView` 的 `ImagePreview` 传给 `ImageViewer` 的 `tabId`
+- **THEN** SHALL 为自有 `sessionKey`（页签 id），SHALL NOT 为全局 `activeTabId`；隐藏图片页签的 `isActivePane()` SHALL 恒为 false
+
+#### Scenario: pptx 页签方向键翻页且不改路径
+
+- **WHEN** image 页签 + pptx 页签同时存在、pptx 页签激活，按 ArrowRight / ArrowLeft
+- **THEN** SHALL 翻到上 / 下一张幻灯片，活动页签路径与 `fileKind` 均不变，SHALL NOT 出现「无法预览：演示读取失败」
+
+#### Scenario: 上下键与图片页签导航正确
+
+- **WHEN** pptx 页签激活时按 ArrowUp / ArrowDown；或 image 页签激活时按 ArrowRight
+- **THEN** pptx 激活时 ArrowUp / ArrowDown SHALL NOT 改变活动页签路径；image 激活时 ArrowRight SHALL 切到同目录下一张图
+
+### Requirement: pptx 项目符号段落排版（首行单符号 + 续行对齐）
+
+项目符号 SHALL 只出现在段落首行视觉行；续行 SHALL 无圆点、`indent` 为 undefined、`marginLeft = marL`。折行与 autofit 宽度 SHALL 预留 `marL`（`boxW - max(0, marL)`）。带圆点首行 SHALL 用显式圆点单元格布局：`marginLeft = hangingStart = max(0, marL + indent)`、无负 `text-indent`，圆点为宽 `hangingWidth = max(0, marL - hangingStart)` 的 inline-block 单元格（居中），文字从 `hangingStart + hangingWidth = marL` 起；圆点 SHALL 画在形状边框 / 内边距内。`RenderTreeLines` 与 `Paragraphs` 回退均 SHALL 遵守；非圆点段落保持既有 `marginLeft` / `textIndent` 行为。
+
+#### Scenario: 圆点只首行、续行对齐 marL
+
+- **WHEN** 渲染含项目符号的段落（如大冢 slide14 marL=171450 indent=-171450、协同 slide6 marL=285750）
+- **THEN** 首行视觉行 SHALL 有圆点；续行 SHALL 无圆点、`indent` 为 undefined、`marginLeft = marL`
+
+#### Scenario: 折行 / autofit 预留 marL
+
+- **WHEN** 计算段落折行宽度或 autofit 宽度
+- **THEN** 宽度 SHALL 为 `boxW - max(0, marL)`，SHALL NOT 忽略 marL
+
+#### Scenario: 圆点在形状内、显式悬挂宽度
+
+- **WHEN** 渲染带圆点首行与续行
+- **THEN** 带圆点首行 `<p>` 的 `marginLeft = hangingStart`、SHALL NOT 使用负 `text-indent`；圆点 SHALL 为宽 `hangingWidth` 的 inline-block 单元格（居中）；文字从 `marL` 起；圆点 SHALL 画在形状内；`Paragraphs` 回退同样遵守
+
+### Requirement: flowChartConnector / flowChartOffPageConnector 按形状渲染
+
+`parse_sp_shape` 的线判定 SHALL 只认真正的线 / 连接符 preset：`line`、`straightConnector1`、`bentConnector2..5`、`curvedConnector2..5`。`flowChartConnector`（圆形）与 `flowChartOffPageConnector`（五边形）SHALL 解析为 `kind:"shape"`，带 fill / stroke / paragraphs（`txBody` 文字正常渲染）。`<p:cxnSp>`（`parse_line_shape`）SHALL 仍解析为线。前端 elbow / 线判定 SHALL 排除 `flowchart*` 几何。
+
+#### Scenario: 流程图形 preset 解析为形状
+
+- **WHEN** 解析 `prstGeom` 为 `flowChartConnector` 或 `flowChartOffPageConnector` 的形状
+- **THEN** SHALL 得到 `kind:"shape"`（非 line），带 fill / stroke / paragraphs
+
+#### Scenario: 真线 preset 与 cxnSp 仍为线
+
+- **WHEN** 解析 `prstGeom` 为 `line` / `straightConnector1` / `bentConnector2..5` / `curvedConnector2..5`，或遇到 `<p:cxnSp>`
+- **THEN** SHALL 仍得到 `kind:"line"`
+
+#### Scenario: 前端 elbow 检测排除 flowchart
+
+- **WHEN** 前端判定 elbow / 线渲染
+- **THEN** SHALL 排除 `flowchart*` 几何，SHALL NOT 把 `flowChartConnector` / `flowChartOffPageConnector` 当线渲染
+
+### Requirement: pptx 图表保真（点色 / 图例 / 无边框透明 / 饼图满框）
+
+`parse_chart_xml` SHALL 产出 series `pointColors`（来自直接 `c:dPt` 的 `c:idx@val` + `c:spPr` fill）、chart `showLegend`（来自 `c:legend` 有无）、chart `framed`（来自 chartSpace / plotArea `spPr` 可见 fill / line）。饼图 SHALL 用 `0 0 100 100` 正方形 viewBox、半径约 48 满框；扇区颜色 SHALL 取 `pointColors[i] ?? series color ?? palette`；`showLegend === false` 时 SHALL NOT 渲染图例；`framed === false` 时 SHALL 无卡片 padding / border / background（透明）。旧 mock 模型（字段 undefined）SHALL 保持既有卡片 / 图例行为。
+
+#### Scenario: 解析器产出点色 / 图例 / 边框字段
+
+- **WHEN** 解析含 `c:dPt`、`c:legend`、chartSpace `spPr` 的图表 XML（如协同 slide6 chart1）
+- **THEN** SHALL 产出 `pointColors`（如 `[null,"#4472C4"]`）、`showLegend`、`framed`（slide6 → false）
+
+#### Scenario: 饼图满框
+
+- **WHEN** 渲染饼图并叠加白色中心遮罩
+- **THEN** SVG SHALL 用 `0 0 100 100` 正方形 viewBox、半径约 48 满框，形成可见圆环
+
+#### Scenario: 扇区应用点色
+
+- **WHEN** 渲染扇区
+- **THEN** 颜色 SHALL 取 `pointColors[i] ?? series color ?? palette`，SHALL NOT 全部回落为灰
+
+#### Scenario: 图例 / 边框按开关
+
+- **WHEN** `showLegend === false` 或 `framed === false`（或旧 mock 字段 undefined）
+- **THEN** `showLegend === false` 时 SHALL NOT 渲染图例；`framed === false` 时 SHALL 无卡片 padding / border / background；旧 mock 模型 SHALL 保持既有卡片 / 图例行为
+
+### Requirement: pptx 半透明页面背景在白底上合成
+
+`SlideCanvas` SHALL 恒设 `backgroundColor:"#FFFFFF"`，把幻灯片背景 / fill 作为 backgroundImage 层渲染：有 `backgroundImage` 时用 `url(...)`，纯色 fill / background 用 `linear-gradient(color,color)`，渐变 fill 用 `fillToCss`，保留 cover / center。`background:"#F2F2F2B3"` 在白色基上合成后视觉 SHALL 为 `#F6F6F6`（与 WPS 一致），SHALL NOT 为 `#B2B2B3`（透出深色应用底）。缩略图 SHALL 同样处理。
+
+#### Scenario: 画布恒白底
+
+- **WHEN** 检查 `SlideCanvas` 计算样式
+- **THEN** `backgroundColor` SHALL 为 `#FFFFFF`，SHALL NOT 直接内联半透明背景色
+
+#### Scenario: 半透明背景合成正确
+
+- **WHEN** 渲染 `background:"#F2F2F2B3"` 的幻灯片（含缩略图）
+- **THEN** SHALL 存在背景层（`url(...)` / `linear-gradient(color,color)` / `fillToCss`），合成后视觉 SHALL 为 `#F6F6F6`，SHALL NOT 为 `#B2B2B3`

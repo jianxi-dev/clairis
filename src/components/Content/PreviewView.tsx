@@ -305,7 +305,7 @@ export default function PreviewView({
       );
     }
     if (fileKind === "image") {
-      return <ImagePreview path={filePath} />;
+      return <ImagePreview path={filePath} tabId={sessionKey ?? null} />;
     }
     // 视频/音频：由常驻播放器（MediaPlayerHost）覆盖本格内容区
     return (
@@ -1222,14 +1222,19 @@ function useZoomProbe(
   return begin;
 }
 
-function ImagePreview({ path }: { path: string }) {
+function ImagePreview({
+  path,
+  tabId,
+}: {
+  path: string;
+  tabId?: string | null;
+}) {
   const [fullscreen, setFullscreen] = useState(false);
-  const activeTabId = useStore((s) => s.activeTabId);
   return (
     <ImageViewer
       path={path}
       mode={fullscreen ? "fullscreen" : "pane"}
-      tabId={activeTabId}
+      tabId={tabId}
       onExit={() => setFullscreen(false)}
       onFullscreenChange={setFullscreen}
     />

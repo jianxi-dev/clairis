@@ -131,6 +131,8 @@ export interface PptxChartSeries {
   name?: string | null;
   values: number[];
   color?: string | null;
+  /** 逐数据点颜色（`c:dPt` 的 solidFill）；缺省用系列色。 */
+  pointColors?: (string | null)[] | null;
 }
 
 /** 图表（`c:chart`）：kind 为 bar | line | pie。 */
@@ -142,6 +144,10 @@ export interface PptxChart {
   stacked?: boolean | null;
   /** 柱状方向：bar（横）/ col（竖，缺省）。 */
   barDir?: string | null;
+  /** 是否绘制图例（`<c:legend>` 存在与否）；缺省按旧行为显示。 */
+  showLegend?: boolean | null;
+  /** 图表区是否带白底卡片框；false 时透明无边框（chartSpace 无可见填充）。 */
+  framed?: boolean | null;
 }
 
 /** SmartArt 节点（`dgm:pt`）的一段文本。 */
@@ -307,11 +313,7 @@ function placeholderAnchors(slide: PptxSlide): PlaceholderAnchor[] {
           )
         : undefined;
     // OLE 形状自渲染卡片，占位 chip 不再重复（仍计入徽标 / 列表）。
-    if (
-      diag.kind === "ole" &&
-      matched?.kind === "ole" &&
-      matched.ole != null
-    ) {
+    if (diag.kind === "ole" && matched?.kind === "ole" && matched.ole != null) {
       return [];
     }
     if (matched) {
@@ -441,7 +443,12 @@ function RenderTreeLines({
         const tabs = line.tabs ?? [];
         const indent = line.indent ?? 0;
         let marginLeft = line.marginLeft ?? 0;
-        let cursor = Math.max(0, marginLeft + indent);
+        // 悬挂缩进：首行文本起点 = marL + indent（indent 常为负），项目符号
+        // 占据 [marL+indent, marL) 这段宽度。用显式宽度单元格而非负 text-indent：
+        // 负 text-indent 在 WebKit 下会把项目符号甩到形状内容区之外。
+        const hangingStart = Math.max(0, marginLeft + indent);
+        const hangingWidth = Math.max(0, marginLeft - hangingStart);
+        let cursor = hangingStart;
         let stripLeadingTab = false;
         const firstRunText = line.runs[0]?.text ?? "";
         if (
@@ -460,27 +467,52 @@ function RenderTreeLines({
         );
         if (line.bullet && hasVisibleText) {
           const isWingdingsDot = line.bullet === "●";
-          children.push(
-            <span
-              key="bullet"
-              className={pctClass(thumbnail, "bullet")}
-              style={
-                isWingdingsDot
-                  ? {
-                      fontSize: "0.58em",
-                      lineHeight: 1,
-                      display: "inline-block",
-                      marginRight: "0.55em",
-                      verticalAlign: "baseline",
-                    }
-                  : undefined
+          const bulletStyle: CSSProperties = isWingdingsDot
+            ? {
+                fontSize: "0.58em",
+                lineHeight: 1,
+                display: "inline-block",
+                verticalAlign: "baseline",
               }
-            >
-              {line.bullet}
-              {isWingdingsDot ? "" : "\u00a0"}
-            </span>,
-          );
-          cursor += estimateTextEmu(`${line.bullet} `, 18);
+            : { display: "inline-block" };
+          // 有悬挂宽度时项目符号是定宽单元格（文字从 marL 起排）；否则保持
+          // 旧的行内圆点 + 固定间隙外观（marL=0 的零 margin 项目符号）。
+          if (hangingWidth > 0) {
+            children.push(
+              <span
+                key="bullet"
+                className={pctClass(thumbnail, "bullet")}
+                style={{
+                  ...bulletStyle,
+                  width: emuToCqw(hangingWidth, ctx),
+                  textAlign: "center",
+                  marginRight: 0,
+                }}
+              >
+                {line.bullet}
+              </span>,
+            );
+            cursor = marginLeft;
+          } else {
+            children.push(
+              <span
+                key="bullet"
+                className={pctClass(thumbnail, "bullet")}
+                style={
+                  isWingdingsDot
+                    ? {
+                        ...bulletStyle,
+                        marginRight: "0.55em",
+                      }
+                    : undefined
+                }
+              >
+                {line.bullet}
+                {isWingdingsDot ? "" : "\u00a0"}
+              </span>,
+            );
+            cursor += estimateTextEmu(`${line.bullet} `, 18);
+          }
         }
         let keySeq = 0;
         const pushTab = () => {
@@ -552,8 +584,16 @@ function RenderTreeLines({
               marginBottom: line.spaceAfter
                 ? emuToCqw(line.spaceAfter * 12700, ctx)
                 : 0,
-              marginLeft: marginLeft ? emuToCqw(marginLeft, ctx) : undefined,
-              textIndent: indent ? emuToCqw(indent, ctx) : undefined,
+              marginLeft:
+                hangingWidth > 0
+                  ? emuToCqw(hangingStart, ctx)
+                  : marginLeft
+                    ? emuToCqw(marginLeft, ctx)
+                    : undefined,
+              // 悬挂缩进不再用负 text-indent（WebKit 会把首行项目符号甩出
+              // 形状内容区）；首行文本起点由项目符号单元格宽度补足。
+              textIndent:
+                hangingWidth > 0 || !indent ? undefined : emuToCqw(indent, ctx),
               fontSize: ptToCqw(baseSizePt, ctx),
             }}
           >
@@ -604,7 +644,12 @@ function Paragraphs({
         const tabs = para.tabs ?? [];
         const indent = para.indent ?? 0;
         let marginLeft = para.marginLeft ?? 0;
-        let cursor = Math.max(0, marginLeft + indent);
+        // 与 RenderTreeLines 同构：首行文本起点 = marL + indent，项目符号占
+        // [marL+indent, marL)。表格单元格用两列 grid 实现（折行留在第二列内，
+        // 续行左缘对齐 marL），避免负 text-indent 在 WebKit 下甩出单元格。
+        const hangingStart = Math.max(0, marginLeft + indent);
+        const hangingWidth = Math.max(0, marginLeft - hangingStart);
+        let cursor = hangingStart;
         // 首字符是制表符且没有负 hanging indent 时，把该制表位当作整段左缩进：
         // 首行文本位置不变，但折行后的续行与首行文字对齐（不会回到图标下面）。
         let stripLeadingTab = false;
@@ -625,27 +670,50 @@ function Paragraphs({
         );
         if (para.bullet && hasVisibleText) {
           const isWingdingsDot = para.bullet === "●";
-          children.push(
-            <span
-              key="bullet"
-              className={pctClass(thumbnail, "bullet")}
-              style={
-                isWingdingsDot
-                  ? {
-                      fontSize: "0.58em",
-                      lineHeight: 1,
-                      display: "inline-block",
-                      marginRight: "0.55em",
-                      verticalAlign: "baseline",
-                    }
-                  : undefined
+          const bulletStyle: CSSProperties = isWingdingsDot
+            ? {
+                fontSize: "0.58em",
+                lineHeight: 1,
+                display: "inline-block",
+                verticalAlign: "baseline",
               }
-            >
-              {para.bullet}
-              {isWingdingsDot ? "" : "\u00a0"}
-            </span>,
-          );
-          cursor += estimateTextEmu(`${para.bullet} `, 18);
+            : { display: "inline-block" };
+          if (hangingWidth > 0) {
+            children.push(
+              <span
+                key="bullet"
+                className={pctClass(thumbnail, "bullet")}
+                style={{
+                  ...bulletStyle,
+                  width: emuToCqw(hangingWidth, ctx),
+                  textAlign: "center",
+                  marginRight: 0,
+                }}
+              >
+                {para.bullet}
+              </span>,
+            );
+            cursor = marginLeft;
+          } else {
+            children.push(
+              <span
+                key="bullet"
+                className={pctClass(thumbnail, "bullet")}
+                style={
+                  isWingdingsDot
+                    ? {
+                        ...bulletStyle,
+                        marginRight: "0.55em",
+                      }
+                    : undefined
+                }
+              >
+                {para.bullet}
+                {isWingdingsDot ? "" : "\u00a0"}
+              </span>,
+            );
+            cursor += estimateTextEmu(`${para.bullet} `, 18);
+          }
         }
         let keySeq = 0;
         const pushTab = () => {
@@ -754,6 +822,14 @@ function Paragraphs({
             : para.endSize && para.endSize > 0
               ? para.endSize
               : 18;
+        const runChildren = isBlank ? <span>{"\u200b"}</span> : children;
+        // 有悬挂宽度时用两列 grid：项目符号占第一列（定宽），文字进第二列，
+        // 折行留在第二列内 → 续行左缘与首行文字对齐（都在 marL）。
+        const hangingGrid =
+          !isBlank && para.bullet && hasVisibleText && hangingWidth > 0;
+        // 项目符号是 children[0]，其余 run/tab 进第二列。
+        const bulletChild = hangingGrid ? children[0] : null;
+        const restChildren = hangingGrid ? children.slice(1) : runChildren;
         return (
           <p
             key={pi}
@@ -767,12 +843,31 @@ function Paragraphs({
               marginBottom: para.spaceAfter
                 ? emuToCqw(para.spaceAfter * 12700, ctx)
                 : 0,
-              marginLeft: marginLeft ? emuToCqw(marginLeft, ctx) : undefined,
-              textIndent: indent ? emuToCqw(indent, ctx) : undefined,
+              marginLeft: hangingGrid
+                ? emuToCqw(hangingStart, ctx)
+                : marginLeft
+                  ? emuToCqw(marginLeft, ctx)
+                  : undefined,
+              textIndent:
+                hangingGrid || !indent ? undefined : emuToCqw(indent, ctx),
               fontSize: ptToCqw(baseSizePt, ctx),
+              ...(hangingGrid
+                ? {
+                    display: "grid",
+                    gridTemplateColumns: `${emuToCqw(hangingWidth, ctx)} minmax(0, 1fr)`,
+                    alignItems: "baseline",
+                  }
+                : {}),
             }}
           >
-            {isBlank ? <span>{"\u200b"}</span> : children}
+            {hangingGrid ? (
+              <>
+                {bulletChild}
+                <span>{restChildren}</span>
+              </>
+            ) : (
+              runChildren
+            )}
           </p>
         );
       })}
@@ -911,6 +1006,15 @@ function animClassOf(anim: PptxShapeAnim | null | undefined): string {
   return anim.effect ? ` pptx-anim-enter pptx-anim-${anim.effect}` : "";
 }
 
+/**
+ * 颜色是否带 alpha（半透明）：8 位 hex `#RRGGBBAA`、4 位 hex `#RGBA` 或 `rgba(...)`。
+ * Rust 模型在 alpha==1 时产出 `#RRGGBB`，alpha<1 时产出 `#RRGGBBAA`。
+ */
+function colorHasAlpha(color: string): boolean {
+  const c = color.trim().replace(/^#/, "");
+  return c.length === 8 || c.length === 4 || /^rgba\(/i.test(color.trim());
+}
+
 /** 填充 → CSS background 值；渐变产 `linear-gradient(<angle>deg, c p%, ...)`。 */
 function fillToCss(fill: PptxFill | null | undefined): string | undefined {
   if (!fill) return undefined;
@@ -944,9 +1048,7 @@ function ChartNode({
   const chart = shape.chart;
   if (!chart) return null;
   const pos = pctPos(shape, ctx.width, ctx.height);
-  const transform = shape.rotation
-    ? `rotate(${shape.rotation}deg)`
-    : undefined;
+  const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
   const shapeIdAttr =
     shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
   const hasData =
@@ -954,7 +1056,8 @@ function ChartNode({
     chart.series.some((s) => s.values.length > 0) &&
     chart.categories.length > 0;
   const colorOf = (i: number, ser?: PptxChartSeries): string =>
-    ser?.color ?? `var(--pptx-chart-${CHART_PALETTE[i % CHART_PALETTE.length]})`;
+    ser?.color ??
+    `var(--pptx-chart-${CHART_PALETTE[i % CHART_PALETTE.length]})`;
 
   let svg: ReactNode = null;
   if (hasData) {
@@ -974,9 +1077,11 @@ function ChartNode({
     if (chart.kind === "pie") {
       const ser = series[0];
       const total = ser.values.reduce((a, b) => a + Math.abs(b), 0) || 1;
-      const cx = W / 2;
-      const cy = H / 2;
-      const r = Math.min(W, H) / 2 - 2;
+      // 饼图占满整个图表框（方形 viewBox）：旧的 100x60 让饼过小，被后画的
+      // 白色圆形自定义几何整块盖住，真机 slide6 的圆环完全不可见。
+      const cx = 50;
+      const cy = 50;
+      const r = 48;
       const sectors = ser.values.reduce<{ nodes: ReactNode[]; acc: number }>(
         (state, v, i) => {
           const frac = Math.abs(v) / total;
@@ -991,7 +1096,7 @@ function ChartNode({
             <path
               key={i}
               d={`M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`}
-              fill={colorOf(i, ser)}
+              fill={ser.pointColors?.[i] ?? colorOf(i, ser)}
             />,
           );
           state.acc = a1;
@@ -1000,7 +1105,7 @@ function ChartNode({
         { nodes: [], acc: -Math.PI / 2 },
       ).nodes;
       svg = (
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
           {sectors}
         </svg>
       );
@@ -1011,7 +1116,9 @@ function ChartNode({
       const polylines = series.map((s, si) => (
         <polyline
           key={si}
-          points={s.values.map((v, i) => `${xAt(i).toFixed(2)},${yAt(v).toFixed(2)}`).join(" ")}
+          points={s.values
+            .map((v, i) => `${xAt(i).toFixed(2)},${yAt(v).toFixed(2)}`)
+            .join(" ")}
           fill="none"
           stroke={colorOf(si, s)}
           strokeWidth={1.5}
@@ -1052,7 +1159,11 @@ function ChartNode({
           const v = s.values[ci] ?? 0;
           const frac = Math.abs(v) / maxV;
           if (horizontal) {
-            const y = padT + ci * (plotH / cats.length) + (plotH / cats.length - barW) / 2 + si * barW;
+            const y =
+              padT +
+              ci * (plotH / cats.length) +
+              (plotH / cats.length - barW) / 2 +
+              si * barW;
             bars.push(
               <rect
                 key={`${ci}-${si}`}
@@ -1064,7 +1175,11 @@ function ChartNode({
               />,
             );
           } else {
-            const x = padL + ci * groupW + (groupW - series.length * barW) / 2 + si * barW;
+            const x =
+              padL +
+              ci * groupW +
+              (groupW - series.length * barW) / 2 +
+              si * barW;
             bars.push(
               <rect
                 key={`${ci}-${si}`}
@@ -1100,7 +1215,18 @@ function ChartNode({
       data-testid={testid}
       data-kind={shape.kind}
       {...shapeIdAttr}
-      style={{ ...pos, transform }}
+      style={{
+        ...pos,
+        transform,
+        ...(chart.framed === false
+          ? {
+              padding: 0,
+              border: "none",
+              background: "transparent",
+              borderRadius: 0,
+            }
+          : {}),
+      }}
     >
       {chart.title ? (
         <div className={pctClass(thumbnail, "chart-title")}>{chart.title}</div>
@@ -1110,22 +1236,24 @@ function ChartNode({
       ) : (
         <div className={pctClass(thumbnail, "chart-empty")}>图表无数据</div>
       )}
-      <div className={pctClass(thumbnail, "chart-legend")}>
-        {chart.series.map((s, i) => (
-          <span
-            key={i}
-            className={pctClass(thumbnail, "chart-series")}
-            style={{ color: colorOf(i, s) }}
-          >
-            {s.name || "系列"}
-          </span>
-        ))}
-        {chart.categories.map((c, i) => (
-          <span key={i} className={pctClass(thumbnail, "chart-category")}>
-            {c}
-          </span>
-        ))}
-      </div>
+      {chart.showLegend === false ? null : (
+        <div className={pctClass(thumbnail, "chart-legend")}>
+          {chart.series.map((s, i) => (
+            <span
+              key={i}
+              className={pctClass(thumbnail, "chart-series")}
+              style={{ color: colorOf(i, s) }}
+            >
+              {s.name || "系列"}
+            </span>
+          ))}
+          {chart.categories.map((c, i) => (
+            <span key={i} className={pctClass(thumbnail, "chart-category")}>
+              {c}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1144,9 +1272,7 @@ function DiagramNode({
   const diagram = shape.diagram;
   if (!diagram) return null;
   const pos = pctPos(shape, ctx.width, ctx.height);
-  const transform = shape.rotation
-    ? `rotate(${shape.rotation}deg)`
-    : undefined;
+  const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
   const shapeIdAttr =
     shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
   return (
@@ -1184,9 +1310,7 @@ function OleNode({
   const ole = shape.ole;
   if (!ole) return null;
   const pos = pctPos(shape, ctx.width, ctx.height);
-  const transform = shape.rotation
-    ? `rotate(${shape.rotation}deg)`
-    : undefined;
+  const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
   const shapeIdAttr =
     shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
   const label = ole.name || ole.progId || "未命名";
@@ -1350,7 +1474,10 @@ function ShapeNode({
     const W = Math.max(shape.w, 0) + sw;
     const H = Math.max(shape.h, 0) + sw;
     const g = (shape.geom ?? "line").toLowerCase();
-    const elbow = g.includes("connector") && g !== "line";
+    // flowchart 几何（含 offpageconnector）即使 mock 标 kind=line 也不走肘形
+    // 连线：真实后端会修正为 kind=shape 带填充/文本，前端先防御避免误渲染。
+    const elbow =
+      g.includes("connector") && g !== "line" && !g.startsWith("flowchart");
     const fx = (x: number) => (shape.flipH ? shape.w - x : x) + pad;
     const fy = (y: number) => (shape.flipV ? shape.h - y : y) + pad;
     let d: string;
@@ -1496,8 +1623,7 @@ function ShapeNode({
           shape.stroke && !hasCustom && !hasPresetGeom
             ? `${borderWidth} solid ${shape.stroke}`
             : undefined,
-        borderRadius:
-          hasCustom || hasPresetGeom ? undefined : radius,
+        borderRadius: hasCustom || hasPresetGeom ? undefined : radius,
         boxShadow:
           !hasCustom && !hasPresetGeom && shadowBox ? shadowBox : undefined,
         clipPath: undefined,
@@ -1698,8 +1824,7 @@ function uncoveredSlideText(slide: PptxSlide): {
     }
   }
   const title = slide.title ? collapseText(slide.title) : "";
-  const uncoveredTitle =
-    title && !covered.has(title) ? slide.title : null;
+  const uncoveredTitle = title && !covered.has(title) ? slide.title : null;
   const blocks = (slide.blocks ?? []).filter((b) => {
     const t = collapseText(b);
     if (!t) return false;
@@ -1788,7 +1913,10 @@ function usePptxImageMap(
           // 后端返回的是本地临时路径（/var/folders/...），WebView 不能直接当
           // URL 用；转成 asset:// 协议才能加载（真机破图根因）。
           setMap((prev) =>
-            new Map(prev).set(entry, resolved ? convertFileSrc(resolved) : null),
+            new Map(prev).set(
+              entry,
+              resolved ? convertFileSrc(resolved) : null,
+            ),
           );
         })
         .catch(() => {
@@ -1828,18 +1956,27 @@ function SlideCanvas({
       return null;
     }
   }, [slide]);
+  // 画布底色取不透明白；源背景为不透明色时直接作为底色，
+  // 半透明（带 alpha）背景在白底上以渐变层合成。
+  const bgTranslucent =
+    typeof slide.background === "string" && colorHasAlpha(slide.background);
+  const backgroundImage = slide.backgroundImage
+    ? `url("${slide.backgroundImage}")`
+    : slide.backgroundFill
+      ? (fillToCss(slide.backgroundFill) ?? undefined)
+      : bgTranslucent
+        ? `linear-gradient(${slide.background}, ${slide.background})`
+        : undefined;
   return (
     <div
       className={thumbnail ? "pptx-thumb-slide" : "pptx-slide-canvas"}
       data-testid={thumbnail ? undefined : "pptx-slide-canvas"}
       style={{
         aspectRatio: `${width} / ${height}`,
-        background: slide.background ?? "var(--pptx-fixed-paper)",
-        backgroundImage: slide.backgroundImage
-          ? `url("${slide.backgroundImage}")`
-          : fillToCss(slide.backgroundFill)
-            ? fillToCss(slide.backgroundFill)
-            : undefined,
+        backgroundColor: bgTranslucent
+          ? "#FFFFFF"
+          : (slide.background ?? "var(--pptx-fixed-paper)"),
+        backgroundImage,
         backgroundSize: "cover",
         backgroundPosition: "center",
       }}

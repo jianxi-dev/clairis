@@ -680,6 +680,9 @@ pub struct PptxChartSeries {
     pub values: Vec<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// 逐数据点覆盖色（`c:dPt` 的 `c:spPr`）；长度 = values，无 dPt 时为空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub point_colors: Vec<Option<String>>,
 }
 
 /// 图表（`c:chart`）：kind 为 bar | line | pie。
@@ -698,6 +701,12 @@ pub struct PptxChart {
     /// 柱状方向：col（竖）/ bar（横）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bar_dir: Option<String>,
+    /// 是否显示图例（`c:legend` 存在与否）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_legend: Option<bool>,
+    /// chartSpace 根 / plotArea 是否声明可见填充或边框（有则按卡片渲染）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framed: Option<bool>,
 }
 
 /// SmartArt 节点（`dgm:pt`）的一段文本。
@@ -2996,4 +3005,133 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn flowchart_connector_is_shape_with_fill_stroke_and_text() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="91" name="连接"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="100" y="200"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:prstGeom prst="flowChartConnector"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="00B050"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="005020"/></a:solidFill></a:ln></p:spPr><p:txBody><a:p><a:r><a:t>S</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert_eq!(kinds(&slides[0]), Vec::<&str>::new(), "已知预设不记诊断");
+        let shape = slides[0]
+            .shapes
+            .iter()
+            .find(|s| s.shape_id.as_deref() == Some("91"))
+            .expect("形状应渲染");
+        assert_eq!(shape.kind, "shape", "flowChartConnector 是形状，不是连线");
+        assert_eq!(shape.geom.as_deref(), Some("flowChartConnector"));
+        assert_eq!(
+            shape.fill,
+            Some(PptxFill::Solid {
+                color: "#00B050".into()
+            })
+        );
+        assert_eq!(shape.stroke.as_deref(), Some("#005020"));
+        assert_eq!(shape.stroke_width, Some(12700.0));
+        assert_eq!(shape.paragraphs.len(), 1);
+        assert_eq!(shape.paragraphs[0].runs[0].text, "S");
+    }
+
+    #[test]
+    fn line_and_cxn_sp_presets_stay_lines() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="92" name="直线"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000" cy="1000"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr></p:sp>
+          <p:sp><p:nvSpPr><p:cNvPr id="93" name="折线"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000" cy="2000"/></a:xfrm><a:prstGeom prst="bentConnector3"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln></p:spPr></p:sp>
+          <p:cxnSp><p:nvCxnSpPr><p:cNvPr id="94" name="连线"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000" cy="2000"/></a:xfrm><a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln></p:spPr></p:cxnSp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert_eq!(kinds(&slides[0]), Vec::<&str>::new(), "已知预设不记诊断");
+        let by_id = |id: &str| {
+            slides[0]
+                .shapes
+                .iter()
+                .find(|s| s.shape_id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("缺形状 {id}，got {:?}", slides[0].shapes))
+        };
+        for id in ["92", "93", "94"] {
+            assert_eq!(by_id(id).kind, "line", "{id} 应为连线");
+        }
+        assert_eq!(by_id("92").geom.as_deref(), Some("line"));
+        assert_eq!(by_id("93").geom.as_deref(), Some("bentConnector3"));
+        assert_eq!(by_id("94").geom.as_deref(), Some("straightConnector1"));
+        assert_eq!(by_id("94").stroke.as_deref(), Some("#0000FF"));
+    }
+
+    #[test]
+    fn chart_point_colors_legend_and_framed_parse() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="95" name="点色图"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="3000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId90"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId90" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart9.xml"/></Relationships>"#;
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <c:chart>
+            <c:legend><c:legendPos val="r"/></c:legend>
+            <c:plotArea><c:pieChart><c:ser>
+              <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:val>
+              <c:dPt><c:idx val="1"/><c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr></c:dPt>
+            </c:ser></c:pieChart></c:plotArea>
+          </c:chart>
+        </c:chartSpace>"#;
+        let slides = single_slide_with_parts(
+            "chart-dpt",
+            slide,
+            rels,
+            &[("ppt/charts/chart9.xml", chart.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        let chart = slides[0].shapes[0].chart.as_ref().expect("chart");
+        assert_eq!(chart.show_legend, Some(true));
+        assert_eq!(chart.framed, Some(false), "无 spPr 填充 / 边框");
+        assert_eq!(chart.series.len(), 1);
+        assert_eq!(
+            chart.series[0].point_colors,
+            vec![None, Some("#4472C4".to_string())],
+            "dPt idx=1 覆盖第二点，首点保持 None"
+        );
+        let json = serde_json::to_string(chart).unwrap();
+        assert!(json.contains("\"pointColors\":[null,\"#4472C4\"]"), "got {json}");
+        assert!(json.contains("\"showLegend\":true"), "got {json}");
+        assert!(json.contains("\"framed\":false"), "got {json}");
+    }
+
+    #[test]
+    fn chart_without_dpt_omits_point_colors_and_no_legend() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="96" name="无点色"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="3000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId91"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId91" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart10.xml"/></Relationships>"#;
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>
+          <c:chart><c:plotArea><c:pieChart><c:ser>
+            <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt></c:numCache></c:numRef></c:val>
+          </c:ser></c:pieChart></c:plotArea></c:chart>
+        </c:chartSpace>"#;
+        let slides = single_slide_with_parts(
+            "chart-nodpt",
+            slide,
+            rels,
+            &[("ppt/charts/chart10.xml", chart.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        let chart = slides[0].shapes[0].chart.as_ref().expect("chart");
+        assert_eq!(chart.show_legend, Some(false), "无 c:legend");
+        assert_eq!(chart.framed, Some(true), "chartSpace 有 solidFill");
+        assert!(
+            chart.series[0].point_colors.is_empty(),
+            "无 dPt 时 point_colors 为空 vec"
+        );
+        let json = serde_json::to_string(chart).unwrap();
+        assert!(!json.contains("pointColors"), "空 vec 应省略字段，got {json}");
+        assert!(json.contains("\"showLegend\":false"), "got {json}");
+        assert!(json.contains("\"framed\":true"), "got {json}");
+    }
 }
+

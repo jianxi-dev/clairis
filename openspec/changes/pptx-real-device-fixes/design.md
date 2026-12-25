@@ -1,13 +1,18 @@
 # 设计 — pptx-real-device-fixes
 
-> 本 change 由用户 2026-12-24 真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。输入对账见 `docs/requirements/pptx-real-device-fixes/requirements.md` 的「输入对账（3 条）」。本 change 叠加在未合并的 `feat/format-fidelity-c`（分支 `fix/pptx-real-device-fixes` @ 81e4203a）之上，同一 worktree。
+> 本 change 由用户 2026-12-24 / 2026-12-25 真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。输入对账见 `docs/requirements/pptx-real-device-fixes/requirements.md` 的「输入对账（7 条）」。本 change 叠加在未合并的 `feat/format-fidelity-c`（分支 `fix/pptx-real-device-fixes` @ 81e4203a）之上，同一 worktree。
 
 ## Context（现状与实测）
 
 1. **图片破图**：`resolve_pptx_image`（`src-tauri/src/pptx_viewer.rs:1415`）经 `extract_pptx_entry`（`:1233`）把 `ppt/media/*` 提取到 `std::env::temp_dir().join("biaoyue-pptx-media")`（`:1262`），返回**绝对路径**。前端 `usePptxImageMap`（`src/components/Content/PptxViewer.tsx:1750`）拿到路径直接存 map，`ShapeNode` 把它当 `<img src>`（`:1281`）。WebView 把 `/var/folders/...` 当相对 URL → 404 → 破图。同时 `src-tauri/tauri.conf.json:59-70` 的 `assetProtocol.scope` 含 `$HOME/**`、`$APPDATA/**`、`$APPLOCALDATA/**`、`$APPCONFIG/**`、`$APPCACHE/**`、`/Volumes/**`、`/Users/Shared/**`、`/private/tmp/**`，**无 `$TEMP/**`**。CSP `img-src` 已含 `asset:` 与 `http://asset.localhost`（`tauri.conf.json:50`），故只要转成 asset URL 即可加载。该问题自 #3054（模型 JSON 瘦身、图片改按需加载，commit `cade5e61`）引入 imageEntry 直连路径起就存在。后端提取本身正常：探针实测大冢 slide1 有 image shapes，`image_entry=ppt/media/image15.png` / `image16.png`。
 2. **表格页「变成文字」**：#3012 的 `uncoveredSlideText`（`PptxViewer.tsx:1673`）用 `shapeTexts`（`:1655`）构建覆盖集，而 `shapeTexts` 只读 `shape.paragraphs`。表格形状（`shape.table.rows[].cells[].paragraphs`，后端 `pptx_render.rs:1846` 已解析单元格段落）不在覆盖集内，表格页（如安擎 slide3）把单元格文字当未覆盖 blocks 在画布下方重复倾倒。
 3. **占位条噪音**：`walk_sp_tree`（`pptx_render.rs:2520`）遍历 `spTree` 子节点，`match child.local()` 的 `other` 分支（`:2626-2645`）对任何未识别子节点产出 `unknown-element` 诊断。`p:spTree` 的固定子节点含 `p:nvGrpSpPr` 与 `p:grpSpPr` 两个结构元素，二者每页必然出现 → 每页固定 2 条 `unknown-element`。探针实测 60 份样本中真实未识别元素为空，该 2 条是唯一来源。
-4. **方向键未决**：用户报告「演示 / 非演示按右方向键，PPT 变成另一个 Markdown 文档，无法翻页」，截图显示另一 Markdown 页签（Seeyon Workload Estimator）激活。Atlas 已核查：`PptxViewer.tsx:2461` 非演示 handler 的 `ArrowRight` → `goToSlide(activeIndex + 1)`（前置守卫 `e.defaultPrevented` / 修饰键 / 可编辑元素 / 非活动页签）；`Presentation.tsx:85` 演示 capture handler 的 `ArrowRight` → `goNext()`（仅演示态）；`src/lib/keybindings/resolver.ts:243` 只做显示名映射；`TabBar` 无相关逻辑；mock e2e 单页签键盘翻页通过。**尚未复现**。
+4. **方向键（2026-12-24 未决 → 2026-12-25 定位，见 D5）**：用户报告「演示 / 非演示按右方向键，PPT 变成另一个 Markdown 文档，无法翻页」。2026-12-24 只测 md + pptx 页签未复现；2026-12-25 用户补充「所有文档均这样」并给出含图片页签的复现（测试文档 `/Users/mason/Downloads/中国?冢制药有限公司协同项目启动会.pptx`，点 PPT 后左右方向键换成另一文档、上下键无反应）。根因见 D5：隐藏 keep-alive 图片查看器用全局 `activeTabId` 判定 `isActivePane()`，capture 阶段拦截方向键并改活动 pptx 页签的路径 / 标题。
+5. **圆点位置错误（2026-12-25）**：用户截图 `本应用打开圆点位置.png` vs `wps打开圆点位置.png`——本应用把圆点画在文本框边框外（大冢 slide14）；协同办公 slide6 每个视觉折行都重复一个圆点（WPS 每段一个圆点，续行在 marL 对齐）。根因见 D7。
+6. **流程图连接符被当成线（2026-12-25）**：协同办公 slide13 本应用渲染成白色括号 / U 形且无文字，WPS 渲染成彩色圆点 / 五边形（S/N1..N6/E）。解析模型显示 8 个形状 `kind:"line"` 但 `prstGeom` 是 `flowChartConnector`，带 solidFill 00B050/FFFF00/AFABAB、白 `ln`、`txBody` 文字。根因见 D6。
+7. **图表失真（2026-12-25）**：协同办公 slide6 本应用渲染成 3 个白底圆角卡片写「Region 1」，WPS 渲染成 3 个蓝灰圆环（带图标 / 标题）。deck 该页有 3 个 `<c:pieChart>`（chart1/2/3），系列「Region 1」、分类 2013/2014、值 [80,20]/[50,59]/[30,70]、系列色 C4C4C4、`c:dPt` 高亮色（如 4472C4）、chartSpace `spPr` noFill/ln noFill、无 `<c:legend>`；每个图表后画一个白色自定义几何圆把中心遮成圆环。根因见 D8。
+8. **页面背景发灰（2026-12-25）**：协同办公全部截图本应用背景取样 `#B2B2B3`，WPS `#F6F6F6`。deck slideMaster2 背景 `bg1 lumMod 95000 + alpha 70000` → Rust `background:"#F2F2F2B3"`；内联后 70% 灰叠在深色应用底 `#1a1b1e` 上 → `#B2B2B3`，叠在白纸上才是 `#F6F6F6`。根因见 D9。
+9. **OLE Visio 预览（2026-12-25，已知限制）**：协同办公 slide11 是 `<p:graphicFrame>` + `<mc:AlternateContent>` 内的 `<p:oleObj progId="Visio.Drawing.15">`（嵌入 `ppt/embeddings/oleObject1.bin` / Visio vsdx），fallback `<p:pic>` 引用 `ppt/media/image17.emf`（733KB Windows EMF/EMF+）。WPS 原生渲染 EMF；本应用 WebView 无法渲染 EMF，保留 OLE 卡片 + 工具栏「用系统应用打开」。记为 Non-goal，不在本 change 修复。
 
 ## Goals / Non-Goals
 
@@ -16,14 +21,22 @@
 - D1：内嵌图片在桌面端可见（asset URL + `$TEMP/**` scope），后端零改动。
 - D2：表格页单元格文字不重复倾倒为 `pptx-block`，真正未覆盖的 blocks 仍渲染。
 - D3：结构节点不产 `unknown-element` 诊断 / 占位，真实未知元素诊断保留。
-- D4：方向键异常记为未决项，补多页签 + 方向键 e2e 复现护栏。
+- D4：方向键异常（2026-12-24 未决记录，已由 D5 解决）。
+- D5：隐藏图片页签不再拦截方向键（`PreviewView` 传自有 `sessionKey` 为 `tabId`）。
+- D6：`flowChartConnector` / `flowChartOffPageConnector` 按形状渲染，真正的线 preset 与 `<p:cxnSp>` 仍为线。
+- D7：项目符号段落首行单圆点、续行无圆点且对齐 marL，圆点画在形状内。
+- D8：图表保真（`c:dPt` 点色 / 图例开关 / 无边框透明 / 饼图满框）。
+- D9：半透明页面背景在白底上合成（`SlideCanvas` 恒白底 + 背景层）。
 
 **Non-Goals**
 
 - 不改后端图片提取逻辑（`resolve_pptx_image` / `extract_pptx_entry`）。
 - 不改 #3012 的覆盖判定语义（折叠空白后相等），只扩覆盖集。
 - 不移除真实未知元素的诊断 / 占位。
-- 不声称已修复方向键翻页异常根因（未复现）。
+- 不改 `<p:cxnSp>`（`parse_line_shape`）的线形状解析。
+- 不改非圆点段落的既有 `marginLeft` / `textIndent` 行为。
+- 不为旧 mock 图表模型（无 `pointColors` / `showLegend` / `framed`）改变卡片 / 图例行为。
+- 不渲染 EMF / EMF+（协同办公 slide11 OLE Visio 预览保留 OLE 卡片 + 「用系统应用打开」入口）。
 - 不改 `openspec/specs/` 主规格。
 
 ## 决策
@@ -63,29 +76,87 @@
 - **探针证据**：60 份真实样本中真实未识别元素为空，该 2 条是唯一来源；修复后正常演示页 `unknown-element` 数应为 0。
 - **验收**：`cargo test` 覆盖「含 `nvGrpSpPr` / `grpSpPr` 的 spTree 不产 `unknown-element`」「真实未知元素仍产诊断」。
 
-### D4 方向键未决
+### D4 方向键（历史未决 → 由 D5 解决）
 
-现状：用户报告按右方向键后 PPT 页签变成另一 Markdown 文档；Atlas 已核查 PptxViewer 非演示 handler、PresentationOverlay capture handler、App 全局 keybindings、TabBar，均无 `ArrowRight` → 切换页签 / 文档的映射；mock e2e 单页签键盘翻页通过。
+现状：用户报告按右方向键后 PPT 页签变成另一 Markdown 文档；Atlas 已核查 PptxViewer 非演示 handler、PresentationOverlay capture handler、App 全局 keybindings、TabBar，均无 `ArrowRight` → 切换页签 / 文档的映射；mock e2e 单页签键盘翻页通过。2026-12-24 只测 md + pptx 页签，未复现，记为未决。
+
+决策（历史）：
+
+- **记为未决项**：2026-12-24 不声称修复该条根因；spec 不设对应 requirement / 锚点。
+- **补复现护栏**：前端 e2e 增「多页签（md + pptx）+ 方向键」用例（`e2e/tauri`，mock 桥）。
+- **已查路径清单**（记档备查）：`PptxViewer.tsx:2461`（非演示 handler，守卫 + `goToSlide`）、`Presentation.tsx:85`（演示 capture，`goNext`）、`src/lib/keybindings/resolver.ts:243`（显示名映射）、`TabBar`（无）。
+
+**2026-12-25 更新**：用户补充含图片页签的复现路径后根因已定位并修复，见 D5。D4 的「未决」结论作废；本节保留为历史记录。
+
+### D5 隐藏图片页签不再拦截方向键
+
+现状：`PreviewView.tsx` 的 `ImagePreview`（约 1225 行）把全局 store 的 `activeTabId` 当作 `tabId` 传给 `ImageViewer`。ContentArea 的 keep-alive 会保留最近访问过的查看器页签的隐藏 `PreviewView` 实例。`ImageViewer.isActivePane`（约 1784 行）拿传入 `tabId` 与活动页签 id 比较；window capture 阶段的 keydown 处理器（约 1864 行）在 `isActivePane()` 为 true 时拦截 ArrowLeft/Right/Up/Down。当 pptx 页签激活且此前打开 / 挂载过任意图片页签时，隐藏的图片查看器 `isActivePane()` 返回 true，其 capture 处理器先于 `PptxViewer` 的 handler 执行。ArrowRight/Left 调 `goNext/goPrev → switchTo(tabId, nextPath) → setTabPath/setTabTitle`（`switchTo` 约 1588 行）作用于**活动的 pptx 页签**：路径 / 标题变成同级图片路径而 `fileKind` 仍为 `"pptx"` → `PptxViewer` 按 pptx 读 PNG → `无法预览：演示读取失败`；ArrowUp/Down 被吞掉 / 平移隐藏图片 → 无反应。截图里页签显示为图片图标（「长图默认比例不清晰」）也由此而来。
 
 决策：
 
-- **记为未决项**：本 change 不声称修复该条根因；spec 不设对应 requirement / 锚点。
-- **补复现护栏**：前端 e2e 增「多页签（md + pptx）+ 方向键」用例（`e2e/tauri`，mock 桥），覆盖：打开 md + pptx 两个页签 → 焦点在 pptx → 按 ArrowRight / ArrowLeft → 断言仍停在 pptx 且页码变化、活动页签不变；焦点在 md → 断言不切页签。
-- **待用户信息**：若护栏仍不能复现，需用户提供最短复现步骤（哪个文件、按前焦点在哪、结果停在哪个页签）后再另开修复。
-- **已查路径清单**（记档备查）：`PptxViewer.tsx:2461`（非演示 handler，守卫 + `goToSlide`）、`Presentation.tsx:85`（演示 capture，`goNext`）、`src/lib/keybindings/resolver.ts:243`（显示名映射）、`TabBar`（无）。
+- **传自有页签 id**：`PreviewView` 把自有 `sessionKey`（页签 id）作为 `tabId` 传给 `ImagePreview → ImageViewer`，移除全局 `activeTabId` 读取。隐藏图片页签的 `isActivePane()` 恒为 false，不再拦截；活动图片页签仍继承同目录图片导航。
+- **回归护栏**：e2e 增 image 页签 + pptx 页签（mock `list_media_in_dir` 返回两张图）：pptx 页签激活时 ArrowRight 翻页且活动路径 / `fileKind` 不变、不出现「演示读取失败」；ArrowLeft 返回；ArrowUp/Down 不改活动路径；image 页签激活时 ArrowRight 仍切到同目录下一张图。
+- **验收**：见 anchors A-4.1..A-4.3。
+
+### D6 flowChartConnector / flowChartOffPageConnector 按形状渲染
+
+现状：`parse_sp_shape` 的 `is_line_preset`（`pptx_render.rs` 约 1529 行）用 `geom == "line" || geom.to_lowercase().contains("connector")`，把 `flowChartConnector`（圆形）与 `flowChartOffPageConnector`（五边形）误判为线；前端 line 分支同样 `g.includes("connector")`。协同办公 slide13 的 8 个形状因此渲染成无文字的白色括号 / U 形，而 WPS 渲染成彩色圆点 / 五边形（S/N1..N6/E）。
+
+决策：
+
+- **收紧线判定**：只有真正的线 / 连接符 preset 才算线——`line`、`straightConnector1`、`bentConnector2..5`、`curvedConnector2..5`。`flowChartConnector` / `flowChartOffPageConnector` 解析为 `kind:"shape"`，带 fill / stroke / paragraphs（`txBody` 文字正常渲染）。
+- **`<p:cxnSp>` 不变**：`parse_line_shape` 处理 `<p:cxnSp>` 的线形状，行为不变。
+- **前端防御**：elbow 检测排除 `flowchart*` 几何，避免旧模型 / 边界数据误判。
+- **验收**：Rust 单测覆盖 flowChartConnector / offPageConnector 变 shape（带 fill + 文字）、line / cxnSp 仍为 line；见 anchors A-6.1..A-6.3。
+
+### D7 项目符号段落排版（首行单符号 + 续行对齐）
+
+现状：`layoutParagraphs`（`pptxTextLayout.ts` 约 238 行）把 `bullet` 与 `indent` 挂到每个折行视觉行，`RenderTreeLines`（`PptxViewer.tsx` 约 403 行）在每个视觉行画圆点 → 协同办公 slide6 每个视觉折行都重复一个圆点（WPS 每段一个圆点，续行在 marL 对齐）。折行宽度 / autofit 未计入 `marginLeft`（slide6 段落 marL=285750），宽度须预留 marL。负 `text-indent` + `margin-left` 加在 flex 子项 `<p>` 上在 WebKit 里把圆点画到形状外（大冢 slide14 圆点在框外）；圆点 span 在 DOM 里实测宽度为 0，文字没落在 marL。
+
+决策：
+
+- **显式圆点单元格布局**：对一段落，`hangingStart = max(0, marL + indent)`，`hangingWidth = max(0, marL - hangingStart)`。
+- **带圆点首行**：`<p>` 的 `marginLeft = hangingStart`、无负 `text-indent`；圆点为宽 `hangingWidth` 的 inline-block 单元格（居中），文字从 `hangingStart + hangingWidth = marL` 起。
+- **续行**：`<p>` 的 `marginLeft = marL`，无圆点 / 无缩进。
+- **折行 / autofit 宽度**：`boxW - max(0, marL)`，预留 marL。
+- **两处渲染**：`RenderTreeLines` 与 `Paragraphs` 回退（后者用两列 grid 让圆点段落自然折行对齐 marL）都按此；非圆点段落保持既有 `marginLeft` / `textIndent` 行为。
+- **典型值**：大冢 slide14 marL=171450 indent=-171450 → hangingStart=0、hangingWidth=171450；协同 slide6 marL=285750 → 续行与文字均从 285750 起。
+- **验收**：单测覆盖「圆点只在首行、续行无圆点且 marginLeft=marL、折行预留 marL」；DOM 测试覆盖「每段一个圆点、圆点在形状内、宽度 > 0、无负 textIndent、续行 marginLeft」；e2e 圆点几何；见 anchors A-5.1..A-5.3。
+
+### D8 图表保真（点色 / 图例 / 无边框透明 / 饼图满框）
+
+现状：`ChartNode`（`PptxViewer.tsx` 约 933 行）用 100×60 饼图 viewBox（饼太小，被白色中心圆完全盖住）；`.pptx-chart` 无条件加白底卡片 padding / border / background，图例恒渲染（「Region 1」/ 分类）；parser 忽略 `c:dPt` 逐点颜色（所有扇区灰）。协同办公 slide6 因此显示 3 个白底卡片而非 3 个蓝灰圆环。
+
+决策：
+
+- **后端字段**：`parse_chart_xml`（`pptx_render.rs` 约 2059 行）新增 camelCase 字段——series `pointColors?: (string|null)[]`（来自直接 `c:dPt` 的 `c:idx@val` + `c:spPr` fill）、chart `showLegend?: boolean`（来自 `c:legend` 有无）、`framed?: boolean`（来自 chartSpace / plotArea `spPr` 可见 fill / line，slide6 为 false）。
+- **前端**：饼图 viewBox 改 `0 0 100 100`、半径约 48 满框；扇区用 `pointColors[i] ?? series color ?? palette`；`showLegend !== false` 才渲染图例（旧 mock 无该字段仍显示）；`framed === false` 时用透明 / 无边框 / 无 padding 样式（旧 mock 无该字段仍为卡片）。
+- **兼容**：旧 mock 图表模型（无新字段）保持既有卡片 / 图例行为。
+- **验收**：Rust 单测覆盖 chart1 `pointColors` 等、`showLegend` / `framed`；TS / e2e 覆盖点色覆盖、图例隐藏、无边框透明、饼图满框；见 anchors A-7.1..A-7.4。
+
+### D9 半透明页面背景在白底上合成
+
+现状：deck slideMaster2 背景 `<a:solidFill><a:schemeClr val="bg1"><a:lumMod val="95000"/><a:alpha val="70000"/></a:schemeClr></a:solidFill>` → Rust `background:"#F2F2F2B3"`。`SlideCanvas`（`PptxViewer.tsx` 约 1833 行）直接内联该色，把 70% 灰叠在深色应用底 `#1a1b1e` 上 → `#B2B2B3`；叠在白纸上才是 WPS 的 `#F6F6F6`。
+
+决策：
+
+- **底色**：画布底色取不透明白；源背景为不透明色时直接作为底色，半透明（带 alpha）背景在白底上以渐变层合成。`backgroundColor` = 半透明背景时 `#FFFFFF`，否则取 `slide.background`（缺省 `var(--pptx-fixed-paper)`）。
+- **背景层**：有 `backgroundImage` 用 `url(...)`；否则渐变 fill 用 `fillToCss`；否则半透明实色背景用 `linear-gradient(color,color)`；不透明实色 / 无填充不设背景层。保留 cover / center。
+- **缩略图同样处理**。
+- **验收**：computed 背景为白 + 存在背景层；e2e 用 `background:"#F2F2F2B3"` 断言视觉为 `#F6F6F6`（非 `#B2B2B3` 透出深色底）；见 anchors A-8.1..A-8.2。
 
 ## 数据面
 
-> 本 change **不引入新的可配置面**：`assetProtocol.scope` 是 Tauri 安全白名单（决定哪些本地路径可经 asset protocol 读取），非用户可配置字段、非数据面文件；不新增配置字段、不新增存储、不改主题 / 图标 / 菜单 / 轮盘。脚本 `cw-data-surface.sh new` 因 design / proposal / tasks 正文出现「白名单」「菜单」等关键词而命中信号，故按契约补六栏表；表中「存储 / 回滚」为「无写入」，真实改动落在规格 / 校验 / 桥接 / 消费四行。
+> 本 change **不引入新的可配置面**：`assetProtocol.scope` 是 Tauri 安全白名单（决定哪些本地路径可经 asset protocol 读取），非用户可配置字段、非数据面文件；不新增配置字段、不新增存储、不改主题 / 图标 / 菜单 / 轮盘。脚本 `cw-data-surface.sh new` 因 design / proposal / tasks 正文出现「白名单」「菜单」等关键词而命中信号，故按契约补六栏表；表中「存储 / 回滚」为「无写入」，真实改动落在规格 / 校验 / 桥接 / 消费四行。D5-D9 同样不引入配置字段 / 存储（D5 改页签 id 传递、D6 改形状分类、D7 改段落布局、D8 改图表字段与渲染、D9 改背景合成层，均无用户可配置面）。
 
 | 落点 | 位置 | 载体/符号 | 判据 |
 |---|---|---|---|
-| 规格 | D1,D2,D3 | — | 图片 asset URL + `$TEMP/**` scope / 表格单元格段落入覆盖集 / `nvGrpSpPr`·`grpSpPr` 跳过写入 `openspec/specs/reading/spec.md` |
-| 存储 | 无（只读，不落盘） | 无（不写用户数据、不改配置） | 不新增配置字段、不新增数据面文件；`assetProtocol.scope` 为安全白名单，非用户可配置面 |
+| 规格 | D1,D2,D3,D5,D6,D7,D8,D9 | — | 图片 asset URL + `$TEMP/**` scope / 表格单元格段落入覆盖集 / `nvGrpSpPr`·`grpSpPr` 跳过 / 隐藏图片页签不拦截方向键 / 项目符号首行单符号 + 续行对齐 / flowChart* 按形状渲染 / 图表点色·图例·边框 / 半透明背景白底合成，写入 `openspec/specs/reading/spec.md` |
+| 存储 | 无（只读，不落盘） | 无（不写用户数据、不改配置） | 不新增配置字段、不新增数据面文件；`assetProtocol.scope` 为安全白名单，非用户可配置面；D5-D9 无配置字段 / 存储 |
 | 校验 | `src-tauri/tauri.conf.json` | `assetProtocol.scope` | scope 含 `"$TEMP/**"`；CSP `img-src` 已含 `asset:`，无需改 |
-| 桥接 | `src/components/Content/PptxViewer.tsx` | `usePptxImageMap` / `shapeTexts` | 图片路径经 `convertFileSrc` 转 asset URL；`shapeTexts` 并入表格单元格段落 |
-| 消费 | `src-tauri/src/pptx_render.rs` | `walk_sp_tree` | 跳过 `nvGrpSpPr` / `grpSpPr`，真实未知元素仍产 `unknown-element`；正常页诊断数不再恒为 2 |
-| 回滚 | 无（只读） | 缺省即「无此功能」 | 不写文件、不写配置；移除接线即缺省（图片回裸路径破图、表格回重复倾倒、诊断回固定 +2） |
+| 桥接 | `src/components/Content/PptxViewer.tsx` / `PreviewView.tsx` / `src/lib/pptxTextLayout.ts` | `usePptxImageMap` / `shapeTexts` / `ImagePreview`·`sessionKey` / `layoutParagraphs` / `RenderTreeLines`·`Paragraphs`·`ChartNode`·`SlideCanvas` | 图片路径经 `convertFileSrc` 转 asset URL；`shapeTexts` 并入表格单元格段落；图片查看器用自有页签 id；段落圆点只在首行且预留 marL；图表点色 / 图例 / 边框 / 饼图满框；背景恒白底 + 背景层 |
+| 消费 | `src-tauri/src/pptx_render.rs` | `walk_sp_tree` / `parse_sp_shape`·`is_line_preset` / `parse_chart_xml` | 跳过 `nvGrpSpPr` / `grpSpPr`，真实未知元素仍产 `unknown-element`；flowChart* 解析为 shape、真线 preset 与 cxnSp 仍为 line；图表产出 `pointColors` / `showLegend` / `framed` |
+| 回滚 | 无（只读） | 缺省即「无此功能」 | 不写文件、不写配置；移除接线即缺省（图片回裸路径破图、表格回重复倾倒、诊断回固定 +2、隐藏图片页签回拦截方向键、圆点回每行重复且出框、flowChart* 回当成线、图表回灰扇区白卡、背景回透出深色底） |
 
 > 若实现中确需把 `assetProtocol.scope` 做成用户可配置（当前设计明确不做），则按 `docs/agents/data-surface.md` 补真实落点并跑 `cw-data-surface.sh new|tickets|diff`；届时本节结论作废。
 
@@ -99,12 +170,12 @@
 
 ## 验证策略
 
-- **单测（TS）**：`PptxViewer.test.tsx` 增图片 `src` 为 `asset://` 前缀（mock `convertFileSrc`）、`resolve_pptx_image` 失败不崩；`shapeTexts` 并入表格单元格段落后表格页不渲染 `pptx-block`、未覆盖 block 仍渲染、纯文本回退不变。
-- **单测（Rust）**：`pptx_render.rs` 增 `walk_sp_tree` 对含 `nvGrpSpPr` / `grpSpPr` 的 spTree 不产 `unknown-element`、真实未知元素仍产诊断。
+- **单测（TS）**：`PptxViewer.test.tsx` 增图片 `src` 为 `asset://` 前缀（mock `convertFileSrc`）、`resolve_pptx_image` 失败不崩；`shapeTexts` 并入表格单元格段落后表格页不渲染 `pptx-block`、未覆盖 block 仍渲染、纯文本回退不变；`pptxTextLayout` 段落圆点只在首行、续行无圆点且 marginLeft=marL、折行预留 marL；`ChartNode` 点色 / 图例 / 边框 / 饼图满框；`SlideCanvas` computed 白底 + 背景层。
+- **单测（Rust）**：`pptx_render.rs` 增 `walk_sp_tree` 对含 `nvGrpSpPr` / `grpSpPr` 的 spTree 不产 `unknown-element`、真实未知元素仍产诊断；`parse_sp_shape` 对 flowChartConnector / offPageConnector 产出 shape（带 fill + 文字）、line / cxnSp 仍为 line；`parse_chart_xml` 产出 `pointColors` / `showLegend` / `framed`。
 - **静态检查**：`npx tsc --noEmit`、`npx eslint src/`、`cargo test --manifest-path src-tauri/Cargo.toml`。
-- **e2e**：`e2e/tauri` 增图片 `src` 断言（asset 前缀）与「多页签 + 方向键」复现护栏。
+- **e2e**：`e2e/tauri` 增图片 `src` 断言（asset 前缀）、「多页签 + 方向键」护栏、image 页签 + pptx 页签方向键回归（ArrowRight 翻页不改路径 / ArrowLeft 返回 / ArrowUp·Down 不改路径 / 图片页签切图）、圆点几何（每段一个圆点、圆点在形状内、宽度 > 0、无负 textIndent、续行 marginLeft）、图表（点色 / 无边框透明 / 图例）、背景（`#F2F2F2B3` 视觉 `#F6F6F6`）。
 - **机检**：`./scripts/cw-conformance.sh generate|lock|verify pptx-real-device-fixes`；`./scripts/cw-data-surface.sh new pptx-real-device-fixes`；`npm run docs:check`。
-- **真机**：`npm run tauri dev` 手点关键路径（大冢 / 安擎图片、表格页、诊断列表），标注「需真机确认」。
+- **真机**：`npm run tauri dev` 手点关键路径（大冢 / 安擎图片、表格页、诊断列表；大冢 slide14 圆点、协同 slide6 圆点 / 图表 / 背景、slide13 流程图、方向键），标注「需真机确认」；协同 slide11 OLE Visio 预览为已知限制（EMF 无法渲染），记录为「需真机确认 / 已知限制」，不声称修复。
 
 ## 决策台账（append-only）
 
@@ -118,3 +189,9 @@
 | 2026-12-24 | D4 方向键异常记为未决项，补多页签 e2e 护栏，不声称修复根因 | Atlas 已查四条路径均无 `ArrowRight` → 切页签映射，未复现 |
 | 2026-12-24 | D1 `$TEMP/**` 先取宽口径并记录安全权衡 | Tauri scope glob 对 `$TEMP` 子目录支持需实测；该目录仅经 asset protocol 读取 |
 | 2026-12-24 | 真机反馈修复：图片 asset URL + `$TEMP/**` scope；表格单元格文本并入覆盖集；跳过 nvGrpSpPr/grpSpPr 结构节点；方向键异常未复现（多页签 e2e 护栏） | 探针实测每页 2 条 unknown-element 来自结构节点；1768 图片直连路径缺 asset 转换；全量 4199 vitest / 1328 cargo / e2e 24 passed（4 既有基线失败）|
+| 2026-12-25 | D5 隐藏图片页签用自有 `sessionKey` 为 `tabId`，移除全局 `activeTabId` 读取 | 用户含图片页签复现；隐藏 keep-alive `ImageViewer` 的 `isActivePane()` 用全局活动页签 id 误判为 true，capture keydown 拦截方向键并改活动 pptx 页签路径 / 标题 |
+| 2026-12-25 | D6 线 preset 白名单收紧为 line / straightConnector1 / bentConnector2..5 / curvedConnector2..5；flowChart* 按 shape | 协同 slide13 截图 + 解析模型显示 8 个 flowChartConnector 被 `contains("connector")` 误判为 line |
+| 2026-12-25 | D7 显式圆点单元格布局（hangingStart / hangingWidth），圆点只首行、续行 marginLeft=marL、折行预留 marL | 大冢 slide14 圆点出框 + 协同 slide6 每折行重复圆点；负 text-indent 在 WebKit 错位、圆点 span 宽度实测为 0 |
+| 2026-12-25 | D8 图表 `pointColors` / `showLegend` / `framed` + 饼图满框 + 点色覆盖 + 条件图例 / 边框 | 协同 slide6 WPS 圆环 vs 本应用白卡；deck 有 3 个 pieChart + c:dPt + 无 legend + spPr noFill |
+| 2026-12-25 | D9 `SlideCanvas` 恒白底 + 背景层（url / linear-gradient / fillToCss） | 协同截图背景 `#B2B2B3` vs WPS `#F6F6F6`；master2 `bg1 lumMod95000 alpha70000` → `#F2F2F2B3` 叠深色底 |
+| 2026-12-25 | OLE Visio（slide11 EMF/EMF+）记为 Non-goal / 已知限制，不声称修复 | WebView 无法渲染 EMF；WPS 原生渲染；需独立 Windows 元文件渲染器，超出本 change 范围 |

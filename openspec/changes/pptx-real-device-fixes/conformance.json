@@ -95,6 +95,141 @@
           "source": "决策:D3"
         }
       ]
+    },
+    {
+      "id": "R-4",
+      "text": "pptx 隐藏图片页签不再拦截方向键（方向键根因修复）",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "隐藏图片页签用自有页签 id",
+          "kind": "exact",
+          "assert": "`PreviewView` 的 `ImagePreview` SHALL 把自有 `sessionKey`（页签 id）作为 `tabId` 传给 `ImageViewer`，SHALL NOT 读取全局 `activeTabId`；隐藏图片页签的 `isActivePane()` SHALL 恒为 false",
+          "source": "实测:probe;决策:D5"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "pptx 页签方向键翻页且不改路径",
+          "kind": "state-machine",
+          "assert": "image 页签 + pptx 页签同时存在、pptx 激活时，ArrowRight SHALL 翻到下一张幻灯片，活动页签路径与 `fileKind` 均不变，SHALL NOT 出现「无法预览：演示读取失败」；ArrowLeft SHALL 返回上一张",
+          "source": "实测:probe;决策:D5"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "上下键与图片页签导航正确",
+          "kind": "state-machine",
+          "assert": "pptx 激活时 ArrowUp / ArrowDown SHALL NOT 改变活动页签路径；image 页签激活时 ArrowRight SHALL 切到同目录下一张图（同一页签内切换）",
+          "source": "实测:probe;决策:D5"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "pptx 项目符号段落排版（首行单符号 + 续行对齐）",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "圆点只首行、续行对齐 marL",
+          "kind": "exact",
+          "assert": "段落首行视觉行 SHALL 有圆点；续行 SHALL 无圆点、`indent` 为 undefined、`marginLeft = marL`（大冢 slide14 marL=171450 / 协同 slide6 marL=285750）",
+          "source": "实测:probe;决策:D7"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "折行 / autofit 预留 marL",
+          "kind": "exact",
+          "assert": "折行与 autofit 宽度 SHALL 为 `boxW - max(0, marL)`，SHALL NOT 忽略 marL",
+          "source": "实测:probe;决策:D7"
+        },
+        {
+          "id": "A-5.3",
+          "claim": "圆点在形状内、显式悬挂宽度",
+          "kind": "state-machine",
+          "assert": "带圆点首行 `<p>` 的 `marginLeft = hangingStart = max(0, marL + indent)`，SHALL NOT 使用负 `text-indent`；圆点 SHALL 为宽 `hangingWidth = max(0, marL - hangingStart)` 的 inline-block 单元格（居中），文字从 `hangingStart + hangingWidth = marL` 起；圆点 SHALL 画在形状边框 / 内边距内；`Paragraphs` 回退同样遵守",
+          "source": "实测:probe;决策:D7"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "flowChartConnector / flowChartOffPageConnector 按形状渲染",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "流程图形 preset 解析为形状",
+          "kind": "exact",
+          "assert": "`flowChartConnector` 与 `flowChartOffPageConnector` SHALL 解析为 `kind:\"shape\"`（非 line），带 fill / stroke / paragraphs（`txBody` 文字正常渲染）",
+          "source": "实测:probe;决策:D6"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "真线 preset 与 cxnSp 仍为线",
+          "kind": "exact",
+          "assert": "`line`、`straightConnector1`、`bentConnector2..5`、`curvedConnector2..5` 与 `<p:cxnSp>`（`parse_line_shape`）SHALL 仍解析为 `kind:\"line\"`",
+          "source": "实测:probe;决策:D6"
+        },
+        {
+          "id": "A-6.3",
+          "claim": "前端 elbow 检测排除 flowchart",
+          "kind": "state-machine",
+          "assert": "前端 elbow / 线判定 SHALL 排除 `flowchart*` 几何，SHALL NOT 把 `flowChartConnector` / `flowChartOffPageConnector` 当线渲染",
+          "source": "决策:D6"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "pptx 图表保真（点色 / 图例 / 无边框透明 / 饼图满框）",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "解析器产出点色 / 图例 / 边框字段",
+          "kind": "exact",
+          "assert": "`parse_chart_xml` SHALL 产出 series `pointColors`（来自直接 `c:dPt` 的 `c:idx@val` + `c:spPr` fill，如 chart1 → `[null,\"#4472C4\"]`）、chart `showLegend`（来自 `c:legend` 有无）、`framed`（来自 chartSpace / plotArea `spPr` 可见 fill / line，slide6 → false）",
+          "source": "实测:probe;决策:D8"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "饼图满框",
+          "kind": "exact",
+          "assert": "饼图 SVG SHALL 用 `0 0 100 100` 正方形 viewBox、半径约 48 满框，使白色中心遮罩形成可见圆环",
+          "source": "实测:probe;决策:D8"
+        },
+        {
+          "id": "A-7.3",
+          "claim": "扇区应用点色",
+          "kind": "state-machine",
+          "assert": "扇区颜色 SHALL 取 `pointColors[i] ?? series color ?? palette`，SHALL NOT 全部回落为灰",
+          "source": "实测:probe;决策:D8"
+        },
+        {
+          "id": "A-7.4",
+          "claim": "图例 / 边框按开关",
+          "kind": "state-machine",
+          "assert": "`showLegend === false` 时 SHALL NOT 渲染图例；`framed === false` 时 SHALL 无卡片 padding / border / background（透明）；旧 mock 模型（字段 undefined）SHALL 保持既有卡片 / 图例行为",
+          "source": "实测:probe;决策:D8"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "pptx 半透明页面背景在白底上合成",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "画布底色取不透明白；不透明背景直接作底色",
+          "kind": "exact",
+          "assert": "`SlideCanvas` SHALL 在半透明（带 alpha）背景时设 `backgroundColor:\"#FFFFFF\"`，SHALL 在不透明背景时直接以该色为 `backgroundColor`，SHALL NOT 为不透明背景铺 `linear-gradient` 层",
+          "source": "实测:probe;决策:D9"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "半透明背景合成正确",
+          "kind": "state-machine",
+          "assert": "有 `backgroundImage` 时 SHALL 用 `url(...)` 背景层；渐变 fill SHALL 用 `fillToCss`；半透明实色背景 SHALL 用 `linear-gradient(color,color)` 叠在白底上；`background:\"#F2F2F2B3\"` 合成后视觉 SHALL 为 `#F6F6F6`（WPS 一致），SHALL NOT 为 `#B2B2B3`（透出深色底）；缩略图同样适用",
+          "source": "实测:probe;决策:D9"
+        }
+      ]
     }
   ]
 }

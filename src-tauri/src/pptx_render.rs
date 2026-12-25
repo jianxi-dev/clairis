@@ -1338,6 +1338,18 @@ fn is_known_preset_geometry(prst: &str) -> bool {
     known_preset_geometries().contains(prst.trim().to_ascii_lowercase().as_str())
 }
 
+/// 真连线预设：`line` / `straightConnector1` / `bentConnector2..5` / `curvedConnector2..5`。
+/// `flowChartConnector` / `flowChartOffPageConnector` 名字含 "connector" 却是形状，不在此列。
+fn is_line_or_connector_preset(prst: &str) -> bool {
+    let p = prst.trim().to_ascii_lowercase();
+    if p == "line" || p == "straightconnector1" {
+        return true;
+    }
+    ["bentconnector", "curvedconnector"]
+        .iter()
+        .any(|prefix| matches!(p.strip_prefix(prefix), Some(n) if ("2"..="5").contains(&n)))
+}
+
 fn parse_sp_shape(
     node: &XmlNode,
     map: Map,
@@ -1528,7 +1540,7 @@ fn parse_sp_shape(
         shape_link_and_media(c_nv_pr, nv_pr, ctx.links);
     let is_line_preset = geom
         .as_deref()
-        .map(|g| g.eq_ignore_ascii_case("line") || g.to_ascii_lowercase().contains("connector"))
+        .map(is_line_or_connector_preset)
         .unwrap_or(false);
     if fill.is_none() && stroke.is_none() && paragraphs.is_empty() && !is_line_preset {
         return None;
@@ -2156,10 +2168,29 @@ fn parse_chart_xml(
             let color = ser
                 .child("spPr")
                 .and_then(|sp| solid_or_gradient_color(sp, theme, clr_map));
+            let mut point_colors: Vec<Option<String>> = vec![None; values.len()];
+            for d_pt in ser.children_named("dPt") {
+                let idx = match d_pt.child("idx").and_then(|i| attr_f64(i, "val")) {
+                    Some(v) if v >= 0.0 && (v as usize) < point_colors.len() => v as usize,
+                    _ => continue,
+                };
+                if let Some(c) = d_pt
+                    .child("spPr")
+                    .and_then(|sp| solid_or_gradient_color(sp, theme, clr_map))
+                {
+                    point_colors[idx] = Some(c);
+                }
+            }
+            let point_colors = point_colors
+                .iter()
+                .any(|c| c.is_some())
+                .then_some(point_colors)
+                .unwrap_or_default();
             series_list.push(PptxChartSeries {
                 name,
                 values,
                 color,
+                point_colors,
             });
         }
     }
@@ -2176,6 +2207,8 @@ fn parse_chart_xml(
         }
     }
 
+    let show_legend = Some(chart.child("legend").is_some());
+    let framed = Some(chart_space_has_frame(&root));
     Ok(PptxChart {
         kind,
         title,
@@ -2183,6 +2216,26 @@ fn parse_chart_xml(
         series: series_list,
         stacked,
         bar_dir,
+        show_legend,
+        framed,
+    })
+}
+
+/// chartSpace 根（必要时含 plotArea）是否声明可见填充或边框。
+/// `noFill` / `ln` 无填充视为无边框。
+fn chart_space_has_frame(chart_space: &XmlNode) -> bool {
+    let sp_prs = std::iter::once(chart_space.child("spPr"))
+        .chain(chart_space.child("chart").and_then(|c| c.child("plotArea")).map(|p| p.child("spPr")))
+        .flatten();
+    sp_prs.into_iter().any(|sp| {
+        ["solidFill", "gradFill", "blipFill", "pattFill"]
+            .iter()
+            .any(|fill| sp.child(fill).is_some())
+            || sp.child("ln").is_some_and(|ln| {
+                ["solidFill", "gradFill"]
+                    .iter()
+                    .any(|fill| ln.child(fill).is_some())
+            })
     })
 }
 
