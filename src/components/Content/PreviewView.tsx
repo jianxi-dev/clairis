@@ -1128,21 +1128,22 @@ const IMAGE_VIEW_PINCHING_CLASS = "is-pinching";
 // /tmp/biaoyue-zoom.log，供下一轮按真机数据标定 deltaY→factor 常数（0.00037 是
 // 盲标，WKWebView 与 Chromium 事件尺度不同）。
 const ZOOM_LOG_PATH = "/tmp/biaoyue-zoom.log";
-const ZOOM_LOG_MAX_LINES = 80;
+// #3213：不再用全局行数上限（80 行会被 80 次切图事件占满，滚轮/捏合/切图帧
+// 一行都落不下来）。改为 flush 时环形裁剪：只保留最后 240 行，旧行自然滚出，
+// 新事件（wheel/pinch/switch-frame）永远有位置。
+const ZOOM_LOG_KEEP_LINES = 240;
 const zoomLogState = {
-  lines: 0,
   buf: [] as string[],
   timer: null as ReturnType<typeof setTimeout> | null,
 };
 
 /**
- * #3211 探针追加：行入缓冲，定时（0ms）批量落盘——读一次旧内容 + 写一次，
- * 每会话最多 80 行（超出丢弃）。写火异步合并，错误全吞。
+ * #3211 探针追加：行入缓冲，定时（0ms）批量落盘——读一次旧内容 + 写一次。
+ * #3213：落盘前环形裁剪到最後 240 行（split 非空行 → slice(-240)），
+ * 取代原 80 行全局上限。写火异步合并，错误全吞。
  */
 function appendZoomLog(line: Record<string, unknown>): void {
   if (!import.meta.env.DEV) return;
-  if (zoomLogState.lines >= ZOOM_LOG_MAX_LINES) return;
-  zoomLogState.lines += 1;
   zoomLogState.buf.push(JSON.stringify({ t: Date.now(), ...line }));
   if (zoomLogState.timer !== null) return;
   zoomLogState.timer = setTimeout(() => {
@@ -1156,9 +1157,11 @@ function appendZoomLog(line: Record<string, unknown>): void {
           { path: ZOOM_LOG_PATH },
         ).catch(() => null);
         const prev = existing?.content ?? "";
+        const combined = `${prev}${chunk}\n`;
+        const kept = combined.split("\n").filter(Boolean).slice(-ZOOM_LOG_KEEP_LINES);
         await invoke("save_file", {
           path: ZOOM_LOG_PATH,
-          content: `${prev}${chunk}\n`,
+          content: `${kept.join("\n")}\n`,
         });
       } catch {
         /* 落盘失败静默：探针绝不影响主流程 */
@@ -1458,6 +1461,41 @@ function ImageViewer({
     setImgLoading(true);
     setFullFailed(false);
     fullRetriedRef.current = false;
+    // #3213：switch-frame 采样链改在这里启动（原在 switchTo 里排程，但本
+    // [path] effect 紧随其后清掉 timer → 一行都采不到）。用 effect 闭包里的
+    // `path`（而非 switchTo 的 nextPath），采样期间路径稳定。
+    switchFrameStartRef.current = Date.now();
+    const tick = (): void => {
+      const el = viewerRef.current;
+      const box = wrapperRef.current;
+      if (!el || !box) return;
+      const vis = (t: string): boolean => {
+        const img = el.querySelector(t) as HTMLImageElement | null;
+        if (!img) return false;
+        const s = getComputedStyle(img);
+        const r = img.getBoundingClientRect();
+        return s.visibility !== "hidden" && r.width > 0 && r.height > 0;
+      };
+      appendZoomLog({
+        ev: "switch-frame",
+        path,
+        scale: scaleRef.current,
+        naturalSize: naturalSizeRef.current,
+        wrapperRect: box.getBoundingClientRect().toJSON(),
+        visible: {
+          full: vis('[data-testid="image-preview-img"]'),
+          preview: vis('[data-testid="image-preview-lowres"]'),
+          tiny: vis('[data-testid="image-preview-tiny"]'),
+          leaving: vis('[data-testid="image-preview-previous"]'),
+        },
+      });
+      if (Date.now() - switchFrameStartRef.current < 1200) {
+        switchFrameTimerRef.current = window.setTimeout(tick, 120);
+      } else {
+        switchFrameTimerRef.current = null;
+      }
+    };
+    switchFrameTimerRef.current = window.setTimeout(tick, 120);
     if (!isTauriEnv()) return;
     // #3179：按设备像素比生成预览（Retina 960 CSS 宽需 1920 物理像素，默认 100% 才清晰）；
     // 预览未就绪前只显示占位，不让 35MP 原图先绘制（避免滚动空白/中途换 src 闪跳）。
@@ -1566,9 +1604,6 @@ function ImageViewer({
   } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [pinching, setPinching] = useState(false);
-  // #3211：滚轮会话预览期也挂 will-change（与捏合同），提示 WKWebView 提前
-  // 建合成层，避免逐帧重栅格化 35MP 位图。
-  const [wheelPreviewing, setWheelPreviewing] = useState(false);
   // 同目录图片列表（design D2）：只扫一次，切图复用；读取失败/空则隐藏切换。
   const [folderImages, setFolderImages] = useState<string[]>([]);
   // 缩略图抽屉（design D5）：开合与单元格尺寸；尺寸持久化到 localStorage。
@@ -1834,7 +1869,6 @@ function ImageViewer({
       gestureGeoRef.current = null;
       gestureCleanupRef.current = true;
       setPinching(false);
-      setWheelPreviewing(false);
       const box = wrapperRef.current;
       if (box) {
         box.style.transform = "";
@@ -1856,39 +1890,8 @@ function ImageViewer({
         st.setTabPath(tabId, nextPath);
         st.setTabTitle(tabId, nextPath.split("/").pop() || nextPath);
       }
+      // #3213：switch-frame 采样链已移到 [path] epoch effect（见该处说明）。
       appendZoomLog({ ev: "switch", from: path, to: nextPath });
-      switchFrameStartRef.current = Date.now();
-      const tick = (): void => {
-        const el = viewerRef.current;
-        const box = wrapperRef.current;
-        if (!el || !box) return;
-        const vis = (t: string): boolean => {
-          const img = el.querySelector(t) as HTMLImageElement | null;
-          if (!img) return false;
-          const s = getComputedStyle(img);
-          const r = img.getBoundingClientRect();
-          return s.visibility !== "hidden" && r.width > 0 && r.height > 0;
-        };
-        appendZoomLog({
-          ev: "switch-frame",
-          path: nextPath,
-          scale: scaleRef.current,
-          naturalSize: naturalSizeRef.current,
-          wrapperRect: box.getBoundingClientRect().toJSON(),
-          visible: {
-            full: vis('[data-testid="image-preview-img"]'),
-            preview: vis('[data-testid="image-preview-lowres"]'),
-            tiny: vis('[data-testid="image-preview-tiny"]'),
-            leaving: vis('[data-testid="image-preview-previous"]'),
-          },
-        });
-        if (Date.now() - switchFrameStartRef.current < 1200) {
-          switchFrameTimerRef.current = window.setTimeout(tick, 120);
-        } else {
-          switchFrameTimerRef.current = null;
-        }
-      };
-      switchFrameTimerRef.current = window.setTimeout(tick, 120);
     },
     [path, tabId],
   );
@@ -1965,7 +1968,6 @@ function ImageViewer({
     }
     const session = wheelSessionRef.current;
     wheelSessionRef.current = null;
-    setWheelPreviewing(false);
     if (!session) return;
     const box = wrapperRef.current;
     if (!session.target || session.targetScale === scaleRef.current) {
@@ -2051,7 +2053,6 @@ function ImageViewer({
           target: null,
         };
         wheelSessionRef.current = session;
-        setWheelPreviewing(true);
         appendZoomLog({
           ev: "wheel-start",
           path,
@@ -2717,7 +2718,14 @@ function ImageViewer({
   }, [active, fullReady, fullNonce, markFullLoaded]);
   useLayoutEffect(() => {
     const img = previewImgRef.current;
+    // #3213：缓存命中时 load 可能先于 effect，元素已 complete —— 补检查必须
+    // 与 onLoad 同批：先 setNaturalSize 再 setPreviewReady，否则 wrapper
+    // 已按旧尺寸显示、预览层才可见（高图塞进旧宽盒 = 窄竖条）。
     if (img && img.complete && img.naturalWidth > 0 && !previewReady) {
+      setNaturalSize({
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+      });
       setPreviewReady(true);
     }
   }, [previewReady, previewSrc]);
@@ -2882,8 +2890,6 @@ function ImageViewer({
               lineHeight: 0,
               width: rendered.width > 0 ? rendered.width : baseWidth,
               height: rendered.height > 0 ? rendered.height : baseHeight,
-              // #3211：仅手势/滚轮预览期提示合成层（常驻会在尺寸变化时留旧纹理帧）。
-              willChange: pinching || wheelPreviewing ? "transform" : undefined,
             }}
           >
             {/* 微缩图层（240px，几十 KB）：应用切回/大位图重解码期间先显示它，
@@ -2944,15 +2950,19 @@ function ImageViewer({
                 aria-hidden="true"
                 onLoad={(e) => {
                   const el = e.currentTarget;
-                  // #3211：预览与原图同宽高比（sips 保比例），预览就绪即把包装层
-                  // 切到新图比例，撤下旧帧的同一刻无 letterbox 空档。
-                  if (el.naturalWidth > 0 && el.naturalHeight > 0) {
-                    setNaturalSize({
-                      width: el.naturalWidth,
-                      height: el.naturalHeight,
-                    });
-                  }
-                  const done = () => setPreviewReady(true);
+                  // #3213：把「包装层换到新比例」与「新画面可见」放进同一批次，
+                  // 原子替换——原实现先 setNaturalSize 再 decode().then(ready)，
+                  // 中间帧会先按新比例重排（旧帧被拉成新比例的 letterbox），
+                  // 随后预览层才可见，产生一次可见的形状跳变。
+                  const done = () => {
+                    if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                      setNaturalSize({
+                        width: el.naturalWidth,
+                        height: el.naturalHeight,
+                      });
+                    }
+                    setPreviewReady(true);
+                  };
                   if (typeof el.decode === "function") {
                     void el.decode().then(done).catch(done);
                   } else {
