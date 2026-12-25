@@ -479,10 +479,12 @@ test("缩小后双击恢复默认比例", async ({ page }) => {
   await openImage(page, "long-1.png");
   // 等查看器就绪（控制条出现 = 滚轮监听已挂载），避免连发落在监听挂载前。
   await expect(page.getByTestId("image-view-scale")).toBeVisible();
-  // 缩到 100% 以下：三格 deltaY=+120（每帧钳到 0.8）。
+  // 缩到 100% 以下：三格 deltaY=+120（每帧钳到 0.8）。停顿提交 140ms——
+  // 高负载下定时器会延迟，轮询替代固定 300ms 等待（不削弱意图）。
   await wheelBurst(page, 120, 3);
-  await page.waitForTimeout(300);
-  expect(await scalePercent(page)).toBeLessThan(100);
+  await expect
+    .poll(async () => scalePercent(page), { timeout: 3000 })
+    .toBeLessThan(100);
 
   // 双击滚动容器中心：此时原图未挂载（scale≤1），旧实现双击落在容器上无响应。
   await page.getByTestId("image-preview-scroll").dblclick();
