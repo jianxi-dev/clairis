@@ -203,12 +203,13 @@ test("缩放与百分比读数：Ctrl+滚轮步进 <10%，范围 25%–400%", as
 
   const before = await readScale(page);
   await page.keyboard.down("Control");
-  await page.mouse.wheel(0, -240);
+  // #3215 真机数据标定 k=0.0005，一步按一格 120：exp(0.06)≈1.062 <1.1。
+  // 旧 k=0.00037 下一步 240 才 ≈1.093；k 上调后 240 → 1.127 会破线。
+  await page.mouse.wheel(0, -120);
   await page.keyboard.up("Control");
   await expect.poll(() => readScale(page)).toBeGreaterThan(before);
   const after = await readScale(page);
-  // #3196：滚轮改为按滚动距离映射（deltaY=-240 → exp(0.0888)≈1.093），
-  // 校准并保留 design D3「步进 <10%」断言。
+  // design D3「步进 <10%」：一格 ≈6.2%。
   expect(after / before).toBeLessThan(1.1);
 
   for (let i = 0; i < 20; i++) {
@@ -1014,7 +1015,9 @@ test("#2129 滚轮三连发同一帧合并：倍率 1.1³ 且滚动不二次抖�
   page,
 }) => {
   await openStandaloneImage(page);
-  await zoomToOverflow(page, 10);
+  // #3215：k=0.0005 后每格 1.127，7 格 ≈2.31×（仍 >2 溢出、且离上限 4 有
+  // 余量），使合并后的 ×1.25 不被 4× 上限截断，断言 start×1.25 成立。
+  await zoomToOverflow(page, 7);
   await page.evaluate(
     () =>
       new Promise((r) =>
@@ -1024,8 +1027,8 @@ test("#2129 滚轮三连发同一帧合并：倍率 1.1³ 且滚动不二次抖�
   const startScale = await readScale(page);
 
   // 同一帧内连发三个 wheel（#3196：按滚动距离累积 → 总 delta 720 经
-  // exp(0.2664)≈1.305 被单帧上限钳到 1.25；仍验证「同帧合并只提交一次」）。
-  // zoomToOverflow(10) 后起点约 2.4×（未到上限 4），合并倍率 1.25 可观测。
+  // exp(0.36)≈1.43 被单帧上限钳到 1.25；仍验证「同帧合并只提交一次」）。
+  // 起点约 2.31×（未到上限 4），合并倍率 1.25 可观测。
   await page.keyboard.down("Control");
   await page.evaluate(() => {
     const el = document.querySelector(

@@ -1096,13 +1096,16 @@ const IMAGE_VIEW_WHEEL_STEP = 1.08;
  * #3196：Ctrl/⌘+滚轮的每帧倍率钳制。旧实现按事件连乘 1.08，触控板一次
  * 滚动（几十个事件）同帧累积直接飞到 400% 上限 → 1600px 预览被拉伸变虚。
  * 改为按滚动距离累积 delta、每帧 exp 映射并夹到 [0.8, 1.25]：鼠标滚轮
- * 一格（deltaY=-120）≈1.045，两步（-240）≈1.093 仍守 design D3「步进 <10%」；
- * 触控板小步（deltaY=-4）≈1.0015，累积随滚动距离成正比而非事件数；单帧
+ * 一格（deltaY=-120）≈1.062，两步（-240）≈1.127 仍守 design D3「步进 <10%」；
+ * 触控板小步（deltaY=-4）≈1.002，累积随滚动距离成正比而非事件数；单帧
  * 突发夹到 ±25%，任何输入都到不了 400%。
+ * #3215：k 由 0.00037 上调到 0.0005。真机探针（/tmp/biaoyue-zoom.log）实测
+ * 每 50ms 帧 delta 12-181、1.75s 手势累计 2070，旧 k 下每帧仅 2-4%（2s 约
+ * 2.1×），用户反馈「太慢」；0.0005 下一格 ≈6.2%、2s 触控板 ≈3.6×，仍 <10%/格。
  */
 const WHEEL_FRAME_MIN_FACTOR = 0.8;
 const WHEEL_FRAME_MAX_FACTOR = 1.25;
-const WHEEL_DELTA_TO_FACTOR = 0.00037;
+const WHEEL_DELTA_TO_FACTOR = 0.0005;
 /**
  * #3199：滚轮停顿多久提交布局。逐帧只写合成层 transform（与捏合预览同几何），
  * 停顿后一次性 setScale 走既有 useLayoutEffect 清 transform + 补滚动，避免每帧
@@ -1559,6 +1562,9 @@ function ImageViewer({
   } | null>(null);
   const gestureTargetRef = useRef<PinchTarget | null>(null);
   const gestureCommitTargetRef = useRef<PinchTarget | null>(null);
+  // #3215：提交来源（wheel/pinch）。commit* 只设 target，布局 effect 应用
+  // 滚动后按来源补探针行——此前在 commit* 内读 scrollTop/Left 是「应用前」值。
+  const commitSourceRef = useRef<"wheel" | "pinch" | null>(null);
   // #2129：滚轮逐事件重排 → 同帧只提交一次；#3196：累积滚动距离（非倍率）；
   // #3199：逐帧只写 transform 预览，停顿后一次性提交布局（见 commitWheel）。
   const wheelRafRef = useRef<number | null>(null);
@@ -1731,6 +1737,18 @@ function ImageViewer({
     if (commitTarget) {
       stage.scrollLeft = commitTarget.scrollLeft;
       stage.scrollTop = commitTarget.scrollTop;
+      // #3215：滚动已应用后再记提交行（此前在 commit* 里记的是应用前值）。
+      const source = commitSourceRef.current;
+      commitSourceRef.current = null;
+      if (source) {
+        appendZoomLog({
+          ev: `${source}-commit`,
+          scale,
+          scrollLeft: stage.scrollLeft,
+          scrollTop: stage.scrollTop,
+          boxRect: box.getBoundingClientRect().toJSON(),
+        });
+      }
     }
     const anchor = zoomAnchorRef.current;
     zoomAnchorRef.current = null;
@@ -1945,17 +1963,10 @@ function ImageViewer({
     const nextScale = clampViewerScale(gesturePendingScaleRef.current);
     gesturePendingScaleRef.current = 1;
     gestureCommitTargetRef.current = target;
+    commitSourceRef.current = "pinch";
     gestureGeoRef.current = null;
     setScale(nextScale);
     beginZoomProbe(nextScale);
-    const stage = containerRef.current;
-    appendZoomLog({
-      ev: "pinch-commit",
-      scale: nextScale,
-      scrollLeft: stage?.scrollLeft ?? 0,
-      scrollTop: stage?.scrollTop ?? 0,
-      boxRect: wrapperRef.current?.getBoundingClientRect().toJSON() ?? null,
-    });
   }, [beginZoomProbe]);
 
   // #3199：滚轮停顿提交。把会话累积的目标倍率/目标几何一次性落到 React
@@ -1979,17 +1990,10 @@ function ImageViewer({
       return;
     }
     gestureCommitTargetRef.current = session.target;
+    commitSourceRef.current = "wheel";
     gestureCleanupRef.current = true;
     setScale(session.targetScale);
     beginZoomProbe(session.targetScale);
-    const stage = containerRef.current;
-    appendZoomLog({
-      ev: "wheel-commit",
-      scale: session.targetScale,
-      scrollLeft: stage?.scrollLeft ?? 0,
-      scrollTop: stage?.scrollTop ?? 0,
-      boxRect: wrapperRef.current?.getBoundingClientRect().toJSON() ?? null,
-    });
   }, [beginZoomProbe]);
 
   // Ctrl/⌘+滚轮缩放；普通滚轮不拦截（滚动）。手势只作用于本页签容器。
@@ -2021,11 +2025,26 @@ function ImageViewer({
       if (!stage || !box) return;
       let session = wheelSessionRef.current;
       if (!session) {
-        // 会话几何与 onGestureStart 同构，但锚点固定在视口中心（滚轮无触点）。
+        // 会话几何与 onGestureStart 同构。#3215：锚点由视口中心改为事件
+        // 光标位置——真机探针显示「晃动/漂移」来自中心锚定（滚轮会话期间
+        // 光标未动，画面却绕视口中心收缩）。真实滚轮/触控板事件必带坐标；
+        // 合成事件（e2e wheelBurst 等）clientX/clientY 为 0（非 undefined），
+        // 视为缺失 → 回退视口中心，避免锚到左上角负偏移。
         const contentW = stage.clientWidth - 32;
         const contentH = stage.clientHeight - 32;
-        const ax = stage.clientWidth / 2 - 16;
-        const ay = stage.clientHeight / 2 - 16;
+        const stageRect = stage.getBoundingClientRect();
+        const cx =
+          typeof event.clientX === "number" &&
+          !(event.clientX === 0 && event.clientY === 0)
+            ? event.clientX
+            : stageRect.left + stage.clientWidth / 2;
+        const cy =
+          typeof event.clientY === "number" &&
+          !(event.clientX === 0 && event.clientY === 0)
+            ? event.clientY
+            : stageRect.top + stage.clientHeight / 2;
+        const ax = cx - stageRect.left - 16;
+        const ay = cy - stageRect.top - 16;
         session = {
           geo: {
             baseW: baseWidth,
@@ -2057,6 +2076,13 @@ function ImageViewer({
           ev: "wheel-start",
           path,
           scale: scaleRef.current,
+          // #3215：首帧原始事件参数，供真机/合成事件对比标定。
+          firstDelta: {
+            dy: event.deltaY,
+            mode: event.deltaMode,
+            cx: event.clientX,
+            cy: event.clientY,
+          },
           geo: {
             imgW: session.geo.imgW,
             imgH: session.geo.imgH,
@@ -2737,13 +2763,19 @@ function ImageViewer({
       </div>
     );
   }
+  // #3211/#3215：离场帧（旧帧撑住包装层）期间占位一律不渲染——否则切图后
+  // 新预览 invoke 未 resolve 的 ~10-50ms 里，占位作为 flex 兄弟节点与离场帧
+  // 同框 → 残余闪块。离场帧因 fullFailed 撤下时 hasLeavingFrame=false，
+  // 占位/错误逻辑照常恢复；首次打开 loadedSrc 为 null，行为不变。
+  const hasLeavingFrame =
+    !!loadedSrc && !fullVisible && !previewVisible && !fullFailed;
   const showPlaceholder =
-    appReturning ||
-    !previewResolved ||
-    (!!previewSrc && !previewReady) ||
-    (imgLoading && !loadedSrc) ||
-    // #3211：有上一帧（loadedSrc）时占位不再并排出现，避免「旧帧 + 灰块」同框。
-    (!fullVisible && !previewVisible && !tinySrc && !fullFailed && !loadedSrc);
+    !hasLeavingFrame &&
+    (appReturning ||
+      !previewResolved ||
+      (!!previewSrc && !previewReady) ||
+      (imgLoading && !loadedSrc) ||
+      (!fullVisible && !previewVisible && !tinySrc && !fullFailed));
   const atMin = scale <= IMAGE_VIEW_MIN_SCALE + 1e-6;
   const atMax = scale >= IMAGE_VIEW_MAX_SCALE - 1e-6;
 
