@@ -147,13 +147,17 @@ test("阅读模式：滚动位置在关闭后重开时恢复", async ({ page }) 
   });
   expect(tabInfo).toBeTruthy();
 
-  // 重开同一文件：位置恢复
+  // 重开同一文件：位置恢复（#3205 起恢复走 restoreScrollWhenReady，等容器
+  // 高度落定后异步落位，轮询到恢复完成）。
   await openFile(page, "/Users/test/进度.md", LONG_DOC);
-  const restored = await page.evaluate(() => {
-    const container = document.querySelector(
-      "[style*='overflow: auto']",
-    ) as HTMLElement | null;
-    return container ? container.scrollTop : -1;
-  });
-  expect(restored).toBeGreaterThan(300);
+  await expect
+    .poll(async () => {
+      return page.evaluate(() => {
+        const container = document.querySelector(
+          "[style*='overflow: auto']",
+        ) as HTMLElement | null;
+        return container ? container.scrollTop : -1;
+      });
+    })
+    .toBeGreaterThan(300);
 });
