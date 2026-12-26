@@ -58,18 +58,6 @@ interface Frame {
   overflow: string;
 }
 
-/**
- * #3267：content 层 transform 现为 `translate(ox,oy) scale(s)`——平移补偿恒在
- * （中心锚点/溢出时为 0）。断言终态倍率时匹配 scale 部分，平移部分须为 0。
- */
-function expectZeroTranslateScale(tf: string, scale: number): void {
-  expect(tf).toMatch(
-    new RegExp(
-      `^translate\\(-?0(?:\\.0+)?px, -?0(?:\\.0+)?px\\) scale\\(${scale}\\)`,
-    ),
-  );
-}
-
 async function openStandaloneImage(page: Page): Promise<void> {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.addInitScript((src: string) => {
@@ -331,7 +319,7 @@ test("取证：100% 起点捏合逐帧采样", async ({ page }) => {
 
   // 终态：sizer 布局宽 = base × 2，content 层 transform = scale(2)。
   expect(Math.abs(s.last.ow - base.w * 2)).toBeLessThanOrEqual(1);
-  expectZeroTranslateScale(s.last.tf, 2);
+  expect(s.last.tf).toBe("scale(2)");
   await page.screenshot({ path: path.join(ART, "100-pinch-frames.png") });
 });
 
@@ -352,7 +340,7 @@ test("取证：250% 起点（已滚动）捏合逐帧采样", async ({ page }) =
   const s = report("250", frames);
 
   // 终态：sizer 布局宽 = base × 起始倍率 × 2（夹取内），content 层纯 scale。
-  expect(s.last.tf).toMatch(/^translate\(-?0(?:\.0+)?px, -?0(?:\.0+)?px\) scale\(/);
+  expect(s.last.tf).not.toContain("translate");
   await page.screenshot({ path: path.join(ART, "250-pinch-frames.png") });
 });
 
@@ -376,7 +364,7 @@ test("取证：250% 起点捏合缩小到 0.85×（接近全貌，滚动被夹�
 
   expect(Math.abs(s.last.ow - target)).toBeLessThanOrEqual(2);
   expect(s.commitJump).toBeLessThanOrEqual(6);
-  expect(s.last.tf).toMatch(/^translate\(-?0(?:\.0+)?px, -?0(?:\.0+)?px\) scale\(/);
+  expect(s.last.tf).not.toContain("translate");
   await page.screenshot({ path: path.join(ART, "250-to-085-pinch-frames.png") });
 });
 
@@ -398,7 +386,7 @@ test("取证：250% 起点捏合缩小到 0.55×（完全 fit）", async ({ page
 
   expect(Math.abs(s.last.ow - target)).toBeLessThanOrEqual(2);
   expect(s.commitJump).toBeLessThanOrEqual(6);
-  expect(s.last.tf).toMatch(/^translate\(-?0(?:\.0+)?px, -?0(?:\.0+)?px\) scale\(/);
+  expect(s.last.tf).not.toContain("translate");
   await page.screenshot({ path: path.join(ART, "250-to-055-pinch-frames.png") });
 });
 
@@ -440,7 +428,7 @@ test("取证：200% 起点捏合放大到 400%（overflow 内，锚点应在视�
 
   expect(Math.abs(s.last.ow - target)).toBeLessThanOrEqual(2);
   expect(s.commitJump).toBeLessThanOrEqual(6);
-  expect(s.last.tf).toMatch(/^translate\(-?0(?:\.0+)?px, -?0(?:\.0+)?px\) scale\(/);
+  expect(s.last.tf).not.toContain("translate");
   await page.screenshot({ path: path.join(ART, "200-to-400-pinch-frames.png") });
 });
 
@@ -488,6 +476,6 @@ test("门禁：三场景（0.85×/0.55×/400%）逐帧位移 ≤6px", async ({ p
     const frames = await waitFrames(page);
     const s = report(`gate-${c.label}`, frames);
     expect(s.commitJump).toBeLessThanOrEqual(6);
-    expect(s.last.tf).toMatch(/^translate\(-?0(?:\.0+)?px, -?0(?:\.0+)?px\) scale\(/);
+    expect(s.last.tf).not.toContain("translate");
   }
 });
