@@ -87,6 +87,31 @@ describe("detectFileKind（经 openFile 验证）", () => {
     expect(kindOf("/a.png")).toBe("image");
   });
 
+  it("裸 .md 白板按内容升级为 excalidraw（1.3 / D4）", () => {
+    const board = [
+      "---",
+      "excalidraw-plugin: parsed",
+      "---",
+      "",
+      "## Drawing",
+      "```compressed-json",
+      "abc",
+      "```",
+    ].join("\n");
+    const kindWithContent = (path: string, content: string): string => {
+      useStore.getState().openFile(path, content);
+      const { tabs, activeTabId } = useStore.getState();
+      return activeTabId ? tabs[activeTabId].fileKind : "";
+    };
+    expect(kindWithContent("/库/思考致富.md", board)).toBe("excalidraw");
+    // 普通 md 同路径不升级。
+    expect(kindWithContent("/库/思考致富.md", "# 标题\n\n正文\n")).toBe(
+      "markdown",
+    );
+    // 无内容（骨架）不升级。
+    expect(kindOf("/库/思考致富.md")).toBe("markdown");
+  });
+
   it("未知与无扩展名归 text", () => {
     expect(kindOf("/a.txt")).toBe("text");
     expect(kindOf("/a.unknown")).toBe("text");

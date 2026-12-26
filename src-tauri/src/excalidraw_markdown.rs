@@ -329,6 +329,36 @@ pub fn encode_drawing_markdown(text: &str, scene_json: &str) -> Result<String, A
     Ok(out)
 }
 
+/// 内容嗅探：裸 `.md` 的 Obsidian Excalidraw 白板（1.3 / D4）。
+///
+/// 判据与 `frontmatter_locked` / `find_drawing_fence` 同口径：frontmatter 含
+/// `excalidraw-plugin:` 键，且正文存在 `## Drawing` 标题。不要求围栏可解码——
+/// 缺块 / 损坏由查看器给可读错误态，不是「不是白板」。
+pub fn is_excalidraw_markdown_content(text: &str) -> bool {
+    frontmatter_has_plugin(text) && has_drawing_heading(text)
+}
+
+/// frontmatter 是否含 `excalidraw-plugin:` 键（大小写不敏感，允许尾随值）。
+fn frontmatter_has_plugin(text: &str) -> bool {
+    let Some((start, end)) = frontmatter_range(text) else {
+        return false;
+    };
+    text[start..end].lines().any(|line| {
+        let Some((key, _)) = line.split_once(':') else {
+            return false;
+        };
+        key.trim().eq_ignore_ascii_case("excalidraw-plugin")
+    })
+}
+
+/// 正文是否含 `## Drawing` 标题（大小写不敏感，允许尾随空格；整行匹配，
+/// 与 TS `hasDrawingSection`、`find_drawing_fence` 的 `heading_level` 同口径——
+/// 缩进的 `  ## Drawing` 不算标题）。
+fn has_drawing_heading(text: &str) -> bool {
+    text.lines()
+        .any(|line| line.trim_end().eq_ignore_ascii_case("## drawing"))
+}
+
 /// 校验路径为 `.excalidraw.md`（大小写不敏感，复合扩展名整体匹配）。
 pub fn ensure_excalidraw_markdown_ext(path: &Path) -> Result<(), AppError> {
     let ok = path

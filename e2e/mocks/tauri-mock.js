@@ -4221,9 +4221,9 @@ function defaultExcalidrawSourceScene() {
   };
 }
 
-// `.excalidraw.md` 的 `## Drawing` 围栏定位：返回 { bodyStart, bodyEnd, encoding,
-// locked }（字节偏移按 UTF-16 码元，与 JS 字符串索引一致）。与 Rust
-// `excalidraw_markdown::find_drawing_fence` 同口径。
+// `.excalidraw.md` / 裸 `.md` 白板的 `## Drawing` 围栏定位：返回 { bodyStart,
+// bodyEnd, encoding, locked }（字节偏移按 UTF-16 码元，与 JS 字符串索引一致）。
+// 与 Rust `excalidraw_markdown::find_drawing_fence` 同口径。
 function excalidrawMdFence(text) {
   var lines = text.split("\n");
   var inDrawing = false;
@@ -4271,6 +4271,25 @@ function excalidrawMdLocked(text) {
   var match = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!match) return false;
   return /^excalidraw-plugin:\s*locked\s*$/im.test(match[1]);
+}
+
+// 内容嗅探：裸 `.md` 的 Obsidian Excalidraw 白板（1.3 / D4）。与 Rust
+// `excalidraw_markdown::is_excalidraw_markdown_content` 同口径。
+function excalidrawMarkdownSniff(text) {
+  if (!text) return false;
+  var fm = text.match(/^(?:[ \t]*\r?\n)*[ \t]*---[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*---/);
+  if (!fm || !/^excalidraw-plugin\s*:/im.test(fm[1])) return false;
+  return /^#{2}[ \t]+drawing[ \t]*$/im.test(text);
+}
+
+// 路径 + 磁盘内容是否走 Obsidian md 容器（复合扩展名或裸 `.md` 嗅探命中）。
+function excalidrawMdContainer(path, diskText) {
+  if (/\.excalidraw\.md$/i.test(path || "")) return true;
+  return (
+    /\.md$/i.test(path || "") &&
+    typeof diskText === "string" &&
+    excalidrawMarkdownSniff(diskText)
+  );
 }
 
 // 解码 `.excalidraw.md` 的 Drawing 块 → { sceneJson, encoding, locked }；
@@ -7117,7 +7136,7 @@ async function mockInvoke(cmd, args) {
     if (typeof diskText === "string") {
       // `.excalidraw.md`：先解码 Drawing 块再映射为受控节点；缺块 / 损坏一律拒为
       // 可读错误（不回退默认场景，避免白屏掩盖错误态），并区分缺块与解码失败。
-      if (/\.excalidraw\.md$/i.test(args.path || "")) {
+      if (excalidrawMdContainer(args.path, diskText)) {
         if (!excalidrawMdFence(diskText)) {
           return Promise.reject(
             "不是有效的 Obsidian Excalidraw 文档（缺少 ## Drawing 段的 json / compressed-json 块）",
@@ -7230,7 +7249,10 @@ async function mockInvoke(cmd, args) {
     w.__biaoyue_excalidraw_disk_sha__ = sha256Hex(
       w.__biaoyue_excalidraw_disk__,
     );
-    var isMd = /\.excalidraw\.md$/i.test(args.path || "");
+    var isMd = excalidrawMdContainer(
+      args.path,
+      w.__biaoyue_excalidraw_disk__,
+    );
     if (isMd) {
       if (!excalidrawMdFence(w.__biaoyue_excalidraw_disk__)) {
         return Promise.reject(
@@ -7296,7 +7318,7 @@ async function mockInvoke(cmd, args) {
         "文件已被外部修改，未覆盖磁盘内容；请取消后重新进入编辑再保存",
       );
     }
-    var isMd = /\.excalidraw\.md$/i.test(args.path || "");
+    var isMd = excalidrawMdContainer(args.path, disk);
     if (isMd && disk !== null) {
       // `.excalidraw.md`：把场景 JSON 按原编码原位回写进 Drawing 块。
       var rewritten = excalidrawMdEncode(disk, args.content);
