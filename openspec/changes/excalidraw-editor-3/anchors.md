@@ -9,7 +9,7 @@
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-1.1 | exact | 编辑态背景跟随主题 | 亮 / 暗 / 暖三个应用主题下，编辑态画布背景实际渲染值 = 当前主题 `--app-bg`（亮 `#f7f7f6` / 暗 `#131316` / 暖 `#f2e9da`）；scene 自带 `viewBackgroundColor` 不生效 | 输入对账 #1;decision D1 |
-| A-1.2 | exact | 暖色编辑态 UI 跟随 | 暖色主题下编辑态官方工具条 / 岛屿按钮背景 = 应用暖色 surface token（不再纯白）；亮 / 暗主题官方 UI 正常 | 输入对账 #1;decision D1 |
+| A-1.2 | exact | 暖色编辑态 UI 跟随 | 暖色主题下编辑态官方工具条 / 岛屿按钮背景 = 应用暖色 surface token（暖色系如 `#f2e9da`，不再纯白 `#ffffff`）；亮 / 暗主题官方 UI 正常 | 输入对账 #1;decision D1 |
 | A-1.3 | exact | 暗色预览背景正确 | 暗色主题只读预览实际像素 / 计算背景 ≈ `--app-bg` `#131316`（非浅灰）；元素颜色经官方暗色反转正常显示 | 输入对账 #3;decision D1 |
 | A-1.4 | exact | 亮 / 暖预览不回归 | 亮色预览背景 = `#f7f7f6`、暖色 = `#f2e9da`，与 `--app-bg` 一致 | 输入对账 #3;decision D1 |
 
@@ -28,7 +28,7 @@ zh-CN 语言包缺失键全部补齐，含字体选择器 tooltip。
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-3.1 | exact | 字体选择器提示中文 | 编辑态选中文字工具显示字体选择器按钮，tooltip 为中文「显示字体选择器」（或等价中文），不含 "Show font picker"；zh-CN 词典缺失键数 = 0 | 输入对账 #4;decision D3 |
-| A-3.2 | exact | 其他缺失工具提示中文 | 抽查 `clearCanvas` / `toggleGrid` / `theme` / `hint` 等键的界面文案为中文，无英文残留 | 输入对账 #4;decision D3 |
+| A-3.2 | exact | 其他缺失工具提示中文 | 抽查 `clearCanvas` / `toggleGrid` / `theme` / `hint` 等 4 类键的界面文案为中文，英文残留 = 0 | 输入对账 #4;decision D3 |
 
 ## R-4 椭圆 / 菱形绑定文字不变形
 
@@ -46,7 +46,7 @@ zh-CN 语言包缺失键全部补齐，含字体选择器 tooltip。
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-5.1 | state-machine | 行内代码图片语法不渲染内嵌 | `- [ ] \`![alt](x.excalidraw)\`` 编辑态渲染为代码文本，含 `![alt](x.excalidraw)` 原文，内嵌白板 widget 数量 = 0，无「无法读取白板」 | 输入对账 #6;decision D5 |
-| A-5.2 | state-machine | 真实内嵌白板全宽显示 | `![白板](x.excalidraw)` 独占段：白板画布可见、widget / frame 宽度 > 一半正文宽（等于正文宽度）、无窄条；块上有「编辑白板」入口；相对路径解析 | 输入对账 #6;decision D5 |
+| A-5.2 | state-machine | 真实内嵌白板全宽显示 | `![白板](x.excalidraw)` 独占段：白板画布可见、widget / frame 宽度 ≥ 正文宽 50%（等于正文宽度）、窄条数 = 0；块上有「编辑白板」入口；相对路径解析 | 输入对账 #6;decision D5 |
 
 ## R-6 官方菜单与素材库
 
@@ -77,8 +77,8 @@ zh-CN 语言包缺失键全部补齐，含字体选择器 tooltip。
 
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
-| A-9.1 | state-machine | 小赖字体可选并渲染 | 编辑态字体选择器列出「小赖字体 / Xiaolai」条目；选中后中文文本按该字族渲染（无缺字方块 / 加载失败），零远程字体请求 | 输入对账 #11;decision D9 |
-| A-9.2 | state-machine | 系统本地字体可选 | 字体选择器列出本机已安装字体（本地字体分组），选中后文本按所选字族渲染；离线可用 | 输入对账 #11;decision D9 |
+| A-9.1 | state-machine | 小赖字体可选并渲染 | 编辑态字体选择器列出「小赖字体 / Xiaolai」条目；选中后中文文本按该字族渲染（缺字方块数 = 0 / 加载失败 = 0），远程字体请求 = 0 | 输入对账 #11;decision D9 |
+| A-9.2 | state-machine | 系统本地字体可选 | 字体选择器列出本机已安装字体（本地字体分组，条目数 ≥ 1），选中后文本按所选字族渲染；离线可用（远程请求 = 0） | 输入对账 #11;decision D9 |
 
 ## R-10 缩放控件与快捷键
 

@@ -16,7 +16,7 @@
           "id": "A-1.2",
           "claim": "暖色编辑态 UI 跟随",
           "kind": "exact",
-          "assert": "暖色主题下编辑态官方工具条 / 岛屿按钮背景 = 应用暖色 surface token（不再纯白）；亮 / 暗主题官方 UI 正常",
+          "assert": "暖色主题下编辑态官方工具条 / 岛屿按钮背景 = 应用暖色 surface token（暖色系如 `#f2e9da`，不再纯白 `#ffffff`）；亮 / 暗主题官方 UI 正常",
           "source": "输入对账 #1;decision D1"
         },
         {
@@ -63,7 +63,7 @@
           "id": "A-3.2",
           "claim": "其他缺失工具提示中文",
           "kind": "exact",
-          "assert": "抽查 `clearCanvas` / `toggleGrid` / `theme` / `hint` 等键的界面文案为中文，无英文残留",
+          "assert": "抽查 `clearCanvas` / `toggleGrid` / `theme` / `hint` 等 4 类键的界面文案为中文，英文残留 = 0",
           "source": "输入对账 #4;decision D3"
         }
       ]
@@ -103,7 +103,7 @@
           "id": "A-5.2",
           "claim": "真实内嵌白板全宽显示",
           "kind": "state-machine",
-          "assert": "`![白板](x.excalidraw)` 独占段：白板画布可见、widget / frame 宽度 > 一半正文宽（等于正文宽度）、无窄条；块上有「编辑白板」入口；相对路径解析",
+          "assert": "`![白板](x.excalidraw)` 独占段：白板画布可见、widget / frame 宽度 ≥ 正文宽 50%（等于正文宽度）、窄条数 = 0；块上有「编辑白板」入口；相对路径解析",
           "source": "输入对账 #6;decision D5"
         }
       ]
@@ -162,14 +162,14 @@
           "id": "A-9.1",
           "claim": "小赖字体可选并渲染",
           "kind": "state-machine",
-          "assert": "编辑态字体选择器列出「小赖字体 / Xiaolai」条目；选中后中文文本按该字族渲染（无缺字方块 / 加载失败），零远程字体请求",
+          "assert": "编辑态字体选择器列出「小赖字体 / Xiaolai」条目；选中后中文文本按该字族渲染（缺字方块数 = 0 / 加载失败 = 0），远程字体请求 = 0",
           "source": "输入对账 #11;decision D9"
         },
         {
           "id": "A-9.2",
           "claim": "系统本地字体可选",
           "kind": "state-machine",
-          "assert": "字体选择器列出本机已安装字体（本地字体分组），选中后文本按所选字族渲染；离线可用",
+          "assert": "字体选择器列出本机已安装字体（本地字体分组，条目数 ≥ 1），选中后文本按所选字族渲染；离线可用（远程请求 = 0）",
           "source": "输入对账 #11;decision D9"
         }
       ]
