@@ -10,6 +10,7 @@ import type {
 } from "../types";
 import type { FileTypeKind } from "../lib/fileType";
 import { migrateDocFieldTypes } from "../lib/docFieldTypes";
+import { isExcalidrawMarkdownContent } from "../lib/excalidrawContent";
 import { useEditorStore } from "./editorStore";
 import { useDocPropertyPanelStore } from "./docPropertyPanel";
 import { mediaPlayer } from "../components/Content/mediaPlayerState";
@@ -298,6 +299,17 @@ function detectFileKind(path: string): FileKind {
   if (dot === -1) return "text";
   const ext = path.slice(dot + 1).toLowerCase();
   return TEXT_EXTENSIONS[ext] ?? MEDIA_EXTENSIONS[ext] ?? "text";
+}
+
+/**
+ * 带内容的类型判定：裸 `.md` 的 Obsidian Excalidraw 白板（frontmatter 含
+ * `excalidraw-plugin:` + 正文含 `## Drawing`）升级为 excalidraw（1.3 / D4）。
+ * 普通 `.md` 不受影响；无内容时退回纯路径判定（骨架页签恢复前无内容）。
+ */
+function detectFileKindWithContent(path: string, content: string): FileKind {
+  const byPath = detectFileKind(path);
+  if (byPath !== "markdown" || !content) return byPath;
+  return isExcalidrawMarkdownContent(content) ? "excalidraw" : byPath;
 }
 
 export function isMediaKind(kind: FileKind): boolean {
@@ -791,10 +803,16 @@ export const useStore = create<AppStore>((set, get) => ({
             editorMode: existing.editorMode,
           })
         : state.paneRoot;
+      // 重开同一路径：磁盘内容可能已变（普通 md ↔ 裸 md 白板互转），按内容重判
+      // 类型，避免页签停留在旧 fileKind（1.3 / D4）。
+      const fileKind = detectFileKindWithContent(path, content);
       set({
         tabs: {
           ...state.tabs,
-          [existing.id]: withTabContent(existing, content, "external", false),
+          [existing.id]: {
+            ...withTabContent(existing, content, "external", false),
+            fileKind,
+          },
         },
         activeTabId: existing.id,
         focusedPaneId: hostLeaf?.id ?? state.focusedPaneId,
@@ -814,7 +832,7 @@ export const useStore = create<AppStore>((set, get) => ({
       return;
     }
 
-    const fileKind = detectFileKind(path);
+    const fileKind = detectFileKindWithContent(path, content);
     const title = extractFileName(path);
     const id = generateId();
 
@@ -1744,7 +1762,8 @@ export const useStore = create<AppStore>((set, get) => ({
     const existing = Object.values(state.tabs).find((t) => t.path === path);
     const source = existing ? leafOfTab(state.paneRoot, existing.id) : null;
     const tabId = existing ? existing.id : generateId();
-    const fileKind = existing?.fileKind ?? detectFileKind(path);
+    const fileKind =
+      existing?.fileKind ?? detectFileKindWithContent(path, content);
     const title = existing?.title ?? extractFileName(path);
     const editorMode: EditorMode =
       existing?.editorMode ??

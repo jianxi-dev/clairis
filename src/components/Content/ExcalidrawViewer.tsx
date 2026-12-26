@@ -4,6 +4,7 @@ import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores/index";
+import { isExcalidrawMarkdownContent } from "../../lib/excalidrawContent";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
 import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
 import ExcalidrawReadonlyView from "./ExcalidrawReadonlyView";
@@ -80,6 +81,11 @@ export default function ExcalidrawViewer({
   const [reloadToken, setReloadToken] = useState(0);
   const { zoom, zoomIn, zoomOut, reset, attachContainer } =
     useViewerZoom(sessionKey);
+  const tabContent = useStore((s) => {
+    if (!filePath) return null;
+    const tab = Object.values(s.tabs).find((t) => t.path === filePath);
+    return tab?.content ?? null;
+  });
   // 换文件 / 退出编辑时重置编辑态，避免把上一张图的编辑状态带到新画布。
   useEffect(() => {
     setEditing(false);
@@ -163,11 +169,17 @@ export default function ExcalidrawViewer({
     };
   }, [filePath, reloadToken]);
 
-  // `.excalidraw.md` 锁定态探测：locked 文档只读、无编辑入口（原生 `.excalidraw`
-  // 无此状态）。失败静默——只读预览仍可用，编辑入口是否出现由这次探测决定。
+  // `.excalidraw.md` / 裸 `.md` 白板的锁定态探测：locked 文档只读、无编辑入口
+  // （原生 `.excalidraw` 无此状态）。失败静默——只读预览仍可用，编辑入口是否出现
+  // 由这次探测决定。
   useEffect(() => {
     if (!filePath || !isTauriEnv()) return;
-    if (!filePath.toLowerCase().endsWith(".excalidraw.md")) return;
+    const lower = filePath.toLowerCase();
+    if (
+      !lower.endsWith(".excalidraw.md") &&
+      !isExcalidrawMarkdownContent(tabContent ?? "")
+    )
+      return;
     let cancelled = false;
     invoke<{ editable: boolean }>("read_excalidraw_source", { path: filePath })
       .then((src) => {
@@ -178,7 +190,7 @@ export default function ExcalidrawViewer({
     return () => {
       cancelled = true;
     };
-  }, [filePath]);
+  }, [filePath, tabContent]);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const bindViewport = useCallback(
