@@ -47,6 +47,40 @@ interface ExcalidrawImperativeAPI {
   getFiles: () => Record<string, unknown>;
 }
 
+const IS_DARWIN =
+  typeof navigator !== "undefined" &&
+  /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+
+/** 官方 `CTRL_OR_CMD` 在 mac 上是 `metaKey`，mac 下 Ctrl+Z / Ctrl+Shift+Z 不触发。
+ *  把 Ctrl 变体合成为官方认识的 meta 变体派发到画布容器，复用官方 keyTest。 */
+function forwardCtrlHistoryAsMeta(
+  container: HTMLElement,
+  event: KeyboardEvent,
+) {
+  container.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: event.key,
+      code: event.code,
+      ctrlKey: false,
+      metaKey: true,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+function isCtrlHistoryKey(event: KeyboardEvent): boolean {
+  return (
+    IS_DARWIN &&
+    event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    event.key.toLowerCase() === "z"
+  );
+}
+
 /** 深拷贝纯 JSON 值（官方 restore 会就地改写 initialData，merge 底必须是快照）。 */
 function clonePlain<T>(value: T): T {
   if (value === null || typeof value !== "object") return value;
@@ -113,6 +147,21 @@ function ExcalidrawCanvas({
     window.addEventListener("pointerdown", onInteract, true);
     window.addEventListener("keydown", onInteract, true);
 
+    // macOS 补 Ctrl 变体：官方引擎只认 metaKey，Ctrl+Z 落不到官方 keyTest。
+    // 在捕获阶段把 Ctrl 变体合成为 meta 变体派发给画布容器，让官方按既有
+    // 撤销/重做动作处理；非 mac（官方 CTRL_OR_CMD 即 ctrlKey）不转发。
+    const onCtrlHistory = (event: KeyboardEvent) => {
+      if (!IS_DARWIN) return;
+      if (!isCtrlHistoryKey(event)) return;
+      const container = host.querySelector<HTMLElement>(
+        ".excalidraw.excalidraw-container",
+      );
+      if (!container) return;
+      event.preventDefault();
+      forwardCtrlHistoryAsMeta(container, event);
+    };
+    window.addEventListener("keydown", onCtrlHistory, true);
+
     loadExcalidraw()
       .then(({ Excalidraw }) => {
         if (cancelled) return;
@@ -163,6 +212,7 @@ function ExcalidrawCanvas({
       cancelled = true;
       window.removeEventListener("pointerdown", onInteract, true);
       window.removeEventListener("keydown", onInteract, true);
+      window.removeEventListener("keydown", onCtrlHistory, true);
       apiRef.current = null;
       onApi(null);
     };

@@ -1089,12 +1089,18 @@ function App() {
           store.splitPane("row");
           return;
         }
-        // Cmd+Z / Cmd+Shift+Z：焦点不在编辑器时把撤销/重做转给活动编辑器
+        // Cmd+Z / Cmd+Shift+Z：焦点不在编辑器时把撤销/重做转给活动编辑器。
+        // excalidraw 编辑态例外（1.6 / D7）：官方引擎自己处理撤销/重做，
+        // 这里拦截会 preventDefault + 把焦点抢回 CM 编辑器，画布快捷键失效。
         if (meta && !e.altKey && e.key.toLowerCase() === "z") {
           const inEditor =
             e.target instanceof Element && e.target.closest(".cm-editor");
+          const inExcalidrawEditor =
+            e.target instanceof Element &&
+            e.target.closest('[data-testid="excalidraw-editor-host"]');
           if (
             !inEditor &&
+            !inExcalidrawEditor &&
             !isEditableTarget(e.target) &&
             activeTab?.editorMode !== "preview"
           ) {
