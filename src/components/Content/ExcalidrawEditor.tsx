@@ -14,10 +14,12 @@ import {
   type ExcalidrawModule,
 } from "./excalidrawInitialData";
 import { useStore } from "../../stores/index";
+import { useEditorStore } from "../../stores/editorStore";
 import {
   exportExcalidrawImage,
   type ExcalidrawImageFormat,
 } from "./excalidrawExport";
+import { preferredExcalidrawLang } from "../../lib/excalidrawLocale";
 
 /** 字节 → base64（浏览器安全实现，避免依赖 Node Buffer）。 */
 function bytesToBase64(bytes: Uint8Array): string {
@@ -171,6 +173,7 @@ function ExcalidrawCanvas({
           <Excalidraw
             initialData={initialData as never}
             theme={theme}
+            langCode={preferredExcalidrawLang(useEditorStore.getState().config)}
             UIOptions={
               {
                 canvasActions: {
