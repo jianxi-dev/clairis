@@ -11,6 +11,7 @@ export interface PatchReport {
   evalFreeApplied: number[];
   picaWorkerRewrites: number;
   ibrWorkerRewrites: number;
+  boundTextReflowRewrites: number;
   zhLocalePatched: boolean;
   changedFiles: string[];
 }
@@ -24,6 +25,7 @@ export interface AssertReport {
   blobWorkerRefs: number;
   xiaolaiMetaLocal: number;
   liberationMetaLocal: number;
+  boundTextReflowResidual: number;
 }
 
 export interface ZhLocaleReport {
@@ -34,4 +36,8 @@ export function applyPatches(options?: { write?: boolean }): PatchReport;
 export function assertPatched(): AssertReport;
 export function patchZhLocale(options?: { write?: boolean }): boolean;
 export function assertZhLocale(): ZhLocaleReport;
+export function patchBoundTextReflow(options?: { write?: boolean }): {
+  rewrites: number;
+};
+export function assertBoundTextReflow(): { residual: number };
 export function main(argv?: string[]): PatchReport | AssertReport;
