@@ -538,6 +538,74 @@ test("预览预解码失败回退原图：旧预览保留到原图就绪再原�
   expect(afterState.aspect).toBeLessThan(0.7);
 });
 
+test("#3248 切图交接层：swap 后旧帧覆盖层存在，新预览 onLoad 后撤下", async ({
+  page,
+}) => {
+  await boot(page);
+  // pic-1 立即就绪。pic-2 的预览请求分两次：
+  //   第 1 次 = 后台预解码（detached Image），延迟 1.5s 后解码完成触发 swap；
+  //   第 2 次起 = swap 后新挂载的可见 <img key={previewSrc}>，延迟 700ms，
+  //   让交接层（旧帧覆盖层）在断言窗口内可见，直到新 <img> onLoad 才撤下。
+  let pic2PreviewHits = 0;
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview.png")) {
+      if (url.includes("pic-2")) {
+        pic2PreviewHits += 1;
+        await new Promise((r) =>
+          setTimeout(r, pic2PreviewHits === 1 ? 1500 : 700),
+        );
+        await route.fulfill({
+          status: 200,
+          contentType: "image/png",
+          body: pngBody(PNG_B),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_A),
+      });
+      return;
+    }
+    if (url.includes("pic-2")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_B),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_A),
+    });
+  });
+
+  await openImage(page, "pic-1.png");
+  await expect
+    .poll(async () => (await readImgState(page)).previewSrc, { timeout: 8000 })
+    .toContain("pic-1");
+
+  await page.getByTestId("image-view-next").click();
+
+  // swap 后（旧预览 img 已随 key 重挂消失）交接层应存在并带旧 src。
+  const outgoing = page.getByTestId("image-preview-outgoing");
+  await expect
+    .poll(async () => (await readImgState(page)).previewSrc, {
+      timeout: 8000,
+      intervals: [50],
+    })
+    .toContain("pic-2");
+  await expect(outgoing).toHaveCount(1, { timeout: 3000 });
+  expect(await outgoing.getAttribute("src")).toContain("pic-1");
+
+  // 新预览 <img> onLoad 后交接层撤下。
+  await expect(outgoing).toHaveCount(0, { timeout: 5000 });
+});
+
 test("加载失败走既有回退：不残留占位/旧帧假象", async ({ page }) => {
   await boot(page);
 
