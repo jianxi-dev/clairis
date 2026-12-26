@@ -382,3 +382,70 @@ test("引用未登记的路径：可读回退（不回落默认场景）", async
   await expect(widget.locator(".excalidraw canvas")).toHaveCount(0);
   await expect(widget.getByTestId("embed-excalidraw-edit")).toHaveCount(0);
 });
+
+test("行内代码里的白板语法：渲染为代码文本，不解析内嵌（#3255 / A-5.1）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await seedBoards(page);
+
+  // 清单任务行：反引号包住 `![alt](x.excalidraw)`。
+  await openDoc(page, "- [ ] `![alt](x.excalidraw)` 内嵌块\n", "edit");
+  await expect(
+    page.locator('.cm-embed-widget[data-embed-kind="excalidraw"]'),
+  ).toHaveCount(0);
+  await expect(page.locator(".cm-embed-fallback")).toHaveCount(0);
+  const code = page.locator(".cm-inline-code");
+  await expect(code).toHaveCount(1);
+  await expect(code.first()).toContainText("![alt](x.excalidraw)");
+
+  // 预览态：同样保持代码文本，不出内嵌容器。
+  await openDoc(page, "- [ ] `![alt](x.excalidraw)` 内嵌块\n", "preview");
+  await expect(page.locator(".preview-embed-excalidraw")).toHaveCount(0);
+  await expect(page.locator("code")).toContainText("![alt](x.excalidraw)");
+});
+
+test("独占段白板引用：无显式宽度默认全宽 + 编辑入口 + 相对路径（#3255 / A-5.2）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await seedBoards(page);
+
+  // 相对路径引用（文档在 /Users/test/embed.md → 同目录 demo.excalidraw）。
+  await openDoc(page, "![白板](demo.excalidraw)\n", "edit");
+  const widget = page.locator('.cm-embed-widget[data-embed-kind="excalidraw"]');
+  await expect(widget).toHaveCount(1);
+  await expect(widget.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(widget.getByTestId("embed-excalidraw-edit")).toHaveCount(1);
+
+  // 全宽：widget 与 frame 宽度 ≈ 正文纸宽（>50%，且不为窄条）。
+  const widths = await page.evaluate(() => {
+    const w = document.querySelector(
+      '.cm-embed-widget[data-embed-kind="excalidraw"]',
+    ) as HTMLElement | null;
+    const frame = w?.querySelector(".cm-embed-frame") as HTMLElement | null;
+    const content = document.querySelector(".cm-content") as HTMLElement | null;
+    const wr = w?.getBoundingClientRect();
+    const fr = frame?.getBoundingClientRect();
+    const cr = content?.getBoundingClientRect();
+    return {
+      widget: wr?.width ?? 0,
+      frame: fr?.width ?? 0,
+      content: cr?.width ?? 0,
+      contentPadding: content
+        ? getComputedStyle(content).paddingLeft
+        : "",
+    };
+  });
+  expect(widths.widget).toBeGreaterThan(widths.content * 0.5);
+  expect(widths.frame).toBeGreaterThan(widths.content * 0.5);
+  // widget 与 frame 同宽（frame 跟随容器），且贴近纸宽（允许内边距差）。
+  expect(Math.abs(widths.widget - widths.frame)).toBeLessThan(2);
+  expect(widths.widget).toBeGreaterThan(widths.content * 0.85);
+});

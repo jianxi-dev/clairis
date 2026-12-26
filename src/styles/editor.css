@@ -2001,6 +2001,15 @@ html[data-pane-resizing] .cm-content * {
   white-space: nowrap;
 }
 
+/* 无显式 {width=} 的内嵌块默认全宽（#3255）：非 md 内嵌（pdf / html / 网页 /
+ * 白板）此前是 inline-block 收缩到内容宽，白板等宽内容被压成窄条。默认撑满纸面
+ * （与 .cm-line 的 --type-measure 同宽），显式宽度仍由 toDOM 的内联 style 覆盖。
+ * md 走 [data-md-auto] 分支：高度随内容、上限 600px，与本规则不冲突。 */
+.cm-embed-widget:not([data-md-auto="true"]):not([data-embed-state="card"]) {
+  width: min(100%, var(--type-measure, 1080px));
+  margin-inline: 0;
+}
+
 /* md 附件默认展开：宽度与正文文本块同宽（同一 --type-measure），高度随内容、
  * 上限 600px，超出由 body 内部滚动并在底缘渐隐提示截断。 */
 .cm-embed-widget[data-md-auto="true"] {

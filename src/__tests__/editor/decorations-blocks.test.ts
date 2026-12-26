@@ -527,6 +527,17 @@ describe("block decorations", () => {
       }
     });
 
+    it("行内代码里的图片 / 内嵌语法不生成 widget（#3255）", () => {
+      const doc = "- [ ] `![alt](x.excalidraw)` 内嵌块\n";
+      expect(createImageDecorations(doc)).toHaveLength(0);
+      const inline = "前缀 `![图](photo.png)` 后缀";
+      expect(createImageDecorations(inline, stubResolver)).toHaveLength(0);
+      // 独占段的真实引用仍生成 widget（不误伤）。
+      expect(createImageDecorations("![白板](demo.excalidraw)\n")).toHaveLength(
+        1,
+      );
+    });
+
     it("无扩展名的远程引用不再当网页 iframe，退化为图片 widget（#2543）", () => {
       const url = "https://cdn.feishu.cn/x?code=abc";
       const dom = widgetOf(
