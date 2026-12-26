@@ -943,6 +943,9 @@ pub struct PptxShape {
     /// 线宽（EMU）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<f64>,
+    /// 线型（`a:ln/a:prstDash/@val`；solid 或缺省为 None）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paragraphs: Vec<PptxParagraph>,
     /// 图片 data URL（仅 image）。
@@ -2726,8 +2729,8 @@ mod tests {
         assert_eq!(duotone.len(), 2);
         assert_eq!(duotone[1], "#FFFFFF", "第二色为 prstClr white");
         assert_eq!(
-            duotone[0], "#004E36",
-            "accent6 #00AE79 + shade45000 + satMod135000，got {}",
+            duotone[0], "#00855B",
+            "accent6 #00AE79 + shade45000 + satMod135000（线性光 shade），got {}",
             duotone[0]
         );
     }
@@ -2737,6 +2740,25 @@ mod tests {
         let slide = pic_slide_xml(r#"<p:blipFill><a:blip r:embed="rId9"/></p:blipFill>"#);
         let shape = parse_pic_slide(&slide);
         assert!(shape.duotone.is_none(), "无 duotone 应为 None");
+    }
+
+    #[test]
+    fn dash_prst_dash_sysdash_and_solid() {
+        let slide = gradient_slide_xml(
+            r#"<a:ln w="12700"><a:prstDash val="sysDash"/></a:ln>"#,
+        );
+        let shape = parse_single_shape_slide(&slide);
+        assert_eq!(shape.dash.as_deref(), Some("sysDash"), "sysDash 应下发");
+
+        let slide = gradient_slide_xml(
+            r#"<a:ln w="12700"><a:prstDash val="solid"/></a:ln>"#,
+        );
+        let shape = parse_single_shape_slide(&slide);
+        assert_eq!(shape.dash, None, "solid 应为 None");
+
+        let slide = gradient_slide_xml(r#"<a:ln w="12700"/>"#);
+        let shape = parse_single_shape_slide(&slide);
+        assert_eq!(shape.dash, None, "缺省 prstDash 应为 None");
     }
 
     #[test]
@@ -2762,7 +2784,7 @@ mod tests {
         let slides = parse_pptx_document(&path).expect("应解析");
         let shape = slides[0].shapes.first().expect("图片形状");
         let duotone = shape.duotone.as_ref().expect("srgbClr duotone");
-        assert_eq!(duotone[0], "#004E36", "got {}", duotone[0]);
+        assert_eq!(duotone[0], "#00855B", "got {}", duotone[0]);
         assert_eq!(duotone[1], "#FFFFFF");
         let _ = dir;
     }
@@ -3693,7 +3715,7 @@ mod tests {
         let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
           <p:sp><p:nvSpPr><p:cNvPr id="92" name="直线"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000" cy="1000"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr></p:sp>
           <p:sp><p:nvSpPr><p:cNvPr id="93" name="折线"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000" cy="2000"/></a:xfrm><a:prstGeom prst="bentConnector3"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln></p:spPr></p:sp>
-          <p:cxnSp><p:nvCxnSpPr><p:cNvPr id="94" name="连线"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000" cy="2000"/></a:xfrm><a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln></p:spPr></p:cxnSp>
+          <p:cxnSp><p:nvCxnSpPr><p:cNvPr id="94" name="连线"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000" cy="2000"/></a:xfrm><a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln w="12700"><a:prstDash val="dash"/><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln></p:spPr></p:cxnSp>
         </p:spTree></p:cSld></p:sld>"#;
         let slides = single_slide_with(slide);
         assert_eq!(kinds(&slides[0]), Vec::<&str>::new(), "已知预设不记诊断");
@@ -3711,6 +3733,8 @@ mod tests {
         assert_eq!(by_id("93").geom.as_deref(), Some("bentConnector3"));
         assert_eq!(by_id("94").geom.as_deref(), Some("straightConnector1"));
         assert_eq!(by_id("94").stroke.as_deref(), Some("#0000FF"));
+        assert_eq!(by_id("94").dash.as_deref(), Some("dash"), "cxnSp 线型");
+        assert_eq!(by_id("92").dash, None, "无 prstDash 应为 None");
     }
 
     #[test]

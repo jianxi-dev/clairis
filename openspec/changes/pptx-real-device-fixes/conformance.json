@@ -651,6 +651,47 @@
           "source": "实测:真实模型截图 tj17 全 11 行可见；决策:D24"
         }
       ]
+    },
+    {
+      "id": "R-22",
+      "text": "pptx 第五轮复测修正（连接符原始 adj / marker / 虚线 / EMF 图标 / duotone shade）",
+      "anchors": [
+        {
+          "id": "A-22.1",
+          "claim": "连接符 adj 不钳制",
+          "kind": "exact",
+          "assert": "`LineNode` 的 `bentConnector2..5` 折点 SHALL 使用原始 `adj/100000`（允许 >1 与负数，仅防非有限与极端量级）；slide52 `bentConnector3 adj1=1800000/6830142` → 18pt/68.3pt 横段与 x≈311 竖段、`bentConnector4 adj2=454423` → y1=4.544h 绕行 x≈195、`bentConnector4 adj1=-47940` → x≈310 折点；箭头 marker SHALL `markerUnits=\"userSpaceOnUse\"` 且 `markerWidth/Height = max(sw*3.2, 95250)`（0.75pt 线 7.5pt、3pt 线 9.6pt）",
+          "source": "实测:真实模型截图页 52 与 WPS 对齐（公文交换左箭头、长绕行、督办/三级箭头）；e2e pptx-round4-bent4 + 单测；决策:D21"
+        },
+        {
+          "id": "A-22.2",
+          "claim": "虚线线型",
+          "kind": "exact",
+          "assert": "`PptxShape.dash`（`a:ln/a:prstDash/@val`，solid→None）；CSS 边框形状 SHALL `borderStyle`（dot/sysDot→dotted，其余→dashed）；SVG path/line SHALL `strokeDasharray`（按线宽倍数：sysDash [3,1]、dot [1,1] 等）；slide52 矩形13/圆角矩形110 sysDash 渲染为虚线外框",
+          "source": "实测:模型 dash=['14':sysDash,'21':sysDash] + 截图页 52 虚线框与 WPS 一致；TS 单测与 inspect；决策:D21"
+        },
+        {
+          "id": "A-22.3",
+          "claim": "EMF POLYPOLYGON16 解析",
+          "kind": "exact",
+          "assert": "`emf.rs` 的 91 POLYPOLYGON16 与 90 POLYPOLYLINE16 SHALL 按 MS-EMF：跳 16 字节 rclBounds、读 cPolygons/cPoints、读 counts[cPolygons]、按 count 读 POINTL16（sum(counts) ≤ cPoints）；image221 转出 30 polygon + 3 polyline、坐标 0..64×0..52、仅 #4672C4/#FFFFFF/#C8C8C8（显示器+支架+键盘，不再出现白三角垃圾多边形）",
+          "source": "实测:`/tmp/emf_svg/image221.svg`（viewBox 2.25 2.00 61.50 49.25）；截图页 57 两台紫色显示器；Rust 单测；决策:D23"
+        },
+        {
+          "id": "A-22.4",
+          "claim": "duotone shade 线性光",
+          "kind": "exact",
+          "assert": "`a:duotone` 端点颜色的 `shade val` SHALL 按线性光乘 `(1 - val/100000)`（仅 duotone 路径，不动通用 `apply_color_mods`）：accent6 #00AE79 → #00855B（WPS 目标 #00855C），accent2 #906DE5 → #6642C0，第二色 white #FFFFFF；前端 sRGB 表滤镜后渲染约 #6EBAA2（WPS 采样 #6CBC9C）",
+          "source": "实测:模型 slide57 duotone=[#6642C0,#FFFFFF]×2+[#00855B,#FFFFFF]×9；截图页 57 绿箭头颜色对齐 WPS；Rust 单测更新；决策:D23"
+        },
+        {
+          "id": "A-22.5",
+          "claim": "其余回归",
+          "kind": "state-machine",
+          "assert": "通用 shape 颜色 `shade`（slide10 lnRef 80000 / slide52 lnRef 50000）SHALL 保持既有行为；EMF 222..226 转换正常；既有 e2e/单测通过",
+          "source": "实测:cargo 1368 passed；vitest 4252 passed；e2e round4 4/4 + 回归 10/10 + 全文件 24/4 基线；决策:D23"
+        }
+      ]
     }
   ]
 }

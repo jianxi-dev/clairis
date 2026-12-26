@@ -382,6 +382,13 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
 }
 
 fn apply_color_mods(hex: String, node: &XmlNode) -> String {
+    apply_color_mods_with(hex, node, false)
+}
+
+/// 双色调端点的 `a:shade` 语义与通用修饰不同：Office/WPS 在**线性光**空间
+/// 按 `(1 - val/100000)` 缩放（见 MS-EMF / DrawingML 双色调实现），而通用
+/// `shade` 是 sRGB 直接乘。这里只服务 `a:duotone`，避免影响其他形状。
+fn apply_color_mods_with(hex: String, node: &XmlNode, duotone: bool) -> String {
     let Some((mut r, mut g, mut b)) = hex_to_rgb(&hex) else {
         return hex;
     };
@@ -400,9 +407,17 @@ fn apply_color_mods(hex: String, node: &XmlNode) -> String {
                 b += (255.0 - b) * white;
             }
             "shade" => {
-                r *= pct;
-                g *= pct;
-                b *= pct;
+                if duotone {
+                    let f = (1.0 - val / 100000.0).clamp(0.0, 1.0);
+                    let (nr, ng, nb) = linear_scale_srgb(r, g, b, f);
+                    r = nr;
+                    g = ng;
+                    b = nb;
+                } else {
+                    r *= pct;
+                    g *= pct;
+                    b *= pct;
+                }
             }
             "lumMod" | "lumOff" => {
                 let (h, s, mut l) = rgb_to_hsl(r, g, b);
@@ -434,10 +449,46 @@ fn apply_color_mods(hex: String, node: &XmlNode) -> String {
     rgb_to_hex(r, g, b)
 }
 
+fn srgb_to_linear(v: f64) -> f64 {
+    let v = v / 255.0;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(v: f64) -> f64 {
+    let v = v.clamp(0.0, 1.0);
+    let s = if v <= 0.0031308 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 255.0).clamp(0.0, 255.0)
+}
+
+fn linear_scale_srgb(r: f64, g: f64, b: f64, f: f64) -> (f64, f64, f64) {
+    (
+        linear_to_srgb(srgb_to_linear(r) * f),
+        linear_to_srgb(srgb_to_linear(g) * f),
+        linear_to_srgb(srgb_to_linear(b) * f),
+    )
+}
+
 fn resolve_color_node(
     node: &XmlNode,
     theme: &Theme,
     clr_map: &HashMap<String, String>,
+) -> Option<String> {
+    resolve_color_node_with(node, theme, clr_map, false)
+}
+
+fn resolve_color_node_with(
+    node: &XmlNode,
+    theme: &Theme,
+    clr_map: &HashMap<String, String>,
+    duotone: bool,
 ) -> Option<String> {
     let base = match node.local() {
         "srgbClr" => node.attr("val").and_then(normalize_hex),
@@ -471,7 +522,7 @@ fn resolve_color_node(
         },
         _ => None,
     }?;
-    let hex = apply_color_mods(base, node);
+    let hex = apply_color_mods_with(base, node, duotone);
     let alpha = node
         .children
         .iter()
@@ -1609,6 +1660,18 @@ fn parse_line_end(ln: Option<&XmlNode>, name: &str) -> Option<String> {
         .map(|t| t.to_string())
 }
 
+fn parse_dash(ln: Option<&XmlNode>) -> Option<String> {
+    let val = ln
+        .and_then(|l| l.child("prstDash"))
+        .and_then(|d| d.attr("val"))?
+        .trim();
+    if val.is_empty() || val.eq_ignore_ascii_case("solid") {
+        None
+    } else {
+        Some(val.to_string())
+    }
+}
+
 fn shape_id_of(c_nv_pr: Option<&XmlNode>) -> Option<String> {
     c_nv_pr
         .and_then(|c| c.attr("id"))
@@ -1807,6 +1870,7 @@ fn parse_sp_shape_inner(
         fill,
         stroke,
         stroke_width,
+        dash: parse_dash(ln),
         paragraphs,
         image: None,
         image_entry: None,
@@ -1872,7 +1936,7 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
     let duotone = blip.child("duotone").and_then(|d| {
         let opaque = |c: &XmlNode| {
             // 双色调端点按不透明色下发：忽略 alpha 修饰返回的 #RRGGBBAA 尾缀。
-            resolve_color_node(c, ctx.theme, ctx.clr_map).and_then(|hex| {
+            resolve_color_node_with(c, ctx.theme, ctx.clr_map, true).and_then(|hex| {
                 if hex.len() == 7 {
                     Some(hex)
                 } else if hex.len() == 9 {
@@ -1910,6 +1974,7 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
         fill: None,
         stroke: None,
         stroke_width: None,
+        dash: None,
         paragraphs: Vec::new(),
         image: None,
         image_entry: Some(entry.clone()),
@@ -2174,6 +2239,7 @@ fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         fill: None,
         stroke: None,
         stroke_width: None,
+        dash: None,
         paragraphs: Vec::new(),
         image: None,
         image_entry: None,
@@ -2242,6 +2308,7 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         fill: None,
         stroke,
         stroke_width,
+        dash: parse_dash(ln),
         paragraphs: Vec::new(),
         image: None,
         image_entry: None,
@@ -2761,6 +2828,7 @@ fn collect_diagram_shapes(
                             fill: None,
                             stroke: None,
                             stroke_width: None,
+                            dash: None,
                             paragraphs: std::mem::take(&mut shape.paragraphs),
                             image: None,
                             image_entry: None,
@@ -3071,6 +3139,7 @@ fn base_frame_shape(
         fill: None,
         stroke: None,
         stroke_width: None,
+        dash: None,
         paragraphs: Vec::new(),
         image: None,
         image_entry: None,

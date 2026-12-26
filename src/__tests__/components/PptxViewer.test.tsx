@@ -2362,17 +2362,181 @@ describe("PptxViewer 连接符 / 表格段距 / 硬换行（round-4 真机修复
     expect(d.match(/ L /g)?.length).toBe(4);
   });
 
-  it("箭头 marker 尺寸收敛（非 5× 线宽的色块）", async () => {
+  it("bentConnector3 adj1 超 100000 按原始值走位（不夹紧到 1）", async () => {
     invokeMock.mockResolvedValue([
-      lineSlide([lineShape("straightConnector1", { headEnd: "triangle" })]),
+      lineSlide([
+        lineShape("bentConnector3", {
+          w: 12_700,
+          h: 1_900_000,
+          strokeWidth: 6350,
+          adjust: { adj1: 1_800_000 },
+        }),
+      ]),
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/bent3raw.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-shape-line path")).not.toBeNull(),
+    );
+    const d = container.querySelector(".pptx-shape-line path")!.getAttribute("d")!;
+    // adj1=18 → x1 = 12700 * 18 = 228600 EMU（18pt），含水平顶/底段。
+    const pad = 6350 / 2;
+    expect(d).toContain(`${228600 + pad}`);
+    expect(d.match(/ L /g)?.length).toBe(3);
+  });
+
+  it("bentConnector4 负 adj1 产生负 x 折点（不夹紧到 0）", async () => {
+    invokeMock.mockResolvedValue([
+      lineSlide([
+        lineShape("bentConnector4", {
+          w: 476_849,
+          h: 886_781,
+          adjust: { adj1: -47_940, adj2: 59_680 },
+        }),
+      ]),
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/bent4neg.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-shape-line path")).not.toBeNull(),
+    );
+    const d = container.querySelector(".pptx-shape-line path")!.getAttribute("d")!;
+    // adj1=-0.4794 → x1 = 476849 * -0.4794 ≈ -228601，加 pad 后仍为负。
+    const pad = 38_100 / 2;
+    expect(d).toContain(`${-228_601 + pad}`);
+  });
+
+  it("bentConnector4 adj2 超 100000 按原始值走位（y 折点 ≈ 4.544h）", async () => {
+    invokeMock.mockResolvedValue([
+      lineSlide([
+        lineShape("bentConnector4", {
+          w: 886_781,
+          h: 476_849,
+          adjust: { adj1: 17_720, adj2: 454_423 },
+        }),
+      ]),
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/bent4big.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-shape-line path")).not.toBeNull(),
+    );
+    const d = container.querySelector(".pptx-shape-line path")!.getAttribute("d")!;
+    // adj2=4.54423 → y1 = 476849 * 4.54423 ≈ 2166911.53，加 pad 后 ≈ 2185961.53。
+    const pad = 38_100 / 2;
+    expect(d).toContain(`${2_166_911.53 + pad}`);
+  });
+
+  it("箭头 marker 用用户单位：细线 7.5pt 下限，粗线 3.2× 线宽", async () => {
+    invokeMock.mockResolvedValue([
+      lineSlide([
+        lineShape("straightConnector1", {
+          strokeWidth: 9525,
+          headEnd: "triangle",
+        }),
+        lineShape("straightConnector1", {
+          strokeWidth: 38_100,
+          tailEnd: "triangle",
+        }),
+      ]),
     ]);
     const { container } = render(<PptxViewer filePath="/tmp/marker.pptx" />);
     await waitFor(() =>
       expect(container.querySelector(".pptx-shape-line marker")).not.toBeNull(),
     );
-    const marker = container.querySelector(".pptx-shape-line marker") as HTMLElement;
-    expect(marker.getAttribute("markerWidth")).toBe("3.2");
-    expect(marker.getAttribute("markerHeight")).toBe("3.2");
+    const markers = Array.from(
+      container.querySelectorAll<HTMLElement>(".pptx-shape-line marker"),
+    );
+    expect(markers).toHaveLength(2);
+    for (const m of markers) {
+      expect(m.getAttribute("markerUnits")).toBe("userSpaceOnUse");
+      expect(m.getAttribute("viewBox")).toBe("0 0 10 10");
+      expect(m.getAttribute("refX")).toBe("9");
+      expect(m.getAttribute("orient")).toBe("auto-start-reverse");
+    }
+    // 0.75pt 线：max(9525*3.2, 95250) = 95250（7.5pt）。
+    expect(markers[0].getAttribute("markerWidth")).toBe("95250");
+    expect(markers[0].getAttribute("markerHeight")).toBe("95250");
+    // 3pt 线：38100*3.2 = 121920（9.6pt）。
+    expect(markers[1].getAttribute("markerWidth")).toBe("121920");
+    expect(markers[1].getAttribute("markerHeight")).toBe("121920");
+  });
+
+  it("虚线形状：CSS 边框走 dashed，预设几何 path 带 strokeDasharray", async () => {
+    const slide: PptxSlide = {
+      title: "虚线",
+      blocks: [],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 2_000_000,
+          h: 500_000,
+          geom: "rect",
+          stroke: "#498DDF",
+          strokeWidth: 9525,
+          dash: "sysDash",
+        },
+        {
+          kind: "shape",
+          x: 0,
+          y: 1_000_000,
+          w: 2_000_000,
+          h: 1_000_000,
+          geom: "triangle",
+          stroke: "#498DDF",
+          strokeWidth: 9525,
+          dash: "sysDash",
+        },
+        {
+          kind: "shape",
+          x: 0,
+          y: 2_500_000,
+          w: 2_000_000,
+          h: 500_000,
+          geom: "rect",
+          stroke: "#498DDF",
+          strokeWidth: 9525,
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/dash.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelectorAll(".pptx-shape")).toHaveLength(3),
+    );
+    const boxes = Array.from(
+      container.querySelectorAll<HTMLElement>(".pptx-shape"),
+    );
+    expect(boxes[0].style.borderStyle).toBe("dashed");
+    expect(boxes[2].style.borderStyle).toBe("solid");
+    const geomPath = container.querySelector(
+      ".pptx-shape .pptx-shape-geom path",
+    ) as SVGPathElement | null;
+    expect(geomPath).not.toBeNull();
+    // sysDash = [3,1] × 9525 → "28575.0 9525.0"。
+    expect(geomPath?.getAttribute("stroke-dasharray")).toBe("28575.0 9525.0");
+  });
+
+  it("虚线连接符：path 带 strokeDasharray，实线不受影响", async () => {
+    invokeMock.mockResolvedValue([
+      lineSlide([
+        lineShape("straightConnector1", { dash: "sysDash" }),
+        lineShape("straightConnector1"),
+      ]),
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/dashline.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelectorAll(".pptx-shape-line path")).toHaveLength(2),
+    );
+    const paths = Array.from(
+      container.querySelectorAll<SVGPathElement>(".pptx-shape-line path"),
+    );
+    // 38100 × [3,1]。
+    expect(paths[0].getAttribute("stroke-dasharray")).toBe(
+      "114300.0 38100.0",
+    );
+    expect(paths[1].getAttribute("stroke-dasharray")).toBeNull();
   });
 
   it("表格单元格首段 spaceBefore / 末段 spaceAfter 被裁剪", async () => {

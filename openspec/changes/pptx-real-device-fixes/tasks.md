@@ -278,3 +278,12 @@
 - 测试：`npx tsc --noEmit` 0；`npx eslint src/` 0 error；`npm test` **311 files / 4247 tests 全绿**（含 duotone 1 新增 + 几何/连接符/表格/br 单测）；`cargo test --lib` 全绿（含 emf/smartart/duotone 新测；临时探针已删）；e2e 新增 `pptx-round4.spec.ts` 4/4 全绿；`format-readonly-xlsx-pptx.spec.ts` 24 passed / 4 已知基线失败。
 - 机检：`cw-conformance.sh generate|lock|verify`、`cw-data-surface.sh new`、`npm run docs:check` 等。
 - 已知限制：OLE Visio EMF 仍为 OLE 卡片；duotone 颜色为近似映射（源 EMF 蓝底→墨绿/青绿实心箭头，饱和度略低于 WPS，需真机确认）；真机需重开 `npm run tauri dev` 复测页 6/10/30/49/52/57/59 与协同页 17。
+
+## 25. 第五轮复测修正（2026-12-26）：连接符原始 adj / marker / 虚线、EMF 图标、duotone shade（D25）
+
+- [x] 25.1 前端 LineNode：bentConnector2..5 折点用原始 adj（不钳制，含 >1/负数）；marker 改 `userSpaceOnUse` + `max(3.2×sw, 95250)`；PptxShape.dash 接口 + borderStyle/strokeDasharray
+- [x] 25.2 后端 emf.rs：90/91 记录按 MS-EMF 补 rclBounds+cPolygons+cPoints（image221 显示器图标，白三角消失）；duotone 端点 shade 线性光 ×(1-val/100000)（accent6 #00855B）；PptxShape.dash 解析（sp/cxnSp/dsp）
+- [x] 25.3 e2e pptx-round4 同步新 marker/bent4 期望（4/4）
+- [x] 25.4 验证：tsc 0 / eslint 0 / vitest 311 files 4252 passed（docxStream 并行 flake 单跑 24/24，单独全量全绿）/ cargo lib 1368 passed / e2e 新回归 10/10 + 全文件 24 passed 4 基线 / 机检 css+tokens+interaction 0；截图页 52/57 与 WPS 对齐（虚线框、箭头、绕行、紫色显示器、绿箭头发色）
+
+**2026-12-26 第五轮复测验证记录**：页 52 现在与 WPS 一致（公文交换左箭头 18pt、长绕行 x=195/覆盖 4.544h、负 adj1 折到 x=310、7.5pt 箭头、sysDash 外框）；页 57 两台显示器图标正常 + 绿箭头约 #6EBAA2（WPS #6CBC9C）。已知限制延续（OLE Visio 卡片；duotone/EMF 近似）。选中态交互按用户要求先需求对账后实施。

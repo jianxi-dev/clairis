@@ -181,6 +181,8 @@ export interface PptxShape {
   fill?: PptxFill | null;
   stroke?: string | null;
   strokeWidth?: number | null;
+  /** 虚线样式（OOXML `a:ln/a:prstDash/@val`，如 `sysDash`）；缺省 / solid = 实线。 */
+  dash?: string | null;
   paragraphs?: PptxParagraph[];
   /** 图表数据（仅 kind=chart）。 */
   chart?: PptxChart | null;
@@ -1067,6 +1069,50 @@ function fillSolidColor(fill: PptxFill | null | undefined): string | undefined {
   return fill.type === "solid" ? fill.color : fill.stops[0]?.color;
 }
 
+const DASH_BORDER_STYLE: Record<string, "dotted" | "dashed"> = {
+  dot: "dotted",
+  sysDot: "dotted",
+  dash: "dashed",
+  sysDash: "dashed",
+  lgDash: "dashed",
+  dashDot: "dashed",
+  sysDashDot: "dashed",
+  sysDashDotDot: "dashed",
+  lgDashDot: "dashed",
+  lgDashDotDot: "dashed",
+};
+
+/** 各 prstDash 的线段节奏（相对线宽倍数，PowerPoint 默认比例）。 */
+const DASH_PATTERN: Record<string, number[]> = {
+  dot: [1, 1],
+  sysDot: [1, 1],
+  dash: [3, 1],
+  sysDash: [3, 1],
+  lgDash: [8, 3],
+  dashDot: [4, 3, 1, 3],
+  sysDashDot: [3, 1, 1, 1],
+  sysDashDotDot: [3, 1, 1, 1, 1, 1],
+  lgDashDot: [8, 3, 1, 3],
+  lgDashDotDot: [8, 3, 1, 3, 1, 3],
+};
+
+function dashToBorderStyle(
+  dash: string | null | undefined,
+): "dotted" | "dashed" | undefined {
+  if (!dash) return undefined;
+  return DASH_BORDER_STYLE[dash];
+}
+
+function dashToStrokeDasharray(
+  dash: string | null | undefined,
+  strokeWidth: number,
+): string | undefined {
+  if (!dash) return undefined;
+  const pattern = DASH_PATTERN[dash];
+  if (!pattern || !(strokeWidth > 0)) return undefined;
+  return pattern.map((n) => (n * strokeWidth).toFixed(1)).join(" ");
+}
+
 const CHART_PALETTE = [1, 2, 3, 4, 5, 6] as const;
 
 function ChartNode({
@@ -1568,8 +1614,14 @@ function ShapeNode({
       const v = adj?.[name];
       return typeof v === "number" && Number.isFinite(v) ? v : def;
     };
-    const frac = (name: string, def: number): number =>
-      Math.min(1, Math.max(0, av(name, def) / 100000));
+    // 连接符 adj 是相对形状框的比例，但真实 deck 会出现远超 [0,1] 与负值
+    // （如 adj1=1800000、adj1=-47940），夹紧会让折点塌到端点、箭头不可见。
+    // 只挡非有限值，量级上限防溢出。
+    const frac = (name: string, def: number): number => {
+      const v = av(name, def) / 100000;
+      if (!Number.isFinite(v)) return def / 100000;
+      return Math.min(1_000_000, Math.max(-1_000_000, v));
+    };
     const fx = (x: number) => (shape.flipH ? shape.w - x : x) + pad;
     const fy = (y: number) => (shape.flipV ? shape.h - y : y) + pad;
     let d: string;
@@ -1607,16 +1659,19 @@ function ShapeNode({
     const stroke = shape.stroke ?? "var(--pptx-fixed-ink)";
     const headId = `${markerId}-head`;
     const tailId = `${markerId}-tail`;
+    // 细线（0.75pt）用 strokeWidth 单位只有 2.4pt 箭头，真机上不可见；
+    // 改用用户单位并设 7.5pt 下限，粗线仍按线宽 3.2 倍（3pt → 9.6pt）。
+    const markerSize = Math.max(sw * 3.2, 95250);
     const marker = (id: string) => (
       <marker
         id={id}
         viewBox="0 0 10 10"
         refX="9"
         refY="5"
-        markerWidth="3.2"
-        markerHeight="3.2"
+        markerWidth={markerSize}
+        markerHeight={markerSize}
         orient="auto-start-reverse"
-        markerUnits="strokeWidth"
+        markerUnits="userSpaceOnUse"
       >
         <path d="M 0 0 L 10 5 L 0 10 z" style={{ fill: stroke }} />
       </marker>
@@ -1651,6 +1706,7 @@ function ShapeNode({
           style={{ stroke }}
           strokeLinecap="round"
           strokeLinejoin="round"
+          strokeDasharray={dashToStrokeDasharray(shape.dash, sw)}
           markerStart={shape.headEnd ? `url(#${headId})` : undefined}
           markerEnd={shape.tailEnd ? `url(#${tailId})` : undefined}
         />
@@ -1734,7 +1790,7 @@ function ShapeNode({
         background: hasCustom || hasPresetGeom ? "transparent" : fillCss,
         border:
           shape.stroke && !hasCustom && !hasPresetGeom
-            ? `${borderWidth} solid ${shape.stroke}`
+            ? `${borderWidth} ${dashToBorderStyle(shape.dash) ?? "solid"} ${shape.stroke}`
             : undefined,
         borderRadius: hasCustom || hasPresetGeom ? undefined : radius,
         boxShadow:
@@ -1768,6 +1824,13 @@ function ShapeNode({
                   (shape.w || 1)
                 : 0
             }
+            strokeDasharray={dashToStrokeDasharray(
+              shape.dash,
+              shape.stroke
+                ? ((shape.strokeWidth ?? 12700) * (shape.customPathW ?? 1)) /
+                    (shape.w || 1)
+                : 0,
+            )}
             strokeLinejoin="round"
           />
         </svg>
@@ -1815,6 +1878,10 @@ function ShapeNode({
             fillRule="evenodd"
             stroke={shape.stroke ?? "none"}
             strokeWidth={shape.strokeWidth ?? 12700}
+            strokeDasharray={dashToStrokeDasharray(
+              shape.dash,
+              shape.strokeWidth ?? 12700,
+            )}
             strokeLinejoin="round"
           />
         </svg>

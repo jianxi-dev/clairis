@@ -310,26 +310,34 @@ test.describe("pptx 第 4 轮 DOM 实测", () => {
     expect(sPts[3]).toBeCloseTo(sPad, 0);
     expect(Math.abs(sPts[2] - sPts[0])).toBeCloseTo(254_000, 0);
 
-    // ── marker：新尺寸 3.2（旧为 5× 线宽的色块）。 ──
+    // ── marker：userSpaceOnUse，尺寸 = max(线宽*3.2, 95250)，随线宽变化。
+    //    straightConnector1 线宽 38100 → 121920；bentConnector4 线宽 31750 → 101600。 ──
     const marker = page.locator(
       '[data-slide-index="0"] .pptx-shape-line defs marker',
     );
     await expect(marker).toHaveCount(2);
     for (const m of await marker.all()) {
-      await expect(m).toHaveAttribute("markerWidth", "3.2");
-      await expect(m).toHaveAttribute("markerHeight", "3.2");
+      await expect(m).toHaveAttribute("markerUnits", "userSpaceOnUse");
     }
+    const markerWidths = await marker.evaluateAll((els) =>
+      els.map((el) => Number(el.getAttribute("markerWidth"))),
+    );
+    const markerHeights = await marker.evaluateAll((els) =>
+      els.map((el) => Number(el.getAttribute("markerHeight"))),
+    );
+    expect(markerWidths).toEqual([121_920, 101_600]);
+    expect(markerHeights).toEqual([121_920, 101_600]);
 
-    // ── bentConnector4：adj1=0.1772 → x1 = w*0.1772；adj2=454423 钳制到 1.0
-    //    → y1 = h。5 段（M + 4 L），含 pad 偏移。 ──
+    // ── bentConnector4：adj1=0.1772 → x1 = w*0.1772；adj2=454423 不再钳制
+    //    → y1 = h*(454423/100000) = 2,308,468.84。5 段（M + 4 L），含 pad 偏移。 ──
     const bPad = 31_750 / 2;
     const bX1 = 889_000 * 0.1772;
-    const bY1 = 508_000;
+    const bY1 = 508_000 * (454_423 / 100_000);
     expect(bent4.match(/\bL\b/g)?.length).toBe(4);
     // 模板字面量不补尾零（173405.8），故按数值断言而非字符串精确匹配。
     const bNums = bent4.match(/[\d.]+/g)?.map(Number) ?? [];
     expect(bNums).toContain(bX1 + bPad);
-    expect(bNums).toContain(bY1 + bPad);
+    expect(bNums.some((n) => Math.abs(n - (bY1 + bPad)) < 1)).toBe(true);
     // 折点 x 不得是硬编码 0.35·w（=311150）。
     expect(bX1).not.toBeCloseTo(889_000 * 0.35, 0);
   });

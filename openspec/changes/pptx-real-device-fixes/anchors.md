@@ -1,7 +1,7 @@
 # 验收锚点 — pptx-real-device-fixes
 
 > 本 change 由用户 2026-12-24 / 2026-12-25（含第二轮、第三轮复测）真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的源码事实（2026-12-24 / 2026-12-25）、用户真机反馈与显式设计决策（design.md D1–D19）。断言含具体期望值与来源。
-> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
+> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）；R-22 对应 2026-12-26 第五轮复测修正（连接符原始 adj / marker / dash、EMF POLYPOLYGON16、duotone 线性 shade）。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
 
 ## R-1 pptx 内嵌图片在桌面端可见（对应 spec：pptx 内嵌图片在桌面端可见）
 
@@ -227,3 +227,16 @@
 | A-21.2 | exact | 硬换行渲染 | 段落 run 内 `\n`（来自 `<a:br/>`）SHALL 在文本布局/渲染中强制断行：页 30 首列 `2）人员密级` 与 `3）人员密级可访问…` 分两行；`RenderTreeLines` 输出两个行盒/段落 | 实测:模型页 30 截图首列分行；TS 单测（pptxRenderTree）+ e2e 2 个 .pptx-paragraph；决策:D24 |
 | A-21.3 | exact | 表格单元格首末段距裁剪 | `TableShape` 渲染单元格 SHALL 清除首段 `spaceBefore` 与末段 `spaceAfter`（不改模型共享对象）；协同 deck slide17 表格 11 行全部显示（DOM table bottom ≤ canvas bottom；行高 [16,51,51,51,65,33,51,51,33,16,16]px） | 实测:DOM（frame/tbl 435px=rowSum，canvas bottom 677 > tbl bottom 639；修复前 498px 截断）；e2e/单测；决策:D24 |
 | A-21.4 | state-machine | 无表格内容截断 | 无 autofit 溢出不参与：单元格自然高度 ≤ 画布剩余空间，最后一行（客户端 / X 台）完整可见（与 WPS 表格截图一致） | 实测:真实模型截图 tj17 全 11 行可见；决策:D24 |
+
+
+## R-22 pptx 第五轮复测修正（连接符原始 adj / marker / 虚线 / EMF 图标 / duotone shade）
+
+连接符 `adj` 接受原始值（>100000 与负数）；箭头 marker 采用用户单位并按 `max(3.2×线宽, 7.5pt)` 设最小尺寸；`a:prstDash` 虚线渲染；EMF `POLYPOLYGON16/POLYPOLYLINE16` 补 `rclBounds+cPoints` 还原电脑图标；duotone 端点 `shade` 用线性光 `×(1-val/100000)`。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-22.1 | exact | 连接符 adj 不钳制 | `LineNode` 的 `bentConnector2..5` 折点 SHALL 使用原始 `adj/100000`（允许 >1 与负数，仅防非有限与极端量级）；slide52 `bentConnector3 adj1=1800000/6830142` → 18pt/68.3pt 横段与 x≈311 竖段、`bentConnector4 adj2=454423` → y1=4.544h 绕行 x≈195、`bentConnector4 adj1=-47940` → x≈310 折点；箭头 marker SHALL `markerUnits="userSpaceOnUse"` 且 `markerWidth/Height = max(sw*3.2, 95250)`（0.75pt 线 7.5pt、3pt 线 9.6pt） | 实测:真实模型截图页 52 与 WPS 对齐（公文交换左箭头、长绕行、督办/三级箭头）；e2e pptx-round4-bent4 + 单测；决策:D21 | 
+| A-22.2 | exact | 虚线线型 | `PptxShape.dash`（`a:ln/a:prstDash/@val`，solid→None）；CSS 边框形状 SHALL `borderStyle`（dot/sysDot→dotted，其余→dashed）；SVG path/line SHALL `strokeDasharray`（按线宽倍数：sysDash [3,1]、dot [1,1] 等）；slide52 矩形13/圆角矩形110 sysDash 渲染为虚线外框 | 实测:模型 dash=['14':sysDash,'21':sysDash] + 截图页 52 虚线框与 WPS 一致；TS 单测与 inspect；决策:D21 | 
+| A-22.3 | exact | EMF POLYPOLYGON16 解析 | `emf.rs` 的 91 POLYPOLYGON16 与 90 POLYPOLYLINE16 SHALL 按 MS-EMF：跳 16 字节 rclBounds、读 cPolygons/cPoints、读 counts[cPolygons]、按 count 读 POINTL16（sum(counts) ≤ cPoints）；image221 转出 30 polygon + 3 polyline、坐标 0..64×0..52、仅 #4672C4/#FFFFFF/#C8C8C8（显示器+支架+键盘，不再出现白三角垃圾多边形） | 实测:`/tmp/emf_svg/image221.svg`（viewBox 2.25 2.00 61.50 49.25）；截图页 57 两台紫色显示器；Rust 单测；决策:D23 | 
+| A-22.4 | exact | duotone shade 线性光 | `a:duotone` 端点颜色的 `shade val` SHALL 按线性光乘 `(1 - val/100000)`（仅 duotone 路径，不动通用 `apply_color_mods`）：accent6 #00AE79 → #00855B（WPS 目标 #00855C），accent2 #906DE5 → #6642C0，第二色 white #FFFFFF；前端 sRGB 表滤镜后渲染约 #6EBAA2（WPS 采样 #6CBC9C） | 实测:模型 slide57 duotone=[#6642C0,#FFFFFF]×2+[#00855B,#FFFFFF]×9；截图页 57 绿箭头颜色对齐 WPS；Rust 单测更新；决策:D23 | 
+| A-22.5 | state-machine | 其余回归 | 通用 shape 颜色 `shade`（slide10 lnRef 80000 / slide52 lnRef 50000）SHALL 保持既有行为；EMF 222..226 转换正常；既有 e2e/单测通过 | 实测:cargo 1368 passed；vitest 4252 passed；e2e round4 4/4 + 回归 10/10 + 全文件 24/4 基线；决策:D23 | 

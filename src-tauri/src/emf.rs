@@ -848,13 +848,20 @@ impl Ctx {
                 let pts = read_points16(c, count)?;
                 self.push_bezier(&pts);
             }
-            // 91 POLYPOLYGON16（无 bounds，点为 2 字节）
+            // MS-EMF 记录布局：bounds(16) + cPolygons(u32) + cPoints(u32) + counts + POINTL16 点。
             91 => {
-                let count = c.i32()? as usize;
-                let counts = read_u32_array(c, count)?;
+                let _ = c.take(16)?; // bounds
+                let c_polygons = c.u32()? as usize;
+                let c_points = c.u32()? as usize;
+                if c_polygons > MAX_POINTS_PER_RECORD || c_points > MAX_POINTS_PER_RECORD {
+                    return err("POLYPOLYGON16 计数超过上限");
+                }
+                let counts = read_u32_array(c, c_polygons)?;
+                let total: usize = counts.iter().sum();
+                if total > c_points || total > MAX_POINTS_PER_RECORD {
+                    return err("POLYPOLYGON16 点数与计数不一致");
+                }
                 for n in counts {
-                    let avail = (c.data.len() - c.pos) / 4;
-                    let n = n.min(avail);
                     let pts = read_points16(c, n)?;
                     self.shapes.push(Shape::Polygon {
                         points: pts,
@@ -866,11 +873,19 @@ impl Ctx {
                     });
                 }
             }
-            // 90 POLYPOLYLINE16
+            // MS-EMF 记录布局：bounds(16) + cPolygons(u32) + cPoints(u32) + counts + POINTL16 点。
             90 => {
                 let _ = c.take(16)?; // bounds
-                let count = c.i32()? as usize;
-                let counts = read_u32_array(c, count)?;
+                let c_polygons = c.u32()? as usize;
+                let c_points = c.u32()? as usize;
+                if c_polygons > MAX_POINTS_PER_RECORD || c_points > MAX_POINTS_PER_RECORD {
+                    return err("POLYPOLYLINE16 计数超过上限");
+                }
+                let counts = read_u32_array(c, c_polygons)?;
+                let total: usize = counts.iter().sum();
+                if total > c_points || total > MAX_POINTS_PER_RECORD {
+                    return err("POLYPOLYLINE16 点数与计数不一致");
+                }
                 for n in counts {
                     let pts = read_points16(c, n)?;
                     self.shapes.push(Shape::Polyline {
@@ -1679,14 +1694,15 @@ mod tests {
         w.rec(54, &lt);
         w.rec(60, &[]);
         w.rec(62, &[0u8; 16]);
-        // 90 POLYPOLYLINE16：bounds + count=2 + counts[2,3] + points
+        // 90 POLYPOLYLINE16：bounds(16) + cPolygons=2 + cPoints=5 + counts[2,3] + points
         let mut pl = Vec::new();
         for v in [0i32, 0, 100, 100] {
             pl.extend_from_slice(&v.to_le_bytes());
         }
-        pl.extend_from_slice(&2i32.to_le_bytes());
-        pl.extend_from_slice(&2u32.to_le_bytes());
-        pl.extend_from_slice(&3u32.to_le_bytes());
+        pl.extend_from_slice(&2u32.to_le_bytes()); // cPolygons
+        pl.extend_from_slice(&5u32.to_le_bytes()); // cPoints
+        pl.extend_from_slice(&2u32.to_le_bytes()); // counts[0]
+        pl.extend_from_slice(&3u32.to_le_bytes()); // counts[1]
         for (x, y) in [
             (0i16, 0i16),
             (20, 0),
