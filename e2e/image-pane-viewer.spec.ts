@@ -95,6 +95,16 @@ async function readContentBox(page: Page): Promise<{
   });
 }
 
+/**
+ * #3267：content 层 transform 现为 `translate(ox,oy) scale(s)`——平移补偿恒在
+ * （中心锚点/溢出时为 0）。断言倍率时匹配 scale 部分，并单独校验平移为 0。
+ */
+function expectScaleTransform(transform: string, scale: number): void {
+  expect(transform).toMatch(
+    new RegExp(`^translate\\(-?0(?:\\.0+)?px, -?0(?:\\.0+)?px\\) scale\\(${scale}\\)`),
+  );
+}
+
 async function readScroll(page: Page): Promise<{
   clientWidth: number;
   clientHeight: number;
@@ -453,7 +463,7 @@ test("捏合：gestureend 提交最终宽高，content 层 transform = scale(fin
   const after = await readImgBox(page);
   expect(Math.abs(after.width - base.width * 1.5)).toBeLessThanOrEqual(1);
   const content = await readContentBox(page);
-  expect(content.transform).toBe("scale(1.5)");
+  expectScaleTransform(content.transform, 1.5);
   await page.screenshot({ path: path.join(ART, "09-pinch-end.png") });
 });
 
@@ -468,7 +478,7 @@ test("捏合：预览与提交一致夹取到 400% / 25%", async ({ page }) => {
   await dispatchGesture(page, "gestureend", 9);
   await expect.poll(() => readScale(page)).toBe(4);
   const max = await readContentBox(page);
-  expect(max.transform).toBe("scale(4)");
+  expectScaleTransform(max.transform, 4);
 
   // gesturestart.scale 恒为 1（真机语义），绝对倍率 = 手势开始时倍率 × change.scale；
   // 起始倍率 4，绝对倍率夹到 0.25。
@@ -480,7 +490,7 @@ test("捏合：预览与提交一致夹取到 400% / 25%", async ({ page }) => {
   await dispatchGesture(page, "gestureend", 0.0625);
   await expect.poll(() => readScale(page)).toBe(0.25);
   const min = await readContentBox(page);
-  expect(min.transform).toBe("scale(0.25)");
+  expectScaleTransform(min.transform, 0.25);
 });
 
 test("捏合：旋转状态下提交用 rotatedSize 交换宽高", async ({ page }) => {
@@ -1068,7 +1078,7 @@ test("#2129/#3248 捏合提交：首帧即最终布局，无「先旧后新」�
   const expected = base.width * 1.5;
   for (const f of frames) {
     expect(Math.abs(f.width - expected)).toBeLessThanOrEqual(1);
-    expect(f.transform).toBe("scale(1.5)");
+    expectScaleTransform(f.transform, 1.5);
   }
   await expect.poll(() => readScale(page)).toBeCloseTo(1.5, 2);
   await page.screenshot({ path: path.join(ART, "29-pinch-commit-frames.png") });
@@ -1483,9 +1493,10 @@ test("按钮切图：路径/标题更新、缩放/旋转复位", async ({ page }
     .toBe("pic-2.png");
   await expect.poll(() => readScale(page)).toBe(1);
   // #3248：切图复位后 content 层 transform = scale(1)（sizer 从不写 transform）。
+  // #3267：平移补偿已归零，translate 部分为 0。
   await expect
     .poll(async () => (await readContentBox(page)).transform)
-    .toBe("scale(1)");
+    .toMatch(/^translate\(-?0(?:\.0+)?px, -?0(?:\.0+)?px\) scale\(1\)/);
 });
 
 test("→ 切下一张、← 上一张；↑/↓ 仍平移", async ({ page }) => {
@@ -1613,7 +1624,7 @@ test("切图后（已放大/旋转/滚动）全部归零", async ({ page }) => {
   await expect.poll(() => readScale(page)).toBe(1);
   await expect
     .poll(async () => (await readContentBox(page)).transform)
-    .toBe("scale(1)");
+    .toMatch(/^translate\(-?0(?:\.0+)?px, -?0(?:\.0+)?px\) scale\(1\)/);
   const after = await readScroll(page);
   expect(after.scrollLeft).toBe(0);
   expect(after.scrollTop).toBe(0);

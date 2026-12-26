@@ -818,14 +818,15 @@ test("滚轮缩放预览走 transform，停顿后一次提交布局", async ({ p
   expect(during.visualW).toBeGreaterThan(before.visualW);
 
   // 停顿 140ms 后一次性提交：倍率落定、sizer 布局宽长大，content 层 transform
-  // 变为纯 scale(newScale)（不再有 translate）。
+  // 的 translate 归零（#3267：合成事件无坐标 → 中心锚点 → 与居中布局一致 →
+  // 偏移 0），只保留 scale(newScale)。
   await expect
     .poll(async () => scalePercent(page), { timeout: 1000 })
     .toBeGreaterThan(100);
   const after = await contentState(page);
   const sizerAfter = await wrapperRect(page);
   expect(after.layoutW).toBe(before.layoutW);
-  expect(after.transform).not.toContain("translate");
+  expect(after.transform).toMatch(/translate\(-?0(?:\.0+)?px, -?0(?:\.0+)?px\)/);
   expect(after.transform).toContain("scale");
   expect(sizerAfter.w).toBeGreaterThan(sizerBefore.w);
   await page.screenshot({ path: path.join(ART, "11-wheel-settle.png") });
@@ -881,4 +882,98 @@ test("100% 时原图已挂载预载，放大即时清晰", async ({ page }) => {
     )
     .toBe(true);
   await page.screenshot({ path: path.join(ART, "12-full-preloaded.png") });
+});
+
+// #3267：fits（图不溢出内容盒）时滚轮/捏合缩放须按指针锚定，指针下的内容点
+// 不漂移。旧实现 fits 恒居中，宽窗格 100% 放大绕视口中心生长 → 内容点左/右漂。
+test("fits 时 ctrl+滚轮按指针锚定（内容点不漂移）#3267", async ({ page }) => {
+  // 全屏：内容盒 = 视口宽 − 32，图（960 基准）在盒内留有充足余量，锚点不被
+  // 边缘 clamp 截断（窗格宽 1220 时近满宽会 clamp，测不出锚点精度）。
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  await expect(page.getByTestId("image-view-scale")).toBeVisible();
+  await page.getByTestId("image-view-fullscreen").click();
+  await page.waitForTimeout(200);
+  await page.getByTestId("image-preview-lowres").waitFor({ state: "visible" });
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const p = document.querySelector(
+            '[data-testid="image-preview-lowres"]',
+          ) as HTMLImageElement | null;
+          return !!p && p.complete && p.naturalWidth > 0;
+        }),
+      { timeout: 8000 },
+    )
+    .toBe(true);
+  // 等提交稳定（100% 居中态）。
+  await page.waitForTimeout(200);
+
+  const stageBox = (await page.getByTestId("image-preview-scroll").boundingBox())!;
+  // 非中心锚点（1/3 宽、40% 高）——中心锚点无法暴露漂移。
+  const P = {
+    x: stageBox.x + stageBox.width / 3,
+    y: stageBox.y + stageBox.height * 0.4,
+  };
+  await page.mouse.move(P.x, P.y);
+
+  // 指针下的内容点在缩放前后须保持不动（锚点定义）。
+  const driftAfter = async (
+    label: string,
+    dy: number,
+  ): Promise<{ dx: number; dy: number }> => {
+    const before = await contentVisualRect(page);
+    const fx = (P.x - before.x) / before.w;
+    const fy = (P.y - before.y) / before.h;
+    await page.mouse.move(P.x, P.y);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, dy);
+    await page.keyboard.up("Control");
+    await page.waitForTimeout(400);
+    const after = await contentVisualRect(page);
+    const d = {
+      dx: after.x + fx * after.w - P.x,
+      dy: after.y + fy * after.h - P.y,
+    };
+    // eslint-disable-next-line no-console -- 探针输出供真机/调试比对
+    console.log(`[anchor-${label}]`, JSON.stringify(d));
+    return d;
+  };
+
+  const in1 = await driftAfter("in1", -120);
+  expect(Math.abs(in1.dx)).toBeLessThan(2);
+  expect(Math.abs(in1.dy)).toBeLessThan(2);
+
+  // 第二段会话（连续放大）不得因平移补偿残留而跳变。
+  const in2 = await driftAfter("in2", -120);
+  expect(Math.abs(in2.dx)).toBeLessThan(2);
+  expect(Math.abs(in2.dy)).toBeLessThan(2);
+
+  const out1 = await driftAfter("out1", 120);
+  expect(Math.abs(out1.dx)).toBeLessThan(2);
+  expect(Math.abs(out1.dy)).toBeLessThan(2);
+
+  const out2 = await driftAfter("out2", 120);
+  expect(Math.abs(out2.dx)).toBeLessThan(2);
+  expect(Math.abs(out2.dy)).toBeLessThan(2);
+  await page.screenshot({ path: path.join(ART, "14-fits-wheel-anchor.png") });
 });

@@ -606,6 +606,76 @@ test("#3248 切图交接层：swap 后旧帧覆盖层存在，新预览 onLoad �
   await expect(outgoing).toHaveCount(0, { timeout: 5000 });
 });
 
+// #3267：热缓存切图（新旧预览都已加载）时，交接层不得在新预览 complete 的
+// 当帧撤下——须等绘制宽限（2 rAF + grace），否则 WKWebView 异步栅格化未完成
+// 会露黑底（「先黑再亮」）。
+test("#3267 热缓存切图：交接层撑过绘制宽限再撤下", async ({ page }) => {
+  await boot(page);
+  // 两图预览与原图都立即就绪（热缓存）。
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("pic-2")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_B),
+      });
+      return;
+    }
+    if (url.includes("pic-1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_A),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await openImage(page, "pic-1.png");
+  await expect
+    .poll(async () => (await readImgState(page)).previewSrc, { timeout: 8000 })
+    .toContain("pic-1");
+
+  await page.getByTestId("image-view-next").click();
+
+  // 交接层在 swap 当帧存在。
+  const outgoing = page.getByTestId("image-preview-outgoing");
+  await expect(outgoing).toHaveCount(1, { timeout: 3000 });
+
+  // 新预览 complete 后，交接层仍须撑过至少 2 帧（绘制宽限）。
+  const grace = await page.evaluate(
+    () =>
+      new Promise<{ framesAfterComplete: number }>((resolve) => {
+        let seenComplete = false;
+        let framesAfterComplete = 0;
+        const tick = (): void => {
+          const img = document.querySelector(
+            '[data-testid="image-preview-lowres"]',
+          ) as HTMLImageElement | null;
+          const og = document.querySelector(
+            '[data-testid="image-preview-outgoing"]',
+          );
+          if (!seenComplete && img && img.complete && img.naturalWidth > 0) {
+            seenComplete = true;
+          }
+          if (seenComplete && og) framesAfterComplete += 1;
+          if (seenComplete && !og) {
+            resolve({ framesAfterComplete });
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  expect(grace.framesAfterComplete).toBeGreaterThanOrEqual(2);
+
+  // 随后在 ~1s 内撤下（不永久停留）。
+  await expect(outgoing).toHaveCount(0, { timeout: 1500 });
+});
+
 test("加载失败走既有回退：不残留占位/旧帧假象", async ({ page }) => {
   await boot(page);
 
