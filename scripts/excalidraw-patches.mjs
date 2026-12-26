@@ -191,7 +191,69 @@ function listJsFiles(dir) {
     .map((f) => path.join(dir, f));
 }
 
-// ── 6. zh-CN 语言包补齐（excalidraw-editor-3 1.3 / A-3.1 A-3.2）────────────
+// ── 6. 椭圆 / 菱形绑定文字 reflow 公式（excalidraw-editor-3 1.4 / A-4.1 A-4.2）
+// 官方 0.18.1 的 bound-text 最大宽高公式（chunk-K2UTITRG.js 的 `Tt` / `Ar`）：
+//   Tt = (e,t) => {let{width:n}=e; … return e.type==="ellipse"
+//     ? Math.round(n/2*Math.sqrt(2))-Se*2
+//     : e.type==="diamond" ? Math.round(n/2)-Se*2 : n-Se*2}
+//   Ar 同构，把 width 换成 height。
+// 对 100x50 容器：椭圆 maxW=61 / maxH=25，菱形 maxW=40 / maxH=15。已放得下的
+// 4 字中文（64x20，fontSize 16 / fontFamily 3）在双击进入文字编辑时被官方按
+// 更小的 maxW/maxH 重排成两行，并把容器撑大（椭圆高 71 / 菱形高 100）。
+// 修法：椭圆 / 菱形改用与矩形一致的 `n - Se*2`（即 `width - 2*padding` /
+// `height - 2*padding`），已放得下的文字保持单行、容器尺寸不变。
+// 幂等：命中即替换，替换后不再出现旧公式；`assertPatched` 校验残留 = 0。
+const BOUND_TEXT_REFLOW_OLD =
+  /e\.type==="ellipse"\?Math\.round\(n\/2\*Math\.sqrt\(2\)\)-Se\*2:e\.type==="diamond"\?Math\.round\(n\/2\)-Se\*2:n-Se\*2/g;
+const BOUND_TEXT_REFLOW_NEW = "n-Se*2";
+// 旧公式的两个特征串（用于严格断言残留 = 0）。
+const BOUND_TEXT_REFLOW_RESIDUAL_RES = [
+  /Math\.round\(n\/2\*Math\.sqrt\(2\)\)-Se\*2/g,
+  /Math\.round\(n\/2\)-Se\*2/g,
+];
+
+/** 应用椭圆 / 菱形 bound-text reflow 补丁（幂等）。返回改写次数。 */
+export function patchBoundTextReflow({ write = true } = {}) {
+  const exFiles = EX_DIRS.flatMap((dir) => listJsFiles(dir));
+  if (exFiles.length === 0) {
+    throw new Error(`未找到 Excalidraw 产物（dist/prod）：依赖未安装？`);
+  }
+  let rewrites = 0;
+  for (const p of exFiles) {
+    let code = readFileSync(p, "utf8");
+    if (!BOUND_TEXT_REFLOW_OLD.test(code)) continue;
+    BOUND_TEXT_REFLOW_OLD.lastIndex = 0;
+    code = code.replace(BOUND_TEXT_REFLOW_OLD, BOUND_TEXT_REFLOW_NEW);
+    BOUND_TEXT_REFLOW_OLD.lastIndex = 0;
+    rewrites += 1;
+    if (write) writeFileSync(p, code);
+  }
+  return { rewrites };
+}
+
+/** 严格断言 bound-text reflow 公式已改为矩形口径（残留旧公式 = 0）。 */
+export function assertBoundTextReflow() {
+  const exFiles = EX_DIRS.flatMap((dir) => listJsFiles(dir));
+  if (exFiles.length === 0) {
+    throw new Error(`未找到 Excalidraw 产物（dist/prod）：依赖未安装？`);
+  }
+  let residual = 0;
+  for (const p of exFiles) {
+    const code = readFileSync(p, "utf8");
+    for (const re of BOUND_TEXT_REFLOW_RESIDUAL_RES) {
+      residual += (code.match(re) ?? []).length;
+      re.lastIndex = 0;
+    }
+  }
+  if (residual !== 0) {
+    throw new Error(
+      `椭圆 / 菱形 bound-text reflow 公式仍有 ${residual} 处旧实现（应为 0）`,
+    );
+  }
+  return { residual };
+}
+
+// ── 7. zh-CN 语言包补齐（excalidraw-editor-3 1.3 / A-3.1 A-3.2）────────────
 // 官方 0.18.1 的 zh-CN 产物（dist/prod/locales/zh-CN-LNUGB5OW.js）相对英文默认
 // 词典（dist/prod/chunk-6U3AYISY.js 的 B 默认导出）缺 81 个顶层键 / 91 个含嵌套
 // 键，官方 i18n 对缺失键回落英文，导致编辑态出现 "Show font picker" 等英文残留。
@@ -684,6 +746,7 @@ export function applyPatches({ write = true } = {}) {
     evalFreeApplied: [],
     picaWorkerRewrites: 0,
     ibrWorkerRewrites: 0,
+    boundTextReflowRewrites: 0,
     zhLocalePatched: false,
     changedFiles: [],
   };
@@ -719,6 +782,14 @@ export function applyPatches({ write = true } = {}) {
     rewritten.applied.forEach((i) => {
       if (!report.evalFreeApplied.includes(i)) report.evalFreeApplied.push(i);
     });
+
+    // 椭圆 / 菱形 bound-text reflow 公式（excalidraw-editor-3 1.4）。
+    if (BOUND_TEXT_REFLOW_OLD.test(code)) {
+      BOUND_TEXT_REFLOW_OLD.lastIndex = 0;
+      code = code.replace(BOUND_TEXT_REFLOW_OLD, BOUND_TEXT_REFLOW_NEW);
+      BOUND_TEXT_REFLOW_OLD.lastIndex = 0;
+      report.boundTextReflowRewrites += 1;
+    }
 
     if (write && code !== before) {
       writeFileSync(p, code);
@@ -826,6 +897,9 @@ export function assertPatched() {
     fail(`仍有 ${residualEvalFiles} 个 Excalidraw 产物含 eval/Function 模式`);
   }
 
+  // 椭圆 / 菱形 bound-text reflow 公式：旧实现残留 = 0（excalidraw-editor-3 1.4）。
+  assertBoundTextReflow();
+
   // worker：data: worker 残留 = 0；blob: worker 存在。
   let dataWorkerResidual = 0;
   let blobWorkerRefs = 0;
@@ -860,6 +934,7 @@ export function assertPatched() {
     blobWorkerRefs,
     xiaolaiMetaLocal,
     liberationMetaLocal,
+    boundTextReflowResidual: 0,
   };
 }
 
@@ -873,7 +948,7 @@ export function main(argv = process.argv.slice(2)) {
         `local 字体 ${report.localFontRefs} / CDN 残留 ${report.cdnFallbackResidual} / ` +
         `eval 残留 ${report.residualEvalFiles} / data-worker 残留 ${report.dataWorkerResidual} / ` +
         `blob-worker ${report.blobWorkerRefs} / 跳过字族 local:!0 ${report.xiaolaiMetaLocal}+${report.liberationMetaLocal} / ` +
-        `zh-CN 缺失键 0`,
+        `bound-text reflow 残留 ${report.boundTextReflowResidual} / zh-CN 缺失键 0`,
     );
     return report;
   }
@@ -883,6 +958,7 @@ export function main(argv = process.argv.slice(2)) {
       `字体 ${report.fontRewrites} / CDN ${report.cdnFallbacks} / ` +
       `eval-free ${report.evalFreeApplied.length} / ` +
       `pica ${report.picaWorkerRewrites} / ibr ${report.ibrWorkerRewrites} / ` +
+      `bound-text reflow ${report.boundTextReflowRewrites} / ` +
       `zh-CN 语言包 ${report.zhLocalePatched ? "已补齐" : "已就绪"}；` +
       `改写文件 ${report.changedFiles.length} 个`,
   );
