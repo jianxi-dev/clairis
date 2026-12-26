@@ -232,3 +232,49 @@
 - 自测截图比对（真实模型 → mock 渲染 Playwright 截图 `/tmp/shots/*.png`，程序测量 + 逐页视觉读图 + WPS 截图裁剪逐行转录对照）：页 42 客户需求 6 行 / 应用价值 4 行与 WPS 逐行一致且全部收进红框；页 39 列不溢出、括号全单行（`中信银行（大信创）` 等 6 处 1 行、6 处斜体 skewX）；页 26/43/12/4 无孤字行；页 27 徽章朝右；所有页面 DOM 二次折行 = 0；选中环 computed outline 2px accent 45%；页 39 尾空段行盒略超灰框属不可见空行（文字本身在框内，与 WPS 相同）。
 - 命令：`npx tsc --noEmit` 0；`npx eslint src/` 0 error；`npm test` **311 files / 4226 passed**（clean run）；`cargo test --lib` **1343 passed / 0 failed**；e2e 新增/回归 spec **6/6**（round3 含 WPS 6 行对齐、DOM 无二次折行、`spAutoFit` 长高、skewX、选中环）；全文件 `format-readonly-xlsx-pptx.spec.ts` **24 passed / 4 failed**（4 条与基线一致）；机检三项 exit 0。
 - 已知近似：页 27 `赠送1年质保服务其中包含严 / 重问题现场服务20人天` 与 WPS `…其中包含 / 严重问题…` 差 1 字（PingFang 数字 1 偏窄所致）；OLE EMF 预览维持卡片限制；真机需重开 `npm run tauri dev` 复测（重点页 39/42/26/27 与斜体/选中态）。
+
+## 20. 第四轮真机反馈（2026-12-26）：预设几何 avLst 调整 + 连接符几何（D20/D21）
+
+- [x] 20.1 后端 `PptxShape` 增 `adjust: Option<BTreeMap<String, f64>>`（serde camelCase `adjust`，仅非空输出）：`parse_sp_shape` 从 `spPr/prstGeom/avLst/gd[@name,@fmla="val N"]` 解析全部调整值（替代仅 `round_adj` 的单一 `adj`），`round_adj` 兼容保留；含 SmartArt `dsp:sp` 复用
+- [x] 20.2 前端 `src/lib/pptxGeom.ts`：`presetGeometrySvgPath(name, w, h, adjust?)` 按 OOXML 公式支持调整值：`upArrow/downArrow/leftArrow/rightArrow/leftRightArrow/upDownArrow`（adj1 杆宽、adj2 头长，按 `maxAdj2 = 100000*h(or w)/ss` 夹取）、`trapezoid`（`maxAdj=50000*w/ss`, `x2=ss*adj/100000`）、`corner`（adj1 竖臂、adj2 横臂，`ss*adj/100000`，`y1=b-dy1`）、`chevron`（adj，`x1=ss*adj/100000`）、`leftBrace/rightBrace`（adj1/adj2 与 OOXML 弧几何）；缺省值与夹取范围按 ECMA-376
+- [x] 20.3 前端 `PptxViewer.tsx` `ShapeNode`：调用 `presetGeometrySvgPath(shape.geom, w, h, shape.adjust)`；`PptxShape` interface 增 `adjust?: Record<string, number> | null`
+- [x] 20.4 前端 `LineNode` 连接符修正：`straightconnector1`/`line` 只画直线（不再归肘形）；肘形仅 `bentconnector2..5`/`curvedconnector2..5`；`bentConnector2`: (0,0)→(w,0)→(w,h)；`bentConnector3`: `x1=w*adj1/100000`（clamp 0..1）；`bentConnector4`: `x1=w*adj1/100000`, `y1=h*adj2/100000`；`bentConnector5`: adj1/2/3；保留 flipH/flipV/rot；箭头 marker 尺寸缩小到 OOXML med 视觉（约 3×线宽，不再 5× 成块）；弯折处圆角可选
+- [x] 20.5 测试：Rust `adjust` 解析单测（upArrow adj2=102565 / corner adj1,adj2 / trapezoid adj=110714）；TS `pptxGeom` 单测（上述公式与夹取、straight vs bent 路径、bent4 自定义 adj1/adj2）；e2e 断言（页 59 箭头高度≈原框且头短；页 10 corner 臂厚 ≈ss*adj；页 49 `直接箭头连接符 91..94` 为斜线（d 起终点非水平/垂直）；页 52 弯折点位按 adj）
+- [x] 20.6 AC：anchors 追加 A-18.x（几何/连接符）通过
+
+## 21. 第四轮：SmartArt 预渲染 drawing 形状（D22）
+
+- [x] 21.1 后端 `parse_graphic_frame` diagram 分支：除 `r:dm`（data）外，从 slide rels 取 `…/diagramDrawing` 目标（`ppt/diagrams/drawingN.xml`）；解析 `dsp:drawing/dsp:spTree` 的 `dsp:sp`（`dsp:spPr` `a:xfrm`（EMU，相对 graphicFrame 局部坐标：`abs = framePos + local * frameExt/gfExt`）、`prstGeom`（含 avLst→`adjust`）、fill/ln/style、`dsp:txBody` 段落/字号/颜色（`style/a:fontRef`、rPr solidFill）、`a:rot` 叠加 graphicFrame 旋转）；产出具体 `PptxShape`（kind `shape`）列表并**替换** `diagram` 兜底节点（无 drawing 时保留原 diagram 节点给 mock / 简易档）
+- [x] 21.2 渲染顺序与组合：`dsp:grpSp` 递归（如有）；形状按 spTree 顺序进入 slide.shapes；`shape_id` 用模型 id 避免与 slide shape 冲突（或 None）
+- [x] 21.3 测试：Rust 单测（构造含 `diagramData` + `diagramDrawing` rel 的 zip：drawing 形状 offset/scale/adj/文字/填充、无 drawing 回退 diagram）；e2e/mock 护栏；真实模型截图：页 6 漏斗 9 梯形（rot180 + adj110714）成蓝色漏斗、页 30 4 圆角卡（adj10000）+3 右箭头、页 49 6 chevron（adj 缺省 50000）白字，与 WPS 对照
+- [x] 21.4 AC：anchors A-19.x 通过
+
+## 22. 第四轮：EMF 图片支持（D23）
+
+- [x] 22.1 后端 `is_media_image` 收 `emf`（含 `media_names` 存在性）；`resolve_pptx_image` 对 emf 条目读取字节→EMF→SVG 转换（新模块 `src-tauri/src/emf.rs`，纯 Rust、无外部依赖、有界记录数/尺寸），写缓存 `{key}.svg` 返回路径；转换失败回退原始提取行为（保持可读错误）
+- [x] 22.2 EMF 记录覆盖（按本 deck 7 个 EMF 实测记录集）：HEADER（bounds）、SETMAPMODE/SETWINDOWEXTEX/SETWINDOWORGEX/SETVIEWPORTEXTEX/SETVIEWPORTORGEX、SETWORLDTRANSFORM/MODIFYWORLDTRANSFORM、SAVEDC/RESTOREDC、SELECTOBJECT/DELETEOBJECT、CREATEPEN/EXTCREATEPEN/CREATEBRUSHINDIRECT（COLORREF + 笔宽 + 实心刷）、SETPOLYFILLMODE/SETBKMODE/SETTEXTCOLOR/SETTEXTALIGN、MOVETOEX/LINETO/RECTANGLE/ELLIPSE/ROUNDRECT、POLYGON16/POLYLINE16/POLYPOLYGON16/POLYPOLYLINE16/POLYBEZIER16/POLYBEZIERTO16/POLYLINETO16、BEGINPATH/ENDPATH/CLOSEFIGURE/FILLPATH/STROKEANDFILLPATH/STROKEPATH、INTERSECTCLIPRECT、EXTCREATEFONTINDIRECTW/EXTTEXTOUTW/GLYPHINDEX（如存在）、SETICMMODE/ GDICOMMENT（跳过 EMF+ 记录）等；输出卫生：转义 XML、数值精度 2 位、颜色 r,g,b、无 NaN，viewBox 用 bounds+映射
+- [x] 22.3 测试：Rust 单测合成最小 EMF 字节（矩形/多边形/线/笔刷/文本/坐标变换）断言 SVG 结构；`resolve_pptx_image` emf 转 svg 缓存；真实 deck 页 57 的 11 张 EMF 不再产生 `missing-media` 诊断（11 diags→0；placeholders→0），图片条目为 `.emf` 且可解析；Rust 临时探针导出 SVG 后 Playwright/浏览器可视或用视觉核对（可选）
+- [x] 22.4 AC：anchors A-20.x 通过
+
+## 23. 第四轮：`<a:br/>` 硬换行与表格行高（D24）
+
+- [x] 23.1 后端 `parse_slide`：段落内 `<a:br/>`（Start/Empty）向 `cur_para` 追加分隔（空格或 \n 经 `collapse_whitespace` 归一），使 `blocks` 与 `shapeTexts`（run "\n" collapse）一致 → `uncoveredSlideText` 不再输出页下多余 `<p class="pptx-block">`（页 30 `2）人员密级 3）人员密级可访问的文件密级范围`）
+- [x] 23.2 前端文本布局/渲染：run 中 `\n`（`PptxParagraph` 的 `<a:br/>`）作为**硬换行**：`pptxTextLayout`（`wrapRunsToLines`/`layoutParagraphs`/`paraBlockHeightEmu`/`measureParagraphsHeightEmu`）在 `\n` 处断行并计行高；`RenderTreeLines`/`Paragraphs` 输出对应换行（不再把 `2）人员密级` 与 `3）…` 拼成一行）
+- [x] 23.3 前端 `TableShape`：单元格首段 `spaceBefore` / 末段 `spaceAfter` 不参与高度（按 PowerPoint/WPS 忽略单元格上下段距），使表格自然高度匹配 WPS；页 17（协同 deck `基础硬件清单`，slide17）11 行全部落在画布内（DOM: table bottom ≤ canvas bottom，所有行可见，与 WPS 截图 10 行数据全显一致）
+- [x] 23.4 测试：Rust `parse_slide` blocks 与 shape 文本一致（页 30 br 场景）；TS 文本布局 `\n` 硬换行 + TableShape 首末段距单测；e2e 断言（页 30 无 `.pptx-block`、首列 `3）人员…` 独立行；同协同 deck 表格底行在画布内）
+- [x] 23.5 AC：anchors A-21.x 通过
+
+## 24. 第四轮验证与收口
+
+- [x] 24.1 真实模型截图比对（kb 页 6/10/30/49/52/57/59 + tj 页 17，mock Playwright DOM 测量 + 视觉读图 vs WPS 截图）：漏斗蓝带/4 卡+箭头/6 chevron；页 10 corner L 臂厚；页 49 斜线扇 + 顶部 chevron；页 52 折线路由/圆角/箭头；页 57 绿色箭头可见（无媒体占位）；页 30 无黑条/无页下文字且列 2/3 分行；页 59 右侧箭头头短杆长；页 17 表格 11 行全显
+- [x] 24.2 全量校验：tsc / eslint / vitest / cargo lib / e2e 新护栏 + 全文件基线 / conformance generate|lock|verify / cw-data-surface new / docs:check；删除临时探针（`zz_probe4.mjs`、`zz_tj_dbg.mjs`、`zz_dump_decks_4th`）
+- [x] 24.3 文档：design.md 追加 D20–D24、conformance anchors/spec 增补、requirements / decisions.md（如涉及）、tasks 勾选与验证记录；commit（中文）
+
+
+**2026-12-26 第四轮真机反馈（任务 20–24）验证记录**
+
+- 根因与修复：D20 adjust/几何公式（ss=min(w,h)，箭头/梯形/chevron/corner/brace）；D21 连接符（straight 不肘形、bent2..5 adj、marker 3.2）；D22 SmartArt `diagramDrawing` 解析替换 diagram 兜底 + `txXfrm` 独立文本形状（旋转符号修正）；D23 EMF→SVG（真实句柄 ihBrush/ihPen/ihFont、brush fill、pen width×xform、stock 合成键）+ `a:duotone` 解析与内联 SVG 滤镜着色；D24 `<a:br/>` block 一致 + 硬换行 + 表格单元格首末段距裁剪。
+- 真实模型截图/DOM 对比（`/tmp/kb_model.json` 68 页 + `/tmp/tj_model.json` 45 页，Playwright mock 截图 `/tmp/shots4/*.png`）：页 6 漏斗 9 梯形蓝带+文字正立居中（与 WPS 一致）；页 10 corner L 臂厚均匀；页 30 4 蓝卡 + 3 蓝箭、无黑条、无 `.pptx-block`、首列 `2）人员密级`/`3）…` 分行；页 49 顶部 6 chevron + 紫色斜线扇（marker 小）；页 52 折线走位与 WPS 一致；页 59 箭头细杆短头；页 57 11 张 EMF 箭头以 duotone 墨绿/青绿实心可见、0 placeholder/0 diagnostics；协同 slide17 表格 11 行全显（table/frame 435px、canvas bottom 677>639；rows [16,51,51,51,65,33,51,51,33,16,16]）。
+- 测试：`npx tsc --noEmit` 0；`npx eslint src/` 0 error；`npm test` **311 files / 4247 tests 全绿**（含 duotone 1 新增 + 几何/连接符/表格/br 单测）；`cargo test --lib` 全绿（含 emf/smartart/duotone 新测；临时探针已删）；e2e 新增 `pptx-round4.spec.ts` 4/4 全绿；`format-readonly-xlsx-pptx.spec.ts` 24 passed / 4 已知基线失败。
+- 机检：`cw-conformance.sh generate|lock|verify`、`cw-data-surface.sh new`、`npm run docs:check` 等。
+- 已知限制：OLE Visio EMF 仍为 OLE 卡片；duotone 颜色为近似映射（源 EMF 蓝底→墨绿/青绿实心箭头，饱和度略低于 WPS，需真机确认）；真机需重开 `npm run tauri dev` 复测页 6/10/30/49/52/57/59 与协同页 17。

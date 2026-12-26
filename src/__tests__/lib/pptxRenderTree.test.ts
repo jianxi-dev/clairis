@@ -799,3 +799,49 @@ describe("pptxRenderTree 项目符号悬挂缩进（真机 slide6 / slide14）",
     expect(layout.lines[0].indent).toBeUndefined();
   });
 });
+
+describe("pptxRenderTree 硬换行（<a:br/> 编码为 run 内 \\n）", () => {
+  it("run 内 \\n 拆成两行，文本不丢失", () => {
+    const layout = layoutParagraphs(
+      [para([run("2）人员密级\n3）人员密级可访问的文件密级范围", { size: 14 })])],
+      4_000_000,
+      500_000,
+      { autofit: false },
+    );
+    expect(layout.lines).toHaveLength(2);
+    expect(layout.lines[0].runs.map((r) => r.text).join("")).toBe("2）人员密级");
+    expect(layout.lines[1].runs.map((r) => r.text).join("")).toBe(
+      "3）人员密级可访问的文件密级范围",
+    );
+  });
+
+  it("硬换行高度计入段落总高（2 行）", () => {
+    const single = measureParagraphsHeightEmu(
+      [para([run("2）人员密级", { size: 14 })])],
+      4_000_000,
+    );
+    const br = measureParagraphsHeightEmu(
+      [para([run("2）人员密级\n3）人员密级可访问的文件密级范围", { size: 14 })])],
+      4_000_000,
+    );
+    expect(br).toBeGreaterThan(single);
+    expect(br).toBeCloseTo(single * 2, -2);
+  });
+
+  it("多 run 中间夹 \\n：每段独立成行", () => {
+    const layout = layoutParagraphs(
+      [
+        para([
+          run("甲", { size: 14 }),
+          run("乙\n丙", { size: 14 }),
+          run("丁", { size: 14 }),
+        ]),
+      ],
+      1_000_000,
+      500_000,
+      { autofit: false },
+    );
+    const texts = layout.lines.map((l) => l.runs.map((r) => r.text).join(""));
+    expect(texts).toEqual(["甲乙", "丙丁"]);
+  });
+});

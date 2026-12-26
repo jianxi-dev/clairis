@@ -5,6 +5,7 @@ mod config;
 mod document_service;
 mod docx_viewer;
 mod drawio_viewer;
+mod emf;
 mod errors;
 mod evidence;
 mod excalidraw_viewer;

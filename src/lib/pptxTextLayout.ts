@@ -232,8 +232,14 @@ export function wrapRunsToLines(
   };
 
   for (const run of normalized) {
-    for (const hard of splitHardLines([run])) {
-      for (const piece of hard) {
+    const hardLines = splitHardLines([run]);
+    for (let hi = 0; hi < hardLines.length; hi++) {
+      if (hi > 0) {
+        // 硬换行（<a:br/>）：强制结束当前行，无论是否装满。
+        flushWord();
+        breakLine();
+      }
+      for (const piece of hardLines[hi]) {
         wordRun = { ...piece, text: "" };
         for (const ch of piece.text) {
           const em = charEmWidth(ch);

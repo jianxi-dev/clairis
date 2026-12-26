@@ -1,7 +1,7 @@
 # 验收锚点 — pptx-real-device-fixes
 
 > 本 change 由用户 2026-12-24 / 2026-12-25（含第二轮、第三轮复测）真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的源码事实（2026-12-24 / 2026-12-25）、用户真机反馈与显式设计决策（design.md D1–D19）。断言含具体期望值与来源。
-> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
+> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
 
 ## R-1 pptx 内嵌图片在桌面端可见（对应 spec：pptx 内嵌图片在桌面端可见）
 
@@ -181,3 +181,49 @@
 | A-17.1 | exact | 活动页 accent 环 + 轻阴影 | 活动页 slide section SHALL 带 accent 环：`outline: 0.125rem solid color-mix(in srgb, var(--app-accent) 45%, transparent)` + `outline-offset: 0.25rem`，并带轻阴影 `0 0.25rem 1rem color-mix(in srgb, var(--app-accent) 12%, transparent)`（token-only，弱于缩略图 active），SHALL NOT 用几乎不可见的 `--app-accent-soft`（10% alpha） | 实测:DOM probe（`data-slide-active` 已挂 ACTIVE=1，但 `--app-accent-soft` 10% alpha + `--shadow-card` 3.5% 黑几乎不可见）；决策:D19 |
 | A-17.2 | state-machine | 与缩略图选中 / activeIndex 同步 | 翻页（含快捷键）时正文选中态与右侧缩略图 is-active / `activeIndex` SHALL 同步指向同一页 | 决策:D19 |
 | A-17.3 | state-machine | 非活动页无该状态 | 非活动页 slide section SHALL NOT 带该 accent 环状态 | 决策:D19 |
+
+
+## R-18 pptx 预设几何调整值（avLst）与连接符走位（D20/D21）
+
+`PptxShape.adjust` 透出 `prstGeom/avLst` 原始 val；箭头 / 梯形 / 角 / 人字形 / 大括号按 OOXML guide 公式（相对短边 `ss=min(w,h)`，adj 钳制）；`straightConnector1`/`line` 只画对角直线，肘形仅用于 `bentConnector2..5` / `curvedConnector2..5` 并按 adj1/adj2/adj3 折点；箭头 marker 约 3×线宽。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-18.1 | exact | 后端透出 avLst | `PptxShape` SHALL 含可选的 `adjust: Record<string, number>`（serde camelCase），由 `spPr/prstGeom/avLst/gd[@name,@fmla="val N"]` 解析（含 `cxnSp` 与 SmartArt `dsp:sp`）；缺省不输出 | 实测:模型 /tmp/kb_model.json（页 6 trapezoid adj=110714、页 10 corner adj1=16120/adj2=16110、页 30 rightArrow adj1=60000、页 59 upArrow adj2=102565、页 52 bentConnector4 adj1/adj2）；决策:D20 |
+| A-18.2 | exact | 箭头调整值生效 | `upArrow/downArrow/leftArrow/rightArrow/leftRightArrow/upDownArrow` 的 `presetGeometrySvgPath` SHALL 按 `maxAdj=100000*轴长/ss` 钳制 `adj1/adj2`，头长 = `ss*adj2/100000`、杆宽 = `轴长*adj1/200000`；页 59 upArrow 14.2×397pt adj2=102565 → 头长约 14.56pt（SHALL NOT 35% 头长 117pt） | 实测:DOM path（e2e pptx-round4）+真实模型截图；决策:D20 |
+| A-18.3 | exact | 梯形/chevron/角用 ss | `trapezoid`：`a=clamp(adj,0,50000*w/ss)`、`x2=ss*a/100000`（937×47 adj=110714 → 52.0pt）；`chevron`：`x1=ss*clamp(adj,0,100000)/100000`（168×35 缺省 → 17.5pt）；`corner`：`x1=ss*a2/100000`、`y1=h-ss*a1/100000`（97×182 adj1=16120/adj2=16110 → x1≈15.63pt、y1≈166.36pt） | 实测:单元测试 + e2e（trapezoid 661404.33 EMU / chevron 222250 / corner x1≈198550 y1≈2112950）；决策:D20 |
+| A-18.4 | exact | 直线连接符不肘形化 | `line` / `straightConnector1` SHALL 渲染为 `(0,0)→(w,h)` 单段直线（flipH/flipV 经 fx/fy 反射）；SHALL NOT 被归入肘形分支；页 49 直接箭头连接符 90–97 须为斜线扇形 | 实测:真实模型页 49 截图（紫色斜线扇）+ e2e straightConnector1 单段断言；决策:D21 |
+| A-18.5 | exact | 肘形连接符按 adj 折点 | `bentConnector2`: (0,0)→(w,0)→(w,h)；`bentConnector3`: x1=w*clamp(adj1/100000,0,1)；`bentConnector4`: x1=w*adj1/100000、y1=h*adj2/100000；`bentConnector5`: x1,y1,x2；支持 flipH/flipV 与 rot | 实测:DOM path 断言（e2e bentConnector4 adj1=17720/adj2=454423 → 折点 x≈173406 EMU、y=523875 EMU 钳到 1.0）+ 真实模型页 52 截图；决策:D21 |
+| A-18.6 | exact | 箭头 marker 尺寸 | 连接符箭头 marker SHALL 为 `markerWidth="3.2" markerHeight="3.2"`（约 3×线宽，refX=9），SHALL NOT 5×（15pt 色块） | 实测:e2e marker 属性 + 页 49/52 截图；决策:D21 |
+
+## R-19 pptx SmartArt 预渲染 drawing 形状（D22）
+
+存在 `diagramDrawing` 关系时解析 `ppt/diagrams/drawingN.xml` 的 `dsp:sp` 为具体形状替换 diagram 兜底（梯形漏斗 / 圆形卡片+箭头 / 人字形）；`txXfrm` 拆出独立正立文本形状；无 drawing 时保留原 diagram 兜底。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-19.1 | exact | 读取 drawing 替换兜底 | slide rels 中 `…/diagramDrawing` 目标在 `parts.diagrams` 时，SHALL 解析 `dsp:drawing/dsp:spTree/dsp:sp` 为 concrete `PptxShape`（kind shape）替换 `kind:"diagram"` 兜底节点；无 drawing 关系时 SHALL 保留 diagram 兜底 | 实测:模型（kb 页 6/30/49 形状数 46/26/79，无 kind diagram）+ Rust 单测 smartart_drawing_*；决策:D22 |
+| A-19.2 | exact | dsp 几何/文本/变换 | `dsp:sp` 的 `spPr/xfrm`（局部坐标按 graphicFrame 归一化 + 缩放 + 旋转）、`prstGeom`（含 avLst→adjust）、fill/ln/style、txBody 段落/字号/颜色 SHALL 正确解析；slide6 9 梯形（rot=180、adj=110714、fill #308FF0、白字13pt）、slide30 4 roundRect(adj10000)+3 rightArrow(60000/50000)、slide49 6 chevron(#0070C0/白字19pt) | 实测:模型 + 截图对照 WPS（页 6 漏斗/页 30 卡片/页 49 顶部 chevron）；决策:D22 |
+| A-19.3 | exact | txXfrm 文本形状 | `dsp:sp` 含 `txXfrm` 时主几何形状 SHALL `paragraphs=[]`，另产出独立文本形状（rect/无填充描边，rect=txXfrm 经形状局部 xfrm 变换，rotation=shape_rot+tx_rot；slide6 180+(-180)=0 文字正立；slide49 文本框宽 1696400 EMU）；段落为空则跳过 | 实测:Rust 单测 smartart_tx_xfrm_*（含 90° 旋转符号）+ 模型（页 6 9 个 text shape rot=0）；决策:D22 |
+
+## R-20 pptx EMF 图片与 duotone 着色（D23）
+
+`ppt/media/*.emf` 纳入图片媒体并经 EMF→SVG 转换缓存；`a:duotone` 两色解析并通过内联 SVG 滤镜（saturate 0 + feComponentTransfer）着色；页 57 绿色块箭头可见且无 missing-media 占位。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-20.1 | exact | EMF 纳入并可解析 | `is_media_image` SHALL 接受 `emf`；`resolve_pptx_image` 对 `.emf` 读取字节经 `emf_to_svg` 写缓存 `{key}.svg` 返回路径；转换失败返回中文 Validation 错误；解析期 `media_names` 含 emf，不产生 missing-media | 实测:模型 kb 页 57 diagnostics=0、placeholders=0、13 image 中 11 张 EMF；Rust 单测 emf_image_entry_is_converted_to_svg；决策:D23 |
+| A-20.2 | exact | EMF GDI 语义 | EMF 转换 SHALL 按真实句柄（ihBrush/ihPen/ihFont）存取对象、按 ihBrush/ihPen 解析 LOGBRUSH/EXTLOGPEN 字段、填充用 brush 颜色、描边宽度用 pen width × xform 缩放（不再强制 1.0）；stock object 用独立合成键；畸形输入返回 Err | 实测:真实 image221..226.emf 转出 SVG 含 fill #4472C4/#4672C4、stroke #2F528F 等且 stroke-width 0.25/0.50/0.88（非全 1.00）；Rust 单测 explicit_brush_handle_drives_fill / explicit_pen_handle_drives_stroke_width / stock_objects_still_selectable / createpen_handle_sets_width_and_color；决策:D23 |
+| A-20.3 | exact | duotone 解析与渲染 | `parse_pic_shape` 解析 `blip/a:duotone` 两端颜色（含 schemeClr + shade/satMod 等，output #RRGGBB）→ `PptxShape.duotone`；前端有 duotone 的图片 SHALL 渲染为内联 `<svg>`：`feColorMatrix type="saturate" values="0"` + `feComponentTransfer` 三通道 `feFunc* type="table"`（暗端→亮端），无 duotone 仍为 `<img>` | 实测:模型 slide57 duotone=[#3D2871,#FFFFFF]×2 + [#004E36,#FFFFFF]×9，slide60/61 #06407B、slide66 #4A4A4A、slide68 #686767；Rust 单测 pic_duotone_resolves_scheme_and_prst_colors/color_mods_shade_and_sat_mod；TS/e2e duotone 滤镜断言；决策:D23 |
+| A-20.4 | state-machine | 页 57 箭头可见 | 信创页 57 的 11 张 EMF 块箭头 SHALL 以 duotone 色实心可见（蓝底源经绿/紫 duotone 映射），无「媒体 · 暂不支持」chip；OLE Visio 卡片维持已知限制 | 实测:真实模型 + 转换 SVG 注入截图（11 svg 图片、0 placeholder、箭头实心绿/青色）；决策:D23 |
+
+## R-21 pptx `<a:br/>` 硬换行与表格单元格段距（D24）
+
+`<a:br/>` 在 block 与 shape 文本均归一一致且渲染为硬换行（不再页下倾倒多余文字）；表格单元格忽略首段 spaceBefore / 末段 spaceAfter，行高不虚增，页 17 表格 11 行全部落在画布内。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-21.1 | exact | block 与 shape 文本一致 | `parse_slide` SHALL 在 `<a:br/>`（Start/Empty）向段落追加分隔，使 `blocks` 与形状段落折叠文本一致；页 30 `2）人员密级 3）人员密级可访问的文件密级范围` 不再作为 uncovered 块在页面下方渲染 | 实测:模型 kb 页 30 blocks=[]、DOM `.pptx-block`=0；Rust 单测 slide_br_matches_shape_paragraph_text；决策:D24 |
+| A-21.2 | exact | 硬换行渲染 | 段落 run 内 `\n`（来自 `<a:br/>`）SHALL 在文本布局/渲染中强制断行：页 30 首列 `2）人员密级` 与 `3）人员密级可访问…` 分两行；`RenderTreeLines` 输出两个行盒/段落 | 实测:模型页 30 截图首列分行；TS 单测（pptxRenderTree）+ e2e 2 个 .pptx-paragraph；决策:D24 |
+| A-21.3 | exact | 表格单元格首末段距裁剪 | `TableShape` 渲染单元格 SHALL 清除首段 `spaceBefore` 与末段 `spaceAfter`（不改模型共享对象）；协同 deck slide17 表格 11 行全部显示（DOM table bottom ≤ canvas bottom；行高 [16,51,51,51,65,33,51,51,33,16,16]px） | 实测:DOM（frame/tbl 435px=rowSum，canvas bottom 677 > tbl bottom 639；修复前 498px 截断）；e2e/单测；决策:D24 |
+| A-21.4 | state-machine | 无表格内容截断 | 无 autofit 溢出不参与：单元格自然高度 ≤ 画布剩余空间，最后一行（客户端 / X 台）完整可见（与 WPS 表格截图一致） | 实测:真实模型截图 tj17 全 11 行可见；决策:D24 |

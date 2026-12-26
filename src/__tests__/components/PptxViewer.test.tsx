@@ -220,6 +220,58 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
     ).toBe("第 1 / 2 页");
   });
 
+  it("duotone 图片渲染 SVG 滤镜节点，无 duotone 仍为 img", async () => {
+    const src = "data:image/png;base64,iVBORw0KGgo=";
+    const duotoneSlide: PptxSlide = {
+      title: "双色调",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "image",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          image: src,
+          duotone: ["#0a7a3e", "#FFFFFF"],
+        },
+        {
+          kind: "image",
+          x: 1000000,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          image: src,
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([duotoneSlide]);
+    const { container } = render(<PptxViewer filePath="/tmp/duo.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="pptx-image"]')).toHaveLength(2);
+    });
+    const nodes = Array.from(
+      container.querySelectorAll('[data-testid="pptx-image"]'),
+    );
+    const duo = nodes[0];
+    expect(duo.tagName.toLowerCase()).toBe("svg");
+    expect(duo.querySelector("filter")).not.toBeNull();
+    expect(duo.querySelector('feColorMatrix[type="saturate"]')).not.toBeNull();
+    expect(duo.querySelector("feComponentTransfer")).not.toBeNull();
+    const r = duo.querySelector("feFuncR");
+    expect(r?.getAttribute("tableValues")).toBe(
+      `${10 / 255} ${255 / 255}`,
+    );
+    const img = duo.querySelector("image");
+    expect(img?.getAttribute("href")).toBe(src);
+    expect(img?.getAttribute("filter")).toContain("url(#");
+    // 无 duotone：保持 <img>。
+    expect(nodes[1].tagName.toLowerCase()).toBe("img");
+    expect(nodes[1].querySelector("filter")).toBeNull();
+  });
+
   it("内嵌图片按 resolve_pptx_image 结果转 asset:// 协议（真机破图修复）", async () => {
     const imageSlide: PptxSlide = {
       title: "图片页",
@@ -2247,5 +2299,171 @@ describe("PptxViewer 用系统应用打开", () => {
     );
     await waitFor(() => expect(getByTestId("pptx-open-external")).toBeTruthy());
     expect(queryByTestId("pptx-hifi")).toBeNull();
+  });
+});
+
+describe("PptxViewer 连接符 / 表格段距 / 硬换行（round-4 真机修复）", () => {
+  const lineShape = (
+    geom: string,
+    extra: Partial<PptxShape> = {},
+  ): PptxShape => ({
+    kind: "line",
+    x: 0,
+    y: 0,
+    w: 1_000_000,
+    h: 500_000,
+    geom,
+    stroke: "#7030A0",
+    strokeWidth: 38_100,
+    ...extra,
+  });
+
+  const lineSlide = (shapes: PptxShape[]): PptxSlide => ({
+    title: "连线",
+    blocks: [],
+    width: 12_192_000,
+    height: 6_858_000,
+    shapes,
+  });
+
+  it("straightConnector1 走对角直线，不弯成肘形", async () => {
+    invokeMock.mockResolvedValue([
+      lineSlide([lineShape("straightConnector1")]),
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/line.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-shape-line path")).not.toBeNull(),
+    );
+    const d = container.querySelector(".pptx-shape-line path")!.getAttribute("d")!;
+    // 只有 M + 一个 L（对角直线），不是 L 形折线。
+    expect(d.match(/ L /g)?.length).toBe(1);
+    expect(d).toMatch(/^M [\d.]+ [\d.]+ L [\d.]+ [\d.]+$/);
+  });
+
+  it("bentConnector4 按 adj1/adj2 走位（非硬编码 0.35/0.7）", async () => {
+    invokeMock.mockResolvedValue([
+      lineSlide([
+        lineShape("bentConnector4", {
+          adjust: { adj1: 20000, adj2: 30000 },
+        }),
+      ]),
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/bent4.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-shape-line path")).not.toBeNull(),
+    );
+    const d = container.querySelector(".pptx-shape-line path")!.getAttribute("d")!;
+    // adj1=0.2 → x1 = w*0.2 = 200000；adj2=0.3 → y1 = h*0.3 = 150000。
+    // 路径坐标含描边半宽 pad=19050 偏移（strokeWidth 38100/2）。
+    const pad = 38_100 / 2;
+    expect(d).toContain(`${200000 + pad}`)
+    expect(d).toContain(`${150000 + pad}`);
+    // 5 段：M + 4 L。
+    expect(d.match(/ L /g)?.length).toBe(4);
+  });
+
+  it("箭头 marker 尺寸收敛（非 5× 线宽的色块）", async () => {
+    invokeMock.mockResolvedValue([
+      lineSlide([lineShape("straightConnector1", { headEnd: "triangle" })]),
+    ]);
+    const { container } = render(<PptxViewer filePath="/tmp/marker.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-shape-line marker")).not.toBeNull(),
+    );
+    const marker = container.querySelector(".pptx-shape-line marker") as HTMLElement;
+    expect(marker.getAttribute("markerWidth")).toBe("3.2");
+    expect(marker.getAttribute("markerHeight")).toBe("3.2");
+  });
+
+  it("表格单元格首段 spaceBefore / 末段 spaceAfter 被裁剪", async () => {
+    const tableSlide: PptxSlide = {
+      title: "表格段距",
+      blocks: [],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "table",
+          x: 0,
+          y: 0,
+          w: 4_000_000,
+          h: 1_000_000,
+          table: {
+            colWidths: [4_000_000],
+            rows: [
+              {
+                height: 500_000,
+                cells: [
+                  {
+                    paragraphs: [
+                      {
+                        runs: [{ text: "首段", size: 14 }],
+                        spaceBefore: 6,
+                        spaceAfter: 2,
+                      },
+                      {
+                        runs: [{ text: "末段", size: 14 }],
+                        spaceBefore: 2,
+                        spaceAfter: 6,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([tableSlide]);
+    const { container } = render(<PptxViewer filePath="/tmp/tbltrim.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-table .pptx-paragraph")).not.toBeNull(),
+    );
+    const paras = Array.from(
+      container.querySelectorAll<HTMLElement>(".pptx-table .pptx-paragraph"),
+    );
+    expect(paras).toHaveLength(2);
+    // 首段上边距被清、末段下边距被清；中间段距保留。
+    expect(paras[0].style.marginTop).toBe("0px");
+    expect(paras[0].style.marginBottom).not.toBe("0px");
+    expect(paras[1].style.marginTop).not.toBe("0px");
+    expect(paras[1].style.marginBottom).toBe("0px");
+  });
+
+  it("run 内 \\n 硬换行：一段拆成两个可视行", async () => {
+    const brSlide: PptxSlide = {
+      title: "硬换行",
+      blocks: [],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 4_000_000,
+          h: 1_000_000,
+          paragraphs: [
+            {
+              runs: [
+                { text: "2）人员密级\n3）人员密级可访问的文件密级范围", size: 14 },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([brSlide]);
+    const { container } = render(<PptxViewer filePath="/tmp/br.pptx" />);
+    await waitFor(() =>
+      expect(container.querySelector(".pptx-shape-text")).not.toBeNull(),
+    );
+    const paras = Array.from(
+      container.querySelectorAll<HTMLElement>(".pptx-shape-text .pptx-paragraph"),
+    );
+    expect(paras).toHaveLength(2);
+    expect(paras[0].textContent).toBe("2）人员密级");
+    expect(paras[1].textContent).toBe("3）人员密级可访问的文件密级范围");
   });
 });

@@ -202,3 +202,131 @@ describe("几何正确性抽样", () => {
     );
   });
 });
+
+describe("presetGeometrySvgPath adjust（OOXML avLst 引导值）", () => {
+  it("uparrow adj2=102565 在 11×336 上箭头长度 ≈11.28pt（短边计量）", () => {
+    const w = 11;
+    const h = 336;
+    const d = presetGeometrySvgPath("uparrow", w, h, {
+      adj1: 50000,
+      adj2: 102565,
+    })!;
+    // 头部底边 y = ss*adj2/100000 = 11*1.02565 = 11.28215
+    const ss = Math.min(w, h);
+    const headBaseY = (ss * 102565) / 100000;
+    expect(headBaseY).toBeCloseTo(11.28215, 5);
+    expect(d).toContain(`M 0.00 ${headBaseY.toFixed(2)}`);
+    expect(d).toContain(`L 5.50 0.00`);
+    expect(d).toContain(`L 8.25 336.00`);
+  });
+
+  it("uparrow 缺省 adj 与显式 50000/50000 等价", () => {
+    expect(presetGeometrySvgPath("uparrow", 100, 200)).toBe(
+      presetGeometrySvgPath("uparrow", 100, 200, { adj1: 50000, adj2: 50000 }),
+    );
+  });
+
+  it("downarrow 镜像：头底 y = h - dy，尖端在底部", () => {
+    const d = presetGeometrySvgPath("downarrow", 100, 200, {
+      adj1: 50000,
+      adj2: 50000,
+    })!;
+    const ss = Math.min(100, 200);
+    const y1 = 200 - (ss * 50000) / 100000;
+    expect(d).toContain(`M 0.00 ${y1.toFixed(2)}`);
+    expect(d).toContain("L 50.00 200.00");
+  });
+
+  it("rightarrow adj2 控制头长、adj1 控制杆厚", () => {
+    const d = presetGeometrySvgPath("rightarrow", 200, 100, {
+      adj1: 50000,
+      adj2: 50000,
+    })!;
+    // x1 = w - ss*a2/100000 = 200-50 = 150；y1 = 25, y2 = 75
+    expect(d).toContain("L 150.00 25.00");
+    expect(d).toContain("L 200.00 50.00");
+  });
+
+  it("leftarrow 镜像水平：x1 = dx", () => {
+    const d = presetGeometrySvgPath("leftarrow", 200, 100, {
+      adj1: 50000,
+      adj2: 50000,
+    })!;
+    expect(d).toContain("L 50.00 25.00");
+    expect(d).toContain("L 0.00 50.00");
+  });
+
+  it("leftrightarrow 两端箭头", () => {
+    const d = presetGeometrySvgPath("leftrightarrow", 200, 100, {
+      adj1: 50000,
+      adj2: 50000,
+    })!;
+    expect(d).toContain("M 0.00 50.00");
+    expect(d).toContain("L 200.00 50.00");
+  });
+
+  it("updownarrow 两端箭头", () => {
+    const d = presetGeometrySvgPath("updownarrow", 100, 200, {
+      adj1: 50000,
+      adj2: 50000,
+    })!;
+    expect(d).toContain("M 50.00 0.00");
+    expect(d).toContain("L 50.00 200.00");
+  });
+
+  it("trapezoid adj=110714 在 937×47 上 x2=ss*a/100000（短边计量）", () => {
+    const w = 937;
+    const h = 47;
+    const d = presetGeometrySvgPath("trapezoid", w, h, { adj: 110714 })!;
+    const ss = Math.min(w, h);
+    const x2 = (ss * 110714) / 100000;
+    expect(x2).toBeCloseTo(52.0, 1);
+    expect(d).toContain(`L ${x2.toFixed(2)} 0.00`);
+    expect(d).toContain(`L ${(w - x2).toFixed(2)} 0.00`);
+  });
+
+  it("corner adj1=16120 adj2=16110 在 97×182 上 x1≈15.63, y1≈166.36", () => {
+    const w = 97;
+    const h = 182;
+    const d = presetGeometrySvgPath("corner", w, h, {
+      adj1: 16120,
+      adj2: 16110,
+    })!;
+    const ss = Math.min(w, h);
+    const x1 = (ss * 16110) / 100000;
+    const y1 = h - (ss * 16120) / 100000;
+    expect(x1).toBeCloseTo(15.63, 2);
+    expect(y1).toBeCloseTo(166.36, 2);
+    expect(d).toContain(`L ${x1.toFixed(2)} 0.00`);
+    expect(d).toContain(`L 97.00 ${y1.toFixed(2)}`);
+  });
+
+  it("chevron 缺省 adj=50000 在 168×35 上凹口半宽 x1=17.5", () => {
+    const d = presetGeometrySvgPath("chevron", 168, 35)!;
+    expect(d).toContain("L 150.50 0.00");
+    expect(d).toContain("L 17.50 17.50");
+  });
+
+  it("leftBrace / rightBrace adjust 产出有限路径（无 NaN）", () => {
+    for (const token of ["leftbrace", "rightbrace"]) {
+      const d = presetGeometrySvgPath(token, 15, 544, {
+        adj1: 8333,
+        adj2: 50000,
+      })!;
+      expect(d).toBeTruthy();
+      expect(d).not.toMatch(BAD_TOKEN);
+      expect(d).toContain("C ");
+    }
+  });
+
+  it("adjust 缺省 / null 时行为与不传一致（向后兼容）", () => {
+    for (const token of ["uparrow", "trapezoid", "corner", "chevron"]) {
+      expect(presetGeometrySvgPath(token, 100, 50)).toBe(
+        presetGeometrySvgPath(token, 100, 50, null),
+      );
+      expect(presetGeometrySvgPath(token, 100, 50)).toBe(
+        presetGeometrySvgPath(token, 100, 50, undefined),
+      );
+    }
+  });
+});

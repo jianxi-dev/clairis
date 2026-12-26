@@ -416,6 +416,18 @@ fn apply_color_mods(hex: String, node: &XmlNode) -> String {
                 g = ng;
                 b = nb;
             }
+            "satMod" | "satOff" => {
+                let (h, mut s, l) = rgb_to_hsl(r, g, b);
+                if child.local() == "satMod" {
+                    s *= pct;
+                } else {
+                    s += pct;
+                }
+                let (nr, ng, nb) = hsl_to_rgb(h, s.clamp(0.0, 1.0), l);
+                r = nr;
+                g = ng;
+                b = nb;
+            }
             _ => {}
         }
     }
@@ -869,6 +881,32 @@ struct Xfrm {
     flip_v: bool,
 }
 
+/// 解析 `prstGeom/avLst` 的全部 guide（`gd@name` + `fmla="val N"`）为调整值表。
+/// 空表 / 无 avLst 返回 None；非 `val ` 前缀的公式（如 `adj+1`）跳过。
+fn parse_adjust(sp_pr: &XmlNode) -> Option<std::collections::BTreeMap<String, f64>> {
+    let av = sp_pr.child("prstGeom")?.child("avLst")?;
+    let mut map = std::collections::BTreeMap::new();
+    for gd in av.children_named("gd") {
+        // 个别 guide 缺 name / fmla：跳过该条而非否定整张表。
+        let Some(name) = gd.attr("name") else {
+            continue;
+        };
+        let Some(fmla) = gd.attr("fmla") else {
+            continue;
+        };
+        if let Some(raw) = fmla.trim().strip_prefix("val ") {
+            if let Ok(v) = raw.trim().parse::<f64>() {
+                map.insert(name.to_string(), v);
+            }
+        }
+    }
+    if map.is_empty() {
+        None
+    } else {
+        Some(map)
+    }
+}
+
 fn parse_xfrm(node: &XmlNode) -> Option<Xfrm> {
     let off = node.child("off")?;
     let ext = node.child("ext")?;
@@ -1166,6 +1204,105 @@ fn parse_paragraphs(
         });
     }
     out
+}
+
+/// `a:txBody` 的文本容器属性 + 段落，供 `p:sp` / `dsp:sp` 共用。
+struct TextProps {
+    paragraphs: Vec<PptxParagraph>,
+    anchor: Option<String>,
+    padding: Option<[f64; 4]>,
+    no_wrap: bool,
+    vert: Option<String>,
+    autofit: Option<String>,
+    font_scale: Option<f64>,
+    ln_spc_reduction: Option<f64>,
+}
+
+fn parse_text_props(
+    node: &XmlNode,
+    ctx: &ShapeContext,
+    ph_type: Option<&str>,
+    ph_size: Option<f64>,
+    ph_color: Option<String>,
+) -> TextProps {
+    let tx_body = node.child("txBody");
+    let body_pr = tx_body.and_then(|tb| tb.child("bodyPr"));
+    let anchor =
+        body_pr
+            .and_then(|bp| bp.attr("anchor"))
+            .map(|a| match a.to_ascii_lowercase().as_str() {
+                "b" | "bottom" => "bottom".to_string(),
+                "ctr" | "center" | "middle" => "middle".to_string(),
+                _ => "top".to_string(),
+            });
+    let padding = body_pr.map(|bp| {
+        [
+            attr_f64(bp, "tIns").unwrap_or(45720.0),
+            attr_f64(bp, "rIns").unwrap_or(91440.0),
+            attr_f64(bp, "bIns").unwrap_or(45720.0),
+            attr_f64(bp, "lIns").unwrap_or(91440.0),
+        ]
+    });
+    let no_wrap = body_pr
+        .and_then(|bp| bp.attr("wrap"))
+        .map(|w| w.eq_ignore_ascii_case("none"))
+        .unwrap_or(false);
+    let vert = body_pr
+        .and_then(|bp| bp.attr("vert"))
+        .filter(|v| !v.eq_ignore_ascii_case("horz"))
+        .map(|v| v.to_string());
+    // normAutofit：fontScale / lnSpcReduction 单位是百分比 × 1000（62500 → 62.5%）。
+    // spAutoFit（按形状调整）与 noAutofit 无 fontScale，前端按 norm 二分收缩处理。
+    let (autofit, font_scale, ln_spc_reduction) =
+        match body_pr.and_then(|bp| bp.child("normAutofit")) {
+            Some(na) => (
+                Some("norm".to_string()),
+                attr_f64(na, "fontScale").map(|v| v / 1000.0),
+                attr_f64(na, "lnSpcReduction").map(|v| v / 1000.0),
+            ),
+            None if body_pr.and_then(|bp| bp.child("spAutoFit")).is_some() => {
+                (Some("sp".to_string()), None, None)
+            }
+            None if body_pr.and_then(|bp| bp.child("noAutofit")).is_some() => {
+                (Some("none".to_string()), None, None)
+            }
+            None => (None, None, None),
+        };
+
+    let own_size = tx_body.and_then(first_def_rpr_size);
+    let fallback_size = match ph_type {
+        Some("title") | Some("ctrtitle") => ctx.master_title_size,
+        Some("body") | Some("subtitle") | Some("obj") => ctx.master_body_size,
+        _ => ctx.master_other_size,
+    };
+    let base_size = own_size.or(ph_size).unwrap_or(fallback_size).max(1.0);
+    let font_color = shape_style_color(node, "fontRef", ctx.theme, ctx.clr_map)
+        .or_else(|| tx_body.and_then(|tb| lst_style_lvl1_color(tb, ctx.theme, ctx.clr_map)))
+        .or(ph_color)
+        .or_else(|| match ph_type {
+            Some("title") | Some("ctrtitle") => ctx.master_title_color.clone(),
+            Some("body") | Some("subtitle") | Some("obj") => ctx.master_body_color.clone(),
+            _ => ctx.master_other_color.clone(),
+        });
+    let align = body_pr.and_then(|bp| bp.attr("algn")).and_then(map_align);
+    let defaults = TextDefaults {
+        size: base_size,
+        color: font_color,
+        align,
+    };
+    let paragraphs = tx_body
+        .map(|tb| parse_paragraphs(tb, &defaults, ctx.theme, ctx.clr_map))
+        .unwrap_or_default();
+    TextProps {
+        paragraphs,
+        anchor,
+        padding,
+        no_wrap,
+        vert,
+        autofit,
+        font_scale,
+        ln_spc_reduction,
+    }
 }
 
 // ── 形状 / 图片 / 表格 / 组合 ──────────────────────────────
@@ -1519,9 +1656,20 @@ fn parse_sp_shape(
     if static_shape && find_ph(node).is_some() {
         return None;
     }
+    parse_sp_shape_inner(node, map, ctx, group_fill)
+}
+
+/// `p:sp` 与 `dsp:sp`（SmartArt 预渲染绘图）共用形状解析：局部名一致，
+/// 差别只在调用方给定的 `map`（dsp 由 graphicFrame 盒换算）。
+fn parse_sp_shape_inner(
+    node: &XmlNode,
+    map: Map,
+    ctx: &mut ShapeContext,
+    group_fill: Option<&PptxFill>,
+) -> Option<PptxShape> {
     let sp_pr = node.child("spPr")?;
     let own_xfrm = sp_pr.child("xfrm").and_then(parse_xfrm);
-    let ph = if static_shape { None } else { find_ph(node) };
+    let ph = find_ph(node);
     let mut ph_xfrm = None;
     let mut ph_size = None;
     let mut ph_color = None;
@@ -1609,6 +1757,9 @@ fn parse_sp_shape(
     } else {
         None
     };
+    // 全部 avLst 调整值（含 adj / adj1 / adj2 …）交给前端做预设几何变形；
+    // roundRect 的 adj 仍另存 round_adj 供旧渲染路径使用。
+    let adjust = parse_adjust(sp_pr);
     let custom = parse_custom_path(sp_pr);
     let (shadow, unsupported_effect) = parse_shadow(sp_pr, ctx.theme, ctx.clr_map);
     if let Some(effect_name) = unsupported_effect {
@@ -1623,74 +1774,8 @@ fn parse_sp_shape(
     let head_end = parse_line_end(ln, "headEnd");
     let tail_end = parse_line_end(ln, "tailEnd");
 
-    let tx_body = node.child("txBody");
-    let body_pr = tx_body.and_then(|tb| tb.child("bodyPr"));
-    let anchor =
-        body_pr
-            .and_then(|bp| bp.attr("anchor"))
-            .map(|a| match a.to_ascii_lowercase().as_str() {
-                "b" | "bottom" => "bottom".to_string(),
-                "ctr" | "center" | "middle" => "middle".to_string(),
-                _ => "top".to_string(),
-            });
-    let padding = body_pr.map(|bp| {
-        [
-            attr_f64(bp, "tIns").unwrap_or(45720.0),
-            attr_f64(bp, "rIns").unwrap_or(91440.0),
-            attr_f64(bp, "bIns").unwrap_or(45720.0),
-            attr_f64(bp, "lIns").unwrap_or(91440.0),
-        ]
-    });
-    let no_wrap = body_pr
-        .and_then(|bp| bp.attr("wrap"))
-        .map(|w| w.eq_ignore_ascii_case("none"))
-        .unwrap_or(false);
-    let vert = body_pr
-        .and_then(|bp| bp.attr("vert"))
-        .filter(|v| !v.eq_ignore_ascii_case("horz"))
-        .map(|v| v.to_string());
-    // normAutofit：fontScale / lnSpcReduction 单位是百分比 × 1000（62500 → 62.5%）。
-    // spAutoFit（按形状调整）与 noAutofit 无 fontScale，前端按 norm 二分收缩处理。
-    let (autofit, font_scale, ln_spc_reduction) =
-        match body_pr.and_then(|bp| bp.child("normAutofit")) {
-            Some(na) => (
-                Some("norm".to_string()),
-                attr_f64(na, "fontScale").map(|v| v / 1000.0),
-                attr_f64(na, "lnSpcReduction").map(|v| v / 1000.0),
-            ),
-            None if body_pr.and_then(|bp| bp.child("spAutoFit")).is_some() => {
-                (Some("sp".to_string()), None, None)
-            }
-            None if body_pr.and_then(|bp| bp.child("noAutofit")).is_some() => {
-                (Some("none".to_string()), None, None)
-            }
-            None => (None, None, None),
-        };
-
-    let own_size = tx_body.and_then(first_def_rpr_size);
-    let fallback_size = match ph_type.as_deref() {
-        Some("title") | Some("ctrtitle") => ctx.master_title_size,
-        Some("body") | Some("subtitle") | Some("obj") => ctx.master_body_size,
-        _ => ctx.master_other_size,
-    };
-    let base_size = own_size.or(ph_size).unwrap_or(fallback_size).max(1.0);
-    let font_color = shape_style_color(node, "fontRef", ctx.theme, ctx.clr_map)
-        .or_else(|| tx_body.and_then(|tb| lst_style_lvl1_color(tb, ctx.theme, ctx.clr_map)))
-        .or(ph_color)
-        .or_else(|| match ph_type.as_deref() {
-            Some("title") | Some("ctrtitle") => ctx.master_title_color.clone(),
-            Some("body") | Some("subtitle") | Some("obj") => ctx.master_body_color.clone(),
-            _ => ctx.master_other_color.clone(),
-        });
-    let align = body_pr.and_then(|bp| bp.attr("algn")).and_then(map_align);
-    let defaults = TextDefaults {
-        size: base_size,
-        color: font_color,
-        align,
-    };
-    let paragraphs = tx_body
-        .map(|tb| parse_paragraphs(tb, &defaults, ctx.theme, ctx.clr_map))
-        .unwrap_or_default();
+    let text_props = parse_text_props(node, ctx, ph_type.as_deref(), ph_size, ph_color);
+    let paragraphs = text_props.paragraphs;
 
     if fill.is_none() && paragraphs.is_empty() {
         // 某些视频/外链形状用“透明矩形 + 超链接”呈现（点击区域）。
@@ -1725,11 +1810,13 @@ fn parse_sp_shape(
         paragraphs,
         image: None,
         image_entry: None,
-        anchor,
-        padding,
-        no_wrap: no_wrap.then_some(true),
-        vert,
+        duotone: None,
+        anchor: text_props.anchor,
+        padding: text_props.padding,
+        no_wrap: text_props.no_wrap.then_some(true),
+        vert: text_props.vert,
         round_adj,
+        adjust,
         custom_path: custom.as_ref().map(|c| c.0.clone()),
         custom_path_w: custom.as_ref().map(|c| c.1),
         custom_path_h: custom.as_ref().map(|c| c.2),
@@ -1744,9 +1831,9 @@ fn parse_sp_shape(
         media_entry,
         media_kind,
         shape_id: shape_id_of(c_nv_pr),
-        autofit,
-        font_scale,
-        ln_spc_reduction,
+        autofit: text_props.autofit,
+        font_scale: text_props.font_scale,
+        ln_spc_reduction: text_props.ln_spc_reduction,
         chart: None,
         diagram: None,
         ole: None,
@@ -1782,6 +1869,36 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
     let nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("nvPr"));
     let (href, link_action, media_entry, media_kind) =
         shape_link_and_media(c_nv_pr, nv_pr, ctx.links);
+    let duotone = blip.child("duotone").and_then(|d| {
+        let opaque = |c: &XmlNode| {
+            // 双色调端点按不透明色下发：忽略 alpha 修饰返回的 #RRGGBBAA 尾缀。
+            resolve_color_node(c, ctx.theme, ctx.clr_map).and_then(|hex| {
+                if hex.len() == 7 {
+                    Some(hex)
+                } else if hex.len() == 9 {
+                    Some(hex[..7].to_string())
+                } else {
+                    None
+                }
+            })
+        };
+        let mut colors = d
+            .children
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c.local(),
+                    "srgbClr" | "schemeClr" | "sysClr" | "prstClr" | "scrgbClr"
+                )
+            })
+            .filter_map(opaque);
+        let dark = colors.next()?;
+        let light = colors.next()?;
+        if colors.next().is_some() {
+            return None;
+        }
+        Some([dark, light])
+    });
     Some(PptxShape {
         kind: "image".into(),
         x,
@@ -1796,11 +1913,13 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
         paragraphs: Vec::new(),
         image: None,
         image_entry: Some(entry.clone()),
+        duotone,
         anchor: None,
         padding: None,
         no_wrap: None,
         vert: None,
         round_adj: None,
+        adjust: None,
         custom_path: None,
         custom_path_w: None,
         custom_path_h: None,
@@ -2058,11 +2177,13 @@ fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         paragraphs: Vec::new(),
         image: None,
         image_entry: None,
+        duotone: None,
         anchor: None,
         padding: None,
         no_wrap: None,
         vert: None,
         round_adj: None,
+        adjust: None,
         custom_path: None,
         custom_path_w: None,
         custom_path_h: None,
@@ -2108,6 +2229,8 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
     let (shadow, _) = parse_shadow(sp_pr, ctx.theme, ctx.clr_map);
     let head_end = parse_line_end(ln, "headEnd");
     let tail_end = parse_line_end(ln, "tailEnd");
+    // 连接线（bentConnector3/4 等）的 adj1/adj2 决定路由，前端需要原值。
+    let adjust = parse_adjust(sp_pr);
     Some(PptxShape {
         kind: "line".into(),
         x,
@@ -2122,11 +2245,13 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         paragraphs: Vec::new(),
         image: None,
         image_entry: None,
+        duotone: None,
         anchor: None,
         padding: None,
         no_wrap: None,
         vert: None,
         round_adj: None,
+        adjust,
         custom_path: None,
         custom_path_w: None,
         custom_path_h: None,
@@ -2481,6 +2606,232 @@ fn parse_diagram_xml(xml: &str) -> PptxDiagram {
     PptxDiagram { nodes }
 }
 
+/// SmartArt 预渲染绘图（`dsp:drawing`）：把 `dsp:spTree` 的每个 `dsp:sp` 解析成
+/// 具体形状，坐标从绘图本地系换算到幻灯片系（graphicFrame 盒内等比缩放 + 平移）。
+/// 无绘图关系 / 解析不到形状时返回 None，调用方回退到 `kind=diagram` 占位。
+fn parse_diagram_drawing(
+    node: &XmlNode,
+    map: Map,
+    ctx: &mut ShapeContext,
+) -> Option<Vec<PptxShape>> {
+    // 关系类型以 `/diagramDrawing` 结尾（微软 2007 关系），目标为 ppt/diagrams/drawingN.xml。
+    let drawing_entry = ctx
+        .links
+        .iter()
+        .find(|(_, (kind, target, external))| {
+            !*external
+                && (kind.ends_with("/diagramDrawing") || target.starts_with("ppt/diagrams/drawing"))
+        })
+        .map(|(_, (_, target, _))| target.clone())?;
+    let xml = ctx.parts.diagrams.get(&drawing_entry)?;
+    let root = parse_xml(xml)?;
+    let sp_tree = find_desc(&root, "spTree")?;
+    let frame_xfrm = node.child("xfrm").and_then(parse_xfrm);
+    let (fx, fy, fw, fh) = match frame_xfrm {
+        Some(f) => (f.x, f.y, f.w, f.h),
+        None => return None,
+    };
+    if !(fw.abs() > 1e-6 && fh.abs() > 1e-6) {
+        return None;
+    }
+    // 绘图本地系包围盒：dsp:sp 的 off/ext 直接以 EMU 表示，但相对 graphicFrame 盒
+    // 缩放（多数 deck 1:1；仍按包围盒归一，兼容非 1:1 的绘制）。
+    let (bbox_x, bbox_y, bbox_w, bbox_h) = diagram_bbox(sp_tree);
+    let mut out = Vec::new();
+    collect_diagram_shapes(
+        sp_tree, map, ctx, fx, fy, fw, fh, bbox_x, bbox_y, bbox_w, bbox_h, &mut out,
+    );
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// `dsp:spTree` 内全部 `dsp:sp` 的本地系包围盒（x, y, w, h）。
+fn diagram_bbox(sp_tree: &XmlNode) -> (f64, f64, f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    fn walk(node: &XmlNode, min_x: &mut f64, min_y: &mut f64, max_x: &mut f64, max_y: &mut f64) {
+        if node.local() == "sp" {
+            if let Some(f) = node
+                .child("spPr")
+                .and_then(|p| p.child("xfrm"))
+                .and_then(parse_xfrm)
+            {
+                *min_x = min_x.min(f.x);
+                *min_y = min_y.min(f.y);
+                *max_x = max_x.max(f.x + f.w);
+                *max_y = max_y.max(f.y + f.h);
+            }
+        }
+        for c in &node.children {
+            walk(c, min_x, min_y, max_x, max_y);
+        }
+    }
+    walk(sp_tree, &mut min_x, &mut min_y, &mut max_x, &mut max_y);
+    if min_x.is_finite() && max_x > min_x && max_y > min_y {
+        (min_x, min_y, max_x - min_x, max_y - min_y)
+    } else {
+        (0.0, 0.0, 1.0, 1.0)
+    }
+}
+
+/// 递归收集 `dsp:spTree` / `dsp:grpSp` 下的 `dsp:sp`（本批 deck 只有扁平 sp，
+/// 组仅做防御性递归）。
+fn collect_diagram_shapes(
+    container: &XmlNode,
+    map: Map,
+    ctx: &mut ShapeContext,
+    fx: f64,
+    fy: f64,
+    fw: f64,
+    fh: f64,
+    bbox_x: f64,
+    bbox_y: f64,
+    bbox_w: f64,
+    bbox_h: f64,
+    out: &mut Vec<PptxShape>,
+) {
+    for child in &container.children {
+        match child.local() {
+            "sp" => {
+                let xfrm = child
+                    .child("spPr")
+                    .and_then(|p| p.child("xfrm"))
+                    .and_then(parse_xfrm);
+                let (lx, ly, lw, lh, lrot) = match xfrm {
+                    Some(f) => (f.x, f.y, f.w, f.h, f.rot.unwrap_or(0.0)),
+                    None => continue,
+                };
+                if !(lw.abs() > 1e-6 && lh.abs() > 1e-6) {
+                    continue;
+                }
+                let sx = fw / bbox_w.max(1.0);
+                let sy = fh / bbox_h.max(1.0);
+                let mut shape = match parse_sp_shape_inner(child, map, ctx, None) {
+                    Some(s) => s,
+                    None => continue,
+                };
+                // 绘图本地坐标 → graphicFrame 盒：等比缩放 + 平移；旋转叠加框旋转。
+                let (px, py) = map.apply(fx + (lx - bbox_x) * sx, fy + (ly - bbox_y) * sy);
+                shape.x = px;
+                shape.y = py;
+                shape.w = lw * sx;
+                shape.h = lh * sy;
+                shape.rotation = Some(normalize_deg(map.rot + lrot));
+                // dsp:sp 的 cNvPr@id 全为 "0"，不能当唯一形状 id 用。
+                shape.shape_id = None;
+
+                // dsp:txXfrm：文本框在形状自身局部系内独立定位（可带反向旋转
+                // 抵消形状 rot，使文字保持正向）。此时文本必须从几何形状剥离，
+                // 作为紧随其后的独立文本形状下发，否则文字会随形状旋转 / 铺满整带。
+                if let Some(tx_xfrm) = child.child("txXfrm").and_then(parse_xfrm) {
+                    if !shape.paragraphs.is_empty() {
+                        let trot = tx_xfrm.rot.unwrap_or(0.0);
+                        // tx 矩形中心绕形状 xfrm 中心按形状旋转角旋转（y 向下顺时针）。
+                        let (tcx, tcy) = if (lrot % 360.0).abs() < 1e-9 {
+                            (tx_xfrm.x + tx_xfrm.w / 2.0, tx_xfrm.y + tx_xfrm.h / 2.0)
+                        } else {
+                            let (ccx, ccy) = (lx + lw / 2.0, ly + lh / 2.0);
+                            let rad = lrot.to_radians();
+                            let (dx, dy) = (
+                                tx_xfrm.x + tx_xfrm.w / 2.0 - ccx,
+                                tx_xfrm.y + tx_xfrm.h / 2.0 - ccy,
+                            );
+                            (
+                                ccx + rad.cos() * dx - rad.sin() * dy,
+                                ccy + rad.sin() * dx + rad.cos() * dy,
+                            )
+                        };
+                        let (tpx, tpy) = map.apply(
+                            fx + (tcx - tx_xfrm.w / 2.0 - bbox_x) * sx,
+                            fy + (tcy - tx_xfrm.h / 2.0 - bbox_y) * sy,
+                        );
+                        let tx_shape = PptxShape {
+                            kind: "shape".into(),
+                            x: tpx,
+                            y: tpy,
+                            w: tx_xfrm.w * sx,
+                            h: tx_xfrm.h * sy,
+                            rotation: Some(normalize_deg(map.rot + lrot + trot)),
+                            geom: Some("rect".into()),
+                            fill: None,
+                            stroke: None,
+                            stroke_width: None,
+                            paragraphs: std::mem::take(&mut shape.paragraphs),
+                            image: None,
+                            image_entry: None,
+                            duotone: None,
+                            anchor: shape.anchor.take(),
+                            padding: shape.padding.take(),
+                            no_wrap: shape.no_wrap.take(),
+                            vert: shape.vert.take(),
+                            round_adj: None,
+                            adjust: None,
+                            custom_path: None,
+                            custom_path_w: None,
+                            custom_path_h: None,
+                            shadow: None,
+                            head_end: None,
+                            tail_end: None,
+                            table: None,
+                            flip_h: None,
+                            flip_v: None,
+                            href: None,
+                            link_action: None,
+                            media_entry: None,
+                            media_kind: None,
+                            shape_id: None,
+                            autofit: shape.autofit.take(),
+                            font_scale: shape.font_scale.take(),
+                            ln_spc_reduction: shape.ln_spc_reduction.take(),
+                            chart: None,
+                            diagram: None,
+                            ole: None,
+                        };
+                        out.push(shape);
+                        out.push(tx_shape);
+                        continue;
+                    }
+                }
+                out.push(shape);
+            }
+            "grpSp" => {
+                collect_diagram_shapes(
+                    child, map, ctx, fx, fy, fw, fh, bbox_x, bbox_y, bbox_w, bbox_h, out,
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 图形框解析的对外入口：SmartArt 绘图可能返回多个形状，其余类型单形状。
+fn parse_graphic_frame_all(
+    node: &XmlNode,
+    map: Map,
+    ctx: &mut ShapeContext,
+) -> Option<Vec<PptxShape>> {
+    if is_diagram_frame(node) {
+        if let Some(shapes) = parse_diagram_drawing(node, map, ctx) {
+            return Some(shapes);
+        }
+    }
+    parse_graphic_frame(node, map, ctx).map(|s| vec![s])
+}
+
+/// `a:graphicData/@uri` 含 diagram 或存在 `dgm:relIds` 即 SmartArt 框。
+fn is_diagram_frame(node: &XmlNode) -> bool {
+    let uri = find_desc(node, "graphicData")
+        .and_then(|g| g.attr("uri"))
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    uri.contains("diagram") || find_desc(node, "relIds").is_some()
+}
+
 /// 图形框（`p:graphicFrame`）解析：表格优先，其余按 `a:graphicData/@uri`
 /// 分派到图表 / SmartArt / OLE；未知类型记诊断。
 fn parse_graphic_frame(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<PptxShape> {
@@ -2723,11 +3074,13 @@ fn base_frame_shape(
         paragraphs: Vec::new(),
         image: None,
         image_entry: None,
+        duotone: None,
         anchor: None,
         padding: None,
         no_wrap: None,
         vert: None,
         round_adj: None,
+        adjust: None,
         custom_path: None,
         custom_path_w: None,
         custom_path_h: None,
@@ -2782,8 +3135,9 @@ fn walk_sp_tree(
                 }
             }
             "graphicFrame" => {
-                if let Some(shape) = parse_graphic_frame(child, map, ctx) {
-                    out.push(shape);
+                // SmartArt 预渲染绘图可能产出多个具体形状，原位替换占位形状。
+                if let Some(shapes) = parse_graphic_frame_all(child, map, ctx) {
+                    out.extend(shapes);
                 }
             }
             "AlternateContent" => {

@@ -190,6 +190,11 @@ export interface PptxShape {
   ole?: PptxOle | null;
   /** 旧模型内联图片 data URL；新模型为空，改用 imageEntry 按需加载。 */
   image?: string | null;
+  /**
+   * 图片双色调（`a:duotone`）：[暗端颜色, 亮端颜色]，`#RRGGBB`。
+   * 有值时图片经 SVG 滤镜去饱和后按两端色重映射，无值保持原图。
+   */
+  duotone?: [string, string] | null;
   /** 嵌入图片媒体条目（ppt/media/...）；前端调 resolve_pptx_image 换本地路径。 */
   imageEntry?: string | null;
   anchor?: string | null;
@@ -200,6 +205,8 @@ export interface PptxShape {
   vert?: string | null;
   /** roundRect 圆角比例（相对短边；缺省 0.16667）。 */
   roundAdj?: number | null;
+  /** prstGeom avLst 引导值（name → 原始 val，1/100000）；可调几何据此变形。 */
+  adjust?: Record<string, number> | null;
   /** custGeom 自定义几何：SVG path（原始 path 坐标系）。 */
   customPath?: string | null;
   customPathW?: number | null;
@@ -806,11 +813,18 @@ function Paragraphs({
           const parts = runText.split("\t");
           parts.forEach((part, idx) => {
             if (part.length > 0) {
-              children.push(
-                <span key={`r-${pi}-${ri}-${idx}`} style={style}>
-                  {part}
-                </span>,
-              );
+              // <a:br/> 编码为 run 内的 \n：回退路径按硬换行拆成多段。
+              const segments = part.split("\n");
+              segments.forEach((seg, si) => {
+                if (si > 0) children.push(<br key={`br-${pi}-${ri}-${idx}-${si}`} />);
+                if (seg.length > 0) {
+                  children.push(
+                    <span key={`r-${pi}-${ri}-${idx}-${si}`} style={style}>
+                      {seg}
+                    </span>,
+                  );
+                }
+              });
               cursor += estimateTextEmu(part, sizePt);
             }
             if (idx < parts.length - 1) pushTab();
@@ -896,6 +910,16 @@ function edgeBorderStyle(
   const style = edge.style ?? "solid";
   const color = edge.color ?? "var(--pptx-fixed-ink)";
   return `${emuToCqw(width, ctx)} ${style} ${color}`;
+}
+
+function trimCellParagraphSpacing(
+  paragraphs: PptxParagraph[] | undefined,
+): PptxParagraph[] | undefined {
+  if (!paragraphs || paragraphs.length === 0) return paragraphs;
+  const out = paragraphs.map((p) => ({ ...p }));
+  delete out[0].spaceBefore;
+  delete out[out.length - 1].spaceAfter;
+  return out;
 }
 
 function TableShape({
@@ -986,7 +1010,7 @@ function TableShape({
                     }}
                   >
                     <Paragraphs
-                      paragraphs={cell.paragraphs}
+                      paragraphs={trimCellParagraphSpacing(cell.paragraphs)}
                       ctx={ctx}
                       thumbnail={thumbnail}
                       inheritColor={cellInk}
@@ -1419,9 +1443,59 @@ function ShapeNode({
   if (shape.kind === "image") {
     const src = shape.image ?? imageSrc ?? null;
     if (!src) return null;
+    const duotone = shape.duotone ?? null;
+    const imageClass = `${pctClass(thumbnail, "shape-image")}${clickable ? " pptx-shape-media" : ""}${animClass}`;
+    if (duotone) {
+      // a:duotone：先去饱和为灰度，再按 [暗端, 亮端] 逐通道线性重映射。
+      const toRgb = (hex: string): [number, number, number] => {
+        const c = hex.trim().replace(/^#/, "");
+        const v = c.length === 3
+          ? c.split("").map((ch) => ch + ch).join("")
+          : c.padEnd(6, "0").slice(0, 6);
+        return [
+          parseInt(v.slice(0, 2), 16) / 255,
+          parseInt(v.slice(2, 4), 16) / 255,
+          parseInt(v.slice(4, 6), 16) / 255,
+        ];
+      };
+      const [r1, g1, b1] = toRgb(duotone[0]);
+      const [r2, g2, b2] = toRgb(duotone[1]);
+      const duoId = `${markerId}-duotone`;
+      return (
+        <svg
+          className={imageClass}
+          data-testid={testid}
+          {...shapeIdAttr}
+          {...interaction}
+          style={{ ...pos, transform }}
+          viewBox="0 0 1 1"
+          preserveAspectRatio="none"
+        >
+          <defs>
+            <filter id={duoId} colorInterpolationFilters="sRGB">
+              <feColorMatrix type="saturate" values="0" />
+              <feComponentTransfer>
+                <feFuncR type="table" tableValues={`${r1} ${r2}`} />
+                <feFuncG type="table" tableValues={`${g1} ${g2}`} />
+                <feFuncB type="table" tableValues={`${b1} ${b2}`} />
+              </feComponentTransfer>
+            </filter>
+          </defs>
+          <image
+            href={src}
+            x="0"
+            y="0"
+            width="1"
+            height="1"
+            preserveAspectRatio="none"
+            filter={`url(#${duoId})`}
+          />
+        </svg>
+      );
+    }
     return (
       <img
-        className={`${pctClass(thumbnail, "shape-image")}${clickable ? " pptx-shape-media" : ""}${animClass}`}
+        className={imageClass}
         data-testid={testid}
         src={src}
         alt=""
@@ -1489,19 +1563,43 @@ function ShapeNode({
     const W = Math.max(shape.w, 0) + sw;
     const H = Math.max(shape.h, 0) + sw;
     const g = (shape.geom ?? "line").toLowerCase();
-    // flowchart 几何（含 offpageconnector）即使 mock 标 kind=line 也不走肘形
-    // 连线：真实后端会修正为 kind=shape 带填充/文本，前端先防御避免误渲染。
-    const elbow =
-      g.includes("connector") && g !== "line" && !g.startsWith("flowchart");
+    const adj = shape.adjust ?? undefined;
+    const av = (name: string, def: number): number => {
+      const v = adj?.[name];
+      return typeof v === "number" && Number.isFinite(v) ? v : def;
+    };
+    const frac = (name: string, def: number): number =>
+      Math.min(1, Math.max(0, av(name, def) / 100000));
     const fx = (x: number) => (shape.flipH ? shape.w - x : x) + pad;
     const fy = (y: number) => (shape.flipV ? shape.h - y : y) + pad;
     let d: string;
-    if (elbow) {
+    if (g === "line" || g === "straightconnector1") {
+      d = `M ${fx(0)} ${fy(0)} L ${fx(shape.w)} ${fy(shape.h)}`;
+    } else if (g === "bentconnector2") {
+      d = `M ${fx(0)} ${fy(0)} L ${fx(shape.w)} ${fy(0)} L ${fx(shape.w)} ${fy(shape.h)}`;
+    } else if (g === "bentconnector3") {
+      const x1 = shape.w * frac("adj1", 50000);
+      d = `M ${fx(0)} ${fy(0)} L ${fx(x1)} ${fy(0)} L ${fx(x1)} ${fy(shape.h)} L ${fx(shape.w)} ${fy(shape.h)}`;
+    } else if (g === "bentconnector4") {
+      const x1 = shape.w * frac("adj1", 50000);
+      const y1 = shape.h * frac("adj2", 50000);
+      d = `M ${fx(0)} ${fy(0)} L ${fx(x1)} ${fy(0)} L ${fx(x1)} ${fy(y1)} L ${fx(shape.w)} ${fy(y1)} L ${fx(shape.w)} ${fy(shape.h)}`;
+    } else if (g === "bentconnector5") {
+      const x1 = shape.w * frac("adj1", 50000);
+      const y1 = shape.h * frac("adj2", 50000);
+      const x2 = shape.w * frac("adj3", 50000);
+      d = `M ${fx(0)} ${fy(0)} L ${fx(x1)} ${fy(0)} L ${fx(x1)} ${fy(y1)} L ${fx(x2)} ${fy(y1)} L ${fx(x2)} ${fy(shape.h)} L ${fx(shape.w)} ${fy(shape.h)}`;
+    } else if (g.startsWith("curvedconnector")) {
       const xm = shape.w / 2;
-      if (g.includes("bentconnector2")) {
-        d = `M ${fx(0)} ${fy(0)} L ${fx(xm)} ${fy(0)} L ${fx(xm)} ${fy(shape.h)}`;
+      const ym = shape.h / 2;
+      if (g === "curvedconnector2") {
+        d = `M ${fx(0)} ${fy(0)} C ${fx(xm)} ${fy(0)} ${fx(xm)} ${fy(shape.h)} ${fx(shape.w)} ${fy(shape.h)}`;
+      } else if (g === "curvedconnector3") {
+        d = `M ${fx(0)} ${fy(0)} C ${fx(xm)} ${fy(0)} ${fx(xm)} ${fy(ym)} ${fx(shape.w)} ${fy(ym)} C ${fx(xm)} ${fy(ym)} ${fx(xm)} ${fy(shape.h)} ${fx(0)} ${fy(shape.h)}`;
+      } else if (g === "curvedconnector4") {
+        d = `M ${fx(0)} ${fy(0)} C ${fx(shape.w * 0.7)} ${fy(0)} ${fx(shape.w * 0.7)} ${fy(shape.h)} ${fx(0)} ${fy(shape.h)}`;
       } else {
-        d = `M ${fx(0)} ${fy(0)} L ${fx(xm)} ${fy(0)} L ${fx(xm)} ${fy(shape.h)} L ${fx(shape.w)} ${fy(shape.h)}`;
+        d = `M ${fx(0)} ${fy(0)} C ${fx(shape.w * 0.6)} ${fy(0)} ${fx(shape.w * 0.4)} ${fy(ym)} ${fx(shape.w * 0.8)} ${fy(ym)} C ${fx(shape.w * 0.4)} ${fy(ym)} ${fx(shape.w * 0.6)} ${fy(shape.h)} ${fx(0)} ${fy(shape.h)}`;
       }
     } else {
       d = `M ${fx(0)} ${fy(0)} L ${fx(shape.w)} ${fy(shape.h)}`;
@@ -1513,10 +1611,10 @@ function ShapeNode({
       <marker
         id={id}
         viewBox="0 0 10 10"
-        refX="8"
+        refX="9"
         refY="5"
-        markerWidth="5"
-        markerHeight="5"
+        markerWidth="3.2"
+        markerHeight="3.2"
         orient="auto-start-reverse"
         markerUnits="strokeWidth"
       >
@@ -1585,7 +1683,7 @@ function ShapeNode({
   const hasCustom = !!shape.customPath;
   const presetPath =
     !cssGeom && !hasCustom
-      ? presetGeometrySvgPath(shape.geom, shape.w, shape.h)
+      ? presetGeometrySvgPath(shape.geom, shape.w, shape.h, shape.adjust ?? undefined)
       : null;
   const hasPresetGeom = !!presetPath;
   const shadowOf = shape.shadow

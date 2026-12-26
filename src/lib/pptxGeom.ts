@@ -215,11 +215,34 @@ function cloud(w: number, h: number): string {
   ].join(" ");
 }
 
-/** 生成预设几何的 SVG path（归一化 0..1 缩放到 w×h）。 */
+/** adjust 值钳制到 [lo, hi]（非有限值回落到 lo）。 */
+function clampAdj(value: number | undefined, lo: number, hi: number): number {
+  if (value === undefined || !Number.isFinite(value)) return lo;
+  return Math.min(hi, Math.max(lo, value));
+}
+
+/** 取 adjust[name] 的数值（缺省回退 def）。 */
+function adj(
+  adjust: Record<string, number> | null | undefined,
+  name: string,
+  def: number,
+): number {
+  const v = adjust?.[name];
+  return typeof v === "number" && Number.isFinite(v) ? v : def;
+}
+
+/**
+ * 生成预设几何的 SVG path（归一化 0..1 缩放到 w×h）。
+ *
+ * `adjust` 为 OOXML avLst 引导值（name → 原始 val，单位 1/100000）；缺省时
+ * 使用各预设的 OOXML 默认值。仅对可调几何（箭头 / 梯形 / 角 / 人字形 / 括号）
+ * 生效，其余预设忽略该参数（向后兼容）。
+ */
 export function presetGeometrySvgPath(
   name: string | null | undefined,
   w: number,
   h: number,
+  adjust?: Record<string, number> | null,
 ): string | null {
   if (typeof name !== "string") return null;
   if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0)
@@ -289,7 +312,14 @@ export function presetGeometrySvgPath(
     case "parallelogram":
     case "flowchartinputoutput":
       return `M ${P(0.2, 0, w, h)} L ${P(1, 0, w, h)} L ${P(0.8, 1, w, h)} L ${P(0, 1, w, h)} Z`;
-    case "trapezoid":
+    case "trapezoid": {
+      // OOXML：adj 相对短边 ss=min(w,h)，钳制到 50%·ss（否则 x2>x3 会翻成蝴蝶结）。
+      const ss = Math.min(w, h);
+      const a = clampAdj(adj(adjust, "adj", 25000), 0, (50000 * w) / ss);
+      const x2 = (ss * a) / 100000;
+      const x3 = w - x2;
+      return `M ${P(0, 1, w, h)} L ${P(x2 / w, 0, w, h)} L ${P(x3 / w, 0, w, h)} L ${P(1, 1, w, h)} Z`;
+    }
     case "flowchartmanualoperation":
       return `M ${P(0.2, 0, w, h)} L ${P(0.8, 0, w, h)} L ${P(1, 1, w, h)} L ${P(0, 1, w, h)} Z`;
     case "nonisoscelestrapezoid":
@@ -297,8 +327,12 @@ export function presetGeometrySvgPath(
     case "pentagon":
     case "homeplate":
       return `M ${P(0, 0, w, h)} L ${P(0.85, 0, w, h)} L ${P(1, 0.5, w, h)} L ${P(0.85, 1, w, h)} L ${P(0, 1, w, h)} Z`;
-    case "chevron":
-      return `M ${P(0, 0, w, h)} L ${P(0.87, 0, w, h)} L ${P(1, 0.5, w, h)} L ${P(0.87, 1, w, h)} L ${P(0, 1, w, h)} L ${P(0.13, 0.5, w, h)} Z`;
+    case "chevron": {
+      // OOXML：凹口半宽相对短边 ss，钳制到 100%·ss。
+      const ss = Math.min(w, h);
+      const x1 = (ss * clampAdj(adj(adjust, "adj", 50000), 0, 100000)) / 100000;
+      return `M ${P(0, 0, w, h)} L ${P((w - x1) / w, 0, w, h)} L ${P(1, 0.5, w, h)} L ${P((w - x1) / w, 1, w, h)} L ${P(0, 1, w, h)} L ${P(x1 / w, 0.5, w, h)} Z`;
+    }
     case "hexagon":
     case "flowchartpreparation":
       return `M ${P(0.25, 0, w, h)} L ${P(0.75, 0, w, h)} L ${P(1, 0.5, w, h)} L ${P(0.75, 1, w, h)} L ${P(0.25, 1, w, h)} L ${P(0, 0.5, w, h)} Z`;
@@ -330,18 +364,74 @@ export function presetGeometrySvgPath(
       return star(w, h, 32, 0.75);
 
     // ── 箭头 ──────────────────────────────────────────────────
-    case "rightarrow":
-      return `M ${P(0, 0.25, w, h)} L ${P(0.7, 0.25, w, h)} L ${P(0.7, 0, w, h)} L ${P(1, 0.5, w, h)} L ${P(0.7, 1, w, h)} L ${P(0.7, 0.75, w, h)} L ${P(0, 0.75, w, h)} Z`;
-    case "leftarrow":
-      return `M ${P(0.3, 0.25, w, h)} L ${P(1, 0.25, w, h)} L ${P(1, 0.75, w, h)} L ${P(0.3, 0.75, w, h)} L ${P(0.3, 1, w, h)} L ${P(0, 0.5, w, h)} L ${P(0.3, 0, w, h)} Z`;
-    case "uparrow":
-      return `M ${P(0.5, 0, w, h)} L ${P(1, 0.35, w, h)} L ${P(0.75, 0.35, w, h)} L ${P(0.75, 1, w, h)} L ${P(0.25, 1, w, h)} L ${P(0.25, 0.35, w, h)} L ${P(0, 0.35, w, h)} Z`;
-    case "downarrow":
-      return `M ${P(0.25, 0, w, h)} L ${P(0.75, 0, w, h)} L ${P(0.75, 0.65, w, h)} L ${P(1, 0.65, w, h)} L ${P(0.5, 1, w, h)} L ${P(0, 0.65, w, h)} L ${P(0.25, 0.65, w, h)} Z`;
-    case "leftrightarrow":
-      return `M ${P(0, 0.5, w, h)} L ${P(0.15, 0.3, w, h)} L ${P(0.15, 0.45, w, h)} L ${P(0.85, 0.45, w, h)} L ${P(0.85, 0.3, w, h)} L ${P(1, 0.5, w, h)} L ${P(0.85, 0.7, w, h)} L ${P(0.85, 0.55, w, h)} L ${P(0.15, 0.55, w, h)} L ${P(0.15, 0.7, w, h)} Z`;
-    case "updownarrow":
-      return `M ${P(0.5, 0, w, h)} L ${P(0.7, 0.15, w, h)} L ${P(0.55, 0.15, w, h)} L ${P(0.55, 0.85, w, h)} L ${P(0.7, 0.85, w, h)} L ${P(0.5, 1, w, h)} L ${P(0.3, 0.85, w, h)} L ${P(0.45, 0.85, w, h)} L ${P(0.45, 0.15, w, h)} L ${P(0.3, 0.15, w, h)} Z`;
+    case "rightarrow": {
+      const ss = Math.min(w, h);
+      const a1 = clampAdj(adj(adjust, "adj1", 50000), 0, 100000);
+      const a2 = clampAdj(adj(adjust, "adj2", 50000), 0, (100000 * w) / ss);
+      const dx = (ss * a2) / 100000;
+      const x1 = w - dx;
+      const dy = (h * a1) / 200000;
+      const y1 = h / 2 - dy;
+      const y2 = h / 2 + dy;
+      return `M ${P(0, y1 / h, w, h)} L ${P(x1 / w, y1 / h, w, h)} L ${P(x1 / w, 0, w, h)} L ${P(1, 0.5, w, h)} L ${P(x1 / w, 1, w, h)} L ${P(x1 / w, y2 / h, w, h)} L ${P(0, y2 / h, w, h)} Z`;
+    }
+    case "leftarrow": {
+      const ss = Math.min(w, h);
+      const a1 = clampAdj(adj(adjust, "adj1", 50000), 0, 100000);
+      const a2 = clampAdj(adj(adjust, "adj2", 50000), 0, (100000 * w) / ss);
+      const dx = (ss * a2) / 100000;
+      const x1 = dx;
+      const dy = (h * a1) / 200000;
+      const y1 = h / 2 - dy;
+      const y2 = h / 2 + dy;
+      return `M ${P(1, y1 / h, w, h)} L ${P(x1 / w, y1 / h, w, h)} L ${P(x1 / w, 0, w, h)} L ${P(0, 0.5, w, h)} L ${P(x1 / w, 1, w, h)} L ${P(x1 / w, y2 / h, w, h)} L ${P(1, y2 / h, w, h)} Z`;
+    }
+    case "uparrow": {
+      const ss = Math.min(w, h);
+      const a1 = clampAdj(adj(adjust, "adj1", 50000), 0, 100000);
+      const a2 = clampAdj(adj(adjust, "adj2", 50000), 0, (100000 * h) / ss);
+      const dy = (ss * a2) / 100000;
+      const y2 = dy;
+      const dx = (w * a1) / 200000;
+      const x1 = w / 2 - dx;
+      const x2 = w / 2 + dx;
+      return `M ${P(0, y2 / h, w, h)} L ${P(0.5, 0, w, h)} L ${P(1, y2 / h, w, h)} L ${P(x2 / w, y2 / h, w, h)} L ${P(x2 / w, 1, w, h)} L ${P(x1 / w, 1, w, h)} L ${P(x1 / w, y2 / h, w, h)} Z`;
+    }
+    case "downarrow": {
+      const ss = Math.min(w, h);
+      const a1 = clampAdj(adj(adjust, "adj1", 50000), 0, 100000);
+      const a2 = clampAdj(adj(adjust, "adj2", 50000), 0, (100000 * h) / ss);
+      const dy = (ss * a2) / 100000;
+      const y1 = h - dy;
+      const dx = (w * a1) / 200000;
+      const x1 = w / 2 - dx;
+      const x2 = w / 2 + dx;
+      return `M ${P(0, y1 / h, w, h)} L ${P(x1 / w, y1 / h, w, h)} L ${P(x1 / w, 0, w, h)} L ${P(x2 / w, 0, w, h)} L ${P(x2 / w, y1 / h, w, h)} L ${P(1, y1 / h, w, h)} L ${P(0.5, 1, w, h)} Z`;
+    }
+    case "leftrightarrow": {
+      const ss = Math.min(w, h);
+      const a1 = clampAdj(adj(adjust, "adj1", 50000), 0, 100000);
+      const a2 = clampAdj(adj(adjust, "adj2", 50000), 0, (100000 * w) / ss);
+      const dx = (ss * a2) / 100000;
+      const x1 = dx;
+      const x2 = w - dx;
+      const dy = (h * a1) / 200000;
+      const y1 = h / 2 - dy;
+      const y2 = h / 2 + dy;
+      return `M ${P(0, 0.5, w, h)} L ${P(x1 / w, 0, w, h)} L ${P(x1 / w, y1 / h, w, h)} L ${P(x2 / w, y1 / h, w, h)} L ${P(x2 / w, 0, w, h)} L ${P(1, 0.5, w, h)} L ${P(x2 / w, 1, w, h)} L ${P(x2 / w, y2 / h, w, h)} L ${P(x1 / w, y2 / h, w, h)} L ${P(x1 / w, 1, w, h)} Z`;
+    }
+    case "updownarrow": {
+      const ss = Math.min(w, h);
+      const a1 = clampAdj(adj(adjust, "adj1", 50000), 0, 100000);
+      const a2 = clampAdj(adj(adjust, "adj2", 50000), 0, (100000 * h) / ss);
+      const dy = (ss * a2) / 100000;
+      const y1 = dy;
+      const y2 = h - dy;
+      const dx = (w * a1) / 200000;
+      const x1 = w / 2 - dx;
+      const x2 = w / 2 + dx;
+      return `M ${P(0.5, 0, w, h)} L ${P(1, y1 / h, w, h)} L ${P(x2 / w, y1 / h, w, h)} L ${P(x2 / w, y2 / h, w, h)} L ${P(1, y2 / h, w, h)} L ${P(0.5, 1, w, h)} L ${P(0, y2 / h, w, h)} L ${P(x1 / w, y2 / h, w, h)} L ${P(x1 / w, y1 / h, w, h)} L ${P(0, y1 / h, w, h)} Z`;
+    }
     case "notchedrightarrow":
       return `M ${P(0, 0.25, w, h)} L ${P(0.65, 0.25, w, h)} L ${P(0.65, 0, w, h)} L ${P(1, 0.5, w, h)} L ${P(0.65, 1, w, h)} L ${P(0.65, 0.75, w, h)} L ${P(0, 0.75, w, h)} L ${P(0.1, 0.5, w, h)} Z`;
     case "stripedrightarrow":
@@ -455,11 +545,32 @@ export function presetGeometrySvgPath(
     case "bordercallout3":
       return `M ${P(0, 0, w, h)} L ${P(1, 0, w, h)} L ${P(1, 1, w, h)} L ${P(0.45, 1, w, h)} L ${P(0, 0.55, w, h)} Z`;
 
-    // ── 括号 ──────────────────────────────────────────────────
     case "leftbrace":
-      return `M ${P(0.6, 0, w, h)} C ${P(0.2, 0, w, h)} ${P(0.2, 0.2, w, h)} ${P(0.2, 0.3, w, h)} L ${P(0.2, 0.4, w, h)} C ${P(0.2, 0.5, w, h)} ${P(0, 0.5, w, h)} ${P(0.2, 0.5, w, h)} C ${P(0.2, 0.5, w, h)} ${P(0.2, 0.5, w, h)} ${P(0.2, 0.6, w, h)} L ${P(0.2, 0.7, w, h)} C ${P(0.2, 0.8, w, h)} ${P(0.2, 1, w, h)} ${P(0.6, 1, w, h)} L ${P(0.4, 1, w, h)} C ${P(0.1, 1, w, h)} ${P(0.1, 0.8, w, h)} ${P(0.1, 0.7, w, h)} L ${P(0.1, 0.6, w, h)} C ${P(0.1, 0.5, w, h)} ${P(0, 0.5, w, h)} ${P(0.1, 0.4, w, h)} L ${P(0.1, 0.3, w, h)} C ${P(0.1, 0.2, w, h)} ${P(0.1, 0, w, h)} ${P(0.4, 0, w, h)} Z`;
-    case "rightbrace":
-      return `M ${P(0.4, 0, w, h)} C ${P(0.8, 0, w, h)} ${P(0.8, 0.2, w, h)} ${P(0.8, 0.3, w, h)} L ${P(0.8, 0.4, w, h)} C ${P(0.8, 0.5, w, h)} ${P(1, 0.5, w, h)} ${P(0.8, 0.5, w, h)} C ${P(0.8, 0.5, w, h)} ${P(0.8, 0.5, w, h)} ${P(0.8, 0.6, w, h)} L ${P(0.8, 0.7, w, h)} C ${P(0.8, 0.8, w, h)} ${P(0.8, 1, w, h)} ${P(0.4, 1, w, h)} L ${P(0.6, 1, w, h)} C ${P(0.9, 1, w, h)} ${P(0.9, 0.8, w, h)} ${P(0.9, 0.7, w, h)} L ${P(0.9, 0.6, w, h)} C ${P(0.9, 0.5, w, h)} ${P(1, 0.5, w, h)} ${P(0.9, 0.4, w, h)} L ${P(0.9, 0.3, w, h)} C ${P(0.9, 0.2, w, h)} ${P(0.9, 0, w, h)} ${P(0.6, 0, w, h)} Z`;
+    case "rightbrace": {
+      const a2 = clampAdj(adj(adjust, "adj2", 50000), 0, 100000);
+      const ss = Math.min(w, h);
+      const a1 = clampAdj(
+        adj(adjust, "adj1", 8333),
+        0,
+        (Math.min(100000 - a2, a2) / 2) * (h / ss),
+      );
+      const y1 = (ss * a1) / 100000;
+      const y3 = (h * a2) / 100000;
+      const hc = w / 2;
+      const tipX = key === "leftbrace" ? w : 0;
+      const midX = key === "leftbrace" ? 0 : w;
+      const c = (sx: number, sy: number, cx: number, cy: number, ex: number, ey: number) =>
+        `C ${P(sx, sy, w, h)} ${P(cx, cy, w, h)} ${P(ex, ey, w, h)}`;
+      return [
+        `M ${P(tipX / w, 1, w, h)}`,
+        c(tipX / w, 1 - y1 / h, hc / w, 1 - y1 / h, hc / w, 1 - (2 * y1) / h),
+        `L ${P(hc / w, (y3 + y1) / h, w, h)}`,
+        c(hc / w, y3 / h, hc / w, y3 / h, midX / w, y3 / h),
+        c(hc / w, y3 / h, hc / w, y3 / h, hc / w, (y3 - y1) / h),
+        `L ${P(hc / w, y1 / h, w, h)}`,
+        c(hc / w, y1 / h, hc / w, 0, tipX / w, 0),
+      ].join(" ");
+    }
     case "leftbracket":
       return `M ${P(0.6, 0, w, h)} L ${P(0.3, 0, w, h)} L ${P(0.3, 1, w, h)} L ${P(0.6, 1, w, h)} L ${P(0.6, 0.9, w, h)} L ${P(0.4, 0.9, w, h)} L ${P(0.4, 0.1, w, h)} L ${P(0.6, 0.1, w, h)} Z`;
     case "rightbracket":
@@ -474,8 +585,15 @@ export function presetGeometrySvgPath(
       return `${RECT} ${`M ${P(0.08, 0.08, w, h)} L ${P(0.08, 0.92, w, h)} L ${P(0.92, 0.92, w, h)} L ${P(0.92, 0.08, w, h)} Z`}`;
     case "halfframe":
       return `M ${P(0, 0, w, h)} L ${P(0.8, 0, w, h)} L ${P(0.8, 0.08, w, h)} L ${P(0.08, 0.08, w, h)} L ${P(0.08, 0.92, w, h)} L ${P(0.8, 0.92, w, h)} L ${P(0.8, 1, w, h)} L ${P(0, 1, w, h)} Z`;
-    case "corner":
-      return `M ${P(0, 0, w, h)} L ${P(1, 0, w, h)} L ${P(1, 0.2, w, h)} L ${P(0.2, 0.2, w, h)} L ${P(0.2, 1, w, h)} L ${P(0, 1, w, h)} Z`;
+    case "corner": {
+      // OOXML：adj1/adj2 分别沿竖臂/横臂相对短边 ss 计量。
+      const ss = Math.min(w, h);
+      const a1 = clampAdj(adj(adjust, "adj1", 50000), 0, (100000 * h) / ss);
+      const a2 = clampAdj(adj(adjust, "adj2", 50000), 0, (100000 * w) / ss);
+      const x1 = (ss * a2) / 100000;
+      const y1 = h - (ss * a1) / 100000;
+      return `M ${P(0, 0, w, h)} L ${P(x1 / w, 0, w, h)} L ${P(x1 / w, y1 / h, w, h)} L ${P(1, y1 / h, w, h)} L ${P(1, 1, w, h)} L ${P(0, 1, w, h)} Z`;
+    }
     case "foldedcorner":
       return `M ${P(0, 0, w, h)} L ${P(0.8, 0, w, h)} L ${P(1, 0.2, w, h)} L ${P(1, 1, w, h)} L ${P(0, 1, w, h)} Z ${P(0.8, 0, w, h)} L ${P(0.8, 0.2, w, h)} L ${P(1, 0.2, w, h)}`;
     case "plaque":
