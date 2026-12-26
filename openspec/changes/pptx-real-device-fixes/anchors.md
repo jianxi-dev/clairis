@@ -1,7 +1,7 @@
 # 验收锚点 — pptx-real-device-fixes
 
 > 本 change 由用户 2026-12-24 / 2026-12-25（含第二轮、第三轮复测）真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的源码事实（2026-12-24 / 2026-12-25）、用户真机反馈与显式设计决策（design.md D1–D19）。断言含具体期望值与来源。
-> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）；R-22 对应 2026-12-26 第五轮复测修正（连接符原始 adj / marker / dash、EMF POLYPOLYGON16、duotone 线性 shade）。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
+> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）；R-22 对应 2026-12-26 第五轮复测修正（连接符原始 adj / marker / dash、EMF POLYPOLYGON16、duotone 线性 shade）；R-23 对应 2026-12-26 正文页点击选中态需求对账后实施。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
 
 ## R-1 pptx 内嵌图片在桌面端可见（对应 spec：pptx 内嵌图片在桌面端可见）
 
@@ -240,3 +240,15 @@
 | A-22.3 | exact | EMF POLYPOLYGON16 解析 | `emf.rs` 的 91 POLYPOLYGON16 与 90 POLYPOLYLINE16 SHALL 按 MS-EMF：跳 16 字节 rclBounds、读 cPolygons/cPoints、读 counts[cPolygons]、按 count 读 POINTL16（sum(counts) ≤ cPoints）；image221 转出 30 polygon + 3 polyline、坐标 0..64×0..52、仅 #4672C4/#FFFFFF/#C8C8C8（显示器+支架+键盘，不再出现白三角垃圾多边形） | 实测:`/tmp/emf_svg/image221.svg`（viewBox 2.25 2.00 61.50 49.25）；截图页 57 两台紫色显示器；Rust 单测；决策:D23 | 
 | A-22.4 | exact | duotone shade 线性光 | `a:duotone` 端点颜色的 `shade val` SHALL 按线性光乘 `(1 - val/100000)`（仅 duotone 路径，不动通用 `apply_color_mods`）：accent6 #00AE79 → #00855B（WPS 目标 #00855C），accent2 #906DE5 → #6642C0，第二色 white #FFFFFF；前端 sRGB 表滤镜后渲染约 #6EBAA2（WPS 采样 #6CBC9C） | 实测:模型 slide57 duotone=[#6642C0,#FFFFFF]×2+[#00855B,#FFFFFF]×9；截图页 57 绿箭头颜色对齐 WPS；Rust 单测更新；决策:D23 | 
 | A-22.5 | state-machine | 其余回归 | 通用 shape 颜色 `shade`（slide10 lnRef 80000 / slide52 lnRef 50000）SHALL 保持既有行为；EMF 222..226 转换正常；既有 e2e/单测通过 | 实测:cargo 1368 passed；vitest 4252 passed；e2e round4 4/4 + 回归 10/10 + 全文件 24/4 基线；决策:D23 | 
+
+
+## R-23 pptx 正文页点击选中 + 缩略图联动 + 画布阴影选中态（D26）
+
+正文任意页点击即选中（不滚动正文）；缩略图高亮同步并滚入缩略图栏可见区（已可见不跳）；无 scroll-spy；选中视觉为画布中性柔影 + 主题 accent 色晕，无 outline/线框、页码不参与；缩略图选中样式不变。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-23.1 | exact | 正文点击选中且不滚正文 | 点击任意结构化/文本回退 slide section SHALL 更新 activeIndex / presentIndex（工具条「第 x / N 页」、`data-slide-active`、`.pptx-slide-active`），SHALL NOT 触发正文 scrollIntoView（`pendingScrollRef=null`）；点击媒体/OLE 按钮仍执行原动作并冒泡选中该页；正文滚动 SHALL NOT 改变选中（无 scroll-spy） | 实测:DOM/Playwright（3 页夹具点击第 2 页：toolbar 第 2 / 3 页、active index=1、正文 scroll 0→0、scrollIntoView 未调用）；单测 + e2e；决策:D26 |
+| A-23.2 | exact | 缩略图联动与 rail 自动滚入视野 | 选中页变更 SHALL 同步缩略图 `.is-active` / `aria-current="true"`；缩略图 rail（`.pptx-thumbnails`）SHALL 仅在选中缩略图不可见时调整自身 scrollTop 使其以 nearest 语义可见（已可见时不动），SHALL NOT 滚动外层页面；缩略图点击仍走 goToSlide 滚正文到该页 | 实测:12 页 rail 探针（选第 11 页 scrollTop=611、thumb 落入可见区；点已可见第 10 张 scrollTop 保持 611）；单测 + e2e；决策:D26 |
+| A-23.3 | exact | 选中视觉=画布阴影（无框/不含页码） | `.pptx-slide-active` section SHALL `outline:none` 且无 box-shadow/背景；选中效果 SHALL 只落在 `.pptx-slide-active .pptx-slide-canvas`：`box-shadow: 0 0.375rem 1.25rem color-mix(in srgb, var(--app-text) 14%, transparent), 0 0.5rem 1.75rem color-mix(in srgb, var(--app-accent) 28%, transparent)`（token-only，过渡 160ms）；`.pptx-slide-number` SHALL 保持普通样式（无 outline/shadow）；未选中画布保持基础单层阴影；缩略图 `.is-active` 样式不变 | 实测:DOM computed（section outline none/boxShadow none；canvas 双层 color(srgb…) 14%/28%；number outline none/shadow none；未选中 base 12%）；截图 /tmp/shots6/selection.png；单测 + e2e；决策:D26 |
+| A-23.4 | state-machine | 初始与既有导航 | 初始第 1 页选中；键盘翻页/上一页/下一页/缩略图点击/演示模式行为不变；文本回退页可点击选中（仅状态、无阴影） | 实测:既有单测/ e2e 全绿；决策:D26 |

@@ -692,6 +692,40 @@
           "source": "实测:cargo 1368 passed；vitest 4252 passed；e2e round4 4/4 + 回归 10/10 + 全文件 24/4 基线；决策:D23"
         }
       ]
+    },
+    {
+      "id": "R-23",
+      "text": "pptx 正文页点击选中 + 缩略图联动 + 画布阴影选中态（D26）",
+      "anchors": [
+        {
+          "id": "A-23.1",
+          "claim": "正文点击选中且不滚正文",
+          "kind": "exact",
+          "assert": "点击任意结构化/文本回退 slide section SHALL 更新 activeIndex / presentIndex（工具条「第 x / N 页」、`data-slide-active`、`.pptx-slide-active`），SHALL NOT 触发正文 scrollIntoView（`pendingScrollRef=null`）；点击媒体/OLE 按钮仍执行原动作并冒泡选中该页；正文滚动 SHALL NOT 改变选中（无 scroll-spy）",
+          "source": "实测:DOM/Playwright（3 页夹具点击第 2 页：toolbar 第 2 / 3 页、active index=1、正文 scroll 0→0、scrollIntoView 未调用）；单测 + e2e；决策:D26"
+        },
+        {
+          "id": "A-23.2",
+          "claim": "缩略图联动与 rail 自动滚入视野",
+          "kind": "exact",
+          "assert": "选中页变更 SHALL 同步缩略图 `.is-active` / `aria-current=\"true\"`；缩略图 rail（`.pptx-thumbnails`）SHALL 仅在选中缩略图不可见时调整自身 scrollTop 使其以 nearest 语义可见（已可见时不动），SHALL NOT 滚动外层页面；缩略图点击仍走 goToSlide 滚正文到该页",
+          "source": "实测:12 页 rail 探针（选第 11 页 scrollTop=611、thumb 落入可见区；点已可见第 10 张 scrollTop 保持 611）；单测 + e2e；决策:D26"
+        },
+        {
+          "id": "A-23.3",
+          "claim": "选中视觉=画布阴影（无框/不含页码）",
+          "kind": "exact",
+          "assert": "`.pptx-slide-active` section SHALL `outline:none` 且无 box-shadow/背景；选中效果 SHALL 只落在 `.pptx-slide-active .pptx-slide-canvas`：`box-shadow: 0 0.375rem 1.25rem color-mix(in srgb, var(--app-text) 14%, transparent), 0 0.5rem 1.75rem color-mix(in srgb, var(--app-accent) 28%, transparent)`（token-only，过渡 160ms）；`.pptx-slide-number` SHALL 保持普通样式（无 outline/shadow）；未选中画布保持基础单层阴影；缩略图 `.is-active` 样式不变",
+          "source": "实测:DOM computed（section outline none/boxShadow none；canvas 双层 color(srgb…) 14%/28%；number outline none/shadow none；未选中 base 12%）；截图 /tmp/shots6/selection.png；单测 + e2e；决策:D26"
+        },
+        {
+          "id": "A-23.4",
+          "claim": "初始与既有导航",
+          "kind": "state-machine",
+          "assert": "初始第 1 页选中；键盘翻页/上一页/下一页/缩略图点击/演示模式行为不变；文本回退页可点击选中（仅状态、无阴影）",
+          "source": "实测:既有单测/ e2e 全绿；决策:D26"
+        }
+      ]
     }
   ]
 }

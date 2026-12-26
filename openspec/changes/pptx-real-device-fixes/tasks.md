@@ -287,3 +287,12 @@
 - [x] 25.4 验证：tsc 0 / eslint 0 / vitest 311 files 4252 passed（docxStream 并行 flake 单跑 24/24，单独全量全绿）/ cargo lib 1368 passed / e2e 新回归 10/10 + 全文件 24 passed 4 基线 / 机检 css+tokens+interaction 0；截图页 52/57 与 WPS 对齐（虚线框、箭头、绕行、紫色显示器、绿箭头发色）
 
 **2026-12-26 第五轮复测验证记录**：页 52 现在与 WPS 一致（公文交换左箭头 18pt、长绕行 x=195/覆盖 4.544h、负 adj1 折到 x=310、7.5pt 箭头、sysDash 外框）；页 57 两台显示器图标正常 + 绿箭头约 #6EBAA2（WPS #6CBC9C）。已知限制延续（OLE Visio 卡片；duotone/EMF 近似）。选中态交互按用户要求先需求对账后实施。
+
+## 26. 正文页点击选中态 + 缩略图联动 + 画布阴影（2026-12-26 需求对账后实施，D26）
+
+**视觉锚点**: ledger:pptx 正文页选中态（修订 2）
+
+- [x] 26.1 正文点击选中：StructuredSlide / 文本回退 section onClick → `selectSlide(i)`（更新 activeIndex/presentIndex/diagnostics，不写 pendingScrollRef 不滚正文）；媒体/OLE 点击仍执行并冒泡选中；无 scroll-spy；初始第 1 页与键盘/上下页/演示不变（A-23.1/A-23.4）
+- [x] 26.2 缩略图联动：`.is-active`/`aria-current` 同步；`thumbRailRef`+`thumbRefs` effect 仅当选中缩略图不可见时调整 rail.scrollTop（nearest、已可见不跳），不滚外层；缩略图点击仍 goToSlide 滚正文；缩略图样式不变（A-23.2）
+- [x] 26.3 选中视觉：`.pptx-slide-active{outline:none}`；阴影仅落 `.pptx-slide-active .pptx-slide-canvas`（`app-text 14%` 6px/20px + `app-accent 28%` 8px/28px，160ms）；页码不参与；未选中画布保持基础阴影（A-23.3；decisions.md 追加「修订 2」）
+- [x] 26.4 测试与验证：PptxViewer 单测（正文点击不滚/缩略图滚正文/媒体点击/文本回退/rail 已可见不跳）78 passed；e2e round4 新增 4 条（点击选中+缩略图同步、阴影计算值、rail 自动滚动及不跳、缩略图点击滚正文）共 8/8；刻解析测（toolbar 第 2 / 3 页、body scroll 0→0、section outline none、canvas 双层阴影、number 无样式、thumb scrollTop=611）；截图 /tmp/shots6/selection.png；vitest 311 files / 4256 passed；tsc 0 / eslint 0 error

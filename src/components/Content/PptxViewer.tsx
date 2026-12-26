@@ -1402,14 +1402,12 @@ function OleNode({
           role: "button" as const,
           tabIndex: 0,
           "aria-label": "用外部应用打开 OLE 对象",
-          onClick: (e: React.MouseEvent) => {
-            e.stopPropagation();
+          onClick: () => {
             onOpenOle?.(ole);
           },
           onKeyDown: (e: React.KeyboardEvent) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
-              e.stopPropagation();
               onOpenOle?.(ole);
             }
           },
@@ -1472,14 +1470,12 @@ function ShapeNode({
         tabIndex: 0,
         title: shape.mediaKind === "audio" ? "点击播放音频" : "点击播放视频",
         "data-pptx-media": "true",
-        onClick: (e: React.MouseEvent) => {
-          e.stopPropagation();
+        onClick: () => {
           onOpenMedia?.(shape);
         },
         onKeyDown: (e: React.KeyboardEvent) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            e.stopPropagation();
             onOpenMedia?.(shape);
           }
         },
@@ -2228,6 +2224,7 @@ function StructuredSlide({
   slide,
   index,
   active,
+  onSelect,
   onOpenMedia,
   onOpenOle,
   slideRef,
@@ -2236,6 +2233,7 @@ function StructuredSlide({
   slide: PptxSlide;
   index: number;
   active: boolean;
+  onSelect?: (index: number) => void;
   onOpenMedia?: (shape: PptxShape) => void;
   onOpenOle?: (ole: PptxOle) => void;
   slideRef: (node: HTMLElement | null) => void;
@@ -2249,6 +2247,7 @@ function StructuredSlide({
       ref={slideRef}
       data-slide-index={index}
       data-slide-active={active ? "true" : undefined}
+      onClick={() => onSelect?.(index)}
     >
       <div className="pptx-slide-number" aria-hidden="true">
         {index + 1}
@@ -2507,6 +2506,8 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
   const pendingScrollRef = useRef<number | null>(null);
   const locateTimerRef = useRef<number | null>(null);
   const slideRefs = useRef<Map<number, HTMLElement>>(new Map());
+  const thumbRailRef = useRef<HTMLElement | null>(null);
+  const thumbRefs = useRef<Map<number, HTMLElement>>(new Map());
   const fullscreenGuardRef = useRef<ReturnType<
     typeof createWindowFullscreenGuard
   > | null>(null);
@@ -2597,6 +2598,45 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     },
     [slides.length],
   );
+
+  // 正文页点击选中：只更新 activeIndex / presentIndex，不写 pendingScrollRef，
+  // 因此既有的 activeIndex effect 不会触发 scrollIntoView（正文不滚动）。
+  const selectSlide = useCallback(
+    (next: number) => {
+      const bounded = Math.max(0, Math.min(slides.length - 1, next));
+      pendingScrollRef.current = null;
+      setActiveIndex(bounded);
+      setPresentIndex(bounded);
+      setDiagnosticsOpen(false);
+    },
+    [slides.length],
+  );
+
+  // 缩略图 rail 自动滚动：activeIndex / showThumbs 变化时，把当前选中的缩略图
+  // 滚进 rail 可见区（nearest 语义，已可见则不动）。只改 rail 自身 scrollTop，
+  // 不触外层 body / .pptx-slides 滚动。
+  useEffect(() => {
+    if (!showThumbs) return;
+    const rail = thumbRailRef.current;
+    const thumb = thumbRefs.current.get(activeIndex);
+    if (!rail || !thumb) return;
+    const railRect = rail.getBoundingClientRect();
+    const thumbRect = thumb.getBoundingClientRect();
+    // 已完全可见（含容差）→ 不动，避免无谓跳动。
+    const tolerance = 1;
+    if (
+      thumbRect.top >= railRect.top - tolerance &&
+      thumbRect.bottom <= railRect.bottom + tolerance
+    ) {
+      return;
+    }
+    const delta =
+      thumbRect.top < railRect.top
+        ? thumbRect.top - railRect.top
+        : thumbRect.bottom - railRect.bottom;
+    const top = rail.scrollTop + delta;
+    rail.scrollTo({ top, behavior: "smooth" });
+  }, [activeIndex, showThumbs]);
 
   const syncWindowFullscreen = useCallback((on: boolean) => {
     if (!isTauriEnv()) return;
@@ -3035,6 +3075,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                 className="pptx-thumbnails"
                 data-testid="pptx-thumbnails"
                 aria-label="幻灯片缩略图"
+                ref={thumbRailRef}
               >
                 {slides.map((s, i) => (
                   <button
@@ -3045,6 +3086,10 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     aria-label={`第 ${i + 1} 页`}
                     aria-current={i === activeIndex ? "true" : undefined}
                     onClick={() => goToSlide(i)}
+                    ref={(node) => {
+                      if (node) thumbRefs.current.set(i, node);
+                      else thumbRefs.current.delete(i);
+                    }}
                   >
                     <span className="pptx-thumbnail-canvas">
                       {hasStructuredSlide(s) ? (
@@ -3076,6 +3121,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     slide={slide}
                     index={i}
                     active={i === activeIndex}
+                    onSelect={selectSlide}
                     onOpenMedia={openMedia}
                     onOpenOle={openOle}
                     imageSrcMap={imageSrcMap}
@@ -3086,9 +3132,12 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                   />
                 ) : (
                   <section
-                    className="pptx-slide pptx-slide-text"
+                    className={`pptx-slide pptx-slide-text${i === activeIndex ? " pptx-slide-active" : ""}`}
                     key={i}
                     data-testid="pptx-slide"
+                    data-slide-index={i}
+                    data-slide-active={i === activeIndex ? "true" : undefined}
+                    onClick={() => selectSlide(i)}
                     ref={(node) => {
                       if (node) slideRefs.current.set(i, node);
                       else slideRefs.current.delete(i);

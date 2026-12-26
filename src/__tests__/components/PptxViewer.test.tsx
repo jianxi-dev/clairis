@@ -27,6 +27,10 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  delete (
+    HTMLElement.prototype as unknown as { scrollIntoView?: unknown }
+  ).scrollIntoView;
 });
 
 describe("PptxViewer 只读渲染", () => {
@@ -2629,5 +2633,201 @@ describe("PptxViewer 连接符 / 表格段距 / 硬换行（round-4 真机修复
     expect(paras).toHaveLength(2);
     expect(paras[0].textContent).toBe("2）人员密级");
     expect(paras[1].textContent).toBe("3）人员密级可访问的文件密级范围");
+  });
+});
+
+describe("PptxViewer 正文页点击选中 / 缩略图联动", () => {
+  const CLICK_SLIDES: PptxSlide[] = [
+    {
+      title: "第一页",
+      blocks: [],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 4_000_000,
+          h: 1_000_000,
+          paragraphs: [{ runs: [{ text: "第一页正文", size: 14 }] }],
+        },
+      ],
+    },
+    {
+      title: "第二页",
+      blocks: [],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 4_000_000,
+          h: 1_000_000,
+          paragraphs: [{ runs: [{ text: "第二页正文", size: 14 }] }],
+        },
+      ],
+    },
+    {
+      title: "第三页",
+      blocks: [],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 4_000_000,
+          h: 1_000_000,
+          paragraphs: [{ runs: [{ text: "第三页正文", size: 14 }] }],
+        },
+      ],
+    },
+  ];
+
+  it("点击正文页 section 选中该页：页码 / data-slide-active / 缩略图同步，且不滚正文", async () => {
+    invokeMock.mockResolvedValue(CLICK_SLIDES);
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/click.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide"]'),
+      ).toHaveLength(3);
+    });
+
+    const sections = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>('[data-testid="pptx-slide"]'),
+      );
+    expect(sections()[0].dataset.slideActive).toBe("true");
+    expect(sections()[1].dataset.slideActive).toBeUndefined();
+
+    sections()[1].click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 3 页");
+    });
+    expect(sections()[0].dataset.slideActive).toBeUndefined();
+    expect(sections()[1].dataset.slideActive).toBe("true");
+    expect(sections()[1].classList.contains("pptx-slide-active")).toBe(true);
+
+    const thumbs = container.querySelectorAll<HTMLElement>(
+      '[data-testid="pptx-thumbnail"]',
+    );
+    expect(thumbs[0].classList.contains("is-active")).toBe(false);
+    expect(thumbs[1].classList.contains("is-active")).toBe(true);
+    expect(thumbs[1].getAttribute("aria-current")).toBe("true");
+
+    // 点击选中不得触发正文 scrollIntoView（无 scroll-spy / 不跳页）。
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("点击缩略图仍走 goToSlide：选中并滚正文到目标页", async () => {
+    invokeMock.mockResolvedValue(CLICK_SLIDES);
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/click.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-thumbnail"]'),
+      ).toHaveLength(3);
+    });
+    const thumbs = container.querySelectorAll<HTMLElement>(
+      '[data-testid="pptx-thumbnail"]',
+    );
+    thumbs[2].click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 3 / 3 页");
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.instances[0]).toBe(
+      container.querySelectorAll<HTMLElement>('[data-testid="pptx-slide"]')[2],
+    );
+  });
+
+  it("点击媒体按钮：仍触发 open media，同时选中所在页", async () => {
+    const mediaSlide: PptxSlide = {
+      title: "媒体页",
+      blocks: [],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "image",
+          x: 0,
+          y: 0,
+          w: 914_400,
+          h: 914_400,
+          image: "data:image/png;base64,iVBORw0KGgo=",
+          href: "开箱即用场景.wmv",
+          linkAction: "ppaction://hlinkfile",
+        },
+      ],
+    };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document")
+        return Promise.resolve([CLICK_SLIDES[0], mediaSlide]);
+      if (cmd === "resolve_pptx_media")
+        return Promise.resolve("/Users/test/开箱即用场景.wmv");
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const received: string[] = [];
+    const onOpen = (e: Event) =>
+      received.push((e as CustomEvent<string>).detail);
+    window.addEventListener("open-document-path", onOpen);
+    try {
+      const { container, getByTestId } = render(
+        <PptxViewer filePath="/tmp/click-media.pptx" />,
+      );
+      await waitFor(() =>
+        expect(container.querySelector("[data-pptx-media]")).not.toBeNull(),
+      );
+      (container.querySelector("[data-pptx-media]") as HTMLElement).click();
+      await waitFor(() =>
+        expect(received).toContain("/Users/test/开箱即用场景.wmv"),
+      );
+      await waitFor(() => {
+        expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 2 页");
+      });
+      const sections = container.querySelectorAll<HTMLElement>(
+        '[data-testid="pptx-slide"]',
+      );
+      expect(sections[1].dataset.slideActive).toBe("true");
+    } finally {
+      window.removeEventListener("open-document-path", onOpen);
+    }
+  });
+
+  it("文本回退页点击选中：data-slide-active 与页码同步", async () => {
+    invokeMock.mockResolvedValue([
+      { title: "文本页一", blocks: ["正文一"] },
+      { title: "文本页二", blocks: ["正文二"] },
+    ]);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/click-text.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide"]'),
+      ).toHaveLength(2);
+    });
+    const sections = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>('[data-testid="pptx-slide"]'),
+      );
+    expect(sections()[0].dataset.slideActive).toBe("true");
+    sections()[1].click();
+    await waitFor(() => {
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 2 页");
+    });
+    expect(sections()[1].dataset.slideActive).toBe("true");
+    expect(sections()[1].classList.contains("pptx-slide-active")).toBe(true);
   });
 });

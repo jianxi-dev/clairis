@@ -414,3 +414,204 @@ test.describe("pptx 第 4 轮 DOM 实测", () => {
     await expect(page.getByTestId("pptx-block")).toHaveCount(0);
   });
 });
+
+const SELECT_SLIDES = Array.from({ length: 12 }, (_, i) => ({
+  title: `第 ${i + 1} 页`,
+  blocks: [],
+  width: SLIDE_W,
+  height: SLIDE_H,
+  background: "#FFFFFF",
+  shapes: [
+    {
+      kind: "shape",
+      shapeId: 100 + i,
+      geom: "rect",
+      x: 0,
+      y: 0,
+      w: 6_000_000,
+      h: 1_200_000,
+      fill: { type: "solid", color: "#4472C4" },
+      paragraphs: [{ runs: [{ text: `正文 ${i + 1}`, size: 18 }] }],
+    },
+  ],
+}));
+
+test.describe("pptx 正文页点击选中 / 缩略图联动", () => {
+  test("点击正文页选中：页码 / data-slide-active / 缩略图同步，正文不滚", async ({
+    page,
+  }) => {
+    await boot(page, SELECT_SLIDES.slice(0, 3), "/Users/test/sel-3.pptx");
+    await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(3);
+
+    // 用 page.mouse.click 点第 2 页画布：locator.click 会先 scrollIntoViewIfNeeded
+    // （Playwright 行为），干扰「app 是否主动滚正文」的判定。
+    const box = await page
+      .locator('[data-slide-index="1"] .pptx-slide-canvas')
+      .boundingBox();
+    const before = await page.locator(".pptx-slides").evaluate(
+      (el) => el.scrollTop,
+    );
+    await page.mouse.click(box!.x + box!.width / 2, box!.y + 20);
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 3 页");
+    await expect(page.locator('[data-slide-active="true"]')).toHaveCount(1);
+    await expect(page.locator('[data-slide-active="true"]')).toHaveAttribute(
+      "data-slide-index",
+      "1",
+    );
+    await expect(
+      page.locator('[data-testid="pptx-thumbnail"].is-active'),
+    ).toHaveCount(1);
+    await expect(page.locator('[data-testid="pptx-thumbnail"]').nth(1)).toHaveClass(
+      /is-active/,
+    );
+    await expect(
+      page.locator('[data-testid="pptx-thumbnail"]').nth(1),
+    ).toHaveAttribute("aria-current", "true");
+
+    // 点击选中不得滚动正文：.pptx-slides scrollTop 保持不变。
+    await page.waitForTimeout(300);
+    const after = await page.locator(".pptx-slides").evaluate(
+      (el) => el.scrollTop,
+    );
+    expect(after).toBe(before);
+  });
+
+  test("选中视觉：section 无 outline/阴影，画布双层软阴影，页码不受影响", async ({
+    page,
+  }) => {
+    await boot(page, SELECT_SLIDES.slice(0, 3), "/Users/test/sel-visual.pptx");
+    await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(3);
+
+    const section = page.locator('[data-slide-active="true"]');
+    const sectionStyle = await section.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        boxShadow: cs.boxShadow,
+      };
+    });
+    expect(sectionStyle.outlineStyle).toBe("none");
+    expect(sectionStyle.boxShadow).toBe("none");
+
+    const canvasShadow = await page
+      .locator('[data-slide-active="true"] .pptx-slide-canvas')
+      .evaluate((el) => getComputedStyle(el).boxShadow);
+    expect(canvasShadow).not.toBe("none");
+    // 两层阴影（中性墨 + accent 光晕）。
+    expect(canvasShadow.match(/rgba?\(|color\(srgb/g)?.length).toBeGreaterThan(1);
+
+    const unselectedShadow = await page
+      .locator('[data-slide-index="1"] .pptx-slide-canvas')
+      .evaluate((el) => getComputedStyle(el).boxShadow);
+    expect(unselectedShadow).not.toBe("none");
+    expect(canvasShadow).not.toBe(unselectedShadow);
+
+    // 页码不被选中态波及：无 outline / 无阴影。
+    const numberStyle = await page
+      .locator('[data-slide-active="true"] .pptx-slide-number')
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { outlineStyle: cs.outlineStyle, boxShadow: cs.boxShadow };
+      });
+    expect(numberStyle.outlineStyle).toBe("none");
+    expect(numberStyle.boxShadow).toBe("none");
+  });
+
+  test("缩略图 rail 自动滚动：选中页滚进可见区，已可见不跳", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 500 });
+    await boot(page, SELECT_SLIDES, "/Users/test/sel-rail.pptx");
+    await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(12);
+
+    const rail = page.getByTestId("pptx-thumbnails");
+    const railBox = await rail.boundingBox();
+    expect(railBox).not.toBeNull();
+    const railHeight = railBox!.height;
+
+    // 点击正文第 11 页 → rail 应滚动使该缩略图可见。
+    await page.locator('[data-slide-index="10"] .pptx-slide-canvas').click();
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText(
+      "第 11 / 12 页",
+    );
+    await page.waitForTimeout(500);
+
+    const visible = await page.evaluate(() => {
+      const railEl = document.querySelector(".pptx-thumbnails");
+      const active = document.querySelector(".pptx-thumbnail.is-active");
+      if (!railEl || !active) return null;
+      const r = railEl.getBoundingClientRect();
+      const a = active.getBoundingClientRect();
+      return {
+        railTop: r.top,
+        railBottom: r.bottom,
+        railHeight: r.height,
+        thumbTop: a.top,
+        thumbBottom: a.bottom,
+        scrollTop: railEl.scrollTop,
+      };
+    });
+    expect(visible).not.toBeNull();
+    expect(visible!.thumbTop).toBeGreaterThanOrEqual(visible!.railTop - 1);
+    expect(visible!.thumbBottom).toBeLessThanOrEqual(visible!.railBottom + 1);
+    // rail 确实发生了滚动（否则第 11 页在 500px 视口里不可能可见）。
+    expect(visible!.scrollTop).toBeGreaterThan(0);
+
+    const beforeStable = visible!.scrollTop;
+    await page.locator('[data-testid="pptx-thumbnail"]').nth(9).click();
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText(
+      "第 10 / 12 页",
+    );
+    await page.waitForTimeout(400);
+    const afterStable = await page
+      .locator(".pptx-thumbnails")
+      .evaluate((el) => el.scrollTop);
+    expect(afterStable).toBe(beforeStable);
+
+    // 滚回第 1 页后其缩略图必须落在 rail 可见区内（scrollTop 可能因 smooth
+    // 动画未归零，故断言可见性）。
+    await page.locator('[data-slide-index="0"] .pptx-slide-canvas').click();
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText(
+      "第 1 / 12 页",
+    );
+    await page.waitForTimeout(600);
+    const topVisible = await page.evaluate(() => {
+      const railEl = document.querySelector(".pptx-thumbnails");
+      const active = document.querySelector(".pptx-thumbnail.is-active");
+      if (!railEl || !active) return null;
+      const r = railEl.getBoundingClientRect();
+      const a = active.getBoundingClientRect();
+      return {
+        railTop: r.top,
+        railBottom: r.bottom,
+        thumbTop: a.top,
+        thumbBottom: a.bottom,
+        scrollTop: railEl.scrollTop,
+      };
+    });
+    expect(topVisible).not.toBeNull();
+    expect(topVisible!.thumbTop).toBeGreaterThanOrEqual(topVisible!.railTop - 1);
+    expect(topVisible!.thumbBottom).toBeLessThanOrEqual(
+      topVisible!.railBottom + 1,
+    );
+  });
+
+  test("点击缩略图仍滚正文并选中", async ({ page }) => {
+    await boot(page, SELECT_SLIDES.slice(0, 3), "/Users/test/sel-thumb.pptx");
+    await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(3);
+
+    await page.locator('[data-testid="pptx-thumbnail"]').nth(2).click();
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 3 / 3 页");
+    await expect(page.locator('[data-slide-active="true"]')).toHaveAttribute(
+      "data-slide-index",
+      "2",
+    );
+    // 缩略图点击走 goToSlide → 正文滚动。
+    await page.waitForTimeout(500);
+    const scrolled = await page.locator(".pptx-slides").evaluate(
+      (el) => el.scrollTop,
+    );
+    expect(scrolled).toBeGreaterThan(0);
+  });
+});
