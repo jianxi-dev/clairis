@@ -26,6 +26,7 @@ import {
   resolveRelativeToDoc,
   mediaUrlToPath,
   mediaKindOf,
+  stripAngleWrappers,
 } from "../../lib/mediaUrl";
 import {
   clampWidth,
@@ -38,13 +39,8 @@ import { openImageMaximize } from "../../editors/decorations/imageLightbox";
 import { buildResizeHandles } from "../../editors/decorations/resizeHandles";
 import { registerPreviewMediaHandleLayer } from "./previewMediaSelection";
 import { anchorFromGrid, clampPreviewSize } from "../../lib/previewAnchor";
-import {
-  mountExcalidrawReadonly,
-  resolveExcalidrawTheme,
-  type ExcalidrawReadonlyTheme,
-} from "./ExcalidrawReadonlyView";
-import type { ExcalidrawScene } from "./excalidrawTypes";
-import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
+import { renderExcalidrawEmbedBody } from "./excalidrawEmbedBody";
+import { isExcalidrawMarkdownContent } from "../../lib/excalidrawContent";
 import {
   isCapabilityEnabled,
   subscribeCapability,
@@ -594,6 +590,21 @@ async function hydratePreviewEmbeds(
         { path: readPath },
       );
       if (!host.isConnected) return;
+      // 裸 `.md` 可能是 Obsidian 白板（1.3 / D4）：内容嗅探命中则改挂内嵌白板
+      // （与普通 md 内嵌同一条读盘结果，不重复读）。
+      if (
+        isBareMarkdownPath(embedPath) &&
+        isExcalidrawMarkdownContent(res.content)
+      ) {
+        host.classList.remove("preview-embed-md");
+        host.classList.add("preview-embed-excalidraw");
+        const loading = document.createElement("div");
+        loading.className = "cm-embed-loading";
+        loading.textContent = "正在加载白板…";
+        host.replaceChildren(loading);
+        renderExcalidrawEmbedBody(host, loading, readPath);
+        continue;
+      }
       host.innerHTML = renderMarkdown(res.content, {
         resolveMedia: (href) =>
           resolveDocMediaHref(href, res.path ?? absolute ?? docPath),
@@ -604,10 +615,16 @@ async function hydratePreviewEmbeds(
   }
 }
 
+/** 引用是否为裸 `.md`（非 `.excalidraw.md`）——可能按内容嗅探为白板。 */
+function isBareMarkdownPath(path: string): boolean {
+  const clean = stripAngleWrappers(path).split(/[?#]/)[0].toLowerCase();
+  return clean.endsWith(".md") && !clean.endsWith(".excalidraw.md");
+}
+
 /**
- * 预览态内嵌白板（excalidraw-editor-2 1.1）：读受控静态场景 → 挂官方只读视图
- * （与页签预览、编辑态内嵌同一组件）+ 块内「编辑白板」入口。读不到出可读回退，
- * 不留空白白板块。
+ * 预览态内嵌白板（excalidraw-editor-2 1.1；1.7 收口到共享渲染）：读受控静态
+ * 场景 → 挂官方只读视图（与页签预览、编辑态内嵌同一组件）+ 块内「编辑白板」
+ * 入口。读不到出可读回退，不留空白白板块。
  */
 async function hydratePreviewExcalidrawEmbeds(
   root: HTMLElement,
@@ -632,44 +649,11 @@ async function hydratePreviewExcalidrawEmbeds(
       ? resolveRelativeToDoc(localPath, docPath ?? "")
       : null;
     const readPath = absolute ?? embedPath;
-    try {
-      const scene = await invoke<ExcalidrawScene>("read_excalidraw_document", {
-        path: readPath,
-      });
-      if (!host.isConnected) return;
-      const themePref = useEditorStore.getState().config.theme ?? "system";
-      const theme: ExcalidrawReadonlyTheme = resolveExcalidrawTheme(
-        themePref,
-        window.matchMedia("(prefers-color-scheme: dark)"),
-      );
-      const canvas = document.createElement("div");
-      canvas.className = "preview-embed-excalidraw-canvas";
-      host.replaceChildren(canvas);
-      const unmount = mountExcalidrawReadonly(canvas, scene, theme);
-      const observer = new MutationObserver(() => {
-        if (!host.isConnected) {
-          observer.disconnect();
-          unmount();
-        }
-      });
-      observer.observe(root, { childList: true, subtree: true });
-      const entry = document.createElement("button");
-      entry.type = "button";
-      entry.className = "preview-embed-excalidraw-edit";
-      entry.dataset.testid = "preview-embed-excalidraw-edit";
-      entry.textContent = "编辑白板";
-      entry.addEventListener("click", () => {
-        window.dispatchEvent(
-          new CustomEvent("open-excalidraw-edit", {
-            detail: { path: readPath, edit: true },
-          }),
-        );
-      });
-      host.appendChild(entry);
-    } catch (e) {
-      if (host.isConnected)
-        host.textContent = excalidrawErrorMessage(e, "无法读取白板");
-    }
+    const loading = document.createElement("div");
+    loading.className = "cm-embed-loading";
+    loading.textContent = "正在加载白板…";
+    host.replaceChildren(loading);
+    renderExcalidrawEmbedBody(host, loading, readPath);
   }
 }
 

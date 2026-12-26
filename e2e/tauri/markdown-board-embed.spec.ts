@@ -1,12 +1,15 @@
 import { test, expect, type Page } from "@playwright/test";
 
 /**
- * Markdown 内嵌只读白板（excalidraw-editor-2 1.1：改官方只读渲染）。
+ * Markdown 内嵌只读白板（excalidraw-editor-2 1.1：改官方只读渲染；1.7：修「无法读取白板」）。
  *
  * 断言（功能语言）：
  * - `![白板](demo.excalidraw)` 的 md 打开：内嵌官方只读画布出现；
  * - 点「编辑白板」：编辑器画布出现；退出编辑后内嵌块无残留；
  * - `![白板](demo.excalidraw.md)` 同样内嵌渲染；
+ * - 相对引用（含空格 / 中文 / 子目录）在编辑态与预览态都解析到文档目录并显示；
+ * - 裸 `.md` 的 Obsidian 白板引用：按内容嗅探显示白板；普通 `.md` 仍内嵌文档；
+ * - `.excalidraw.svg` 图片容器引用：内嵌白板；
  * - 引用不存在的文件：出可读回退提示，无空白白板块。
  */
 
@@ -70,9 +73,14 @@ function installProbe(page: Page) {
   return state;
 }
 
-async function openDoc(page: Page, doc: string) {
+async function openDoc(
+  page: Page,
+  doc: string,
+  mode: "edit" | "preview" = "edit",
+  docPath: string = DOC_PATH,
+) {
   await page.evaluate(
-    ([docPath, d]) => {
+    ([p, d]) => {
       const w = window as unknown as Record<string, unknown>;
       (
         w as {
@@ -82,18 +90,43 @@ async function openDoc(page: Page, doc: string) {
             title: string,
           ) => void;
         }
-      ).__biaoyue_openFile__?.(docPath, d, "embed.md");
+      ).__biaoyue_openFile__?.(p, d, "embed.md");
     },
-    [DOC_PATH, doc] as const,
+    [docPath, doc] as const,
   );
-  await page.evaluate(() => {
+  await page.evaluate((m) => {
     (
       window as unknown as {
-        __biaoyue_store__: { getState: () => { setEditorMode: (m: string) => void } };
+        __biaoyue_store__: { getState: () => { setEditorMode: (x: string) => void } };
       }
-    ).__biaoyue_store__.getState().setEditorMode("edit");
-  });
-  await page.waitForTimeout(300);
+    ).__biaoyue_store__.getState().setEditorMode(m);
+  }, mode);
+  await page.waitForTimeout(400);
+}
+
+/** 生成一份 Obsidian 裸 `.md` 白板磁盘文本（compressed-json 折行）。 */
+async function bareMdBoardText(page: Page, scene: unknown): Promise<string> {
+  return page.evaluate((s) => {
+    const sceneText = JSON.stringify(s);
+    const LZ = (window as unknown as { LZString: { compressToBase64(x: string): string } })
+      .LZString;
+    const compact = LZ.compressToBase64(sceneText);
+    const parts: string[] = [];
+    for (let i = 0; i < compact.length; i += 256)
+      parts.push(compact.slice(i, i + 256));
+    return [
+      "---",
+      "excalidraw-plugin: parsed",
+      "tags: [excalidraw]",
+      "---",
+      "",
+      "## Drawing",
+      "```compressed-json",
+      parts.join("\n\n"),
+      "```",
+      "%%",
+    ].join("\n");
+  }, scene);
 }
 
 /** 注入白板磁盘：原生 .excalidraw 与 .excalidraw.md 各一份。 */
@@ -214,6 +247,138 @@ test("引用不存在的白板：可读回退、无空白白板块", async ({ pa
   await expect(widget.locator(".cm-embed-fallback")).toHaveCount(1);
   await expect(widget.locator(".cm-embed-fallback")).not.toHaveText("");
   // 无空白白板块：没有只读画布，也没有「编辑白板」入口。
+  await expect(widget.locator(".excalidraw canvas")).toHaveCount(0);
+  await expect(widget.getByTestId("embed-excalidraw-edit")).toHaveCount(0);
+});
+
+test("相对引用（含空格 / 中文 / 子目录）：编辑态与预览态都解析到文档目录", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  const sceneJson = JSON.stringify(SCENE);
+  await page.evaluate((json) => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__biaoyue_excalidraw_disk_map__ = {
+      "/Users/test/我的 白板.excalidraw": json,
+      "/Users/test/boards/demo.excalidraw": json,
+    };
+  }, sceneJson);
+
+  // 编辑态：含空格的中文文件名（尖括号引用）。
+  await openDoc(page, "![白板](<我的 白板.excalidraw>)\n", "edit");
+  const editWidget = page.locator(
+    '.cm-embed-widget[data-embed-kind="excalidraw"]',
+  );
+  await expect(editWidget).toHaveCount(1);
+  await expect(
+    editWidget.locator(".excalidraw canvas").first(),
+  ).toBeVisible({ timeout: 15000 });
+
+  // 预览态：子目录相对引用（画布已挂载；预览容器高度由 CSS 决定，故断言画布
+  // 存在且非零宽，不用 toBeVisible 的高度条件）。
+  await openDoc(page, "![白板](boards/demo.excalidraw)\n", "preview");
+  const previewHost = page.locator(".preview-embed-excalidraw");
+  await expect(previewHost).toHaveCount(1);
+  await expect(previewHost.locator(".excalidraw canvas").first()).toBeAttached();
+  await expect(previewHost.getByTestId("embed-excalidraw-edit")).toHaveCount(1);
+});
+
+test("裸 .md 白板引用：按内容嗅探显示白板；普通 .md 仍内嵌文档", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  const board = await bareMdBoardText(page, SCENE);
+  await page.evaluate(
+    ([text]) => {
+      const w = window as unknown as Record<string, unknown>;
+      w.__biaoyue_excalidraw_disk_map__ = {
+        "/Users/test/思考致富.md": text,
+      };
+      w.__biaoyue_disk_contents__ = {
+        "/Users/test/note.md": "# 内嵌标题\n\n正文",
+      };
+    },
+    [board] as const,
+  );
+
+  // 编辑态：裸 .md 白板 → 内嵌官方只读画布（画布已挂载；官方引擎按容器
+  // 尺寸计算画布高度，headless 下可能为 0，故断言画布存在 + 编辑入口）。
+  await openDoc(page, "![白板](思考致富.md)\n", "edit");
+  const widget = page.locator('.cm-embed-widget[data-embed-kind="md"]');
+  await expect(widget).toHaveCount(1);
+  await expect(widget.locator(".excalidraw canvas").first()).toBeAttached();
+  await expect(widget.getByTestId("embed-excalidraw-edit")).toHaveCount(1);
+
+  // 预览态：裸 .md 白板 → 内嵌官方只读画布（画布已挂载；官方引擎按容器
+  // 尺寸计算画布高度，headless 下可能为 0，故断言画布存在 + 编辑入口）。
+  await openDoc(page, "![白板](思考致富.md)\n", "preview");
+  const previewHost = page.locator(".preview-embed-excalidraw");
+  await expect(previewHost).toHaveCount(1);
+  await expect(previewHost.locator(".excalidraw canvas").first()).toBeAttached();
+  await expect(previewHost.getByTestId("embed-excalidraw-edit")).toHaveCount(1);
+
+  // 普通 .md：仍内嵌 Markdown 文档（标题可见），不出白板。
+  await openDoc(page, "![笔记](note.md)\n", "edit");
+  const mdWidget = page.locator('.cm-embed-widget[data-embed-kind="md"]');
+  await expect(mdWidget).toHaveCount(1);
+  await expect(mdWidget.locator("h1")).toHaveCount(1);
+  await expect(mdWidget.locator(".excalidraw canvas")).toHaveCount(0);
+});
+
+test("内嵌 .excalidraw.svg：图片容器引用显示白板", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  const svg = await page.evaluate((s) => {
+    const w = window as unknown as {
+      __biaoyue_excalidraw_svg_sample__: (scene: string) => string;
+    };
+    return w.__biaoyue_excalidraw_svg_sample__(s);
+  }, JSON.stringify(SCENE));
+  await page.evaluate(
+    ([text]) => {
+      const w = window as unknown as Record<string, unknown>;
+      w.__biaoyue_excalidraw_disk_map__ = {
+        "/Users/test/demo.excalidraw.svg": text,
+      };
+    },
+    [svg] as const,
+  );
+
+  await openDoc(page, "![白板](demo.excalidraw.svg)\n", "edit");
+  const widget = page.locator('.cm-embed-widget[data-embed-kind="excalidraw"]');
+  await expect(widget).toHaveCount(1);
+  await expect(
+    widget.locator(".excalidraw canvas").first(),
+  ).toBeVisible({ timeout: 15000 });
+});
+
+test("引用未登记的路径：可读回退（不回落默认场景）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  // 注入别的路径：当前引用路径未登记 → 与真实 Rust 的「文件不存在」同口径。
+  await page.evaluate(
+    ([json]) => {
+      const w = window as unknown as Record<string, unknown>;
+      w.__biaoyue_excalidraw_disk_map__ = {
+        "/Users/test/别的.excalidraw": json,
+      };
+    },
+    [JSON.stringify(SCENE)] as const,
+  );
+
+  await openDoc(page, "![白板](不存在.excalidraw)\n", "edit");
+  const widget = page.locator('.cm-embed-widget[data-embed-kind="excalidraw"]');
+  await expect(widget).toHaveCount(1);
+  const fallback = widget.locator(".cm-embed-fallback");
+  await expect(fallback).toHaveCount(1);
+  await expect(fallback).toContainText("无法读取");
+  // 不回落默认场景：无画布、无编辑入口。
   await expect(widget.locator(".excalidraw canvas")).toHaveCount(0);
   await expect(widget.getByTestId("embed-excalidraw-edit")).toHaveCount(0);
 });

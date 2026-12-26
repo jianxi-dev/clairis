@@ -7122,18 +7122,31 @@ async function mockInvoke(cmd, args) {
     }
     // 按路径注入磁盘（excalidraw-editor 2.4）：Markdown 内嵌引用的白板文件各自
     // 有内容时用它，缺省回落全局 __biaoyue_excalidraw_disk__。
+    // 只有显式登记过该路径（diskMap 命中，或 __biaoyue_excalidraw_fail__ 命中）
+    // 才视为「已知文件」；未登记路径按文件不存在拒（与真实 Rust 同口径），
+    // 否则「引用不存在的白板」会被默认场景静默伪装成一张白板。
     var diskMap = wDoc.__biaoyue_excalidraw_disk_map__;
     var diskText;
+    var hasDiskEntry = false;
+    var diskFromMap = false;
     if (
       diskMap &&
       Object.prototype.hasOwnProperty.call(diskMap, args.path) &&
       typeof diskMap[args.path] === "string"
     ) {
       diskText = diskMap[args.path];
-    } else if (typeof wDoc.__biaoyue_excalidraw_disk__ === "string") {
+      hasDiskEntry = true;
+      diskFromMap = true;
+    } else if (
+      typeof wDoc.__biaoyue_excalidraw_disk__ === "string" &&
+      !diskMap
+    ) {
       diskText = wDoc.__biaoyue_excalidraw_disk__;
+      hasDiskEntry = true;
     }
-    if (typeof diskText === "string") {
+    // 按路径注入过磁盘却读不出有效场景：与真实 Rust 同口径拒为可读错误，
+    // 不再回落默认场景（否则「文件不存在 / 损坏」被静默伪装成一张白板）。
+    if (hasDiskEntry && typeof diskText === "string") {
       // `.excalidraw.md`：先解码 Drawing 块再映射为受控节点；缺块 / 损坏一律拒为
       // 可读错误（不回退默认场景，避免白屏掩盖错误态），并区分缺块与解码失败。
       if (excalidrawMdContainer(args.path, diskText)) {
@@ -7170,6 +7183,21 @@ async function mockInvoke(cmd, args) {
       }
       var mappedScene = excalidrawSceneFromSource(diskText);
       if (mappedScene) return mappedScene;
+      // 磁盘内容不是有效 excalidraw 场景：按路径注入的（diskMap）拒为可读错误
+      // （与 Rust 同口径，避免「文件不存在 / 损坏」被静默伪装成一张白板）；
+      // 全局 __biaoyue_excalidraw_disk__ 是页签查看器的默认夹具，保持回落默认
+      // 场景（既有 e2e 依赖）。
+      if (diskFromMap) {
+        return Promise.reject(
+          "不是有效的 Excalidraw 画布（缺少 type \"excalidraw\" 或 elements 数组）",
+        );
+      }
+    } else if (diskMap && typeof diskMap === "object") {
+      // 已按路径注入磁盘（内嵌引用场景）但该路径未登记：与真实 Rust 的
+      // 「文件不存在」同口径拒为可读错误，不再回落默认场景。
+      return Promise.reject(
+        "无法读取 Excalidraw 画布：文件不存在或无法访问（" + args.path + "）",
+      );
     }
     return {
       elements: [
@@ -7509,6 +7537,22 @@ async function mockInvoke(cmd, args) {
       return Promise.reject(
         new Error("mock open_file_direct 失败: " + args.path),
       );
+    }
+    // 内嵌白板嗅探（1.7 / D9）：裸 `.md` 引用先读内容判断是否 Obsidian 白板。
+    // 按路径注入的 excalidraw 磁盘映射优先于通用占位内容，否则普通 md 占位
+    // （「文件内容。」）会让白板嗅探永远落空。
+    var excalidrawDiskMap = window.__biaoyue_excalidraw_disk_map__;
+    if (
+      excalidrawDiskMap &&
+      Object.prototype.hasOwnProperty.call(excalidrawDiskMap, args.path) &&
+      typeof excalidrawDiskMap[args.path] === "string"
+    ) {
+      var boardText = excalidrawDiskMap[args.path];
+      return {
+        content: boardText,
+        path: args.path,
+        file_size: boardText.length,
+      };
     }
     // 「重新加载」用例按路径注入磁盘内容（__biaoyue_disk_contents__）；
     // 测试可在打开页签后改写该映射，模拟「磁盘内容已被外部修改」。
