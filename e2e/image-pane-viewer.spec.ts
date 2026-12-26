@@ -45,6 +45,11 @@ async function openStandaloneImage(page: Page): Promise<void> {
   });
 }
 
+/**
+ * #3248：读 **sizer**（wrapperRef）布局盒 —— `image-preview-img` 现在是 content
+ * 层的子节点，`img.offsetWidth` 是 1× 基准宽（不随缩放变），不能再用。
+ * 视觉尺寸（含 content 层 transform）用 `getBoundingClientRect`。
+ */
 async function readImgBox(page: Page): Promise<{
   width: number;
   height: number;
@@ -54,10 +59,38 @@ async function readImgBox(page: Page): Promise<{
     const img = document.querySelector(
       '[data-testid="image-preview-img"]',
     ) as HTMLImageElement;
+    const sizer = img.closest(
+      '[data-testid="image-preview-content"]',
+    )?.parentElement as HTMLElement;
     return {
-      width: img.offsetWidth,
-      height: img.offsetHeight,
+      width: sizer.offsetWidth,
+      height: sizer.offsetHeight,
       transform: img.style.transform,
+    };
+  });
+}
+
+/** content 层（#3248 transform-only）：布局宽恒 1× 基准，视觉宽含 scale。 */
+async function readContentBox(page: Page): Promise<{
+  layoutW: number;
+  layoutH: number;
+  visualW: number;
+  visualH: number;
+  transform: string;
+  willChange: string;
+}> {
+  return page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-content"]',
+    ) as HTMLElement;
+    const r = el.getBoundingClientRect();
+    return {
+      layoutW: el.offsetWidth,
+      layoutH: el.offsetHeight,
+      visualW: r.width,
+      visualH: r.height,
+      transform: el.style.transform,
+      willChange: el.style.willChange,
     };
   });
 }
@@ -119,6 +152,39 @@ function sampleImgFrames(
         else requestAnimationFrame(() => setTimeout(tick, ms));
       }),
     [frames, step, timeoutMs] as const,
+  );
+}
+
+/** #3248：逐帧采样 sizer 布局宽 + content 层 transform（提交帧判定）。 */
+function sampleSizerFrames(
+  page: Page,
+  frames: number,
+  timeoutMs = 16,
+): Promise<Array<{ width: number; transform: string }>> {
+  return page.evaluate(
+    ([n, ms]) =>
+      new Promise((resolve) => {
+        const img = document.querySelector(
+          '[data-testid="image-preview-img"]',
+        ) as HTMLImageElement;
+        const sizer = img.closest(
+          '[data-testid="image-preview-content"]',
+        )?.parentElement as HTMLElement;
+        const content = img.closest(
+          '[data-testid="image-preview-content"]',
+        ) as HTMLElement;
+        const out: Array<{ width: number; transform: string }> = [];
+        const tick = (): void => {
+          out.push({
+            width: sizer.offsetWidth,
+            transform: content.style.transform,
+          });
+          if (out.length < n) setTimeout(tick, ms);
+          else resolve(out);
+        };
+        setTimeout(tick, ms);
+      }),
+    [frames, timeoutMs] as const,
   );
 }
 
@@ -282,8 +348,9 @@ test("双击复位：100% + 0°", async ({ page }) => {
 
   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
   await expect.poll(() => readScale(page)).toBe(1);
+  // #3248：rotation=0 时不再写 rotate()（避免常驻合成层），故 transform 为空。
   const after = await readImgBox(page);
-  expect(after.transform).toBe("rotate(0deg)");
+  expect(after.transform).toBe("");
   await page.screenshot({ path: path.join(ART, "05-reset.png") });
 });
 
@@ -313,55 +380,70 @@ test("旋转 90° 后布局盒交换宽高且四边可达", async ({ page }) => 
   await page.screenshot({ path: path.join(ART, "06-rotated.png") });
 });
 
-test("捏合：gesturechange 期间布局宽高不变、仅 transform 变化", async ({
+test("捏合：gesturechange 期间布局宽高不变、仅 content 层 transform 变化", async ({
   page,
 }) => {
   await openStandaloneImage(page);
   const base = await readImgBox(page);
+  const baseContent = await readContentBox(page);
   await dispatchGesture(page, "gesturestart", 1);
   await dispatchGesture(page, "gesturechange", 1.5);
   await page.waitForTimeout(50);
   const during = await readImgBox(page);
+  const duringContent = await readContentBox(page);
+  // sizer 布局不变；content 层布局宽恒 1× 基准，视觉宽已放大。
   expect(during.width).toBe(base.width);
   expect(during.height).toBe(base.height);
-  expect(during.transform).toContain("scale(1.5)");
+  expect(duringContent.layoutW).toBe(baseContent.layoutW);
+  expect(duringContent.visualW).toBeGreaterThan(baseContent.visualW);
+  expect(duringContent.transform).toContain("scale(1.5)");
   await page.screenshot({ path: path.join(ART, "08-pinch-during.png") });
 });
 
-test("捏合：起始倍率 ≠ 1 时预览写相对因子、不二次放大", async ({ page }) => {
+test("捏合：起始倍率 ≠ 1 时预览写绝对 targetScale、不二次放大", async ({
+  page,
+}) => {
   await openStandaloneImage(page);
   const base = await readImgBox(page);
-  // 按钮路径先放大到 >1（1.1² ≈ 1.21），布局已按该倍率撑开。
+  // 按钮路径先放大到 >1（1.1² ≈ 1.21），sizer 已按该倍率撑开。
   await page.getByTestId("image-view-zoom-in").click();
   await page.getByTestId("image-view-zoom-in").click();
   await expect.poll(() => readScale(page)).toBeGreaterThan(1);
   const startScale = await readScale(page);
   const startBox = await readImgBox(page);
+  const startContent = await readContentBox(page);
 
   await dispatchGesture(page, "gesturestart", 1);
   await dispatchGesture(page, "gesturechange", 1.5);
   await page.waitForTimeout(50);
   const during = await readImgBox(page);
-  // 布局宽高不变，transform 是相对当前布局的因子（≈1.5），不是绝对倍率。
+  const duringContent = await readContentBox(page);
+  // sizer 布局宽高不变；content 层布局宽不变，transform 是绝对倍率（≈start×1.5）。
   expect(during.width).toBe(startBox.width);
   expect(during.height).toBe(startBox.height);
-  const factor = Number(/scale\(([^)]+)\)/.exec(during.transform)?.[1] ?? "0");
-  expect(Math.abs(factor - 1.5)).toBeLessThanOrEqual(0.01);
+  expect(duringContent.layoutW).toBe(startContent.layoutW);
+  const absolute = Number(
+    /scale\(([^)]+)\)/.exec(duringContent.transform)?.[1] ?? "0",
+  );
+  expect(Math.abs(absolute - startScale * 1.5)).toBeLessThan(0.02);
 
   await dispatchGesture(page, "gestureend", 1.5);
   const finalScale = await readScale(page);
   expect(
     Math.abs(finalScale - startScale * 1.5) / (startScale * 1.5),
   ).toBeLessThan(0.01);
-  // 布局宽 = baseW × 最终倍率（offsetWidth 不含 transform）。
+  // sizer 布局宽 = baseW × 最终倍率（offsetWidth 不含 transform）。
   const after = await readImgBox(page);
   expect(Math.abs(after.width - base.width * finalScale)).toBeLessThanOrEqual(
     base.width * 0.01,
   );
-  expect(after.transform).not.toContain("scale");
+  const afterContent = await readContentBox(page);
+  expect(afterContent.transform).toBe(`scale(${finalScale})`);
 });
 
-test("捏合：gestureend 提交最终宽高并清除临时 transform", async ({ page }) => {
+test("捏合：gestureend 提交最终宽高，content 层 transform = scale(final)", async ({
+  page,
+}) => {
   await openStandaloneImage(page);
   const base = await readImgBox(page);
   await dispatchGesture(page, "gesturestart", 1);
@@ -370,7 +452,8 @@ test("捏合：gestureend 提交最终宽高并清除临时 transform", async ({
   await expect.poll(() => readScale(page)).toBeCloseTo(1.5, 2);
   const after = await readImgBox(page);
   expect(Math.abs(after.width - base.width * 1.5)).toBeLessThanOrEqual(1);
-  expect(after.transform).not.toContain("scale");
+  const content = await readContentBox(page);
+  expect(content.transform).toBe("scale(1.5)");
   await page.screenshot({ path: path.join(ART, "09-pinch-end.png") });
 });
 
@@ -379,25 +462,25 @@ test("捏合：预览与提交一致夹取到 400% / 25%", async ({ page }) => {
   await dispatchGesture(page, "gesturestart", 1);
   await dispatchGesture(page, "gesturechange", 9);
   await page.waitForTimeout(50);
-  const preview = await readImgBox(page);
-  // transform 是相对当前布局的因子：绝对倍率 4 夹取后除以起始倍率 1。
+  const preview = await readContentBox(page);
+  // 绝对倍率夹到 4。
   expect(preview.transform).toContain("scale(4)");
   await dispatchGesture(page, "gestureend", 9);
   await expect.poll(() => readScale(page)).toBe(4);
-  const max = await readImgBox(page);
-  expect(max.transform).not.toContain("scale");
+  const max = await readContentBox(page);
+  expect(max.transform).toBe("scale(4)");
 
   // gesturestart.scale 恒为 1（真机语义），绝对倍率 = 手势开始时倍率 × change.scale；
-  // 起始倍率 4，绝对倍率夹到 0.25 → 相对因子 0.25 / 4。
+  // 起始倍率 4，绝对倍率夹到 0.25。
   await dispatchGesture(page, "gesturestart", 1);
   await dispatchGesture(page, "gesturechange", 0.0625);
   await page.waitForTimeout(50);
-  const low = await readImgBox(page);
-  expect(low.transform).toContain("scale(0.0625)");
+  const low = await readContentBox(page);
+  expect(low.transform).toContain("scale(0.25)");
   await dispatchGesture(page, "gestureend", 0.0625);
   await expect.poll(() => readScale(page)).toBe(0.25);
-  const min = await readImgBox(page);
-  expect(min.transform).not.toContain("scale");
+  const min = await readContentBox(page);
+  expect(min.transform).toBe("scale(0.25)");
 });
 
 test("捏合：旋转状态下提交用 rotatedSize 交换宽高", async ({ page }) => {
@@ -590,9 +673,10 @@ test("#2163 点击百分比读数即复位：100% + 0°", async ({ page }) => {
 
   await page.getByTestId("image-view-scale").click();
   await expect.poll(() => readScale(page)).toBe(1);
+  // #3248：rotation=0 时不写 rotate()，img 行内 transform 为空。
   await expect
     .poll(async () => (await readImgBox(page)).transform)
-    .toBe("rotate(0deg)");
+    .toBe("");
 });
 
 test("右键菜单保留四项", async ({ page }) => {
@@ -962,62 +1046,123 @@ test("#2124 捏合提交后中心偏差 ≤1px", async ({ page }) => {
  * 修复后清 transform 移入 useLayoutEffect（绘制前），与新布局同帧落地。
  */
 
-test("#2129 捏合提交：首帧即最终布局，无「先旧后新」中间帧", async ({
+test("#2129/#3248 捏合提交：首帧即最终布局，无「先旧后新」中间帧", async ({
   page,
 }) => {
   await openStandaloneImage(page);
   const base = await readImgBox(page);
   await dispatchGesture(page, "gesturestart", 1);
   await dispatchGesture(page, "gesturechange", 1.5);
-  // 手势期间：布局宽不变，视觉靠 transform 撑大。
+  // 手势期间：sizer 布局宽不变，视觉靠 content 层 transform 撑大。
   const during = await readImgBox(page);
+  const duringContent = await readContentBox(page);
   expect(during.width).toBe(base.width);
-  expect(during.transform).toContain("scale(1.5)");
+  expect(duringContent.transform).toContain("scale(1.5)");
 
   // 在 gestureend 的同一帧内开始采样，抓「旧布局 + 已清 transform」的中间帧。
-  const framesPromise = sampleImgFrames(page, 6, "timeout", 16);
+  // #3248：采样 sizer 布局宽（提交后即 base×1.5）与 content 层 transform。
+  const framesPromise = sampleSizerFrames(page, 6, 16);
   await dispatchGesture(page, "gestureend", 1.5);
   const frames = await framesPromise;
 
   const expected = base.width * 1.5;
   for (const f of frames) {
     expect(Math.abs(f.width - expected)).toBeLessThanOrEqual(1);
-    expect(f.transform).not.toContain("scale");
+    expect(f.transform).toBe("scale(1.5)");
   }
   await expect.poll(() => readScale(page)).toBeCloseTo(1.5, 2);
   await page.screenshot({ path: path.join(ART, "29-pinch-commit-frames.png") });
 });
 
-test("#2129 捏合期间才开 will-change，结束后移除", async ({ page }) => {
+test("#3248 捏合手势阻断冒泡：document 冒泡监听器不得收到（防连带缩放 excalidraw）", async ({
+  page,
+}) => {
   await openStandaloneImage(page);
-  // Chromium 会忽略 will-change 的计算值，故断言类名（CSS 规则的唯一来源）。
-  const pinchingClassOf = (): Promise<string> =>
+  // 仿 Excalidraw：document 冒泡阶段监听 gesture*（不检查 target）。
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__gestureSpy = { start: 0, change: 0, end: 0 };
+    const map: Array<[string, string]> = [
+      ["gesturestart", "start"],
+      ["gesturechange", "change"],
+      ["gestureend", "end"],
+    ];
+    for (const [t, k] of map) {
+      document.addEventListener(t, () => {
+        (w.__gestureSpy as { [k: string]: number })[k] += 1;
+      });
+    }
+  });
+
+  // 在图片上派发：查看器捕获处理 → stopPropagation → 冒泡监听器不得收到。
+  await page.evaluate(() => {
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLElement;
+    for (const t of ["gesturestart", "gesturechange", "gestureend"]) {
+      const e = new Event(t, { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "scale", { value: 1.5 });
+      img.dispatchEvent(e);
+    }
+  });
+  await page.waitForTimeout(50);
+  const onImg = await page.evaluate(
+    () => (window as unknown as { __gestureSpy: Record<string, number> }).__gestureSpy,
+  );
+  expect(onImg.start).toBe(0);
+  expect(onImg.change).toBe(0);
+  expect(onImg.end).toBe(0);
+
+  // 在查看器外（body）派发：冒泡监听器必须收到（证明 spy 有效、不是恒真）。
+  await page.evaluate(() => {
+    for (const t of ["gesturestart", "gesturechange", "gestureend"]) {
+      document.body.dispatchEvent(
+        new Event(t, { bubbles: true, cancelable: true }),
+      );
+    }
+  });
+  await page.waitForTimeout(50);
+  const outside = await page.evaluate(
+    () => (window as unknown as { __gestureSpy: Record<string, number> }).__gestureSpy,
+  );
+  expect(outside.start).toBe(1);
+  expect(outside.change).toBe(1);
+  expect(outside.end).toBe(1);
+});
+
+test("#3248 content 层常驻 will-change: transform（行内样式）", async ({
+  page,
+}) => {
+  await openStandaloneImage(page);
+  // Chromium 会忽略 will-change 的计算值，故断言行内样式（唯一可靠来源）。
+  const willChangeOf = (): Promise<string> =>
     page.evaluate(
       () =>
         (
           document.querySelector(
-            '[data-testid="image-preview-img"]',
-          ) as HTMLImageElement
-        ).className,
+            '[data-testid="image-preview-content"]',
+          ) as HTMLElement
+        ).style.willChange,
     );
-  expect(await pinchingClassOf()).toBe("");
+  // #3248：content 层常驻 will-change（不再「捏合期间才开」——旧规则已删）。
+  expect(await willChangeOf()).toBe("transform");
 
   await dispatchGesture(page, "gesturestart", 1);
   await dispatchGesture(page, "gesturechange", 1.5);
-  expect(await pinchingClassOf()).toBe("is-pinching");
+  expect(await willChangeOf()).toBe("transform");
 
   await dispatchGesture(page, "gestureend", 1.5);
   await expect.poll(() => readScale(page)).toBeCloseTo(1.5, 2);
-  await expect.poll(pinchingClassOf).toBe("");
+  expect(await willChangeOf()).toBe("transform");
 });
 
 test("#2129 滚轮三连发同一帧合并：倍率 1.1³ 且滚动不二次抖动", async ({
   page,
 }) => {
   await openStandaloneImage(page);
-  // #3215：k=0.0005 后每格 1.127，7 格 ≈2.31×（仍 >2 溢出、且离上限 4 有
-  // 余量），使合并后的 ×1.25 不被 4× 上限截断，断言 start×1.25 成立。
-  await zoomToOverflow(page, 7);
+  // #3248：k=0.0007 后每格 exp(0.168)≈1.183，5 格 ≈2.32×（>2 溢出、离上限 4
+  // 有余量），使合并后的 ×1.25 不被 4× 上限截断，断言 start×1.25 成立。
+  await zoomToOverflow(page, 5);
   await page.evaluate(
     () =>
       new Promise((r) =>
@@ -1337,7 +1482,10 @@ test("按钮切图：路径/标题更新、缩放/旋转复位", async ({ page }
     .poll(async () => (await readTabState(page)).title)
     .toBe("pic-2.png");
   await expect.poll(() => readScale(page)).toBe(1);
-  await expect.poll(async () => (await readImgBox(page)).transform).toBe("");
+  // #3248：切图复位后 content 层 transform = scale(1)（sizer 从不写 transform）。
+  await expect
+    .poll(async () => (await readContentBox(page)).transform)
+    .toBe("scale(1)");
 });
 
 test("→ 切下一张、← 上一张；↑/↓ 仍平移", async ({ page }) => {
@@ -1463,7 +1611,9 @@ test("切图后（已放大/旋转/滚动）全部归零", async ({ page }) => {
     .poll(async () => (await readTabState(page)).path)
     .toBe("/Users/test/pic-2.png");
   await expect.poll(() => readScale(page)).toBe(1);
-  await expect.poll(async () => (await readImgBox(page)).transform).toBe("");
+  await expect
+    .poll(async () => (await readContentBox(page)).transform)
+    .toBe("scale(1)");
   const after = await readScroll(page);
   expect(after.scrollLeft).toBe(0);
   expect(after.scrollTop).toBe(0);
@@ -1708,11 +1858,16 @@ test("单图目录隐藏缩略图按钮", async ({ page }) => {
  */
 
 async function readFullscreenImgWidth(page: Page): Promise<number> {
+  // #3248：缩放走 content 层 transform；图像宽度 = sizer 布局宽（base×scale），
+  // img.offsetWidth 是 content 层 1× 基准宽、不随缩放变，不能再用。
   return page.evaluate(() => {
     const img = document.querySelector(
       '[data-testid="image-preview-img"]',
     ) as HTMLImageElement;
-    return img.offsetWidth;
+    const sizer = img.closest(
+      '[data-testid="image-preview-content"]',
+    )?.parentElement as HTMLElement;
+    return sizer.offsetWidth;
   });
 }
 
@@ -1962,6 +2117,42 @@ test("#2155 全屏内：单击缩略图切图且保持全屏；点背景关抽�
   await page.mouse.click(2, 2);
   await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(0);
   expect((await readFullscreenState(page)).active).toBe(true);
+});
+
+test("#3248 缩略图抽屉打开时顶部热区可命中（不被抽屉遮挡）", async ({
+  page,
+}) => {
+  await openImageInDir(page, "pic-1.png", IMG);
+  await page.getByTestId("image-view-thumbs").click();
+  await expect(page.getByTestId("image-thumb-drawer")).toHaveCount(1);
+
+  // 抽屉 zIndex 4 < controls 5；顶部中心最上层元素应属 controls/热区。
+  const hit = await page.evaluate(() => {
+    const viewer = document.querySelector(
+      '[data-testid="image-preview"]',
+    ) as HTMLElement;
+    const vr = viewer.getBoundingClientRect();
+    const el = document.elementFromPoint(vr.left + vr.width / 2, vr.top + 4);
+    if (!el) return { found: false, inDrawer: false, inControls: false };
+    return {
+      found: true,
+      inDrawer: !!el.closest('[data-testid="image-thumb-drawer"]'),
+      inControls: !!el.closest('[data-testid="image-viewer-controls"]'),
+    };
+  });
+  expect(hit.found).toBe(true);
+  expect(hit.inDrawer).toBe(false);
+  expect(hit.inControls).toBe(true);
+
+  // 热区 hover → 工具条出现（证明热区真的能收到指针）。
+  // 先移开指针并 blur 刚点的「缩略图」按钮（:focus-within 会保持工具条可见）。
+  const bar = page.locator(".image-viewer-bar");
+  await page.mouse.move(2, 2);
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  await expect(bar).toHaveCSS("opacity", "0");
+  const hzBox = (await page.getByTestId("image-viewer-hotzone").boundingBox())!;
+  await page.mouse.move(hzBox.x + hzBox.width / 2, hzBox.y + 2);
+  await expect(bar).toHaveCSS("opacity", "0.9");
 });
 
 test("#2155 尺寸 240：抽屉高 > 40vh、滑块在视口内、网格可滚", async ({

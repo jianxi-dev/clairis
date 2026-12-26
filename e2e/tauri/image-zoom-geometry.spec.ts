@@ -89,6 +89,7 @@ async function openImage(page: Page, fileName: string): Promise<void> {
   }, fileName);
 }
 
+/** sizer（wrapperRef）布局矩形：`[style*="max-content"] > div:last-child`。 */
 async function wrapperRect(
   page: Page,
 ): Promise<{ x: number; y: number; w: number; h: number }> {
@@ -96,12 +97,64 @@ async function wrapperRect(
     const el = document.querySelector(
       '[data-testid="image-preview-scroll"] [style*="max-content"] > div:last-child',
     ) as HTMLElement | null;
-    const box =
-      el ??
-      (document.querySelector('[data-testid="image-preview-img"]')
-        ?.parentElement as HTMLElement | null);
-    const r = (box as HTMLElement).getBoundingClientRect();
+    const r = (el as HTMLElement).getBoundingClientRect();
     return { x: r.x, y: r.y, w: r.width, h: r.height };
+  });
+}
+
+/**
+ * 内容层视觉矩形（含 content 层 transform）——预览期位移发生在 content 层，
+ * sizer 布局矩形不含 transform，不能用来比对预览/提交一致性（#3248）。
+ */
+async function contentVisualRect(
+  page: Page,
+): Promise<{ x: number; y: number; w: number; h: number }> {
+  return page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-content"]',
+    ) as HTMLElement;
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, h: r.height };
+  });
+}
+
+/**
+ * content 层（#3248 transform-only）：
+ *   - layoutW/H = offsetWidth/Height（不含 transform，恒为 1× 基准）
+ *   - visualW/H = getBoundingClientRect（含 transform，即视觉尺寸）
+ *   - transform = 行内 style.transform
+ */
+async function contentState(page: Page): Promise<{
+  layoutW: number;
+  layoutH: number;
+  visualW: number;
+  visualH: number;
+  transform: string;
+  willChange: string;
+}> {
+  return page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="image-preview-content"]',
+    ) as HTMLElement | null;
+    if (!el) {
+      return {
+        layoutW: 0,
+        layoutH: 0,
+        visualW: 0,
+        visualH: 0,
+        transform: "",
+        willChange: "",
+      };
+    }
+    const r = el.getBoundingClientRect();
+    return {
+      layoutW: el.offsetWidth,
+      layoutH: el.offsetHeight,
+      visualW: r.width,
+      visualH: r.height,
+      transform: el.style.transform,
+      willChange: el.style.willChange,
+    };
   });
 }
 
@@ -299,7 +352,8 @@ test("捏合预览与提交后位置一致（不跑偏）", async ({ page }) => 
   );
 
   await page.waitForTimeout(120);
-  const during = await wrapperRect(page);
+  // #3248：比对内容层视觉矩形（预览位移在 content 层；sizer 布局矩形不变）。
+  const during = await contentVisualRect(page);
   await page.screenshot({ path: path.join(ART, "03-pinch-preview.png") });
 
   await page.evaluate(
@@ -315,7 +369,7 @@ test("捏合预览与提交后位置一致（不跑偏）", async ({ page }) => 
   );
 
   await page.waitForTimeout(150);
-  const after = await wrapperRect(page);
+  const after = await contentVisualRect(page);
   await page.screenshot({ path: path.join(ART, "04-pinch-commit.png") });
 
   expect(Math.abs(during.x - after.x)).toBeLessThan(2);
@@ -371,8 +425,10 @@ test("捏合锚点在非中心时提交后内容点仍在视口原位（#3228-a�
       '[data-testid="image-preview-scroll"]',
     ) as HTMLElement;
     const r = stage.getBoundingClientRect();
-    const box = document.querySelector('[data-testid="image-preview-img"]')
-      ?.parentElement as HTMLElement;
+    // #3248：几何读 sizer（offsetLeft/offsetWidth 是布局盒，与手势 geo 同源）。
+    const sizer = document.querySelector(
+      '[data-testid="image-preview-content"]',
+    )?.parentElement as HTMLElement;
     const midX = r.left + r.width * 0.25;
     const midY = r.top + r.height * 0.3;
     return {
@@ -382,11 +438,11 @@ test("捏合锚点在非中心时提交后内容点仍在视口原位（#3228-a�
       midY,
       // 手势前该视口点对应图片布局盒上的内容比例。
       fx:
-        (stage.scrollLeft + (midX - r.left - 16) - box.offsetLeft) /
-        box.offsetWidth,
+        (stage.scrollLeft + (midX - r.left - 16) - sizer.offsetLeft) /
+        sizer.offsetWidth,
       fy:
-        (stage.scrollTop + (midY - r.top - 16) - box.offsetTop) /
-        box.offsetHeight,
+        (stage.scrollTop + (midY - r.top - 16) - sizer.offsetTop) /
+        sizer.offsetHeight,
     };
   });
 
@@ -419,11 +475,12 @@ test("捏合锚点在非中心时提交后内容点仍在视口原位（#3228-a�
   await page.waitForTimeout(200);
 
   // 不变式：提交后该内容点仍在手势中点的视口位置（±2px）；旧实现偏 16px。
-  // 用 getBoundingClientRect（含 transform）直接取视口坐标，避免 offsetLeft 与
-  // 滚动补偿之间的坐标系混淆。
+  // #3248：用 content 层 getBoundingClientRect（含 transform）直接取视口坐标，
+  // 避免 sizer offsetLeft 与滚动补偿之间的坐标系混淆。
   const after = await page.evaluate(() => {
-    const box = document.querySelector('[data-testid="image-preview-img"]')
-      ?.parentElement as HTMLElement;
+    const box = document.querySelector(
+      '[data-testid="image-preview-content"]',
+    ) as HTMLElement;
     const stage = document.querySelector(
       '[data-testid="image-preview-scroll"]',
     ) as HTMLElement;
@@ -728,44 +785,49 @@ test("滚轮缩放预览走 transform，停顿后一次提交布局", async ({ p
     .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
     .toBe(1200);
 
-  // offsetWidth 不含 transform：布局宽在预览期间必须不变（旧实现逐帧改宽高）。
-  const layoutWidth = await page.evaluate(() => {
-    const el = document.querySelector(
-      '[data-testid="image-preview-img"]',
-    ) as HTMLElement;
-    return (el.parentElement as HTMLElement).offsetWidth;
-  });
+  // #3248：预览期只写 content 层 transform；sizer 布局宽（offsetWidth）不变，
+  // content 层布局宽恒为 1× 基准（也不变）。
+  const before = await contentState(page);
+  const sizerBefore = await wrapperRect(page);
 
   await wheelBurst(page, -120, 3);
   // 等一帧让 rAF 预览写 transform（停顿提交在 140ms 后），布局宽尚未变。
   const during = await page.evaluate(
     () =>
-      new Promise<{ transform: string; width: number }>((resolve) => {
+      new Promise<{
+        transform: string;
+        layoutW: number;
+        visualW: number;
+      }>((resolve) => {
         requestAnimationFrame(() => {
           const el = document.querySelector(
-            '[data-testid="image-preview-img"]',
+            '[data-testid="image-preview-content"]',
           ) as HTMLElement;
-          const box = el.parentElement as HTMLElement;
-          resolve({ transform: box.style.transform, width: box.offsetWidth });
+          resolve({
+            transform: el.style.transform,
+            layoutW: el.offsetWidth,
+            visualW: el.getBoundingClientRect().width,
+          });
         });
       }),
   );
   expect(during.transform).not.toBe("");
-  expect(during.width).toBe(layoutWidth);
+  expect(during.transform).toContain("scale");
+  // 预览期 content 布局宽不变（= 1× 基准），视觉宽已放大。
+  expect(during.layoutW).toBe(before.layoutW);
+  expect(during.visualW).toBeGreaterThan(before.visualW);
 
-  // 停顿 140ms 后一次性提交：倍率落定、transform 清空、布局宽长大。
+  // 停顿 140ms 后一次性提交：倍率落定、sizer 布局宽长大，content 层 transform
+  // 变为纯 scale(newScale)（不再有 translate）。
   await expect
     .poll(async () => scalePercent(page), { timeout: 1000 })
     .toBeGreaterThan(100);
-  const after = await page.evaluate(() => {
-    const el = document.querySelector(
-      '[data-testid="image-preview-img"]',
-    ) as HTMLElement;
-    const box = el.parentElement as HTMLElement;
-    return { transform: box.style.transform, width: box.offsetWidth };
-  });
-  expect(after.transform).toBe("");
-  expect(after.width).toBeGreaterThan(layoutWidth);
+  const after = await contentState(page);
+  const sizerAfter = await wrapperRect(page);
+  expect(after.layoutW).toBe(before.layoutW);
+  expect(after.transform).not.toContain("translate");
+  expect(after.transform).toContain("scale");
+  expect(sizerAfter.w).toBeGreaterThan(sizerBefore.w);
   await page.screenshot({ path: path.join(ART, "11-wheel-settle.png") });
 });
 

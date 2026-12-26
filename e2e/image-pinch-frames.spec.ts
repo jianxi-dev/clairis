@@ -8,17 +8,17 @@ import { makePngDataUrl } from "./helpers/png";
  * 尺寸指标与 transform，判定「仅捏合跳动」的命中假设。
  *
  * 采样字段：
- *   cx/cy   图片 getBoundingClientRect 视觉中心（含 transform）
- *   w/h     视觉宽高（含 transform）
+ *   cx/cy   图片 getBoundingClientRect 视觉中心（含 content 层 transform）
+ *   w/h     视觉宽高（含 content 层 transform）
  *   sw/cw   scrollWidth/clientWidth；sh/ch 同理
  *   sl/st   scrollLeft/scrollTop
- *   tf      img.style.transform
- *   ow/oh   offsetWidth/offsetHeight（布局盒，不含 transform）
+ *   tf      content 层 style.transform（#3248：缩放只写它）
+ *   ow/oh   sizer offsetWidth/offsetHeight（布局盒，随提交变化）
  *
  * 判据（PR 门禁）：
  *   - 相邻帧视觉中心位移 ≤6px
  *   - 起止帧无尺寸突变（client/scroll 指标只允许随 scale 单调变化）
- *   - 终态布局宽 = base × scale（±1）、transform 清空、滚动中心偏差 ≤2px
+ *   - 终态 sizer 布局宽 = base × scale（±1）、content 层 transform = scale(final)
  */
 
 const ART = path.resolve(process.cwd(), ".artifacts/2137");
@@ -105,6 +105,10 @@ async function installSampler(page: Page, frames: number): Promise<void> {
       const img = document.querySelector(
         '[data-testid="image-preview-img"]',
       ) as HTMLImageElement;
+      const content = document.querySelector(
+        '[data-testid="image-preview-content"]',
+      ) as HTMLElement;
+      const sizer = content?.parentElement as HTMLElement;
       const box = document.querySelector(
         '[data-testid="image-preview-scroll"]',
       ) as HTMLElement;
@@ -123,15 +127,15 @@ async function installSampler(page: Page, frames: number): Promise<void> {
           ch: box.clientHeight,
           sl: box.scrollLeft,
           st: box.scrollTop,
-          tf: img.style.transform,
-          ow: img.offsetWidth,
-          oh: img.offsetHeight,
-          lo: img.offsetLeft,
-          tp: img.offsetTop,
-          rotW: img.offsetWidth,
-          rotH: img.offsetHeight,
-          pinching: img.classList.contains("is-pinching") ? 1 : 0,
-          willChange: getComputedStyle(img).willChange,
+          tf: content?.style.transform ?? "",
+          ow: sizer?.offsetWidth ?? 0,
+          oh: sizer?.offsetHeight ?? 0,
+          lo: sizer?.offsetLeft ?? 0,
+          tp: sizer?.offsetTop ?? 0,
+          rotW: sizer?.offsetWidth ?? 0,
+          rotH: sizer?.offsetHeight ?? 0,
+          pinching: 0,
+          willChange: content?.style.willChange ?? "",
           overflow: getComputedStyle(box).overflow,
         });
         if (out.length < n) {
@@ -230,8 +234,9 @@ function summarize(frames: Frame[]): Summary {
     const dy = frames[i].cy - frames[i - 1].cy;
     centerJumps.push(Math.hypot(dx, dy));
   }
-  // 提交帧 = 第一个 transform 清空的帧；其前一帧是最后预览帧。
-  const commitIdx = frames.findIndex((f) => !f.tf.includes("scale"));
+  // #3248：提交帧 = 第一个 content 层 transform 不含 translate 的帧
+  // （预览期写 translate+scale，提交后是纯 scale）。
+  const commitIdx = frames.findIndex((f) => !f.tf.includes("translate"));
   const commitJump =
     commitIdx > 0
       ? Math.hypot(
@@ -312,9 +317,9 @@ test("取证：100% 起点捏合逐帧采样", async ({ page }) => {
   const frames = await waitFrames(page);
   const s = report("100", frames);
 
-  // 终态：布局宽 = base × 2，transform 清空。
+  // 终态：sizer 布局宽 = base × 2，content 层 transform = scale(2)。
   expect(Math.abs(s.last.ow - base.w * 2)).toBeLessThanOrEqual(1);
-  expect(s.last.tf).not.toContain("scale");
+  expect(s.last.tf).toBe("scale(2)");
   await page.screenshot({ path: path.join(ART, "100-pinch-frames.png") });
 });
 
@@ -334,8 +339,8 @@ test("取证：250% 起点（已滚动）捏合逐帧采样", async ({ page }) =
   const frames = await waitFrames(page);
   const s = report("250", frames);
 
-  // 终态：布局宽 = base × 起始倍率 × 2（夹取内），transform 清空。
-  expect(s.last.tf).not.toContain("scale");
+  // 终态：sizer 布局宽 = base × 起始倍率 × 2（夹取内），content 层纯 scale。
+  expect(s.last.tf).not.toContain("translate");
   await page.screenshot({ path: path.join(ART, "250-pinch-frames.png") });
 });
 
@@ -359,7 +364,7 @@ test("取证：250% 起点捏合缩小到 0.85×（接近全貌，滚动被夹�
 
   expect(Math.abs(s.last.ow - target)).toBeLessThanOrEqual(2);
   expect(s.commitJump).toBeLessThanOrEqual(6);
-  expect(s.last.tf).not.toContain("scale");
+  expect(s.last.tf).not.toContain("translate");
   await page.screenshot({ path: path.join(ART, "250-to-085-pinch-frames.png") });
 });
 
@@ -381,7 +386,7 @@ test("取证：250% 起点捏合缩小到 0.55×（完全 fit）", async ({ page
 
   expect(Math.abs(s.last.ow - target)).toBeLessThanOrEqual(2);
   expect(s.commitJump).toBeLessThanOrEqual(6);
-  expect(s.last.tf).not.toContain("scale");
+  expect(s.last.tf).not.toContain("translate");
   await page.screenshot({ path: path.join(ART, "250-to-055-pinch-frames.png") });
 });
 
@@ -423,7 +428,7 @@ test("取证：200% 起点捏合放大到 400%（overflow 内，锚点应在视�
 
   expect(Math.abs(s.last.ow - target)).toBeLessThanOrEqual(2);
   expect(s.commitJump).toBeLessThanOrEqual(6);
-  expect(s.last.tf).not.toContain("scale");
+  expect(s.last.tf).not.toContain("translate");
   await page.screenshot({ path: path.join(ART, "200-to-400-pinch-frames.png") });
 });
 
@@ -471,6 +476,6 @@ test("门禁：三场景（0.85×/0.55×/400%）逐帧位移 ≤6px", async ({ p
     const frames = await waitFrames(page);
     const s = report(`gate-${c.label}`, frames);
     expect(s.commitJump).toBeLessThanOrEqual(6);
-    expect(s.last.tf).not.toContain("scale");
+    expect(s.last.tf).not.toContain("translate");
   }
 });

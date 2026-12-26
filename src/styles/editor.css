@@ -6500,11 +6500,6 @@ body.cm-table-bar-dragging * {
   opacity: 1;
 }
 
-/* #2129：合成层提示只在捏合期间开启（常驻 will-change 会在尺寸变化时留旧纹理帧）。 */
-.image-preview-img.is-pinching {
-  will-change: transform;
-}
-
 /* #2158/#2162/#2167/#2171：缩略图尺寸条（图标 + 滑块 + 数值）整体默认半透明
    （0.2），hover 尺寸条提亮到 1。透明度挂在条上，三者一致；不写裸色值，
    悬停高亮用语义 token。 */
