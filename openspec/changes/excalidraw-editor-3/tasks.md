@@ -29,9 +29,9 @@
   - 实现：构建期补丁修正官方 bound-text reflow 公式（椭圆 / 菱形 max width / height，如 `width - 2*padding` / `height - 2*padding`）；`assertPatched` 校验；真实文件 `dazuka-m3-risk-process.excalidraw` 验收
   - e2e：`e2e/tauri/excalidraw-bound-text.spec.ts`（双击椭圆 / 菱形文字单行 + 容器 100x50 不变 + 矩形 / 多行回归）
   - 视觉锚点：design-system:§7.1 控件密度
-- [ ] 1.5 `[change=excalidraw-editor-3/1.5]` 内嵌白板：行内代码不解析图片 / 内嵌 + 无显式宽度内嵌块默认全宽
+- [ ] 1.5 `[change=excalidraw-editor-3/1.5]` 内嵌白板：行内代码不解析图片 / 内嵌 + 无显式宽度白板内嵌块默认全宽
   - 用户可见结果：行内代码中的 `![alt](x.excalidraw)` 渲染为代码文本（不出现内嵌白板 / 「无法读取白板」）；真实内嵌白板独占段全宽显示 + 「编辑白板」入口；相对路径解析正常
-  - 实现：`createImageDecorations` 跳过行内代码 span（复用 / 扩展 code range 计算）；无显式宽度内嵌块默认全宽（对齐 `.cm-embed-widget[data-md-auto]` 宽度规则或 `width:100%` 至 `--type-measure`）；复核预览路径（`renderers/markdown.ts`）
+  - 实现：`createImageDecorations` 跳过行内代码 span（复用 / 扩展 code range 计算）；无显式宽度的白板内嵌块（`data-embed-kind="excalidraw"`）默认全宽（对齐 `.cm-embed-widget[data-md-auto]` 宽度规则或 `width:100%` 至 `--type-measure`）；PDF/HTML 等 iframe 内嵌保持原宽度以保留块手柄召唤区；复核预览路径（`renderers/markdown.ts`）
   - e2e：`e2e/tauri/markdown-board-embed.spec.ts`（行内代码不解析 + 真实内嵌全宽 + 编辑入口 + 相对路径）
   - 视觉锚点：design-system:§7.1 控件密度
 - [ ] 1.6 `[change=excalidraw-editor-3/1.6]` 官方菜单「保存到...」隐藏 + 素材库「浏览素材库」系统浏览器打开

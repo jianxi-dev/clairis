@@ -2001,11 +2001,12 @@ html[data-pane-resizing] .cm-content * {
   white-space: nowrap;
 }
 
-/* 无显式 {width=} 的内嵌块默认全宽（#3255）：非 md 内嵌（pdf / html / 网页 /
- * 白板）此前是 inline-block 收缩到内容宽，白板等宽内容被压成窄条。默认撑满纸面
- * （与 .cm-line 的 --type-measure 同宽），显式宽度仍由 toDOM 的内联 style 覆盖。
+/* 无显式 {width=} 的白板内嵌默认全宽（#3255）：白板此前是 inline-block 收缩到
+ * 内容宽被压成窄条；这里仅对白板 kind 撑满纸面（与 .cm-line 的 --type-measure
+ * 同宽），显式宽度仍由 toDOM 的内联 style 覆盖。PDF/HTML 等 iframe 内嵌保持
+ * 原宽度（全宽会让 iframe 覆盖左缘块手柄召唤区，附件手柄回归）。
  * md 走 [data-md-auto] 分支：高度随内容、上限 600px，与本规则不冲突。 */
-.cm-embed-widget:not([data-md-auto="true"]):not([data-embed-state="card"]) {
+.cm-embed-widget[data-embed-kind="excalidraw"]:not([data-embed-state="card"]) {
   width: min(100%, var(--type-measure, 1080px));
   margin-inline: 0;
 }

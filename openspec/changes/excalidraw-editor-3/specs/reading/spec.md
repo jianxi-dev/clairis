@@ -109,7 +109,7 @@ excalidraw 导出 SHALL 使用官方编辑器自带的菜单导出入口（SHALL
 
 ### Requirement: Markdown 内嵌白板
 
-Markdown 正文 SHALL 支持 `![alt](x.excalidraw)` / `![alt](x.excalidraw.md)` 与裸 `.md` 白板的内嵌只读白板预览（以官方引擎只读视图 `viewModeEnabled` 渲染，不再使用静态近似渲染）；内嵌块 SHALL 提供「编辑白板」入口进入编辑态。行内代码 span 内的图片 / 内嵌语法 SHALL NOT 被解析为内嵌块（渲染为代码文本）；无显式宽度的内嵌块 SHALL 默认全宽（等于正文宽度，SHALL NOT 缩成窄条）。`.excalidraw.svg` / `.excalidraw.png` SHALL 保持既有图片内嵌。目标缺失 / 损坏 SHALL 显示可读回退，移除后 SHALL 无残留。真实已保存文档的相对路径引用 SHALL 正确解析到文档目录并在内嵌块显示白板，SHALL NOT 显示「无法读取白板」。
+Markdown 正文 SHALL 支持 `![alt](x.excalidraw)` / `![alt](x.excalidraw.md)` 与裸 `.md` 白板的内嵌只读白板预览（以官方引擎只读视图 `viewModeEnabled` 渲染，不再使用静态近似渲染）；内嵌块 SHALL 提供「编辑白板」入口进入编辑态。行内代码 span 内的图片 / 内嵌语法 SHALL NOT 被解析为内嵌块（渲染为代码文本）；无显式宽度的内嵌**白板**块 SHALL 默认全宽（等于正文宽度，SHALL NOT 缩成窄条）。`.excalidraw.svg` / `.excalidraw.png` SHALL 保持既有图片内嵌。目标缺失 / 损坏 SHALL 显示可读回退，移除后 SHALL 无残留。真实已保存文档的相对路径引用 SHALL 正确解析到文档目录并在内嵌块显示白板，SHALL NOT 显示「无法读取白板」。
 
 #### Scenario: 内嵌只读白板与编辑入口
 
@@ -121,7 +121,7 @@ Markdown 正文 SHALL 支持 `![alt](x.excalidraw)` / `![alt](x.excalidraw.md)` 
 - **WHEN** 文档行内代码 span 内含 `![alt](x.excalidraw)` 语法
 - **THEN** 该语法 SHALL 渲染为代码文本（含原文），SHALL NOT 生成内嵌白板 widget，SHALL NOT 出现「无法读取白板」
 
-#### Scenario: 无显式宽度内嵌块全宽
+#### Scenario: 无显式宽度内嵌白板全宽
 
 - **WHEN** 文档含独占段的 `![白板](x.excalidraw)` 且未写 `{width=…}` 属性
 - **THEN** 内嵌白板 SHALL 全宽显示（宽度等于正文宽度，无窄条），块上 SHALL 出现「编辑白板」入口
