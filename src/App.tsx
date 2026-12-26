@@ -770,7 +770,9 @@ function App() {
         (tab.fileKind === "image" || tab.fileKind === "html");
       if (viewerScaleKind || viewportPreview) {
         window.dispatchEvent(
-          new CustomEvent("preview-scale", { detail: delta }),
+          new CustomEvent("preview-scale", {
+            detail: { delta, paneId: useStore.getState().focusedPaneId },
+          }),
         );
         return;
       }
