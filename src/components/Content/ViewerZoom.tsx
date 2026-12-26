@@ -9,9 +9,13 @@ import {
  *
  * - Cmd/Ctrl+= / - / 0：App 层 `preview-scale` 事件（原生菜单同样转发到该事件）；
  * - Ctrl/⌘ + 滚轮：绑到内容容器，非 passive 监听以便阻止页面级缩放；
- * - 触控板双指捏合：WebKit 的 gesturestart/gesturechange。
+ * - 触控板双指捏合：WebKit 的 gesturestart/gesturechange，绑本查看器容器。
  *
  * 缩放只作用于查看器内容，不落入全局阅读字号（否则只会放大页签/继承 em 的 UI）。
+ *
+ * 分屏隔离（excalidraw-editor-2 1.8 / D8）：捏合手势只挂本查看器容器，不再挂
+ * `document`；`preview-scale` 由 App 带上 `paneId`，只有聚焦窗格的查看器消费。
+ * 两者共同保证左右窗格同时打开查看器时互不联动。
  */
 
 export const VIEWER_ZOOM_MIN = 0.5;
@@ -65,8 +69,16 @@ export function useViewerZoom(sessionKey?: string | null): ViewerZoomState {
 
   useEffect(() => {
     const onScale = (event: Event) => {
-      const delta = (event as CustomEvent<number>).detail;
-      if (!Number.isFinite(delta)) return;
+      const detail = (event as CustomEvent<number>).detail as
+        | number
+        | { delta?: number; paneId?: string };
+      const delta = typeof detail === "number" ? detail : detail?.delta;
+      const paneId = typeof detail === "number" ? undefined : detail?.paneId;
+      if (paneId !== undefined) {
+        const paneEl = container?.closest("[data-pane-id]");
+        if (!paneEl || paneEl.getAttribute("data-pane-id") !== paneId) return;
+      }
+      if (delta === undefined || !Number.isFinite(delta)) return;
       setZoom((prev) => {
         if (delta === 0) return 1;
         return prev * (delta > 0 ? VIEWER_ZOOM_STEP : 1 / VIEWER_ZOOM_STEP);
@@ -74,7 +86,7 @@ export function useViewerZoom(sessionKey?: string | null): ViewerZoomState {
     };
     window.addEventListener("preview-scale", onScale);
     return () => window.removeEventListener("preview-scale", onScale);
-  }, [setZoom]);
+  }, [container, setZoom]);
 
   useEffect(() => {
     if (!container) return;
@@ -103,12 +115,12 @@ export function useViewerZoom(sessionKey?: string | null): ViewerZoomState {
         setZoom(zoomRef.current);
       }
     };
-    document.addEventListener("gesturestart", onGestureStart, true);
-    document.addEventListener("gesturechange", onGestureChange, true);
+    container.addEventListener("gesturestart", onGestureStart);
+    container.addEventListener("gesturechange", onGestureChange);
     return () => {
       container.removeEventListener("wheel", onWheel);
-      document.removeEventListener("gesturestart", onGestureStart, true);
-      document.removeEventListener("gesturechange", onGestureChange, true);
+      container.removeEventListener("gesturestart", onGestureStart);
+      container.removeEventListener("gesturechange", onGestureChange);
     };
   }, [container, setZoom]);
 

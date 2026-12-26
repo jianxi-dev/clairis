@@ -350,21 +350,33 @@ function usePreviewScaleEvent(
   onZoomIn: () => void,
   onZoomOut: () => void,
   onReset: () => void,
+  containerRef?: React.RefObject<HTMLDivElement | null>,
 ) {
   useEffect(() => {
     const onScale = (e: Event) => {
-      const delta = (e as CustomEvent<number>).detail;
+      const detail = (e as CustomEvent<number>).detail as
+        | number
+        | { delta?: number; paneId?: string };
+      const delta = typeof detail === "number" ? detail : detail?.delta;
+      const paneId = typeof detail === "number" ? undefined : detail?.paneId;
+      const host = containerRef?.current?.closest("[data-pane-id]");
+      if (paneId !== undefined && host?.getAttribute("data-pane-id") !== paneId)
+        return;
+      if (delta === undefined) return;
       if (delta === 0) onReset();
       else if (delta > 0) onZoomIn();
       else onZoomOut();
     };
     window.addEventListener("preview-scale", onScale);
     return () => window.removeEventListener("preview-scale", onScale);
-  }, [onZoomIn, onZoomOut, onReset]);
+  }, [onZoomIn, onZoomOut, onReset, containerRef]);
 }
 
 /** HTML/PDF 帧缩放状态：Cmd+±/0 与 Ctrl+滚轮 */
-function useFrameScale(sessionKey?: string | null) {
+function useFrameScale(
+  sessionKey?: string | null,
+  containerRef?: React.RefObject<HTMLDivElement | null>,
+) {
   const [scale, setScaleState] = useState(() =>
     clampFrameScale(getViewerZoomMemory(sessionKey) ?? 1),
   );
@@ -401,7 +413,7 @@ function useFrameScale(sessionKey?: string | null) {
     [setScale],
   );
   const reset = useCallback(() => setScale(1), [setScale]);
-  usePreviewScaleEvent(zoomIn, zoomOut, reset);
+  usePreviewScaleEvent(zoomIn, zoomOut, reset, containerRef);
 
   const onWheel = useCallback(
     (e: React.WheelEvent) => {
@@ -432,7 +444,10 @@ function FramePreview({
   sessionKey?: string | null;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const { scale, onWheel, onDoubleClick } = useFrameScale(sessionKey);
+  const { scale, onWheel, onDoubleClick } = useFrameScale(
+    sessionKey,
+    containerRef,
+  );
 
   // 跨源 iframe（asset://）聚焦后，父文档收不到任何输入事件（focusin/pointerdown 均不跨文档传播），
   // 键盘焦点留在 iframe 文档内导致 Cmd+±/0 失效。唯一可靠手段是轮询 activeElement 抢回焦点。
@@ -1956,9 +1971,18 @@ function ImageViewer({
   );
 
   // ⌘/Ctrl+±/0（App 层 preview-scale 事件通道，design D3）。
+  // 分屏隔离（1.8 / D8）：事件带 paneId 时只由该窗格的图片查看器消费。
   useEffect(() => {
     const onScale = (e: Event) => {
-      const delta = (e as CustomEvent<number>).detail;
+      const detail = (e as CustomEvent<number>).detail as
+        | number
+        | { delta?: number; paneId?: string };
+      const delta = typeof detail === "number" ? detail : detail?.delta;
+      const paneId = typeof detail === "number" ? undefined : detail?.paneId;
+      const host = viewerRef.current?.closest("[data-pane-id]");
+      if (paneId !== undefined && host?.getAttribute("data-pane-id") !== paneId)
+        return;
+      if (delta === undefined) return;
       if (delta === 0) reset();
       else if (delta > 0) zoomIn();
       else zoomOut();
