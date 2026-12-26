@@ -1147,10 +1147,21 @@ const OUTGOING_PREVIEW_SAFETY_MS = 600;
 // 盲标，WKWebView 与 Chromium 事件尺度不同）。
 const ZOOM_LOG_PATH = "/tmp/biaoyue-zoom.log";
 // #3213：不再用全局行数上限（80 行会被 80 次切图事件占满，滚轮/捏合/切图帧
-// 一行都落不下来）。改为 flush 时环形裁剪：只保留最后 240 行，旧行自然滚出，
+// 一行都落不下来）。改为 flush 时环形裁剪：只保留最后 600 行，旧行自然滚出，
 // 新事件（wheel/pinch/switch-frame）永远有位置。
-const ZOOM_LOG_KEEP_LINES = 240;
+// #3269：240 → 600——真机反馈「左右晃/上下漂移」需要更长的提交后序列才能
+// 覆盖一次完整的滚轮会话 + 提交后 settle 采样。
+const ZOOM_LOG_KEEP_LINES = 600;
 const zoomLogState = {
+  buf: [] as string[],
+  timer: null as ReturnType<typeof setTimeout> | null,
+};
+// #3269：切图探针（DEV-only）。与缩放探针同构但独立缓冲/裁剪——切图时序
+// （invoke→解码→swap→交接层撤下）与缩放帧混在一条日志里会互相挤掉环形
+// 窗口，故拆成 /tmp/biaoyue-switch.log，专记「切图仍闪」的时间线。
+const SWITCH_LOG_PATH = "/tmp/biaoyue-switch.log";
+const SWITCH_LOG_KEEP_LINES = 600;
+const switchLogState = {
   buf: [] as string[],
   timer: null as ReturnType<typeof setTimeout> | null,
 };
@@ -1189,6 +1200,47 @@ function appendZoomLog(line: Record<string, unknown>): void {
       }
     })();
   }, 0);
+}
+
+/**
+ * #3269 切图探针追加：与 appendZoomLog 同构（0ms 批量、环形裁剪、错误全吞），
+ * 独立路径 /tmp/biaoyue-switch.log 与独立 600 行窗口。
+ */
+function appendSwitchLog(line: Record<string, unknown>): void {
+  if (!import.meta.env.DEV) return;
+  switchLogState.buf.push(JSON.stringify({ t: Date.now(), ...line }));
+  if (switchLogState.timer !== null) return;
+  switchLogState.timer = setTimeout(() => {
+    switchLogState.timer = null;
+    const chunk = switchLogState.buf.join("\n");
+    switchLogState.buf = [];
+    void (async () => {
+      try {
+        const existing = await invoke<{ content?: string }>(
+          "open_file_direct",
+          { path: SWITCH_LOG_PATH },
+        ).catch(() => null);
+        const prev = existing?.content ?? "";
+        const combined = `${prev}${chunk}\n`;
+        const kept = combined
+          .split("\n")
+          .filter(Boolean)
+          .slice(-SWITCH_LOG_KEEP_LINES);
+        await invoke("save_file", {
+          path: SWITCH_LOG_PATH,
+          content: `${kept.join("\n")}\n`,
+        });
+      } catch {
+        /* 落盘失败静默：探针绝不影响主流程 */
+      }
+    })();
+  }, 0);
+}
+
+/** #3269：取 URL 末段（探针只记尾部，避免日志被完整路径撑爆）。 */
+function urlTail(url: string | null | undefined, n = 24): string | null {
+  if (!url) return null;
+  return url.length <= n ? url : url.slice(-n);
 }
 
 function clampViewerScale(scale: number): number {
@@ -1512,6 +1564,18 @@ function ImageViewer({
   const outgoingEpochRef = useRef(-1);
   const switchFrameTimerRef = useRef<number | null>(null);
   const switchFrameStartRef = useRef(0);
+  // #3269：切图探针状态。switchStartRef 记切换起点（performance.now），
+  // switchRafRef 为快照采样句柄，switchEpochRef 防旧 epoch 的采样/定时器越界
+  // 写入新一次切换；switchSettleTimersRef 集中持有提交后采样定时器，卸载清掉。
+  const switchStartRef = useRef(0);
+  const switchRafRef = useRef<number | null>(null);
+  const switchEpochRef = useRef(-1);
+  const switchPathRef = useRef<string | null>(null);
+  const switchLastSnapRef = useRef<string>("");
+  const switchLastLogAtRef = useRef(0);
+  const switchSettleTimersRef = useRef<number[]>([]);
+  // #3269：提交后 rAF 采样句柄（与 switch 快照采样器分开登记，卸载一并清）。
+  const probeRafsRef = useRef<number[]>([]);
   // #3244：延迟重置 + 原子 swap 所需的暂存与守卫。
   // swappedPathRef/swappedEpochRef：本次切图（path + epoch）是否已完成原子 swap。
   // markFullLoaded 只在 swap 已完成时才允许改 naturalSize（否则旧预览还在显示
@@ -1552,6 +1616,22 @@ function ImageViewer({
     [],
   );
 
+  // #3269：交接层撤下的唯一出口——把原先散落各处的 inline setOutgoingPreview(null)
+  // 收敛到一个带 reason 的辅助函数，纯探针（不改变撤下时机/条件，只加一行日志）。
+  const clearOutgoing = useCallback((reason: string): void => {
+    if (outgoingTimerRef.current !== null) {
+      window.clearTimeout(outgoingTimerRef.current);
+      outgoingTimerRef.current = null;
+    }
+    if (outgoingPreviewRef.current === null) return;
+    setOutgoingPreview(null);
+    appendSwitchLog({
+      ev: "outgoing-clear",
+      ms: Math.round(performance.now() - switchStartRef.current),
+      reason,
+    });
+  }, []);
+
   // #3244：原子 swap 的唯一落点——一个 React 批次里换显示内容、尺寸、
   // 缩放/旋转、滚动复位。fullLoaded=false 用于预览 swap（原图重新等待 load）；
   // fullLoaded=true 用于「无预览」回退到原图（原图就是当前显示层）。
@@ -1587,10 +1667,22 @@ function ImageViewer({
         if (outgoingTimerRef.current !== null) {
           window.clearTimeout(outgoingTimerRef.current);
         }
+        // #3269：交接层兜底撤下（600ms）。计时器回调统一走 clearOutgoing，
+        // 保证「何时撤下」的每个出口都留痕。
         outgoingTimerRef.current = window.setTimeout(() => {
           outgoingTimerRef.current = null;
-          setOutgoingPreview(null);
+          clearOutgoing("safety");
         }, OUTGOING_PREVIEW_SAFETY_MS);
+        appendSwitchLog({
+          ev: "outgoing-set",
+          ms: Math.round(performance.now() - switchStartRef.current),
+          w: r.width,
+          h: r.height,
+          centered:
+            r.width <= contentWidthRef.current &&
+            r.height <= containerBoxRef.current.height,
+          srcTail: urlTail(prevSrc),
+        });
       }
       setPreviewSrc(opts.previewSrc);
       setPreviewReady(opts.previewReady);
@@ -1607,8 +1699,16 @@ function ImageViewer({
       setSwapTick((n) => n + 1);
       swappedPathRef.current = path;
       swappedEpochRef.current = previewEpochRef.current;
+      appendSwitchLog({
+        ev: "swap",
+        ms: Math.round(performance.now() - switchStartRef.current),
+        prevSrc: !!prevSrc,
+        previewReady: opts.previewReady,
+        dims: opts.dims,
+        fullLoaded: opts.fullLoaded,
+      });
     },
-    [path],
+    [path, clearOutgoing],
   );
 
   // #3244：预览不可用（invoke 返回 null / 预解码失败 / 请求异常）时的回退——
@@ -1640,6 +1740,18 @@ function ImageViewer({
   useEffect(() => {
     previewEpochRef.current += 1;
     const epoch = previewEpochRef.current;
+    // #3269：切图时间线起点。旧 epoch 的采样器/定时器全部作废（越界写入会
+    // 污染新一次切换的日志）。
+    if (switchRafRef.current !== null) {
+      cancelAnimationFrame(switchRafRef.current);
+      switchRafRef.current = null;
+    }
+    switchEpochRef.current = epoch;
+    switchStartRef.current = performance.now();
+    switchLastSnapRef.current = "";
+    switchLastLogAtRef.current = 0;
+    appendSwitchLog({ ev: "switch", from: switchPathRef.current, to: path, epoch });
+    switchPathRef.current = path;
     // #3211：路径变更即停掉上一张的 switch-frame 采样链。
     if (switchFrameTimerRef.current !== null) {
       window.clearTimeout(switchFrameTimerRef.current);
@@ -1656,7 +1768,7 @@ function ImageViewer({
       outgoingPreviewRef.current !== null &&
       outgoingEpochRef.current !== epoch
     ) {
-      setOutgoingPreview(null);
+      clearOutgoing("epoch");
     }
     // #3244：延迟重置 —— 不在切图时清空显示态。旧预览 img 保持挂载（旧 src/
     // 旧 naturalSize），画面在切换瞬间毫无变化；新预览在后台预取/预解码完成后
@@ -1722,6 +1834,106 @@ function ImageViewer({
       }
     };
     switchFrameTimerRef.current = window.setTimeout(tick, 120);
+    // #3269：切换帧快照采样器（rAF，~1500ms）。逐帧记录「哪一层可见 + 各层
+    // 矩形 + content transform + 滚动」，只在快照变化或 ≥300ms 心跳时落一行，
+    // 用来在真机上看到「切图瞬间旧帧→新帧」的逐帧交接与任何回闪。
+    const snapRound = (r: DOMRect): number[] => [
+      Math.round(r.x),
+      Math.round(r.y),
+      Math.round(r.width),
+      Math.round(r.height),
+    ];
+    const takeSnapshot = (): Record<string, unknown> | null => {
+      const el = viewerRef.current;
+      const box = wrapperRef.current;
+      const content = contentRef.current;
+      const stage = containerRef.current;
+      if (!el || !box || !content || !stage) return null;
+      const pick = (
+        testid: string,
+      ): { el: HTMLImageElement | null; vis: boolean; rect: number[] } => {
+        const img = el.querySelector('[data-testid="' + testid + '"]') as
+          | HTMLImageElement
+          | null;
+        if (!img) return { el: null, vis: false, rect: [] };
+        const s = getComputedStyle(img);
+        const r = img.getBoundingClientRect();
+        return {
+          el: img,
+          vis: s.visibility !== "hidden" && r.width > 0 && r.height > 0,
+          rect: snapRound(r),
+        };
+      };
+      const out = pick("image-preview-outgoing");
+      const prev = pick("image-preview-lowres");
+      const full = pick("image-preview-img");
+      const tiny = pick("image-preview-tiny");
+      const cr = content.getBoundingClientRect();
+      return {
+        out: {
+          present: !!out.el,
+          vis: out.vis,
+          rect: out.rect,
+        },
+        prev: {
+          vis: prev.vis,
+          complete: prev.el ? prev.el.complete : false,
+          nw: prev.el ? prev.el.naturalWidth : 0,
+          srcTail: urlTail(prev.el?.getAttribute("src") ?? null, 18),
+        },
+        full: {
+          vis: full.vis,
+          complete: full.el ? full.el.complete : false,
+          nw: full.el ? full.el.naturalWidth : 0,
+        },
+        tiny: { vis: tiny.vis },
+        content: { rect: snapRound(cr), tf: content.style.transform },
+        sizer: [
+          box.offsetLeft,
+          box.offsetTop,
+          box.offsetWidth,
+          box.offsetHeight,
+        ],
+        scroll: [Math.round(stage.scrollLeft), Math.round(stage.scrollTop)],
+        ph: !!el.querySelector('[data-testid="image-preview-placeholder"]'),
+        err: !!el.querySelector('[data-testid="image-preview-error"]'),
+      };
+    };
+    const snapTick = (): void => {
+      if (epoch !== switchEpochRef.current) {
+        switchRafRef.current = null;
+        return;
+      }
+      const elapsed = performance.now() - switchStartRef.current;
+      if (elapsed >= 1500) {
+        switchRafRef.current = null;
+        return;
+      }
+      try {
+        const snap = takeSnapshot();
+        if (snap) {
+          const key = JSON.stringify(snap);
+          const now = performance.now();
+          if (
+            key !== switchLastSnapRef.current ||
+            now - switchLastLogAtRef.current >= 300
+          ) {
+            switchLastSnapRef.current = key;
+            switchLastLogAtRef.current = now;
+            appendSwitchLog({
+              ev: "sf",
+              path: urlTail(path, 40),
+              t: Math.round(now - switchStartRef.current),
+              ...snap,
+            });
+          }
+        }
+      } catch {
+        /* 探针异常全吞 */
+      }
+      switchRafRef.current = requestAnimationFrame(snapTick);
+    };
+    switchRafRef.current = requestAnimationFrame(snapTick);
     if (!isTauriEnv()) return;
     // #3179：按设备像素比生成预览（Retina 960 CSS 宽需 1920 物理像素，默认 100% 才清晰）；
     // 预览未就绪前只显示占位，不让 35MP 原图先绘制（避免滚动空白/中途换 src 闪跳）。
@@ -1735,8 +1947,15 @@ function ImageViewer({
     const preloadAndSwap = (url: string): void => {
       const img = new Image();
       img.src = url;
+      const decodeStart = performance.now();
       const done = (): void => {
         if (epoch !== previewEpochRef.current) return;
+        appendSwitchLog({
+          ev: "decode-res",
+          ms: Math.round(performance.now() - decodeStart),
+          nw: img.naturalWidth,
+          nh: img.naturalHeight,
+        });
         // 解码失败（naturalWidth=0）不 swap：回退到原图路径。否则 0×0 尺寸
         // 会把旧预览层拉成 0 高（错误块也被门控挡住）。
         if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
@@ -1753,12 +1972,20 @@ function ImageViewer({
           .decode()
           .then(done)
           .catch(() => {
+            appendSwitchLog({
+              ev: "decode-fail",
+              ms: Math.round(performance.now() - decodeStart),
+            });
             if (epoch !== previewEpochRef.current) return;
             previewUnavailable();
           });
       } else {
         img.onload = done;
         img.onerror = () => {
+          appendSwitchLog({
+            ev: "decode-fail",
+            ms: Math.round(performance.now() - decodeStart),
+          });
           if (epoch !== previewEpochRef.current) return;
           previewUnavailable();
         };
@@ -1766,8 +1993,16 @@ function ImageViewer({
     };
     // 微缩图独立请求（240px；与主预览并行，失败静默）：swap 前暂存、swap 后
     // 到达直接补落地（同一 epoch）。
+    appendSwitchLog({ ev: "invoke-start", kind: "tiny" });
     void invoke<string | null>("read_image_preview", { path, maxWidth: 240 })
       .then((res) => {
+        appendSwitchLog({
+          ev: "invoke-res",
+          kind: "tiny",
+          ms: Math.round(performance.now() - switchStartRef.current),
+          ok: !!res,
+          urlTail: urlTail(res ? convertFileSrc(res) : null),
+        });
         if (epoch !== previewEpochRef.current) return;
         const tiny = res ? convertFileSrc(res) : null;
         if (
@@ -1775,15 +2010,31 @@ function ImageViewer({
           swappedEpochRef.current === epoch
         ) {
           setTinySrc(tiny);
+          appendSwitchLog({ ev: "tiny-arrive", ok: true });
         } else {
           pendingTinyRef.current = { path, src: tiny };
         }
       })
       .catch(() => {
+        appendSwitchLog({
+          ev: "invoke-res",
+          kind: "tiny",
+          ms: Math.round(performance.now() - switchStartRef.current),
+          ok: false,
+          urlTail: null,
+        });
         /* 无微缩图保持无兜底层 */
       });
+    appendSwitchLog({ ev: "invoke-start", kind: "preview" });
     void invoke<string | null>("read_image_preview", { path, maxWidth })
       .then((res) => {
+        appendSwitchLog({
+          ev: "invoke-res",
+          kind: "preview",
+          ms: Math.round(performance.now() - switchStartRef.current),
+          ok: !!res,
+          urlTail: urlTail(res ? convertFileSrc(res) : null),
+        });
         if (epoch !== previewEpochRef.current) return;
         if (!res) {
           // #3244：无预览可 swap —— 回退到原图路径。原图 img 已按 path 重挂，
@@ -1796,9 +2047,16 @@ function ImageViewer({
         preloadAndSwap(convertFileSrc(res));
       })
       .catch(() => {
+        appendSwitchLog({
+          ev: "invoke-res",
+          kind: "preview",
+          ms: Math.round(performance.now() - switchStartRef.current),
+          ok: false,
+          urlTail: null,
+        });
         previewUnavailable();
       });
-  }, [path, applyDisplaySwap, tinyForPath, tryFullFallbackSwap]);
+  }, [path, applyDisplaySwap, tinyForPath, tryFullFallbackSwap, clearOutgoing]);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
   // 只做视觉淡出，不关 pointer-events——淡出态仍可点（#1603 的 pointer-events
   // 教训）。inline 只写 hover 标记，opacity 由 CSS 类决定，避免 inline 压过
@@ -1813,6 +2071,8 @@ function ImageViewer({
   const gesturePendingScaleRef = useRef(1);
   const gestureActiveRef = useRef(false);
   const gestureCleanupRef = useRef(false);
+  // #3269：捏合手势起点（performance.now），供 pinch-frame / pinch-commit 记 tRel。
+  const gestureStartPerfRef = useRef(0);
   // 手势开始时的布局几何（内容坐标）与视口中心锚点；预览与提交共用。
   const gestureGeoRef = useRef<{
     baseW: number;
@@ -1871,6 +2131,10 @@ function ImageViewer({
     lastAppliedDelta: number;
     targetScale: number;
     target: PinchTarget | null;
+    // #3269：会话事件计数与末次指针位置——真机「左右晃」需对照光标是否移动。
+    events: number;
+    lastPointer: { cx: number; cy: number };
+    startPerf: number;
   } | null>(null);
   // 拖动平移候选态（design D2）：仅溢出时进入，位移 > 阈值才转真拖动。
   const dragRef = useRef<{
@@ -2017,13 +2281,51 @@ function ImageViewer({
       const source = commitSourceRef.current;
       commitSourceRef.current = null;
       if (source) {
+        // #3269：提交后布局实测——content/stage 矩形、sizer 盒与偏移，供真机
+        // 对照「提交瞬间的盒位置」与后续帧是否一致（漂移/抖动看这里）。
         appendZoomLog({
           ev: `${source}-commit`,
           scale,
           scrollLeft: stage.scrollLeft,
           scrollTop: stage.scrollTop,
           boxRect: box.getBoundingClientRect().toJSON(),
+          contentRect: content?.getBoundingClientRect().toJSON() ?? null,
+          stageRect: stage.getBoundingClientRect().toJSON(),
+          offsetLeft: box.offsetLeft,
+          offsetTop: box.offsetTop,
+          sizerW: box.offsetWidth,
+          sizerH: box.offsetHeight,
         });
+        // #3269：提交后 +1raf/+2raf/+120ms 各采一帧——WKWebView 的提交后回跳/
+        // 抖动只在这几个时点显现，commit 当帧看不到。
+        const sampleSettle = (phase: string): void => {
+          try {
+            const c = contentRef.current;
+            const st = containerRef.current;
+            if (!c || !st) return;
+            appendZoomLog({
+              ev: `${source}-settle-frame`,
+              phase,
+              transform: c.style.transform,
+              contentRect: c.getBoundingClientRect().toJSON(),
+              scrollLeft: st.scrollLeft,
+              scrollTop: st.scrollTop,
+              scale: scaleRef.current,
+            });
+          } catch {
+            /* 探针异常全吞 */
+          }
+        };
+        const raf1 = requestAnimationFrame(() => {
+          sampleSettle("+1raf");
+          const raf2 = requestAnimationFrame(() => sampleSettle("+2raf"));
+          probeRafsRef.current.push(raf2);
+        });
+        probeRafsRef.current.push(raf1);
+        const id120 = window.setTimeout(() => {
+          sampleSettle("+120ms");
+        }, 120);
+        switchSettleTimersRef.current.push(id120);
       }
     }
     const anchor = zoomAnchorRef.current;
@@ -2193,7 +2495,7 @@ function ImageViewer({
         st.setTabTitle(tabId, nextPath.split("/").pop() || nextPath);
       }
       // #3213：switch-frame 采样链已移到 [path] epoch effect（见该处说明）。
-      appendZoomLog({ ev: "switch", from: path, to: nextPath });
+      // #3269：switch 时间线事件也移到 epoch effect（与 switchStartRef 同帧）。
     },
     [path, tabId],
   );
@@ -2362,6 +2664,9 @@ function ImageViewer({
           lastAppliedDelta: 0,
           targetScale: scaleRef.current,
           target: null,
+          events: 0,
+          lastPointer: { cx, cy },
+          startPerf: performance.now(),
         };
         wheelSessionRef.current = session;
         appendZoomLog({
@@ -2375,6 +2680,12 @@ function ImageViewer({
             cx: event.clientX,
             cy: event.clientY,
           },
+          // #3269：指针/DPR/容器与内容矩形——「左右晃/上下漂移」需对照光标与
+          // 布局盒的相对关系，单看 transform 无法区分是锚点错还是重排抖。
+          pointer: { cx, cy },
+          dpr: window.devicePixelRatio,
+          stageRect: stageRect.toJSON(),
+          contentRect: content.getBoundingClientRect().toJSON(),
           geo: {
             imgW: session.geo.imgW,
             imgH: session.geo.imgH,
@@ -2390,6 +2701,8 @@ function ImageViewer({
         });
       }
       session.totalDelta += normalized;
+      session.events += 1;
+      session.lastPointer = { cx: event.clientX, cy: event.clientY };
       if (wheelRafRef.current === null) {
         wheelRafRef.current = requestAnimationFrame(() => {
           wheelRafRef.current = null;
@@ -2441,6 +2754,19 @@ function ImageViewer({
               tx: dx,
               ty: dy,
               transform: content?.style.transform ?? "",
+              // #3269：提交前目标几何 + 强制布局读后的 content 实测矩形 + 时序。
+              target: {
+                left: target.left,
+                top: target.top,
+                scrollLeft: target.scrollLeft,
+                scrollTop: target.scrollTop,
+              },
+              // 强制布局读（getBoundingClientRect）——仅 DEV 探针，接受这次 reflow。
+              contentRect: content?.getBoundingClientRect().toJSON() ?? null,
+              tRel: Math.round(now - s.startPerf),
+              events: s.events,
+              lastPointer: s.lastPointer,
+              totalDelta: Math.round(s.totalDelta),
             });
           }
         });
@@ -2465,6 +2791,7 @@ function ImageViewer({
       const stage = containerRef.current;
       const box = wrapperRef.current;
       gestureStartScaleRef.current = scaleRef.current;
+      gestureStartPerfRef.current = performance.now();
       gestureActiveRef.current = true;
       gesturePendingScaleRef.current = scaleRef.current;
       if (stage && box && box.offsetWidth > 0 && box.offsetHeight > 0) {
@@ -2569,6 +2896,15 @@ function ImageViewer({
             tx: dx,
             ty: dy,
             transform: content.style.transform,
+            // #3269：与 wheel-frame 对齐——目标几何 + 强制布局读 + 时序。
+            target: {
+              left: target.left,
+              top: target.top,
+              scrollLeft: target.scrollLeft,
+              scrollTop: target.scrollTop,
+            },
+            contentRect: content.getBoundingClientRect().toJSON(),
+            tRel: Math.round(now - gestureStartPerfRef.current),
           });
         }
       });
@@ -2795,15 +3131,21 @@ function ImageViewer({
       if (dims && isSwappedForCurrentEpoch(path)) {
         setNaturalSize(dims);
       }
-      setFullReady(true);
-      setLoadedSrc(img.currentSrc);
-      setImgLoading(false);
-      // #3244：预览确定不可用时，原图 load 触发原子 swap（预览仍在后台预取时
-      // tryFullFallbackSwap 早退，不会提前撤下旧预览）。
-      if (!isSwappedForCurrentEpoch(path)) {
-        tryFullFallbackSwap();
-      }
-    },
+    setFullReady(true);
+    setLoadedSrc(img.currentSrc);
+    setImgLoading(false);
+    appendSwitchLog({
+      ev: "full-load",
+      ms: Math.round(performance.now() - switchStartRef.current),
+      nw: img.naturalWidth,
+      nh: img.naturalHeight,
+    });
+    // #3244：预览确定不可用时，原图 load 触发原子 swap（预览仍在后台预取时
+    // tryFullFallbackSwap 早退，不会提前撤下旧预览）。
+    if (!isSwappedForCurrentEpoch(path)) {
+      tryFullFallbackSwap();
+    }
+  },
     [path, fullNonce, isSwappedForCurrentEpoch, tryFullFallbackSwap],
   );
 
@@ -2818,6 +3160,11 @@ function ImageViewer({
     // #3192：首次失败重建元素重取一次；仍失败才置终态（每路径仅一次）。
     if (!fullRetriedRef.current) {
       fullRetriedRef.current = true;
+      appendSwitchLog({
+        ev: "full-error",
+        ms: Math.round(performance.now() - switchStartRef.current),
+        retry: true,
+      });
       setFullFailed(false);
       setImgLoading(true);
       setFullNonce((n) => n + 1);
@@ -2825,12 +3172,12 @@ function ImageViewer({
     }
     setFullFailed(true);
     setImgLoading(false);
+    appendSwitchLog({
+      ev: "full-error",
+      ms: Math.round(performance.now() - switchStartRef.current),
+    });
     // #3248：终态失败 → 撤下交接层（避免旧帧永久停留挡错误块）。
-    if (outgoingTimerRef.current !== null) {
-      window.clearTimeout(outgoingTimerRef.current);
-      outgoingTimerRef.current = null;
-    }
-    setOutgoingPreview(null);
+    clearOutgoing("full-error");
     // #3244：预览不可用 + 原图终态失败 → 撤下保留的旧预览/旧尺寸，交回既有
     // 错误块（fullFailed && !previewVisible）；预览可见时维持既有行为。
     if (
@@ -2842,7 +3189,7 @@ function ImageViewer({
       setPreviewResolved(true);
       setNaturalSize(null);
     }
-  }, [path, isSwappedForCurrentEpoch]);
+  }, [path, isSwappedForCurrentEpoch, clearOutgoing]);
 
   const runPreviewAction = useCallback((action: string, path: string) => {
     const name = path.split("/").pop() || "image.png";
@@ -2949,6 +3296,19 @@ function ImageViewer({
         window.clearTimeout(switchFrameTimerRef.current);
         switchFrameTimerRef.current = null;
       }
+      // #3269：卸载时停掉切换快照采样器与提交后采样定时器。
+      if (switchRafRef.current !== null) {
+        cancelAnimationFrame(switchRafRef.current);
+        switchRafRef.current = null;
+      }
+      for (const id of switchSettleTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      switchSettleTimersRef.current = [];
+      for (const id of probeRafsRef.current) {
+        cancelAnimationFrame(id);
+      }
+      probeRafsRef.current = [];
       // #3248：卸载时清交接层兜底定时器。
       if (outgoingTimerRef.current !== null) {
         window.clearTimeout(outgoingTimerRef.current);
@@ -3085,13 +3445,9 @@ function ImageViewer({
     if (!outgoingPreview) return;
     const img = previewImgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
-      if (outgoingTimerRef.current !== null) {
-        window.clearTimeout(outgoingTimerRef.current);
-        outgoingTimerRef.current = null;
-      }
-      setOutgoingPreview(null);
+      clearOutgoing("complete-check");
     }
-  }, [outgoingPreview, previewSrc]);
+  }, [outgoingPreview, previewSrc, clearOutgoing]);
   useLayoutEffect(() => {
     const img = previewImgRef.current;
     // #3213：缓存命中时 load 可能先于 effect，元素已 complete —— 补检查必须
@@ -3106,18 +3462,14 @@ function ImageViewer({
       isSwappedForCurrentEpoch(path)
     ) {
       // #3248：缓存命中路径（load 早于 handler）同样要撤下交接层。
-      if (outgoingTimerRef.current !== null) {
-        window.clearTimeout(outgoingTimerRef.current);
-        outgoingTimerRef.current = null;
-      }
-      setOutgoingPreview(null);
+      clearOutgoing("cache-hit");
       setNaturalSize({
         width: img.naturalWidth,
         height: img.naturalHeight,
       });
       setPreviewReady(true);
     }
-  }, [previewReady, previewSrc, path, isSwappedForCurrentEpoch]);
+  }, [previewReady, previewSrc, path, isSwappedForCurrentEpoch, clearOutgoing]);
 
   if (!isTauriEnv()) {
     return (
@@ -3379,12 +3731,17 @@ function ImageViewer({
                     // 中间帧会先按新比例重排（旧帧被拉成新比例的 letterbox），
                     // 随后预览层才可见，产生一次可见的形状跳变。
                     const done = () => {
+                      // #3269：新预览 onLoad（含 decode 完成）时刻。
+                      appendSwitchLog({
+                        ev: "prev-onload",
+                        ms: Math.round(
+                          performance.now() - switchStartRef.current,
+                        ),
+                        nw: el.naturalWidth,
+                        nh: el.naturalHeight,
+                      });
                       // #3248：新预览就绪 → 撤下交接层（旧帧已被新帧取代）。
-                      if (outgoingTimerRef.current !== null) {
-                        window.clearTimeout(outgoingTimerRef.current);
-                        outgoingTimerRef.current = null;
-                      }
-                      setOutgoingPreview(null);
+                      clearOutgoing("prev-onload");
                       if (el.naturalWidth > 0 && el.naturalHeight > 0) {
                         setNaturalSize({
                           width: el.naturalWidth,
