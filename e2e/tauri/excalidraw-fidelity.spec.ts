@@ -200,13 +200,11 @@ test("保存合并保真：source 与未知顶层字段保留、序列化字段�
   expect(parsed.files).toBeTruthy();
   expect(parsed.type).toBe("excalidraw");
 
-  // 落盘内容 == 保存内容（mock 写盘），只读预览从磁盘刷新。
+  // 落盘内容 == 保存内容（mock 写盘）；保存后留在编辑态，只读预览不重挂。
   const disk = await diskText(page);
   expect(JSON.parse(disk as string).source).toBe("orig-md-source.excalidraw");
-  await expect(host(page)).toHaveCount(0);
-  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
-    timeout: 15000,
-  });
+  await expect(host(page)).toHaveCount(1);
+  await expect(host(page)).toHaveAttribute("data-dirty", "false");
   expect(consoleErrors).toEqual([]);
 });
 
@@ -311,7 +309,7 @@ test("超限错误态可读、无白屏；5MB 白板可编辑保存（A-3.1）",
             '[data-testid="excalidraw-editor-host"]',
           ).length;
           if (
-            (calls >= 1 && disk !== null && hostCount === 0) ||
+            (calls >= 1 && disk !== null && hostCount === 1) ||
             Date.now() - start > 120000
           ) {
             let elements = 0;
@@ -344,7 +342,7 @@ test("超限错误态可读、无白屏；5MB 白板可编辑保存（A-3.1）",
   expect(result.diskLen).toBeGreaterThan(5_000_000);
   expect(result.elements).toBe(2);
   expect(result.source).toBe("big.excalidraw");
-  expect(result.hostCount).toBe(0);
+  expect(result.hostCount).toBe(1);
 });
 
 test("未保存关闭拦截：取消保留编辑态、保存后关闭不再拦截（A-3.1）", async ({
@@ -379,10 +377,10 @@ test("未保存关闭拦截：取消保留编辑态、保存后关闭不再拦�
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible();
   expect(await saveCalls(page)).toBe(before);
 
-  // 保存：编辑态退出、守卫解除。
   await page.keyboard.press("Meta+s");
   await expect.poll(() => saveCalls(page), { timeout: 3000 }).toBe(before + 1);
-  await expect(host(page)).toHaveCount(0);
+  await expect(host(page)).toHaveCount(1);
+  await expect(host(page)).toHaveAttribute("data-dirty", "false");
 
   // 再次关闭：不再拦截，页签关闭。
   await tab.first().hover();

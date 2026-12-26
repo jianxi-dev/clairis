@@ -7307,6 +7307,7 @@ async function mockInvoke(cmd, args) {
       path: args.path,
       at: Date.now(),
       content: args.content,
+      baseSha256: args.baseSha256,
     });
     var disk =
       typeof w.__biaoyue_excalidraw_disk__ === "string"

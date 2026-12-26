@@ -226,7 +226,10 @@ test("SVG：预览 → 编辑 → ⌘S 保存 → 重开解析出新增元素且
   expect(disk).toContain("payload-start");
   expect(await embeddedSceneElementCount(page, "/Users/test/board.excalidraw.svg")).toBe(2);
 
-  // 重开（退出编辑回只读）后可见新增矩形。
+  await expect(host(page)).toHaveCount(1);
+  await expect(host(page)).toHaveAttribute("data-dirty", "false");
+
+  await page.getByTestId("excalidraw-exit-edit").click();
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
@@ -257,8 +260,8 @@ test("PNG：预览 → 编辑 → 保存 → 重开解析出新增元素且仍�
   );
   await page.keyboard.press("Meta+s");
   await expect.poll(() => saveCalls(page), { timeout: 5000 }).toBe(1);
-  // 保存成功后编辑态退出，等只读预览回挂载再读盘。
-  await expect(host(page)).toHaveCount(0);
+  await expect(host(page)).toHaveCount(1);
+  await expect(host(page)).toHaveAttribute("data-dirty", "false");
 
   const disk = await diskText(page);
   expect(disk).toBeTruthy();
@@ -276,6 +279,7 @@ test("PNG：预览 → 编辑 → 保存 → 重开解析出新增元素且仍�
   );
   expect(savedSceneCount).toBe(2);
 
+  await page.getByTestId("excalidraw-exit-edit").click();
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,

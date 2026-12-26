@@ -138,8 +138,34 @@ test("⌘S 保存：元素 +1、调用数 1、跳过自动保存（A-2.1）", as
   );
   const parsed = JSON.parse(saved as string) as { elements: unknown[] };
   expect(parsed.elements.length).toBe(5);
+  const firstDisk = await diskSha(page);
 
-  // 编辑态退出，回只读预览并从磁盘刷新（官方只读画布重新可见）。
+  await expect(host(page)).toHaveCount(1);
+  await expect(host(page)).toHaveAttribute("data-dirty", "false");
+  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  expect(await readCalls(page)).toBe(readsBefore);
+
+  await drawRectangle(page, canvas);
+  await expect(host(page)).toHaveAttribute("data-dirty", "true");
+  await page.keyboard.press("Meta+s");
+  await expect.poll(() => saveCalls(page), { timeout: 3000 }).toBe(2);
+  await expect(host(page)).toHaveCount(1);
+  await expect(host(page)).toHaveAttribute("data-dirty", "false");
+  await expect(page.getByTestId("excalidraw-editor-alert")).toHaveCount(0);
+  const secondBase = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __biaoyue_excalidraw_save_calls__: { baseSha256?: string }[];
+        }
+      ).__biaoyue_excalidraw_save_calls__.at(-1)?.baseSha256,
+  );
+  expect(secondBase).toBe(firstDisk);
+
+  await page.waitForTimeout(2300);
+  expect(await saveCalls(page)).toBe(2);
+
+  await page.getByTestId("excalidraw-exit-edit").click();
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
@@ -148,10 +174,6 @@ test("⌘S 保存：元素 +1、调用数 1、跳过自动保存（A-2.1）", as
     .poll(() => readCalls(page), { timeout: 3000 })
     .toBeGreaterThan(readsBefore);
   await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
-
-  // 再等过 2s 自动保存窗口：调用数不得再增。
-  await page.waitForTimeout(2300);
-  expect(await saveCalls(page)).toBe(1);
 });
 
 test("外部改写后保存：冲突提示、不覆盖、保留编辑态（A-2.2）", async ({
