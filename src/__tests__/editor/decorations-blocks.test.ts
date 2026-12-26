@@ -582,13 +582,13 @@ describe("block decorations", () => {
       expect(classifyMedia("no-extension")).toBe("image");
     });
 
-    it("内嵌白板引用分类为 excalidraw（含 .excalidraw.md 复合扩展名）", () => {
+    it("内嵌白板引用分类为 excalidraw（含 .excalidraw.md / .svg / .png 容器）", () => {
       expect(classifyFileEmbed("demo.excalidraw")).toBe("excalidraw");
       expect(classifyFileEmbed("demo.excalidraw.md")).toBe("excalidraw");
       expect(classifyFileEmbed("assets/demo.excalidraw")).toBe("excalidraw");
       expect(classifyFileEmbed("demo.EXCALIDRAW")).toBe("excalidraw");
-      expect(classifyFileEmbed("demo.excalidraw.svg")).toBeNull();
-      expect(classifyFileEmbed("demo.excalidraw.png")).toBeNull();
+      expect(classifyFileEmbed("demo.excalidraw.svg")).toBe("excalidraw");
+      expect(classifyFileEmbed("demo.excalidraw.png")).toBe("excalidraw");
       expect(classifyFileEmbed("demo.md")).toBe("md");
     });
 
