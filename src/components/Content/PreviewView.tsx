@@ -2862,24 +2862,6 @@ function ImageViewer({
             position: "relative",
           }}
         >
-          {loadedSrc && !fullVisible && !previewVisible && !fullFailed && (
-            <img
-              data-testid="image-preview-previous"
-              src={loadedSrc}
-              alt=""
-              draggable={false}
-              style={{
-                position: "absolute",
-                inset: 0,
-                margin: "auto",
-                maxWidth: "100%",
-                maxHeight: "100%",
-                objectFit: "contain",
-                userSelect: "none",
-                WebkitUserSelect: "none",
-              }}
-            />
-          )}
           {showPlaceholder && (
             <div
               data-testid="image-preview-placeholder"
@@ -3043,6 +3025,29 @@ function ImageViewer({
           </div>
         </div>
       </div>
+      {/* #3239：离场帧改为 viewer-root 覆盖层。原实现放在内部 flex 容器里，
+          absolute 相对该容器——切到长图时容器被新 naturalSize 撑高（如 527×4180），
+          旧帧被垂直居中到视口外（scrollTop 0）不可见，露出 tiny 拉伸模糊/空白/窄竖条。
+          作为 root 直接子节点后，旧帧始终按视口（pane 或 fullscreen）居中撑住。 */}
+      {loadedSrc && !fullVisible && !previewVisible && !fullFailed && (
+        <img
+          data-testid="image-preview-previous"
+          src={loadedSrc}
+          alt=""
+          draggable={false}
+          style={{
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            objectFit: "contain",
+            pointerEvents: "none",
+            userSelect: "none",
+            WebkitUserSelect: "none",
+            zIndex: 1,
+          }}
+        />
+      )}
       <div
         data-testid="image-viewer-controls"
         className="image-viewer-controls"
