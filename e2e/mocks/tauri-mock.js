@@ -6818,8 +6818,17 @@ async function mockInvoke(cmd, args) {
   }
   if (cmd === "read_image_preview") {
     // #3179：默认无预览（回退原图）；测试可用 __biaoyue_image_preview__ 注入预览路径。
+    // #3244：__biaoyue_image_preview_by_path__ 时按请求路径返回带标记的预览 URL，
+    // 使预览层 src 能区分不同图片（切图测试断言旧帧 src 含上一张文件名）。
     var pv = window.__biaoyue_image_preview__;
-    return Promise.resolve(typeof pv === "string" ? pv : null);
+    if (typeof pv === "string") {
+      if (window.__biaoyue_image_preview_by_path__ && args && args.path) {
+        var tag = encodeURIComponent(args.path.split("/").pop() || args.path);
+        return Promise.resolve(pv + (pv.indexOf("?") >= 0 ? "&" : "?") + "p=" + tag);
+      }
+      return Promise.resolve(pv);
+    }
+    return Promise.resolve(null);
   }
   if (cmd === "docx_stream_manifest" && args && args.path) {
     var failDocxStream = window.__biaoyue_docx_stream_fail__;

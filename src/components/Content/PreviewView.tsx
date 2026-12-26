@@ -355,8 +355,7 @@ function usePreviewScaleEvent(
   useEffect(() => {
     const onScale = (e: Event) => {
       const detail = (e as CustomEvent<number>).detail as
-        | number
-        | { delta?: number; paneId?: string };
+        number | { delta?: number; paneId?: string };
       const delta = typeof detail === "number" ? detail : detail?.delta;
       const paneId = typeof detail === "number" ? undefined : detail?.paneId;
       const host = containerRef?.current?.closest("[data-pane-id]");
@@ -1475,9 +1474,104 @@ function ImageViewer({
   const previewImgRef = useRef<HTMLImageElement | null>(null);
   // #3211：探针读取的镜像 ref（避免探针逻辑依赖 React 状态闭包）。
   const naturalSizeRef = useRef<{ width: number; height: number } | null>(null);
-  const loadedSrcRef = useRef<string | null>(null);
   const switchFrameTimerRef = useRef<number | null>(null);
   const switchFrameStartRef = useRef(0);
+  // #3244：延迟重置 + 原子 swap 所需的暂存与守卫。
+  // swappedPathRef/swappedEpochRef：本次切图（path + epoch）是否已完成原子 swap。
+  // markFullLoaded 只在 swap 已完成时才允许改 naturalSize（否则旧预览还在显示
+  // 就被新图比例重排 = 窄竖条）；未 swap 且预览确定不可用时才走「原图 load
+  // 触发 swap」的回退路径。
+  const pendingTinyRef = useRef<{ path: string; src: string | null } | null>(
+    null,
+  );
+  const previewUnavailablePathRef = useRef<string | null>(null);
+  const swappedPathRef = useRef<string | null>(null);
+  const swappedEpochRef = useRef(-1);
+  // 每次原子 swap 自增：layout effect 据此消费 swapScrollResetRef（不能挂
+  // [scale, rotation]——100% 切图两者都没变化，effect 不会重跑）。
+  const [swapTick, setSwapTick] = useState(0);
+  // 原图当前已处理 load 的 key（path#fullNonce）：延迟重置下 fullReady 保留旧值
+  // 时，complete 补检查仍能对「缓存命中、load 早于 handler」的新原图收敛。
+  const fullLoadedKeyRef = useRef("");
+  // swap 时把 stage 滚动归零（旧图的滚动位置不得残留到新图）。
+  const swapScrollResetRef = useRef(false);
+  // 缩放锚点（#2124）：以「视口中心落在图片上的比例」为基准，而非 scrollWidth 比值。
+  // 后者把容器 padding 计入坐标，居中/溢出切换时基准漂移。
+  const zoomAnchorRef = useRef<{
+    fx: number;
+    fy: number;
+    imgW: number;
+    imgH: number;
+  } | null>(null);
+
+  const tinyForPath = useCallback((): string | null => {
+    const pending = pendingTinyRef.current;
+    return pending && pending.path === path ? pending.src : null;
+  }, [path]);
+
+  const isSwappedForCurrentEpoch = useCallback(
+    (targetPath: string): boolean =>
+      swappedPathRef.current === targetPath &&
+      swappedEpochRef.current === previewEpochRef.current,
+    [],
+  );
+
+  // #3244：原子 swap 的唯一落点——一个 React 批次里换显示内容、尺寸、
+  // 缩放/旋转、滚动复位。fullLoaded=false 用于预览 swap（原图重新等待 load）；
+  // fullLoaded=true 用于「无预览」回退到原图（原图就是当前显示层）。
+  const applyDisplaySwap = useCallback(
+    (opts: {
+      previewSrc: string | null;
+      previewReady: boolean;
+      dims: { width: number; height: number } | null;
+      tiny: string | null;
+      fullLoaded: boolean;
+    }): void => {
+      setPreviewSrc(opts.previewSrc);
+      setPreviewReady(opts.previewReady);
+      if (opts.dims) setNaturalSize(opts.dims);
+      setTinySrc(opts.tiny);
+      setPreviewResolved(true);
+      setFullReady(opts.fullLoaded);
+      setImgLoading(false);
+      setFullFailed(false);
+      setScale(1);
+      setRotation(0);
+      zoomAnchorRef.current = null;
+      swapScrollResetRef.current = true;
+      setSwapTick((n) => n + 1);
+      swappedPathRef.current = path;
+      swappedEpochRef.current = previewEpochRef.current;
+    },
+    [path],
+  );
+
+  // #3244：预览不可用（invoke 返回 null / 预解码失败 / 请求异常）时的回退——
+  // 用原图 load 触发 swap。原图可能先于预览就绪（本地文件很快），此时立即以
+  // 原图尺寸落地；否则等 markFullLoaded 再调本函数。
+  const tryFullFallbackSwap = useCallback((): void => {
+    if (previewUnavailablePathRef.current !== path) return;
+    if (isSwappedForCurrentEpoch(path)) return;
+    const img = fullImgRef.current;
+    if (
+      !img ||
+      !img.complete ||
+      img.naturalWidth <= 0 ||
+      img.naturalHeight <= 0
+    ) {
+      return;
+    }
+    setFullReady(true);
+    setLoadedSrc(img.currentSrc);
+    setImgLoading(false);
+    applyDisplaySwap({
+      previewSrc: null,
+      previewReady: false,
+      dims: { width: img.naturalWidth, height: img.naturalHeight },
+      tiny: tinyForPath(),
+      fullLoaded: true,
+    });
+  }, [path, isSwappedForCurrentEpoch, applyDisplaySwap, tinyForPath]);
   useEffect(() => {
     previewEpochRef.current += 1;
     const epoch = previewEpochRef.current;
@@ -1486,18 +1580,37 @@ function ImageViewer({
       window.clearTimeout(switchFrameTimerRef.current);
       switchFrameTimerRef.current = null;
     }
-    setPreviewSrc(null);
-    setTinySrc(null);
-    setPreviewReady(false);
-    setPreviewResolved(!isTauriEnv());
-    // #3211：切图保留上一帧与旧尺寸（R-6「切图加载期保留上一帧」的正确实现）。
-    // 旧帧 + 旧 naturalSize 作为「离场画面」撑住包装层，新图就绪（预览或原图）
-    // 才撤下；不再清空 → 不再出现「旧图收缩到无 → 占位 → 新图放大回缩」。
-    setFullReady(false);
-    setImgLoading(true);
-    setFullFailed(false);
+    // #3244：延迟重置 —— 不在切图时清空显示态。旧预览 img 保持挂载（旧 src/
+    // 旧 naturalSize），画面在切换瞬间毫无变化；新预览在后台预取/预解码完成后
+    // 一次性原子替换。旧实现立即清 previewSrc/previewReady/naturalSize/scale/
+    // scroll，再靠 #3239 离场覆盖层等补丁挽救，仍会闪（旧帧被新比例重排成
+    // 窄条/拉伸、模糊→清晰）。
+    // 首开（无上一帧）时旧态本就是「未就绪」，下面的 fetch 会立刻补上预览。
     fullRetriedRef.current = false;
-    // #3213：switch-frame 采样链改在这里启动（原在 switchTo 里排程，但本
+    // 上一张的 tiny 暂存不得跟着新图 swap 落地；等本 epoch 的 240px 返回。
+    pendingTinyRef.current = null;
+    // 原子 swap：一个批次里换 src、换尺寸、复位缩放/旋转/滚动。
+    const swapTo = (
+      next: string,
+      dims: { width: number; height: number } | null,
+    ): void => {
+      if (epoch !== previewEpochRef.current) return;
+      applyDisplaySwap({
+        previewSrc: next,
+        previewReady: true,
+        dims,
+        tiny: tinyForPath(),
+        fullLoaded: false,
+      });
+    };
+    // 预览确定不可用：回退原图路径（原图已就绪则立即 swap，否则等其 load）。
+    const previewUnavailable = (): void => {
+      if (epoch !== previewEpochRef.current) return;
+      previewUnavailablePathRef.current = path;
+      setPreviewResolved(true);
+      tryFullFallbackSwap();
+    };
+    // #3213：switch-frame 采样链在这里启动（原在 switchTo 里排程，但本
     // [path] effect 紧随其后清掉 timer → 一行都采不到）。用 effect 闭包里的
     // `path`（而非 switchTo 的 nextPath），采样期间路径稳定。
     switchFrameStartRef.current = Date.now();
@@ -1522,7 +1635,6 @@ function ImageViewer({
           full: vis('[data-testid="image-preview-img"]'),
           preview: vis('[data-testid="image-preview-lowres"]'),
           tiny: vis('[data-testid="image-preview-tiny"]'),
-          leaving: vis('[data-testid="image-preview-previous"]'),
         },
       });
       if (Date.now() - switchFrameStartRef.current < 1200) {
@@ -1539,26 +1651,76 @@ function ImageViewer({
     // #3203：上限 1600 → 1920。100% 显示宽 960×DPR2=1920 物理像素，1600 有 1.2×
     // 放大发虚；1920 与物理像素 1:1，默认态即锐利。
     const maxWidth = Math.min(Math.round(IMAGE_VIEW_BASE_MAX * dpr), 1920);
-    void invoke<string | null>("read_image_preview", { path, maxWidth })
-      .then((res) => {
+    // #3244：后台预取 + 预解码新预览。预解码用 detached Image（与可见 <img>
+    // 同 URL，共享 WebKit 解码缓存）；解码完成后才原子 swap，保证新图一帧到位、
+    // 无中间比例帧。
+    const preloadAndSwap = (url: string): void => {
+      const img = new Image();
+      img.src = url;
+      const done = (): void => {
         if (epoch !== previewEpochRef.current) return;
-        if (res) setPreviewSrc(convertFileSrc(res));
-        setPreviewResolved(true);
-      })
-      .catch(() => {
-        if (epoch !== previewEpochRef.current) return;
-        setPreviewResolved(true);
-      });
-    // 微缩图独立请求（240px；与主预览并行，失败静默）。
+        // 解码失败（naturalWidth=0）不 swap：回退到原图路径。否则 0×0 尺寸
+        // 会把旧预览层拉成 0 高（错误块也被门控挡住）。
+        if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+          previewUnavailable();
+          return;
+        }
+        swapTo(url, {
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+        });
+      };
+      if (typeof img.decode === "function") {
+        img
+          .decode()
+          .then(done)
+          .catch(() => {
+            if (epoch !== previewEpochRef.current) return;
+            previewUnavailable();
+          });
+      } else {
+        img.onload = done;
+        img.onerror = () => {
+          if (epoch !== previewEpochRef.current) return;
+          previewUnavailable();
+        };
+      }
+    };
+    // 微缩图独立请求（240px；与主预览并行，失败静默）：swap 前暂存、swap 后
+    // 到达直接补落地（同一 epoch）。
     void invoke<string | null>("read_image_preview", { path, maxWidth: 240 })
       .then((res) => {
         if (epoch !== previewEpochRef.current) return;
-        if (res) setTinySrc(convertFileSrc(res));
+        const tiny = res ? convertFileSrc(res) : null;
+        if (
+          swappedPathRef.current === path &&
+          swappedEpochRef.current === epoch
+        ) {
+          setTinySrc(tiny);
+        } else {
+          pendingTinyRef.current = { path, src: tiny };
+        }
       })
       .catch(() => {
         /* 无微缩图保持无兜底层 */
       });
-  }, [path]);
+    void invoke<string | null>("read_image_preview", { path, maxWidth })
+      .then((res) => {
+        if (epoch !== previewEpochRef.current) return;
+        if (!res) {
+          // #3244：无预览可 swap —— 回退到原图路径。原图 img 已按 path 重挂，
+          // 旧帧（若是原图层）随 key 重建而消失，但 naturalSize 保留旧值 →
+          // 新原图在旧盒内加载（不空白）；加载期 tiny 兜底，原图 load 触发
+          // 原子 swap（previewSrc=null → 显示原图，naturalSize 换新）。
+          previewUnavailable();
+          return;
+        }
+        preloadAndSwap(convertFileSrc(res));
+      })
+      .catch(() => {
+        previewUnavailable();
+      });
+  }, [path, applyDisplaySwap, tinyForPath, tryFullFallbackSwap]);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
   // 只做视觉淡出，不关 pointer-events——淡出态仍可点（#1603 的 pointer-events
   // 教训）。inline 只写 hover 标记，opacity 由 CSS 类决定，避免 inline 压过
@@ -1655,7 +1817,6 @@ function ImageViewer({
   scaleRef.current = scale;
   rotationRef.current = rotation;
   naturalSizeRef.current = naturalSize;
-  loadedSrcRef.current = loadedSrc;
 
   const closeCtxMenu = useCallback(() => setCtxMenu(null), []);
 
@@ -1712,15 +1873,6 @@ function ImageViewer({
     observer.observe(el);
     return () => observer.disconnect();
   }, [fullscreen]);
-
-  // 缩放锚点（#2124）：以「视口中心落在图片上的比例」为基准，而非 scrollWidth 比值。
-  // 后者把容器 padding 计入坐标，居中/溢出切换时基准漂移。
-  const zoomAnchorRef = useRef<{
-    fx: number;
-    fy: number;
-    imgW: number;
-    imgH: number;
-  } | null>(null);
 
   const applyScale = useCallback(
     (nextScale: number): void => {
@@ -1802,6 +1954,18 @@ function ImageViewer({
     stage.scrollLeft = nextLeft;
     stage.scrollTop = nextTop;
   }, [scale, rotation]);
+
+  // #3244：原子 swap 时把旧图的滚动位置归零（新图按自己的比例从顶部起）。
+  // 用 swapTick 触发——100% 切图时 scale/rotation 都不变，不能挂在上面的
+  // useLayoutEffect([scale, rotation]) 上。
+  useLayoutEffect(() => {
+    if (!swapScrollResetRef.current) return;
+    swapScrollResetRef.current = false;
+    const stage = containerRef.current;
+    if (!stage) return;
+    stage.scrollLeft = 0;
+    stage.scrollTop = 0;
+  }, [swapTick]);
 
   const reset = useCallback(() => {
     setScale(1);
@@ -1927,15 +2091,9 @@ function ImageViewer({
         box.classList.remove(IMAGE_VIEW_PINCHING_CLASS);
       }
       zoomAnchorRef.current = null;
-      setScale(1);
-      setRotation(0);
-      // #3211：不清 naturalSize —— 旧尺寸撑住包装层到新图就绪（epoch effect 同样保留）。
-      setImgLoading(true);
-      const stage = containerRef.current;
-      if (stage) {
-        stage.scrollLeft = 0;
-        stage.scrollTop = 0;
-      }
+      // #3244：缩放/旋转/滚动/加载态的复位全部延迟到原子 swap（[path] epoch
+      // effect 内），切换瞬间保持旧画面与旧尺寸不动；这里只取消在途手势/滚轮
+      // 并清预览 transform。
       if (tabId) {
         const st = useStore.getState();
         st.setTabPath(tabId, nextPath);
@@ -1975,8 +2133,7 @@ function ImageViewer({
   useEffect(() => {
     const onScale = (e: Event) => {
       const detail = (e as CustomEvent<number>).detail as
-        | number
-        | { delta?: number; paneId?: string };
+        number | { delta?: number; paneId?: string };
       const delta = typeof detail === "number" ? detail : detail?.delta;
       const paneId = typeof detail === "number" ? undefined : detail?.paneId;
       const host = viewerRef.current?.closest("[data-pane-id]");
@@ -2528,20 +2685,33 @@ function ImageViewer({
 
   // #3192：WKWebView 对缓存响应可能先于 React 挂 handler 触发 load；统一在此收敛，
   // onLoad 与「已 complete」的补检查共用同一逻辑。
-  const markFullLoaded = useCallback((img: HTMLImageElement) => {
-    if (typeof img.decode === "function") {
-      void img.decode().catch(() => {});
-    }
-    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-      setNaturalSize({
-        width: img.naturalWidth,
-        height: img.naturalHeight,
-      });
-    }
-    setFullReady(true);
-    setLoadedSrc(img.currentSrc);
-    setImgLoading(false);
-  }, []);
+  const markFullLoaded = useCallback(
+    (img: HTMLImageElement) => {
+      if (typeof img.decode === "function") {
+        void img.decode().catch(() => {});
+      }
+      fullLoadedKeyRef.current = `${path}#${fullNonce}`;
+      const dims =
+        img.naturalWidth > 0 && img.naturalHeight > 0
+          ? { width: img.naturalWidth, height: img.naturalHeight }
+          : null;
+      // #3244：原图 img 按 path 重挂，其 load 可能早于预览 swap 完成——此时旧预览
+      // 仍在显示，绝不能把 naturalSize 改成新图比例（旧预览会被拉成窄竖条）。
+      // 只有本次切图的 swap 已完成才更新。
+      if (dims && isSwappedForCurrentEpoch(path)) {
+        setNaturalSize(dims);
+      }
+      setFullReady(true);
+      setLoadedSrc(img.currentSrc);
+      setImgLoading(false);
+      // #3244：预览确定不可用时，原图 load 触发原子 swap（预览仍在后台预取时
+      // tryFullFallbackSwap 早退，不会提前撤下旧预览）。
+      if (!isSwappedForCurrentEpoch(path)) {
+        tryFullFallbackSwap();
+      }
+    },
+    [path, fullNonce, isSwappedForCurrentEpoch, tryFullFallbackSwap],
+  );
 
   const onImgLoad = useCallback(
     (e: React.SyntheticEvent<HTMLImageElement>) => {
@@ -2561,7 +2731,18 @@ function ImageViewer({
     }
     setFullFailed(true);
     setImgLoading(false);
-  }, []);
+    // #3244：预览不可用 + 原图终态失败 → 撤下保留的旧预览/旧尺寸，交回既有
+    // 错误块（fullFailed && !previewVisible）；预览可见时维持既有行为。
+    if (
+      previewUnavailablePathRef.current === path &&
+      !isSwappedForCurrentEpoch(path)
+    ) {
+      setPreviewSrc(null);
+      setPreviewReady(false);
+      setPreviewResolved(true);
+      setNaturalSize(null);
+    }
+  }, [path, isSwappedForCurrentEpoch]);
 
   const runPreviewAction = useCallback((action: string, path: string) => {
     const name = path.split("/").pop() || "image.png";
@@ -2779,25 +2960,40 @@ function ImageViewer({
   ]);
   // #3192：load 可能先于 React 挂 handler（缓存响应）——元素已 complete 时补一次收敛。
   // #3199：原图改为活动页签常驻挂载，重新激活（false→true）时重挂需重查 complete。
+  // #3244：延迟重置下 fullReady 保留旧值，故同时按 path#fullNonce 判断该元素是否
+  // 已处理过（缓存命中时仍能让新原图收敛）。
   useLayoutEffect(() => {
     const img = fullImgRef.current;
-    if (img && img.complete && img.naturalWidth > 0 && !fullReady) {
+    const key = `${path}#${fullNonce}`;
+    if (
+      img &&
+      img.complete &&
+      img.naturalWidth > 0 &&
+      (!fullReady || fullLoadedKeyRef.current !== key)
+    ) {
       markFullLoaded(img);
     }
-  }, [active, fullReady, fullNonce, markFullLoaded]);
+  }, [active, fullReady, fullNonce, path, markFullLoaded]);
   useLayoutEffect(() => {
     const img = previewImgRef.current;
     // #3213：缓存命中时 load 可能先于 effect，元素已 complete —— 补检查必须
     // 与 onLoad 同批：先 setNaturalSize 再 setPreviewReady，否则 wrapper
     // 已按旧尺寸显示、预览层才可见（高图塞进旧宽盒 = 窄竖条）。
-    if (img && img.complete && img.naturalWidth > 0 && !previewReady) {
+    // #3244：仅在本次切图的 swap 已完成时才允许（否则旧预览会被拉成新比例）。
+    if (
+      img &&
+      img.complete &&
+      img.naturalWidth > 0 &&
+      !previewReady &&
+      isSwappedForCurrentEpoch(path)
+    ) {
       setNaturalSize({
         width: img.naturalWidth,
         height: img.naturalHeight,
       });
       setPreviewReady(true);
     }
-  }, [previewReady, previewSrc]);
+  }, [previewReady, previewSrc, path, isSwappedForCurrentEpoch]);
 
   if (!isTauriEnv()) {
     return (
@@ -2806,23 +3002,19 @@ function ImageViewer({
       </div>
     );
   }
-  // #3211/#3215：离场帧（旧帧撑住包装层）期间占位一律不渲染——否则切图后
-  // 新预览 invoke 未 resolve 的 ~10-50ms 里，占位作为 flex 兄弟节点与离场帧
-  // 同框 → 残余闪块。离场帧因 fullFailed 撤下时 hasLeavingFrame=false，
-  // 占位/错误逻辑照常恢复；首次打开 loadedSrc 为 null，行为不变。
-  const hasLeavingFrame =
-    !!loadedSrc && !fullVisible && !previewVisible && !fullFailed;
+  // #3244：切图期间旧预览层仍在显示（previewResolved/previewReady/previewSrc
+  // 都保持旧值），所以下面各子句都不会命中 → 无占位、无离场覆盖层。首开
+  // （无旧帧）时旧态本就不满足可见条件，占位照常兜底。
   // #3228：appReturning 只在「确实没有任何图片层可见」时才允许占位——图片已可见
   // 时占位作为 flex 兄弟与画面并排，会挤开画面闪一下（切回应用时明显）。
   const nothingVisible =
     !fullVisible && !previewVisible && !tinySrc && !fullFailed;
   const showPlaceholder =
-    !hasLeavingFrame &&
-    ((appReturning && nothingVisible) ||
-      !previewResolved ||
-      (!!previewSrc && !previewReady) ||
-      (imgLoading && !loadedSrc) ||
-      nothingVisible);
+    (appReturning && nothingVisible) ||
+    !previewResolved ||
+    (!!previewSrc && !previewReady) ||
+    (imgLoading && !loadedSrc) ||
+    nothingVisible;
   const atMin = scale <= IMAGE_VIEW_MIN_SCALE + 1e-6;
   const atMax = scale >= IMAGE_VIEW_MAX_SCALE - 1e-6;
 
@@ -3003,6 +3195,7 @@ function ImageViewer({
             />
             {previewSrc && (
               <img
+                key={previewSrc}
                 ref={previewImgRef}
                 data-testid="image-preview-lowres"
                 src={previewSrc}
@@ -3049,29 +3242,6 @@ function ImageViewer({
           </div>
         </div>
       </div>
-      {/* #3239：离场帧改为 viewer-root 覆盖层。原实现放在内部 flex 容器里，
-          absolute 相对该容器——切到长图时容器被新 naturalSize 撑高（如 527×4180），
-          旧帧被垂直居中到视口外（scrollTop 0）不可见，露出 tiny 拉伸模糊/空白/窄竖条。
-          作为 root 直接子节点后，旧帧始终按视口（pane 或 fullscreen）居中撑住。 */}
-      {loadedSrc && !fullVisible && !previewVisible && !fullFailed && (
-        <img
-          data-testid="image-preview-previous"
-          src={loadedSrc}
-          alt=""
-          draggable={false}
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            objectFit: "contain",
-            pointerEvents: "none",
-            userSelect: "none",
-            WebkitUserSelect: "none",
-            zIndex: 1,
-          }}
-        />
-      )}
       <div
         data-testid="image-viewer-controls"
         className="image-viewer-controls"

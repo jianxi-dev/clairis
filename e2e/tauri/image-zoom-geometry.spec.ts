@@ -71,6 +71,11 @@ async function boot(page: Page): Promise<void> {
   await page.addInitScript((proxy) => {
     (window as unknown as Record<string, unknown>).__biaoyue_image_preview__ =
       `${proxy}/preview.png?preview=1`;
+    // #3244：预览 URL 带路径标记，使预览层 src 能区分不同图片（切图测试断言
+    // swap 后预览层 src 含新图文件名）。
+    (
+      window as unknown as Record<string, unknown>
+    ).__biaoyue_image_preview_by_path__ = true;
   }, PROXY);
   await page.goto(APP_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 15000 });
@@ -439,7 +444,7 @@ test("捏合锚点在非中心时提交后内容点仍在视口原位（#3228-a�
   await page.screenshot({ path: path.join(ART, "13-pinch-anchor.png") });
 });
 
-test("切图后旧宽高比不残留（新图就绪前不闪旧比例）", async ({ page }) => {
+test("切图后旧宽高比不残留（swap 后严格匹配新图比例）", async ({ page }) => {
   await boot(page);
   await page.route(`${PROXY}/**`, async (route) => {
     const url = route.request().url();
@@ -477,14 +482,29 @@ test("切图后旧宽高比不残留（新图就绪前不闪旧比例）", async
 
   await page.getByTestId("image-view-next").click();
 
-  // 不变式：只要原图挂载且已解码，包装层宽高比须与该图自然宽高比一致（±2%）。
+  // #3244：延迟重置 —— 新图预解码期间包装层保持旧比例（旧预览仍在显示），
+  // 这是预期行为，不再要求「加载期就匹配新比例」。swap 完成后（预览层 src
+  // 切到 long-2）包装层必须严格匹配新图比例。
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const preview = document.querySelector(
+            '[data-testid="image-preview-lowres"]',
+          ) as HTMLImageElement | null;
+          return preview?.getAttribute("src")?.includes("long-2") ?? false;
+        }),
+      { timeout: 10000, intervals: [30] },
+    )
+    .toBe(true);
+
+  // swap 后：包装层宽高比须与新图自然宽高比一致（±2%）。
   await expect
     .poll(
       async () => {
         const s = await imgState(page);
-        if (s.fullNatural === 0) return true;
         const r = await wrapperRect(page);
-        if (r.h <= 0) return true;
+        if (r.h <= 0) return false;
         const aspect = r.w / r.h;
         const want = s.fullNatural === 2000 ? FULL2_ASPECT : FULL_ASPECT;
         return Math.abs(aspect - want) / want < 0.02;
@@ -493,7 +513,7 @@ test("切图后旧宽高比不残留（新图就绪前不闪旧比例）", async
     )
     .toBe(true);
 
-  // 切图后 scale 重置为 1，放大以挂载新图原图并解码。
+  // 放大以挂载新图原图并解码，确认 naturalSize 亦为新图。
   for (let i = 0; i < 2; i += 1) await wheelZoom(page, -120);
 
   await expect
