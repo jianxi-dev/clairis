@@ -84,7 +84,7 @@ export interface ExcalidrawEditorProps {
   theme: ExcalidrawTheme;
   baseSha256: string;
   onExit: () => void;
-  onSaved: () => void;
+  onSaved: (sha256: string) => void;
 }
 
 function ExcalidrawCanvas({
@@ -93,18 +93,21 @@ function ExcalidrawCanvas({
   onStatus,
   onApi,
   onDirty,
+  onCleanBaseline,
 }: {
   initialData: unknown;
   theme: ExcalidrawTheme;
   onStatus: (status: "loading" | "ready" | "error", message?: string) => void;
   onApi: (api: ExcalidrawImperativeAPI | null) => void;
   onDirty: () => void;
+  onCleanBaseline: (fn: () => void) => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<Root | null>(null);
   const onChangeRef = useRef(onDirty);
   onChangeRef.current = onDirty;
   const baselineRef = useRef<string | null>(null);
+  const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   // 只记录用户真实交互之后的元素变化：Excalidraw 挂载/restore 会规范化元素并触发
   // 若干次 onChange，不能用它们把刚进编辑态误标 dirty（否则未改即脏）。
   const interactedRef = useRef(false);
@@ -141,6 +144,7 @@ function ExcalidrawCanvas({
             }
             excalidrawAPI={(api) => {
               if (cancelled) return;
+              apiRef.current = api as ExcalidrawImperativeAPI;
               onApi(api as ExcalidrawImperativeAPI);
               baselineRef.current = sceneFingerprint(
                 (api as ExcalidrawImperativeAPI).getSceneElements(),
@@ -170,9 +174,20 @@ function ExcalidrawCanvas({
       cancelled = true;
       window.removeEventListener("pointerdown", onInteract, true);
       window.removeEventListener("keydown", onInteract, true);
+      apiRef.current = null;
       onApi(null);
     };
   }, [initialData, theme, onStatus, onApi]);
+
+  // 保存成功后把脏基线推进到当前元素：官方 onChange 在保存触发的重渲染里
+  // 仍会比对「进编辑态时的快照」，不推进会把已保存的画布再次标脏（1.4 / D5）。
+  useEffect(() => {
+    onCleanBaseline(() => {
+      const api = apiRef.current;
+      if (!api) return;
+      baselineRef.current = sceneFingerprint(api.getSceneElements());
+    });
+  }, [onCleanBaseline]);
 
   useEffect(() => {
     return () => {
@@ -213,6 +228,8 @@ export default function ExcalidrawEditor({
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const savingRef = useRef(false);
   const exportingRef = useRef(false);
+  // 保存成功后 Rust 返回的新磁盘 sha256：作为下一次保存的冲突校验基线（1.4 / D5）。
+  const baseShaRef = useRef(baseSha256);
   // 保存 merge 的原始场景底（深拷贝快照，官方 restore 不改到它）。惰性只克隆一次，
   // 避免编辑态每次重渲染都对大画布重复 JSON.parse/stringify。
   const [originalScene] = useState<unknown>(() => clonePlain(initialData));
@@ -231,6 +248,11 @@ export default function ExcalidrawEditor({
   const [handleDirty] = useState(() => () => {
     setDirty(true);
     useStore.getState().setTabDirty?.(tabId, true);
+  });
+
+  const cleanBaselineRef = useRef<() => void>(() => {});
+  const [handleCleanBaseline] = useState(() => () => {
+    cleanBaselineRef.current();
   });
 
   const save = useCallback(async () => {
@@ -261,15 +283,20 @@ export default function ExcalidrawEditor({
     setSaving(true);
     setAlert(null);
     try {
-      await invoke("save_excalidraw_document", {
-        path: filePath,
-        content: payload,
-        baseSha256,
-        format: isImage ? imageFormat : undefined,
-      });
+      const result = await invoke<{ sha256: string; bytes: number }>(
+        "save_excalidraw_document",
+        {
+          path: filePath,
+          content: payload,
+          baseSha256: baseShaRef.current,
+          format: isImage ? imageFormat : undefined,
+        },
+      );
+      baseShaRef.current = result.sha256;
+      handleCleanBaseline();
       setDirty(false);
       useStore.getState().setTabDirty?.(tabId, false);
-      onSaved();
+      onSaved(result.sha256);
     } catch (e: unknown) {
       log.warn("ExcalidrawEditor", "保存 excalidraw 失败", e);
       setAlert(excalidrawErrorMessage(e, "保存失败，请重试"));
@@ -277,7 +304,7 @@ export default function ExcalidrawEditor({
       savingRef.current = false;
       setSaving(false);
     }
-  }, [filePath, baseSha256, onSaved, tabId, originalScene]);
+  }, [filePath, onSaved, tabId, originalScene, handleCleanBaseline]);
 
   // 导出另存（2.3 / D4）：官方导出重绘 + 内嵌 scene → 宿主保存对话框 → 新文件。
   // 独立于保存链路：不写原文件、不清 dirty、不进 ⌘S 桥。
@@ -411,6 +438,9 @@ export default function ExcalidrawEditor({
         onStatus={handleStatus}
         onApi={handleApi}
         onDirty={handleDirty}
+        onCleanBaseline={(fn) => {
+          cleanBaselineRef.current = fn;
+        }}
       />
     </div>
   );

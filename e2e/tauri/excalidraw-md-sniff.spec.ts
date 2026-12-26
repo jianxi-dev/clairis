@@ -227,7 +227,10 @@ test("裸 .md 白板：识别 → 预览 → 编辑 → 保存往返，块外字
   }, disk);
   expect(decoded.elements.length).toBe(2);
 
-  // 重开（退出编辑回只读）后画布重新可见。
+  await expect(host(page)).toHaveCount(1);
+  await expect(host(page)).toHaveAttribute("data-dirty", "false");
+
+  await page.getByTestId("excalidraw-exit-edit").click();
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,

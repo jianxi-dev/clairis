@@ -224,7 +224,10 @@ test("compressed-json：预览 → 编辑 → ⌘S 保存 → 重开解析出新
   }, disk as string);
   expect(decoded.elements.length).toBe(2);
 
-  // 重开（退出编辑回只读）后只读画布重新可见。
+  await expect(host(page)).toHaveCount(1);
+  await expect(host(page)).toHaveAttribute("data-dirty", "false");
+
+  await page.getByTestId("excalidraw-exit-edit").click();
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
@@ -264,8 +267,8 @@ test("json：预览 → 编辑 → 保存往返，明文块保持不变", async 
   await page.waitForTimeout(600);
   await page.keyboard.press("Meta+s");
   await expect.poll(() => saveCalls(page), { timeout: 3000 }).toBe(1);
-  // 保存成功后编辑态退出（onSaved → stopEditing），等只读预览回挂载。
-  await expect(host(page)).toHaveCount(0);
+  await expect(host(page)).toHaveCount(1);
+  await expect(host(page)).toHaveAttribute("data-dirty", "false");
 
   const disk = await diskText(page);
   expect(disk).toContain("```json");

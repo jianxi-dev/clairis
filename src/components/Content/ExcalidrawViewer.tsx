@@ -259,6 +259,14 @@ export default function ExcalidrawViewer({
     setReloadToken((n) => n + 1);
   }, []);
 
+  // 保存成功留在编辑态（1.4 / D5）：只把新磁盘 sha 记为冲突校验基线，
+  // 不清编辑态、不刷新只读预览；取消 / 退出仍走 stopEditing。
+  const handleSaved = useCallback((sha256: string) => {
+    setEditSource((prev) =>
+      prev ? { ...prev, baseSha256: sha256 } : prev,
+    );
+  }, []);
+
   if (!filePath) {
     return (
       <div className="preview-shell" data-testid="excalidraw-viewer">
@@ -364,7 +372,7 @@ export default function ExcalidrawViewer({
             theme={editorTheme}
             baseSha256={editSource.baseSha256}
             onExit={stopEditing}
-            onSaved={stopEditing}
+            onSaved={handleSaved}
           />
         ) : (
           <div
