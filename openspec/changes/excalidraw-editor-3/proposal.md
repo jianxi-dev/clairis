@@ -20,7 +20,7 @@ excalidraw-editor（1.1–3.1，已归档 `2026-12-24-excalidraw-editor`）与 e
 - **暗色预览背景修正**：暗色主题只读预览传预补偿背景色，使其经官方 `invert(93%) hue-rotate(180deg)` 后落在 `--app-bg`（`#131316`），不再发灰；亮 / 暖不回归。
 - **引擎中文化补齐**：构建期补丁（`scripts/excalidraw-patches.mjs`）向 zh-CN locale chunk 注入全部缺失键（含 `showFonts` 等），并断言缺失键数 = 0；离线零远程，依赖仍 pin 0.18.1。
 - **椭圆 / 菱形绑定文字不变形**：构建期补丁修正官方 bound-text reflow 公式（椭圆 / 菱形 max width / height），已放得下的文字不重排、容器不长大；矩形 / 多行 / 保存往返无回归。
-- **内嵌白板识别与全宽**：CM6 decorations 跳过行内代码 span 中的图片 / 内嵌语法；无显式宽度的内嵌块默认全宽（不再 shrink-to-fit 窄条）。
+- **内嵌白板识别与全宽**：CM6 decorations 跳过行内代码 span 中的图片 / 内嵌语法；无显式宽度的白板内嵌块默认全宽（不再 shrink-to-fit 窄条；PDF/HTML 等 iframe 内嵌保持原宽）。
 - **官方菜单与素材库**：`canvasActions.export: false` 隐藏空「保存到...」菜单项（保留官方「导出图片」）；拦截素材库「浏览素材库」点击，校验 https + 官方素材库域名后经应用内浏览器页签（`newBrowserTab(url)`）打开。
 - **首次进入编辑卡顿**：消除主题初始化双挂载、预加载编辑引擎 chunk、提供即时加载反馈与可读错误；G1 用真实文件复现确认根因（DQ-2）。
 - **保存按钮宽度稳定**：`.excalidraw-editor-save` 设稳定 min-width（token 基准），保存 / 保存中盒宽不跳变。

@@ -15,7 +15,7 @@ excalidraw-editor-2 把预览 / 内嵌改为官方只读渲染、背景跟随 `-
 - 暗色预览背景经官方 filter 后落在 `--app-bg`，亮 / 暖不回归。
 - zh-CN 语言包缺失键全部补齐（构建期补丁 + 断言），离线零远程。
 - 椭圆 / 菱形绑定文字双击不重排、容器不长大（构建期补丁），矩形 / 多行 / 保存往返无回归。
-- 行内代码不解析图片 / 内嵌；无显式宽度内嵌块默认全宽。
+- 行内代码不解析图片 / 内嵌；无显式宽度的白板内嵌块默认全宽（其他类型内嵌宽度不变）。
 - 隐藏空「保存到...」菜单项（保留「导出图片」）；素材库「浏览素材库」经应用内浏览器页签打开官方链接。
 - 首进编辑不卡死（G1 复现确认根因），有加载反馈与可读错误。
 - 保存按钮宽度稳定。
@@ -72,7 +72,7 @@ excalidraw-editor-2 把预览 / 内嵌改为官方只读渲染、背景跟随 `-
 
 **根因**：`createImageDecorations`（`image.ts:2053`）只跳过 fenced code（`findFencedRanges`），不跳过行内代码 span，行内 `![alt](x.excalidraw)` 被建成 `FileEmbedWidget`；`.cm-embed-widget`（`editor.css:1782`）无宽度、`fileEmbed.ts:933` `toDOM` 设 `display:inline-block` 且仅显式 `_width` 时设宽度，`.cm-embed-frame { width:100% }`（`editor.css:1792`）→ shrink-to-fit 窄条「无法读取白板」。
 
-**决策**：`createImageDecorations` 增加行内代码 span 跳过（复用 / 扩展既有 code range 计算，覆盖行内代码上下文）；无显式宽度的内嵌块默认全宽（对齐 `.cm-embed-widget[data-md-auto]` 的宽度规则或 `width:100%` 至 `--type-measure`）。预览路径（`renderers/markdown.ts` marked）已安全，须复核。
+**决策**：`createImageDecorations` 增加行内代码 span 跳过（复用 / 扩展既有 code range 计算，覆盖行内代码上下文）；无显式宽度的**白板**内嵌块（`data-embed-kind="excalidraw"`）默认全宽（对齐 `.cm-embed-widget[data-md-auto]` 的宽度规则或 `width:100%` 至 `--type-measure`）；PDF/HTML 等 iframe 类内嵌不改为全宽（否则块手柄左缘召唤区被 iframe 覆盖，附件手柄回归）。预览路径（`renderers/markdown.ts` marked）已安全，须复核。
 
 **替代方案**：仅靠 CSS 撑宽（否决——行内代码里的误解析仍会产生 widget，须从解析层跳过）。
 
