@@ -1,6 +1,21 @@
 import { describe, it, expect } from "vitest";
 import { renderMarkdown, renderContentText } from "../renderers/markdown";
 
+describe("renderMarkdown — 行内代码不解析媒体 / 内嵌（#3255）", () => {
+  it("行内代码里的白板语法保持代码文本，不出内嵌容器", () => {
+    const html = renderMarkdown("- [ ] `![alt](x.excalidraw)` 内嵌块");
+    expect(html).toContain("<code>");
+    expect(html).toContain("![alt](x.excalidraw)");
+    expect(html).not.toContain("preview-embed-excalidraw");
+    expect(html).not.toContain("<img");
+  });
+
+  it("独占段的真实白板引用仍出内嵌容器", () => {
+    const html = renderMarkdown("![白板](demo.excalidraw)");
+    expect(html).toContain("preview-embed-excalidraw");
+  });
+});
+
 describe("renderMarkdown — GFM 任务列表 & sanitize", () => {
   it("任务列表已完成项渲染为 checked checkbox", () => {
     const html = renderMarkdown("- [x] 已完成事项");
