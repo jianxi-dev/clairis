@@ -191,6 +191,472 @@ function listJsFiles(dir) {
     .map((f) => path.join(dir, f));
 }
 
+// ── 6. zh-CN 语言包补齐（excalidraw-editor-3 1.3 / A-3.1 A-3.2）────────────
+// 官方 0.18.1 的 zh-CN 产物（dist/prod/locales/zh-CN-LNUGB5OW.js）相对英文默认
+// 词典（dist/prod/chunk-6U3AYISY.js 的 B 默认导出）缺 81 个顶层键 / 91 个含嵌套
+// 键，官方 i18n 对缺失键回落英文，导致编辑态出现 "Show font picker" 等英文残留。
+// 官方组件无自定义词典 prop，故在构建期把中文翻译注入 zh-CN chunk。
+// 幂等：注入前检测标记键（`showFonts` 等）是否已存在，已存在则不重复注入。
+const ZH_LOCALE_FILE = "zh-CN-LNUGB5OW.js";
+const ZH_LOCALE_PATH = path.join(
+  ROOT,
+  "node_modules/@excalidraw/excalidraw/dist/prod/locales",
+  ZH_LOCALE_FILE,
+);
+
+/** 已存在 section 的缺失顶层键（section -> {key: 中文}）。 */
+const ZH_MISSING = {
+  labels: {
+    changeStroke: "更改描边颜色",
+    changeBackground: "更改背景颜色",
+    arrowhead_crowfoot_many: "鸦脚（多个）",
+    arrowhead_crowfoot_one: "鸦脚（单个）",
+    arrowhead_crowfoot_one_or_many: "鸦脚（一个或多个）",
+    more_options: "更多选项",
+    arrowtypes: "箭头类型",
+    arrowtype_sharp: "尖箭头",
+    arrowtype_round: "圆角箭头",
+    arrowtype_elbowed: "弯折箭头",
+    clearCanvas: "清空画布",
+    toggleGrid: "切换网格",
+    loadScene: "从文件加载绘图",
+    showFonts: "显示字体选择器",
+    theme: "主题",
+    followUs: "关注我们",
+    discordChat: "Discord 聊天",
+    zoomToFitViewport: "缩放以适应视口",
+    zoomToFitSelection: "缩放以适应选区",
+    zoomToFit: "缩放以适应所有元素",
+    installPWA: "在本地安装 Excalidraw（PWA）",
+    autoResize: "启用文字自动调整大小",
+    imageCropping: "图片裁剪",
+    unCroppedDimension: "未裁剪尺寸",
+    copyElementLink: "复制对象链接",
+    linkToElement: "链接到对象",
+    wrapSelectionInFrame: "将选区包裹进画框",
+  },
+  buttons: { copyLink: "复制链接", systemMode: "跟随系统" },
+  errors: {
+    saveLibraryError:
+      "无法保存素材库到存储。请将素材库保存到本地文件，以免丢失更改。",
+  },
+  hints: {
+    dismissSearch: "按 Escape 关闭搜索",
+    arrowTool:
+      "点击开始绘制多个点，拖拽绘制单条直线。再次按下 {{arrowShortcut}} 可切换箭头类型。",
+    createFlowchart: "按住 CtrlOrCmd 与方向键创建流程图",
+    enterCropEditor: "双击图片或按 ENTER 裁剪图片",
+    leaveCropEditor: "点击图片外或按 ENTER 或 ESCAPE 完成裁剪",
+  },
+  helpDialog: {
+    createFlowchart: "从通用元素创建流程图",
+    navigateFlowchart: "浏览流程图",
+    cropStart: "裁剪图片",
+    cropFinish: "完成图片裁剪",
+  },
+  stats: {
+    shapes: "形状",
+    fullTitle: "画布与形状属性",
+    generalStats: "常规",
+    elementProperties: "形状属性",
+  },
+  toast: {
+    copyToClipboardAsSvg:
+      "已将 {{exportSelection}} 作为 SVG 复制到剪贴板\n({{exportColorScheme}})",
+    elementLinkCopied: "链接已复制到剪贴板",
+  },
+};
+
+/** labels 内嵌套对象（link / lineEditor）的缺失键。 */
+const ZH_NESTED_LABELS = {
+  link: { hint: "输入或粘贴链接", goToElement: "跳转到目标元素" },
+  lineEditor: { editArrow: "编辑箭头" },
+};
+
+/** zh-CN 文件整段缺失的 section（英文默认词典有、zh-CN 无对应变量）。 */
+const ZH_MISSING_SECTIONS = {
+  element: {
+    rectangle: "矩形",
+    diamond: "菱形",
+    ellipse: "椭圆",
+    arrow: "箭头",
+    line: "直线",
+    freedraw: "自由绘制",
+    text: "文字",
+    image: "图片",
+    group: "分组",
+    frame: "画框",
+    magicframe: "线框图转代码",
+    embeddable: "嵌入网页",
+    selection: "选择",
+    iframe: "IFrame",
+  },
+  elementLink: {
+    title: "链接到对象",
+    desc: "点击画布上的形状或粘贴链接。",
+    notFound: "画布上未找到链接的对象。",
+  },
+  quickSearch: { placeholder: "快速搜索" },
+  search: {
+    title: "在画布上查找",
+    noMatch: "未找到匹配项……",
+    singleResult: "个结果",
+    multipleResults: "个结果",
+    placeholder: "在画布上查找文字……",
+  },
+  shareDialog: { or: "或" },
+  fontList: {
+    badge: { old: "旧" },
+    sceneFonts: "此绘图中",
+    availableFonts: "可用字体",
+    empty: "未找到字体",
+  },
+  userList: {
+    empty: "未找到用户",
+    hint: {
+      text: "点击用户以关注",
+      followStatus: "你正在关注该用户",
+      inCall: "用户正在语音通话",
+      micMuted: "用户的麦克风已静音",
+      isSpeaking: "用户正在说话",
+    },
+  },
+  commandPalette: {
+    title: "命令面板",
+    shortcuts: { select: "选择", confirm: "确认", close: "关闭" },
+    recents: "最近使用",
+    search: {
+      placeholder: "搜索菜单、命令，发现隐藏功能",
+      noMatch: "没有匹配的命令……",
+    },
+    itemNotAvailable: "命令不可用……",
+    shortcutHint: "命令面板请使用 {{shortcut}}",
+  },
+};
+
+/** 把字符串编码为 JS 字面量：先转义反斜杠 / 引号 / 换行，再把非 ASCII → \uXXXX。 */
+function zhEscape(value) {
+  let out = "";
+  for (const ch of value) {
+    const code = ch.codePointAt(0);
+    if (ch === "\\") out += "\\\\";
+    else if (ch === '"') out += '\\"';
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (code < 128) out += ch;
+    else out += "\\u" + code.toString(16).toUpperCase().padStart(4, "0");
+  }
+  return out;
+}
+
+function zhString(value) {
+  return `"${zhEscape(value)}"`;
+}
+
+/** 把嵌套对象（值为字符串或更深一层对象）编码为 JS 对象字面量。 */
+function zhObject(value) {
+  const parts = Object.entries(value).map(([k, v]) => {
+    const val = typeof v === "string" ? zhString(v) : zhObject(v);
+    return `${k}:${val}`;
+  });
+  return `{${parts.join(",")}}`;
+}
+
+/** 在 `var <name>={` 的对象字面量闭合 `}` 前追加键值（幂等由调用方保证）。 */
+function appendToObjLiteral(code, varName, addition) {
+  const decl = new RegExp(`(?<![\\w$.])${varName}=\\{`);
+  const match = decl.exec(code);
+  if (!match) {
+    throw new Error(`zh-CN 补丁：未找到 ${varName}={ 声明`);
+  }
+  const start = code.indexOf("{", match.index);
+  let depth = 0;
+  let end = -1;
+  for (let i = start; i < code.length; i += 1) {
+    const ch = code[i];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  if (end < 0) throw new Error(`zh-CN 补丁：${varName} 对象未闭合`);
+  return code.slice(0, end) + addition + code.slice(end);
+}
+
+/**
+ * 应用 zh-CN 语言包补丁（幂等）。返回是否改写。
+ * 已注入（`showFonts` 已存在）→ 直接返回 false。
+ */
+export function patchZhLocale({ write = true } = {}) {
+  if (!existsSync(ZH_LOCALE_PATH)) {
+    throw new Error(`zh-CN 语言包不存在：${ZH_LOCALE_PATH}`);
+  }
+  const code = readFileSync(ZH_LOCALE_PATH, "utf8");
+  // 幂等标记：labels.showFonts 已注入则视为已打补丁。
+  if (code.includes("showFonts:")) return false;
+
+  let out = code;
+
+  // 1) labels 内嵌套 link / lineEditor
+  for (const [key, mapping] of Object.entries(ZH_NESTED_LABELS)) {
+    const re = new RegExp(`(?<![\\w$])${key}:\\{`);
+    const m = re.exec(out);
+    if (!m) throw new Error(`zh-CN 补丁：未找到 labels.${key}:{`);
+    const start = out.indexOf("{", m.index);
+    let depth = 0;
+    let end = -1;
+    for (let i = start; i < out.length; i += 1) {
+      const ch = out[i];
+      if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    if (end < 0) throw new Error(`zh-CN 补丁：labels.${key} 未闭合`);
+    const addition = "," + Object.entries(mapping)
+      .map(([k, v]) => `${k}:${zhString(v)}`)
+      .join(",");
+    out = out.slice(0, end) + addition + out.slice(end);
+  }
+
+  // 2) labels 顶层追加（锚点：labels 对象以 prompt:"Prompt"} 收尾）
+  const labelsTail = 'prompt:"Prompt"},a={';
+  if (!out.includes(labelsTail)) {
+    throw new Error("zh-CN 补丁：labels 收尾锚点 prompt:\"Prompt\"},a={ 未找到");
+  }
+  const labelsAddition = "," + Object.entries(ZH_MISSING.labels)
+    .map(([k, v]) => `${k}:${zhString(v)}`)
+    .join(",");
+  out = out.replace(labelsTail, `prompt:"Prompt"${labelsAddition}},a={`);
+
+  // 3) 其它已存在 section 追加（按 zh 默认导出 F 映射的变量定位）
+  const fMap = zhParseMap(out, "F");
+  for (const key of [
+    "buttons",
+    "errors",
+    "hints",
+    "helpDialog",
+    "stats",
+    "toast",
+  ]) {
+    const varName = fMap[key];
+    if (!varName) throw new Error(`zh-CN 补丁：F 映射缺 ${key}`);
+    const addition = "," + Object.entries(ZH_MISSING[key])
+      .map(([k, v]) => `${k}:${zhString(v)}`)
+      .join(",");
+    out = appendToObjLiteral(out, varName, addition);
+  }
+
+  // 4) 整段缺失 section 注入 F 映射（F={labels:t,...}）
+  const sectionsAddition = Object.entries(ZH_MISSING_SECTIONS)
+    .map(([k, v]) => `${k}:${zhObject(v)}`)
+    .join(",");
+  const fAnchor = "F={labels:t,";
+  if (!out.includes(fAnchor)) {
+    throw new Error("zh-CN 补丁：F={labels:t, 锚点未找到");
+  }
+  out = out.replace(fAnchor, `F={labels:t,${sectionsAddition},`);
+
+  if (write) writeFileSync(ZH_LOCALE_PATH, out);
+  return true;
+}
+
+/** 解析 `X={k:v,...}` 顶层映射（值可能为变量名或内联对象字面量）。 */
+function zhParseMap(code, varName) {
+  const re = new RegExp(`(?<![\\w$.])${varName}=\\{`);
+  const m = re.exec(code);
+  if (!m) throw new Error(`zh-CN 补丁：未找到 ${varName}={`);
+  const start = code.indexOf("{", m.index);
+  let depth = 0;
+  let end = -1;
+  for (let i = start; i < code.length; i += 1) {
+    const ch = code[i];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  if (end < 0) throw new Error(`zh-CN 补丁：${varName} 未闭合`);
+  const body = code.slice(start + 1, end);
+  const map = {};
+  let cur = "";
+  let d = 0;
+  let inStr = false;
+  let esc = false;
+  const parts = [];
+  for (const ch of body) {
+    if (inStr) {
+      cur += ch;
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      cur += ch;
+      continue;
+    }
+    if (ch === "{" || ch === "[" || ch === "(") d += 1;
+    else if (ch === "}" || ch === "]" || ch === ")") d -= 1;
+    if (ch === "," && d === 0) {
+      parts.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) parts.push(cur);
+  for (const part of parts) {
+    const idx = part.indexOf(":");
+    if (idx < 0) continue;
+    map[part.slice(0, idx).trim()] = part.slice(idx + 1).trim();
+  }
+  return map;
+}
+
+/**
+ * 严格断言 zh-CN 语言包已补齐（不改写，只读校验）。
+ * 逐 section 对比英文默认词典（chunk 的 B 映射）与 zh-CN（F 映射），
+ * 缺失键数必须为 0，否则抛错。
+ */
+export function assertZhLocale() {
+  if (!existsSync(ZH_LOCALE_PATH)) {
+    throw new Error(`zh-CN 语言包不存在：${ZH_LOCALE_PATH}`);
+  }
+  const zhCode = readFileSync(ZH_LOCALE_PATH, "utf8");
+  const chunkPath = path.join(
+    ROOT,
+    "node_modules/@excalidraw/excalidraw/dist/prod/chunk-6U3AYISY.js",
+  );
+  const enCode = readFileSync(chunkPath, "utf8");
+
+  const enObjs = zhCollectObjects(enCode);
+  const enMap = zhParseMap(enCode, "B");
+  const zhObjs = zhCollectObjects(zhCode);
+  const zhMap = zhParseMap(zhCode, "F");
+
+  let missing = 0;
+  const missingKeys = [];
+  for (const [section, enVar] of Object.entries(enMap)) {
+    const enFlat = zhFlat(enObjs[enVar]);
+    const zhValue = zhMap[section];
+    const zhFlatMap = zhValue
+      ? zhValue.startsWith("{")
+        ? zhFlatLiteral(zhValue)
+        : zhFlat(zhObjs[zhValue])
+      : {};
+    for (const key of Object.keys(enFlat)) {
+      if (!(key in zhFlatMap)) {
+        missing += 1;
+        if (missingKeys.length < 20) missingKeys.push(`${section}.${key}`);
+      }
+    }
+  }
+  if (missing !== 0) {
+    throw new Error(
+      `zh-CN 语言包仍有 ${missing} 个缺失键（示例：${missingKeys.join(", ")}）`,
+    );
+  }
+  return { missing };
+}
+
+/** 收集 `X={...}` 顶层对象字面量（X 为单标识符）。 */
+function zhCollectObjects(code) {
+  const objs = {};
+  const re = /(?<![\w$.])([A-Za-z_$][\w$]*)=\{/g;
+  let m;
+  while ((m = re.exec(code)) !== null) {
+    const start = code.indexOf("{", m.index);
+    let depth = 0;
+    let end = -1;
+    for (let i = start; i < code.length; i += 1) {
+      const ch = code[i];
+      if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    if (end >= 0) objs[m[1]] = code.slice(start, end + 1);
+  }
+  return objs;
+}
+
+/** 把对象字面量（含嵌套）展开为 `key` / `key.sub` 扁平映射，值为原始字面量。 */
+function zhFlat(literal) {
+  const out = {};
+  const body = literal.slice(1, -1);
+  for (const [k, v] of zhParseEntries(body)) {
+    if (v.startsWith("{")) {
+      for (const [sk, sv] of Object.entries(zhFlat(v))) {
+        out[`${k}.${sk}`] = sv;
+      }
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function zhFlatLiteral(literal) {
+  return zhFlat(literal);
+}
+
+/** 解析对象 body 的顶层键值对（值保留原始字面量）。 */
+function zhParseEntries(body) {
+  const parts = [];
+  let cur = "";
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (const ch of body) {
+    if (inStr) {
+      cur += ch;
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      cur += ch;
+      continue;
+    }
+    if (ch === "{" || ch === "[" || ch === "(") depth += 1;
+    else if (ch === "}" || ch === "]" || ch === ")") depth -= 1;
+    if (ch === "," && depth === 0) {
+      parts.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) parts.push(cur);
+  const entries = [];
+  for (const part of parts) {
+    const m = /^\s*([A-Za-z_$][\w$]*):(.*)$/s.exec(part);
+    if (m) entries.push([m[1], m[2]]);
+  }
+  return entries;
+}
+
 function assertVersion() {
   const pkgPath = path.join(
     ROOT,
@@ -218,6 +684,7 @@ export function applyPatches({ write = true } = {}) {
     evalFreeApplied: [],
     picaWorkerRewrites: 0,
     ibrWorkerRewrites: 0,
+    zhLocalePatched: false,
     changedFiles: [],
   };
 
@@ -282,6 +749,9 @@ export function applyPatches({ write = true } = {}) {
       else report.ibrWorkerRewrites += count;
     }
   }
+
+  // zh-CN 语言包补齐（excalidraw-editor-3 1.3）。
+  report.zhLocalePatched = patchZhLocale({ write });
 
   // 改写落盘后清掉 Vite 预打包缓存：dev 预打包若在补丁前生成，会继续提供未
   // 补丁的包（缓存 hash 只看 lockfile / config，不看 node_modules 文件内容）。
@@ -378,6 +848,9 @@ export function assertPatched() {
     fail(`blob: worker 引用数 ${blobWorkerRefs} < 3（pica 1 + ibr 2）`);
   }
 
+  // zh-CN 语言包：缺失键必须为 0（excalidraw-editor-3 1.3）。
+  assertZhLocale();
+
   return {
     version,
     localFontRefs,
@@ -399,7 +872,8 @@ export function main(argv = process.argv.slice(2)) {
       `[excalidraw-patches] check OK（${EXCALIDRAW_VERSION}）：` +
         `local 字体 ${report.localFontRefs} / CDN 残留 ${report.cdnFallbackResidual} / ` +
         `eval 残留 ${report.residualEvalFiles} / data-worker 残留 ${report.dataWorkerResidual} / ` +
-        `blob-worker ${report.blobWorkerRefs} / 跳过字族 local:!0 ${report.xiaolaiMetaLocal}+${report.liberationMetaLocal}`,
+        `blob-worker ${report.blobWorkerRefs} / 跳过字族 local:!0 ${report.xiaolaiMetaLocal}+${report.liberationMetaLocal} / ` +
+        `zh-CN 缺失键 0`,
     );
     return report;
   }
@@ -408,7 +882,8 @@ export function main(argv = process.argv.slice(2)) {
     `[excalidraw-patches] 已应用（${report.version}）：` +
       `字体 ${report.fontRewrites} / CDN ${report.cdnFallbacks} / ` +
       `eval-free ${report.evalFreeApplied.length} / ` +
-      `pica ${report.picaWorkerRewrites} / ibr ${report.ibrWorkerRewrites}；` +
+      `pica ${report.picaWorkerRewrites} / ibr ${report.ibrWorkerRewrites} / ` +
+      `zh-CN 语言包 ${report.zhLocalePatched ? "已补齐" : "已就绪"}；` +
       `改写文件 ${report.changedFiles.length} 个`,
   );
   assertPatched();

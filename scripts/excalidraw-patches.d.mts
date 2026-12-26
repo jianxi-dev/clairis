@@ -11,6 +11,7 @@ export interface PatchReport {
   evalFreeApplied: number[];
   picaWorkerRewrites: number;
   ibrWorkerRewrites: number;
+  zhLocalePatched: boolean;
   changedFiles: string[];
 }
 
@@ -25,6 +26,12 @@ export interface AssertReport {
   liberationMetaLocal: number;
 }
 
+export interface ZhLocaleReport {
+  missing: number;
+}
+
 export function applyPatches(options?: { write?: boolean }): PatchReport;
 export function assertPatched(): AssertReport;
+export function patchZhLocale(options?: { write?: boolean }): boolean;
+export function assertZhLocale(): ZhLocaleReport;
 export function main(argv?: string[]): PatchReport | AssertReport;
