@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { log } from "../../utils/log";
 import { loadExcalidraw } from "./excalidrawInitialData";
+import { preferredExcalidrawLang } from "../../lib/excalidrawLocale";
+import { useEditorStore } from "../../stores/editorStore";
 import type { ExcalidrawScene } from "./ExcalidrawViewer";
 
 export type ExcalidrawReadonlyTheme = "light" | "dark";
@@ -102,6 +104,7 @@ export default function ExcalidrawReadonlyView({
           <Excalidraw
             initialData={initialData as never}
             theme={theme}
+            langCode={preferredExcalidrawLang(useEditorStore.getState().config)}
             viewModeEnabled
             UIOptions={
               {
