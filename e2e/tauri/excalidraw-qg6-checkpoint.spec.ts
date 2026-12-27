@@ -728,13 +728,12 @@ test("QG-6 集成 checkpoint：12 个用户可见能力面（#3259 / A-11.1）",
     });
   }
 
-  // ---- 场景 9：小赖字体可选 + 系统本地字体可选 ----
+  // ---- 场景 9：系统本地字体可选 + 无内置独立「小赖字体」项（1.3 合并） ----
   {
     await page.addInitScript({
       content: `
         window.__biaoyue_system_fonts__ = [
           { family: "PingFang SC", localized: "苹方-简" },
-          { family: "Xiaolai", localized: "小赖字体" },
           { family: "Arial", localized: "Arial" }
         ];
       `,
@@ -763,17 +762,17 @@ test("QG-6 集成 checkpoint：12 个用户可见能力面（#3259 / A-11.1）",
       ".dropdown-menu.fonts .dropdown-menu-item",
       { hasText: "苹方-简" },
     );
-    const shotPath = await shot(page, "09-fonts-xiaolai-local");
+    const shotPath = await shot(page, "09-fonts-local-no-builtin-xiaolai");
     expect({
       xiaolai: await xiaolaiItem.count(),
       localGroup: await localGroup.count(),
       pingfang: await pingfang.count(),
-    }).toEqual({ xiaolai: 1, localGroup: 1, pingfang: 1 });
+    }).toEqual({ xiaolai: 0, localGroup: 1, pingfang: 1 });
     record({
       id: "S9",
-      capability: "小赖字体可选 + 系统本地字体可选",
+      capability: "系统本地字体可选 + 无内置独立「小赖字体」项",
       status: "pass",
-      detail: `字体选择器含「小赖字体 / Xiaolai」条目 1 个、「可用字体」本地分组 1 个、苹方-简 1 个；选中渲染与零远程请求由 excalidraw-fonts.spec.ts A-9.1/A-9.2 断言`,
+      detail: `字体选择器无内置「小赖字体 / Xiaolai」条目（0 个，1.3 合并回手绘字体）、「可用字体」本地分组 1 个、苹方-简 1 个；手绘字体渲染与零远程请求由 excalidraw-handdrawn-font.spec.ts A-3.1/A-3.2 断言`,
       screenshot: shotPath,
     });
   }

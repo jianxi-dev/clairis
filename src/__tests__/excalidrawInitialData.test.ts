@@ -144,15 +144,15 @@ describe("excalidrawInitialData 纯映射", () => {
     ).toBe(FONT_FAMILY.Excalifont);
   });
 
-  it("fontFamily 小赖字体（100 / Xiaolai）映射到 FONT_FAMILY.Xiaolai", () => {
+  it("fontFamily 小赖字体（100 / Xiaolai）回落 Excalifont（1.3：非独立字族）", () => {
     expect(
       mapElement(EL({ kind: "text", text: "你好", fontFamily: "100" }), 0)
         ?.fontFamily,
-    ).toBe(FONT_FAMILY.Xiaolai);
+    ).toBe(FONT_FAMILY.Excalifont);
     expect(
       mapElement(EL({ kind: "text", text: "你好", fontFamily: "Xiaolai" }), 0)
         ?.fontFamily,
-    ).toBe(FONT_FAMILY.Xiaolai);
+    ).toBe(FONT_FAMILY.Excalifont);
   });
 
   it("fontFamily 本地字体 id（≥2000）注册后映射；未注册回落 Excalifont", () => {
