@@ -83,6 +83,7 @@ export const TOKEN_NAMES = [
   "type-video",
   "type-xlsx",
   "type-xmind",
+  "viewer-selected-shadow",
 ] as const;
 
 export type TokenName = (typeof TOKEN_NAMES)[number];

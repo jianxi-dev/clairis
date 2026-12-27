@@ -7068,6 +7068,34 @@ async function mockInvoke(cmd, args) {
     var imageLeaf = imageKey.split("/").pop() || "image.png";
     return Promise.resolve("/Users/test/pptx-media/" + imageLeaf);
   }
+  if (cmd === "resolve_pptx_embedding" && args) {
+    // OLE 内嵌对象提取 mock：模型只带 embedEntry，此处返回本地临时路径。
+    var embedMap = window.__biaoyue_pptx_embedding__;
+    var embedKey = args.entry || "";
+    if (embedMap && Object.prototype.hasOwnProperty.call(embedMap, embedKey)) {
+      var embedMapped = embedMap[embedKey];
+      if (embedMapped === "__fail__")
+        return Promise.reject("OLE 对象提取失败（mock）");
+      return Promise.resolve(embedMapped);
+    }
+    var embedLeaf = embedKey.replace(/\//g, "_") || "embedding.bin";
+    return Promise.resolve("/tmp/" + embedLeaf);
+  }
+  if (cmd === "detect_libreoffice") {
+    // 高保真预览可选包探测：__biaoyue_pptx_hifi_soffice__ 置位才返回路径。
+    return Promise.resolve(
+      window.__biaoyue_pptx_hifi_soffice__ ? "/usr/bin/soffice" : null,
+    );
+  }
+  if (cmd === "convert_pptx_hifi" && args) {
+    // 转换 mock：__biaoyue_pptx_hifi_fail__ 拒绝为可读错误，否则回缓存 PDF 路径。
+    if (window.__biaoyue_pptx_hifi_fail__) {
+      return Promise.reject(String(window.__biaoyue_pptx_hifi_fail__));
+    }
+    return Promise.resolve(
+      window.__biaoyue_pptx_hifi_pdf__ || "/tmp/biaoyue-hifi/sample.pdf",
+    );
+  }
   if (cmd === "read_pptx_document" && args && args.path) {
     // pptx 只读查看 mock：正常 pptx 返回固定受控幻灯片节点；损坏路径
     // （__biaoyue_pptx_fail__）拒绝为可读错误。节点形状与 Rust PptxSlide camelCase 对齐。

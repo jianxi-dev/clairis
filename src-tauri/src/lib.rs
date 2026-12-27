@@ -5,6 +5,7 @@ mod config;
 mod document_service;
 mod docx_viewer;
 mod drawio_viewer;
+mod emf;
 mod errors;
 mod evidence;
 mod excalidraw_image;
@@ -19,6 +20,7 @@ mod index;
 mod lamp;
 mod media_protocol;
 mod plugin_sandbox;
+mod pptx_hifi;
 mod pptx_viewer;
 mod sources;
 mod suggestion;
@@ -765,6 +767,9 @@ pub fn run() {
             pptx_viewer::read_pptx_document,
             pptx_viewer::resolve_pptx_media,
             pptx_viewer::resolve_pptx_image,
+            pptx_viewer::resolve_pptx_embedding,
+            pptx_hifi::detect_libreoffice,
+            pptx_hifi::convert_pptx_hifi,
             xmind_viewer::read_xmind_document,
             excalidraw_viewer::read_excalidraw_document,
             excalidraw_viewer::read_excalidraw_source,

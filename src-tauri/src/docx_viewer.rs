@@ -29,7 +29,13 @@ const VBA_PROJECT_ENTRY: &str = "word/vbaProject.bin";
 // 与 `extension_packages::extract_zip` 的三条配额同值；本模块只按名读取单个
 // 条目、不整包解压，故条目数上限在此仅作整体体积的粗筛。
 /// 单个 zip 最多条目数。
-pub(crate) const MAX_ZIP_ENTRIES: usize = 2000;
+///
+/// 2000 → 8000（format-fidelity-c task1）：真实样本 2261 条目曾被 2000 拒收，
+/// 其中 1208 个是 WPS 导出附带的 `ppt/tags` 工件（非核心 XML）；该样本核心 XML
+/// 仅 9.5MB。真正的 zip-bomb 防护是不变的 `MAX_ZIP_TOTAL_BYTES`（64MB）/
+/// `MAX_ZIP_FILE_BYTES`（64MB）/ 媒体配额（pptx 8MB/文件 + 32MB 总量），
+/// 条目数上限只是体积粗筛，放宽到 8000 不削弱炸弹防护。
+pub(crate) const MAX_ZIP_ENTRIES: usize = 8000;
 /// 解压后总字节数上限（所有文件之和）。
 pub(crate) const MAX_ZIP_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 /// 单个条目解压后字节数上限（#3041：16MB → 64MB，仅 docx 路径使用）。
@@ -287,6 +293,27 @@ fn heading_level(style: &str) -> Option<u8> {
         .or_else(|| s.strip_prefix("标题"))?;
     let level: u8 = rest.trim().parse().ok()?;
     (1..=6).contains(&level).then_some(level)
+}
+
+/// 还原 `Event::GeneralRef`（`&amp;` / `&#10;` 等）为文本。
+///
+/// quick-xml 0.39 把实体作为独立事件发出，只处理 `Event::Text` 会丢字符
+/// （`R&amp;D` → `RD`，D11）。
+fn general_ref_text(e: &quick_xml::events::BytesRef<'_>) -> String {
+    if let Ok(Some(ch)) = e.resolve_char_ref() {
+        return ch.to_string();
+    }
+    let name = e.decode().map(|c| c.into_owned()).unwrap_or_default();
+    match name.as_str() {
+        "amp" => "&".to_string(),
+        "lt" => "<".to_string(),
+        "gt" => ">".to_string(),
+        "quot" => "\"".to_string(),
+        "apos" => "'".to_string(),
+        other => quick_xml::escape::unescape(&format!("&{other};"))
+            .map(|c| c.into_owned())
+            .unwrap_or_default(),
+    }
 }
 
 /// 解析 `word/styles.xml`：`w:styleId` → `w:name@w:val`（trim + 小写 + unescape）。
@@ -2169,6 +2196,11 @@ fn parse_structure_paragraph(
                     r.text.push_str(&text);
                 }
             }
+            Ok(Event::GeneralRef(e)) => {
+                if let Some(r) = cur_run.as_mut() {
+                    r.text.push_str(&general_ref_text(&e));
+                }
+            }
             Ok(Event::End(e)) => {
                 let name = e.local_name();
                 if name.as_ref() == b"p" {
@@ -2709,6 +2741,11 @@ fn parse_paragraph(
                     r.text.push_str(&text);
                 }
             }
+            Ok(Event::GeneralRef(e)) => {
+                if let Some(r) = cur_run.as_mut() {
+                    r.text.push_str(&general_ref_text(&e));
+                }
+            }
             Ok(Event::End(e)) => {
                 let name = e.local_name();
                 if name.as_ref() == b"p" {
@@ -3067,6 +3104,27 @@ mod tests {
         let err = extract_docx_document_xml(&path).expect_err("条目数超限应被拒");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         assert!(err.to_string().contains("条目数"), "got {err}");
+    }
+
+    #[test]
+    fn entry_count_2500_is_accepted() {
+        // 真实样本 2261 条目（含 1208 个 WPS `ppt/tags` 工件）曾被 2000 拒收；
+        // 放宽到 8000 后 2500 个条目的合法 docx 必须能通过条目数检查。
+        let dir = temp_dir("many-entries");
+        let path = dir.path().join("many.docx");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for i in 0..2500 {
+            zip.start_file(format!("ppt/tags/tag{i}.xml"), options).unwrap();
+            zip.write_all(b"<tag/>").unwrap();
+        }
+        zip.start_file(DOCUMENT_ENTRY, options).unwrap();
+        zip.write_all(b"<w:document/>").unwrap();
+        zip.finish().unwrap();
+
+        assert!(extract_docx_document_xml(&path).is_ok(), "2500 条目应被接受");
     }
 
     #[test]
@@ -4196,5 +4254,34 @@ mod tests {
         ));
         assert_eq!(units[1].heading_path, vec!["一级标题", "1.1 二级标题"]);
         assert_eq!(units[2].kind, DocxStructureKind::Paragraph);
+    }
+
+    #[test]
+    fn parse_paragraph_restores_general_ref_entities() {
+        // quick-xml 0.39 把 `&amp;` 发成独立事件，不还原会丢字符（D11）。
+        let xml = r#"<w:document><w:body>
+            <w:p><w:r><w:t>R&amp;D</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let blocks = parse_document_xml(xml).unwrap();
+        match &blocks[0] {
+            DocBlock::Paragraph { runs, .. } => {
+                assert_eq!(runs[0].text, "R&D", "实体应还原");
+            }
+            other => panic!("应为段落，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_structure_paragraph_restores_general_ref_entities() {
+        let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:r><w:t>A&amp;B&lt;C&gt;D</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let units = parse_document_structure(xml).expect("parse");
+        match &units[0].body {
+            DocxStructureBody::Paragraph { runs, .. } => {
+                assert_eq!(runs[0].text, "A&B<C>D", "实体应还原");
+            }
+            other => panic!("应为段落，got {other:?}"),
+        }
     }
 }

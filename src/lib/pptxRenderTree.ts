@@ -14,13 +14,14 @@ import type {
   PptxSlide,
   PptxTable,
 } from "../components/Content/PptxViewer";
-import { layoutParagraphs } from "./pptxTextLayout";
+import { layoutParagraphs, measureParagraphsHeightEmu } from "./pptxTextLayout";
 
 export {
   charEmWidth,
   estimateTextEmu,
   layoutParagraphs,
   lineHeightFactor,
+  measureParagraphsHeightEmu,
   normAutofit,
   wrapRunsToLines,
   EMU_PER_PT,
@@ -190,10 +191,12 @@ export function buildRenderNode(shape: PptxShape): PptxRenderNode {
   };
   if (hasText) {
     const opts: LayoutOpts = { anchor: normAnchor(shape.anchor) };
-    // 无 autofit 字段 → 不收缩（现状溢出即溢出）；norm / sp → 二分收缩。
-    // 显式 fontScale 直接应用（跳过二分）；noAutofit → 不收缩。
+    // normAutofit（norm）→ 二分收缩文字以装下形状框。
+    // spAutoFit（sp）→ OOXML「按形状调整」：文字保持原字号，形状自行增高容纳，
+    // 前端不缩文字（溢出按自然换行渲染，与 WPS 一致）；显式 fontScale 只对 norm 生效。
+    // 无 autofit 字段 / noAutofit（none）→ 不收缩。
     const autofitKind = shape.autofit;
-    if (autofitKind === "norm" || autofitKind === "sp") {
+    if (autofitKind === "norm") {
       opts.autofit = true;
       if (typeof shape.fontScale === "number" && shape.fontScale > 0) {
         opts.fontScalePct = shape.fontScale;
@@ -208,6 +211,15 @@ export function buildRenderNode(shape: PptxShape): PptxRenderNode {
       typeof shape.lnSpcReduction === "number"
     ) {
       node.text = { ...node.text, lnSpcReductionPct: shape.lnSpcReduction };
+    }
+    // spAutoFit（OOXML「按形状调整」）：文字保持原字号，形状向下增高以容纳文本
+    // （顶部固定，与 PowerPoint / WPS 一致）。所需高度按渲染同口径测算；仅当
+    // 文本确实超出原框时才长高，避免无谓改变形状几何。
+    if (autofitKind === "sp") {
+      const needBoxH = measureParagraphsHeightEmu(shape.paragraphs ?? [], boxW);
+      if (needBoxH > boxH + 1) {
+        node.rect = { ...node.rect, h: shape.h + (needBoxH - boxH) };
+      }
     }
   } else if (kind === "table" && shape.table) {
     node.text = layoutTableText(shape.table, boxW, boxH);

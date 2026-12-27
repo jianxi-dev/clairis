@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   useCallback,
   useEffect,
@@ -19,6 +19,7 @@ import {
   type PptxRenderLine,
   type PptxRenderNode,
 } from "../../lib/pptxRenderTree";
+import { presetGeometrySvgPath } from "../../lib/pptxGeom";
 
 /**
  * pptx 只读查看（format-readonly-xlsx-pptx task4）。
@@ -125,6 +126,48 @@ export type PptxFill =
       angle?: number | null;
     };
 
+/** 图表数据系列（`c:ser`）：名称 / 分类值 / 数值 / 单色。 */
+export interface PptxChartSeries {
+  name?: string | null;
+  values: number[];
+  color?: string | null;
+  /** 逐数据点颜色（`c:dPt` 的 solidFill）；缺省用系列色。 */
+  pointColors?: (string | null)[] | null;
+}
+
+/** 图表（`c:chart`）：kind 为 bar | line | pie。 */
+export interface PptxChart {
+  kind: "bar" | "line" | "pie";
+  title?: string | null;
+  categories: string[];
+  series: PptxChartSeries[];
+  stacked?: boolean | null;
+  /** 柱状方向：bar（横）/ col（竖，缺省）。 */
+  barDir?: string | null;
+  /** 是否绘制图例（`<c:legend>` 存在与否）；缺省按旧行为显示。 */
+  showLegend?: boolean | null;
+  /** 图表区是否带白底卡片框；false 时透明无边框（chartSpace 无可见填充）。 */
+  framed?: boolean | null;
+}
+
+/** SmartArt 节点（`dgm:pt`）的一段文本。 */
+export interface PptxDiagramNode {
+  text: string;
+}
+
+/** SmartArt 图表数据。 */
+export interface PptxDiagram {
+  nodes: PptxDiagramNode[];
+}
+
+/** OLE 嵌入对象（`p:oleObj`）：仅登记元数据与嵌入条目。 */
+export interface PptxOle {
+  name?: string | null;
+  progId?: string | null;
+  /** 嵌入条目（`ppt/embeddings/...`）；供 `resolve_pptx_embedding` 提取。 */
+  embedEntry?: string | null;
+}
+
 export interface PptxShape {
   kind: string;
   x: number;
@@ -138,9 +181,22 @@ export interface PptxShape {
   fill?: PptxFill | null;
   stroke?: string | null;
   strokeWidth?: number | null;
+  /** 虚线样式（OOXML `a:ln/a:prstDash/@val`，如 `sysDash`）；缺省 / solid = 实线。 */
+  dash?: string | null;
   paragraphs?: PptxParagraph[];
+  /** 图表数据（仅 kind=chart）。 */
+  chart?: PptxChart | null;
+  /** SmartArt 数据（仅 kind=diagram）。 */
+  diagram?: PptxDiagram | null;
+  /** OLE 元数据（仅 kind=ole）。 */
+  ole?: PptxOle | null;
   /** 旧模型内联图片 data URL；新模型为空，改用 imageEntry 按需加载。 */
   image?: string | null;
+  /**
+   * 图片双色调（`a:duotone`）：[暗端颜色, 亮端颜色]，`#RRGGBB`。
+   * 有值时图片经 SVG 滤镜去饱和后按两端色重映射，无值保持原图。
+   */
+  duotone?: [string, string] | null;
   /** 嵌入图片媒体条目（ppt/media/...）；前端调 resolve_pptx_image 换本地路径。 */
   imageEntry?: string | null;
   anchor?: string | null;
@@ -151,6 +207,8 @@ export interface PptxShape {
   vert?: string | null;
   /** roundRect 圆角比例（相对短边；缺省 0.16667）。 */
   roundAdj?: number | null;
+  /** prstGeom avLst 引导值（name → 原始 val，1/100000）；可调几何据此变形。 */
+  adjust?: Record<string, number> | null;
   /** custGeom 自定义几何：SVG path（原始 path 坐标系）。 */
   customPath?: string | null;
   customPathW?: number | null;
@@ -183,6 +241,10 @@ export interface PptxAnimationStep {
 export interface PptxDiagnostic {
   kind: string;
   shapeId?: string | null;
+  /** 关联形状名（p:cNvPr/@name）。 */
+  shapeName?: string | null;
+  /** 触发诊断的原始 XML 标记（如 a:prstGeom / c:chart / p:oleObj）。 */
+  tag?: string | null;
   detail: string;
 }
 
@@ -204,6 +266,10 @@ function diagnosticLabel(kind: string): string {
   switch (kind) {
     case "chart":
       return "图表";
+    case "smartart":
+      return "SmartArt";
+    case "ole":
+      return "OLE";
     case "unknown-element":
       return "未知元素";
     case "unsupported-geometry":
@@ -211,9 +277,16 @@ function diagnosticLabel(kind: string): string {
     case "unsupported-effect":
       return "不支持的效果";
     case "media":
-      return "媒体";
     case "missing-media":
       return "媒体";
+    case "alternate-content":
+      return "兼容内容";
+    case "table":
+      return "表格";
+    case "xml-error":
+      return "XML 错误";
+    case "slide-missing":
+      return "缺少幻灯片";
     default:
       return kind;
   }
@@ -240,7 +313,7 @@ function placeholderAnchors(slide: PptxSlide): PlaceholderAnchor[] {
   const width = slide.width && slide.width > 0 ? slide.width : FALLBACK_W;
   const height = slide.height && slide.height > 0 ? slide.height : FALLBACK_H;
   let stack = 0;
-  return diags.map((diag) => {
+  return diags.flatMap((diag) => {
     const label = diagnosticLabel(diag.kind);
     const matched =
       diag.shapeId != null
@@ -248,14 +321,20 @@ function placeholderAnchors(slide: PptxSlide): PlaceholderAnchor[] {
             (s) => s.shapeId != null && String(s.shapeId) === diag.shapeId,
           )
         : undefined;
-    if (matched) {
-      return {
-        label,
-        x: Math.min(Math.max(matched.x, 0), Math.max(0, width - 1)),
-        y: Math.min(Math.max(matched.y, 0), Math.max(0, height - 1)),
-      };
+    // OLE 形状自渲染卡片，占位 chip 不再重复（仍计入徽标 / 列表）。
+    if (diag.kind === "ole" && matched?.kind === "ole" && matched.ole != null) {
+      return [];
     }
-    return { label, x: 0, y: height, stack: stack++ };
+    if (matched) {
+      return [
+        {
+          label,
+          x: Math.min(Math.max(matched.x, 0), Math.max(0, width - 1)),
+          y: Math.min(Math.max(matched.y, 0), Math.max(0, height - 1)),
+        },
+      ];
+    }
+    return [{ label, x: 0, y: height, stack: stack++ }];
   });
 }
 
@@ -301,32 +380,6 @@ function pctPos(
     width: `${(shape.w / width) * 100}%`,
     height: `${(shape.h / height) * 100}%`,
   };
-}
-
-function geomClipPath(geom: string | null | undefined): string | undefined {
-  switch ((geom ?? "").toLowerCase()) {
-    case "diamond":
-      return "polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)";
-    case "rightarrow":
-      return "polygon(0% 25%, 70% 25%, 70% 0%, 100% 50%, 70% 100%, 70% 75%, 0% 75%)";
-    case "leftarrow":
-      return "polygon(30% 25%, 100% 25%, 100% 75%, 30% 75%, 30% 100%, 0% 50%, 30% 0%)";
-    case "downarrow":
-      return "polygon(25% 0%, 75% 0%, 75% 65%, 100% 65%, 50% 100%, 0% 65%, 25% 65%)";
-    case "uparrow":
-      return "polygon(50% 0%, 100% 35%, 75% 35%, 75% 100%, 25% 100%, 25% 35%, 0% 35%)";
-    case "chevron":
-      return "polygon(0% 0%, 87% 0%, 100% 50%, 87% 100%, 0% 100%, 13% 50%)";
-    case "pentagon":
-    case "homeplate":
-      return "polygon(0% 0%, 85% 0%, 100% 50%, 85% 100%, 0% 100%)";
-    case "hexagon":
-      return "polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%)";
-    case "triangle":
-      return "polygon(50% 0%, 100% 100%, 0% 100%)";
-    default:
-      return undefined;
-  }
 }
 
 interface RenderCtx {
@@ -399,7 +452,12 @@ function RenderTreeLines({
         const tabs = line.tabs ?? [];
         const indent = line.indent ?? 0;
         let marginLeft = line.marginLeft ?? 0;
-        let cursor = Math.max(0, marginLeft + indent);
+        // 悬挂缩进：首行文本起点 = marL + indent（indent 常为负），项目符号
+        // 占据 [marL+indent, marL) 这段宽度。用显式宽度单元格而非负 text-indent：
+        // 负 text-indent 在 WebKit 下会把项目符号甩到形状内容区之外。
+        const hangingStart = Math.max(0, marginLeft + indent);
+        const hangingWidth = Math.max(0, marginLeft - hangingStart);
+        let cursor = hangingStart;
         let stripLeadingTab = false;
         const firstRunText = line.runs[0]?.text ?? "";
         if (
@@ -418,27 +476,52 @@ function RenderTreeLines({
         );
         if (line.bullet && hasVisibleText) {
           const isWingdingsDot = line.bullet === "●";
-          children.push(
-            <span
-              key="bullet"
-              className={pctClass(thumbnail, "bullet")}
-              style={
-                isWingdingsDot
-                  ? {
-                      fontSize: "0.58em",
-                      lineHeight: 1,
-                      display: "inline-block",
-                      marginRight: "0.55em",
-                      verticalAlign: "baseline",
-                    }
-                  : undefined
+          const bulletStyle: CSSProperties = isWingdingsDot
+            ? {
+                fontSize: "0.58em",
+                lineHeight: 1,
+                display: "inline-block",
+                verticalAlign: "baseline",
               }
-            >
-              {line.bullet}
-              {isWingdingsDot ? "" : "\u00a0"}
-            </span>,
-          );
-          cursor += estimateTextEmu(`${line.bullet} `, 18);
+            : { display: "inline-block" };
+          // 有悬挂宽度时项目符号是定宽单元格（文字从 marL 起排）；否则保持
+          // 旧的行内圆点 + 固定间隙外观（marL=0 的零 margin 项目符号）。
+          if (hangingWidth > 0) {
+            children.push(
+              <span
+                key="bullet"
+                className={pctClass(thumbnail, "bullet")}
+                style={{
+                  ...bulletStyle,
+                  width: emuToCqw(hangingWidth, ctx),
+                  textAlign: "center",
+                  marginRight: 0,
+                }}
+              >
+                {line.bullet}
+              </span>,
+            );
+            cursor = marginLeft;
+          } else {
+            children.push(
+              <span
+                key="bullet"
+                className={pctClass(thumbnail, "bullet")}
+                style={
+                  isWingdingsDot
+                    ? {
+                        ...bulletStyle,
+                        marginRight: "0.55em",
+                      }
+                    : undefined
+                }
+              >
+                {line.bullet}
+                {isWingdingsDot ? "" : "\u00a0"}
+              </span>,
+            );
+            cursor += estimateTextEmu(`${line.bullet} `, 18);
+          }
         }
         let keySeq = 0;
         const pushTab = () => {
@@ -465,10 +548,14 @@ function RenderTreeLines({
           const sizePt = run.sizePt && run.sizePt > 0 ? run.sizePt : 18;
           const rawRunText = run.text ?? "";
           const isUrlRun = /https?:\/\//i.test(rawRunText);
+          // 斜体在 WKWebView 不生效（苹方无伪斜体合成），改用确定性 skewX 兜底：
+          // transform 不参与布局，行盒宽度与折行位置不受影响。
           const style: CSSProperties = {
             fontSize: ptToCqw(sizePt, ctx),
             fontWeight: run.bold || inheritBold ? 700 : 400,
-            fontStyle: run.italic ? "italic" : undefined,
+            fontStyle: run.italic ? "normal" : undefined,
+            display: run.italic ? "inline-block" : undefined,
+            transform: run.italic ? "skewX(-12deg)" : undefined,
             textDecoration: run.underline ? "underline" : undefined,
             color: run.color ?? inheritColor ?? undefined,
             fontFamily: isUrlRun
@@ -504,14 +591,26 @@ function RenderTreeLines({
             style={{
               textAlign: align,
               lineHeight,
+              // 每行由 wrapRunsToLines 预计算（含避头尾悬挂）；white-space: pre
+              // 保留空格但禁止浏览器二次折行，避免残留几 px 溢出（如悬挂标点）
+              // 被折成孤行。空格语义与 pre-wrap 相同（渲染前已 strip）。
+              whiteSpace: "pre",
               marginTop: line.spaceBefore
                 ? emuToCqw(line.spaceBefore * 12700, ctx)
                 : 0,
               marginBottom: line.spaceAfter
                 ? emuToCqw(line.spaceAfter * 12700, ctx)
                 : 0,
-              marginLeft: marginLeft ? emuToCqw(marginLeft, ctx) : undefined,
-              textIndent: indent ? emuToCqw(indent, ctx) : undefined,
+              marginLeft:
+                hangingWidth > 0
+                  ? emuToCqw(hangingStart, ctx)
+                  : marginLeft
+                    ? emuToCqw(marginLeft, ctx)
+                    : undefined,
+              // 悬挂缩进不再用负 text-indent（WebKit 会把首行项目符号甩出
+              // 形状内容区）；首行文本起点由项目符号单元格宽度补足。
+              textIndent:
+                hangingWidth > 0 || !indent ? undefined : emuToCqw(indent, ctx),
               fontSize: ptToCqw(baseSizePt, ctx),
             }}
           >
@@ -562,7 +661,12 @@ function Paragraphs({
         const tabs = para.tabs ?? [];
         const indent = para.indent ?? 0;
         let marginLeft = para.marginLeft ?? 0;
-        let cursor = Math.max(0, marginLeft + indent);
+        // 与 RenderTreeLines 同构：首行文本起点 = marL + indent，项目符号占
+        // [marL+indent, marL)。表格单元格用两列 grid 实现（折行留在第二列内，
+        // 续行左缘对齐 marL），避免负 text-indent 在 WebKit 下甩出单元格。
+        const hangingStart = Math.max(0, marginLeft + indent);
+        const hangingWidth = Math.max(0, marginLeft - hangingStart);
+        let cursor = hangingStart;
         // 首字符是制表符且没有负 hanging indent 时，把该制表位当作整段左缩进：
         // 首行文本位置不变，但折行后的续行与首行文字对齐（不会回到图标下面）。
         let stripLeadingTab = false;
@@ -583,27 +687,50 @@ function Paragraphs({
         );
         if (para.bullet && hasVisibleText) {
           const isWingdingsDot = para.bullet === "●";
-          children.push(
-            <span
-              key="bullet"
-              className={pctClass(thumbnail, "bullet")}
-              style={
-                isWingdingsDot
-                  ? {
-                      fontSize: "0.58em",
-                      lineHeight: 1,
-                      display: "inline-block",
-                      marginRight: "0.55em",
-                      verticalAlign: "baseline",
-                    }
-                  : undefined
+          const bulletStyle: CSSProperties = isWingdingsDot
+            ? {
+                fontSize: "0.58em",
+                lineHeight: 1,
+                display: "inline-block",
+                verticalAlign: "baseline",
               }
-            >
-              {para.bullet}
-              {isWingdingsDot ? "" : "\u00a0"}
-            </span>,
-          );
-          cursor += estimateTextEmu(`${para.bullet} `, 18);
+            : { display: "inline-block" };
+          if (hangingWidth > 0) {
+            children.push(
+              <span
+                key="bullet"
+                className={pctClass(thumbnail, "bullet")}
+                style={{
+                  ...bulletStyle,
+                  width: emuToCqw(hangingWidth, ctx),
+                  textAlign: "center",
+                  marginRight: 0,
+                }}
+              >
+                {para.bullet}
+              </span>,
+            );
+            cursor = marginLeft;
+          } else {
+            children.push(
+              <span
+                key="bullet"
+                className={pctClass(thumbnail, "bullet")}
+                style={
+                  isWingdingsDot
+                    ? {
+                        ...bulletStyle,
+                        marginRight: "0.55em",
+                      }
+                    : undefined
+                }
+              >
+                {para.bullet}
+                {isWingdingsDot ? "" : "\u00a0"}
+              </span>,
+            );
+            cursor += estimateTextEmu(`${para.bullet} `, 18);
+          }
         }
         let keySeq = 0;
         const pushTab = () => {
@@ -662,10 +789,13 @@ function Paragraphs({
           // 长链接按原字体排会略宽于 PPT 默认西文字体，把本应一行的链接挤成两行；
           // 对 URL run 做极轻微的负字距，贴近 PowerPoint 的字宽且不改变字号。
           const isUrlRun = /https?:\/\//i.test(rawRunText);
+          // 斜体同 RenderTreeLines：WKWebView 不合成中文伪斜体，用 skewX 兜底。
           const style: CSSProperties = {
             fontSize: ptToCqw(sizePt, ctx),
             fontWeight: run.bold || inheritBold ? 700 : 400,
-            fontStyle: run.italic ? "italic" : undefined,
+            fontStyle: run.italic ? "normal" : undefined,
+            display: run.italic ? "inline-block" : undefined,
+            transform: run.italic ? "skewX(-12deg)" : undefined,
             textDecoration: run.underline ? "underline" : undefined,
             color: run.color ?? inheritColor ?? undefined,
             letterSpacing:
@@ -685,11 +815,18 @@ function Paragraphs({
           const parts = runText.split("\t");
           parts.forEach((part, idx) => {
             if (part.length > 0) {
-              children.push(
-                <span key={`r-${pi}-${ri}-${idx}`} style={style}>
-                  {part}
-                </span>,
-              );
+              // <a:br/> 编码为 run 内的 \n：回退路径按硬换行拆成多段。
+              const segments = part.split("\n");
+              segments.forEach((seg, si) => {
+                if (si > 0) children.push(<br key={`br-${pi}-${ri}-${idx}-${si}`} />);
+                if (seg.length > 0) {
+                  children.push(
+                    <span key={`r-${pi}-${ri}-${idx}-${si}`} style={style}>
+                      {seg}
+                    </span>,
+                  );
+                }
+              });
               cursor += estimateTextEmu(part, sizePt);
             }
             if (idx < parts.length - 1) pushTab();
@@ -712,6 +849,14 @@ function Paragraphs({
             : para.endSize && para.endSize > 0
               ? para.endSize
               : 18;
+        const runChildren = isBlank ? <span>{"\u200b"}</span> : children;
+        // 有悬挂宽度时用两列 grid：项目符号占第一列（定宽），文字进第二列，
+        // 折行留在第二列内 → 续行左缘与首行文字对齐（都在 marL）。
+        const hangingGrid =
+          !isBlank && para.bullet && hasVisibleText && hangingWidth > 0;
+        // 项目符号是 children[0]，其余 run/tab 进第二列。
+        const bulletChild = hangingGrid ? children[0] : null;
+        const restChildren = hangingGrid ? children.slice(1) : runChildren;
         return (
           <p
             key={pi}
@@ -725,12 +870,31 @@ function Paragraphs({
               marginBottom: para.spaceAfter
                 ? emuToCqw(para.spaceAfter * 12700, ctx)
                 : 0,
-              marginLeft: marginLeft ? emuToCqw(marginLeft, ctx) : undefined,
-              textIndent: indent ? emuToCqw(indent, ctx) : undefined,
+              marginLeft: hangingGrid
+                ? emuToCqw(hangingStart, ctx)
+                : marginLeft
+                  ? emuToCqw(marginLeft, ctx)
+                  : undefined,
+              textIndent:
+                hangingGrid || !indent ? undefined : emuToCqw(indent, ctx),
               fontSize: ptToCqw(baseSizePt, ctx),
+              ...(hangingGrid
+                ? {
+                    display: "grid",
+                    gridTemplateColumns: `${emuToCqw(hangingWidth, ctx)} minmax(0, 1fr)`,
+                    alignItems: "baseline",
+                  }
+                : {}),
             }}
           >
-            {isBlank ? <span>{"\u200b"}</span> : children}
+            {hangingGrid ? (
+              <>
+                {bulletChild}
+                <span>{restChildren}</span>
+              </>
+            ) : (
+              runChildren
+            )}
           </p>
         );
       })}
@@ -748,6 +912,16 @@ function edgeBorderStyle(
   const style = edge.style ?? "solid";
   const color = edge.color ?? "var(--pptx-fixed-ink)";
   return `${emuToCqw(width, ctx)} ${style} ${color}`;
+}
+
+function trimCellParagraphSpacing(
+  paragraphs: PptxParagraph[] | undefined,
+): PptxParagraph[] | undefined {
+  if (!paragraphs || paragraphs.length === 0) return paragraphs;
+  const out = paragraphs.map((p) => ({ ...p }));
+  delete out[0].spaceBefore;
+  delete out[out.length - 1].spaceAfter;
+  return out;
 }
 
 function TableShape({
@@ -838,7 +1012,7 @@ function TableShape({
                     }}
                   >
                     <Paragraphs
-                      paragraphs={cell.paragraphs}
+                      paragraphs={trimCellParagraphSpacing(cell.paragraphs)}
                       ctx={ctx}
                       thumbnail={thumbnail}
                       inheritColor={cellInk}
@@ -869,6 +1043,15 @@ function animClassOf(anim: PptxShapeAnim | null | undefined): string {
   return anim.effect ? ` pptx-anim-enter pptx-anim-${anim.effect}` : "";
 }
 
+/**
+ * 颜色是否带 alpha（半透明）：8 位 hex `#RRGGBBAA`、4 位 hex `#RGBA` 或 `rgba(...)`。
+ * Rust 模型在 alpha==1 时产出 `#RRGGBB`，alpha<1 时产出 `#RRGGBBAA`。
+ */
+function colorHasAlpha(color: string): boolean {
+  const c = color.trim().replace(/^#/, "");
+  return c.length === 8 || c.length === 4 || /^rgba\(/i.test(color.trim());
+}
+
 /** 填充 → CSS background 值；渐变产 `linear-gradient(<angle>deg, c p%, ...)`。 */
 function fillToCss(fill: PptxFill | null | undefined): string | undefined {
   if (!fill) return undefined;
@@ -886,6 +1069,366 @@ function fillSolidColor(fill: PptxFill | null | undefined): string | undefined {
   return fill.type === "solid" ? fill.color : fill.stops[0]?.color;
 }
 
+const DASH_BORDER_STYLE: Record<string, "dotted" | "dashed"> = {
+  dot: "dotted",
+  sysDot: "dotted",
+  dash: "dashed",
+  sysDash: "dashed",
+  lgDash: "dashed",
+  dashDot: "dashed",
+  sysDashDot: "dashed",
+  sysDashDotDot: "dashed",
+  lgDashDot: "dashed",
+  lgDashDotDot: "dashed",
+};
+
+/** 各 prstDash 的线段节奏（相对线宽倍数，PowerPoint 默认比例）。 */
+const DASH_PATTERN: Record<string, number[]> = {
+  dot: [1, 1],
+  sysDot: [1, 1],
+  dash: [3, 1],
+  sysDash: [3, 1],
+  lgDash: [8, 3],
+  dashDot: [4, 3, 1, 3],
+  sysDashDot: [3, 1, 1, 1],
+  sysDashDotDot: [3, 1, 1, 1, 1, 1],
+  lgDashDot: [8, 3, 1, 3],
+  lgDashDotDot: [8, 3, 1, 3, 1, 3],
+};
+
+function dashToBorderStyle(
+  dash: string | null | undefined,
+): "dotted" | "dashed" | undefined {
+  if (!dash) return undefined;
+  return DASH_BORDER_STYLE[dash];
+}
+
+function dashToStrokeDasharray(
+  dash: string | null | undefined,
+  strokeWidth: number,
+): string | undefined {
+  if (!dash) return undefined;
+  const pattern = DASH_PATTERN[dash];
+  if (!pattern || !(strokeWidth > 0)) return undefined;
+  return pattern.map((n) => (n * strokeWidth).toFixed(1)).join(" ");
+}
+
+const CHART_PALETTE = [1, 2, 3, 4, 5, 6] as const;
+
+function ChartNode({
+  shape,
+  ctx,
+  testid,
+  thumbnail,
+}: {
+  shape: PptxShape;
+  ctx: RenderCtx;
+  testid?: string;
+  thumbnail?: boolean;
+}) {
+  const chart = shape.chart;
+  if (!chart) return null;
+  const pos = pctPos(shape, ctx.width, ctx.height);
+  const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
+  const shapeIdAttr =
+    shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
+  const hasData =
+    chart.series.length > 0 &&
+    chart.series.some((s) => s.values.length > 0) &&
+    chart.categories.length > 0;
+  const colorOf = (i: number, ser?: PptxChartSeries): string =>
+    ser?.color ??
+    `var(--pptx-chart-${CHART_PALETTE[i % CHART_PALETTE.length]})`;
+
+  let svg: ReactNode = null;
+  if (hasData) {
+    const W = 100;
+    const H = 60;
+    const padL = 6;
+    const padB = 6;
+    const padT = 4;
+    const plotW = W - padL - 2;
+    const plotH = H - padT - padB;
+    const cats = chart.categories;
+    const series = chart.series;
+    const maxV = Math.max(
+      1,
+      ...series.flatMap((s) => s.values.map((v) => Math.abs(v))),
+    );
+    if (chart.kind === "pie") {
+      const ser = series[0];
+      const total = ser.values.reduce((a, b) => a + Math.abs(b), 0) || 1;
+      // 饼图占满整个图表框（方形 viewBox）：旧的 100x60 让饼过小，被后画的
+      // 白色圆形自定义几何整块盖住，真机 slide6 的圆环完全不可见。
+      const cx = 50;
+      const cy = 50;
+      const r = 48;
+      const sectors = ser.values.reduce<{ nodes: ReactNode[]; acc: number }>(
+        (state, v, i) => {
+          const frac = Math.abs(v) / total;
+          const a0 = state.acc;
+          const a1 = state.acc + frac * Math.PI * 2;
+          const x0 = cx + r * Math.cos(a0);
+          const y0 = cy + r * Math.sin(a0);
+          const x1 = cx + r * Math.cos(a1);
+          const y1 = cy + r * Math.sin(a1);
+          const large = frac > 0.5 ? 1 : 0;
+          state.nodes.push(
+            <path
+              key={i}
+              d={`M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`}
+              fill={ser.pointColors?.[i] ?? colorOf(i, ser)}
+            />,
+          );
+          state.acc = a1;
+          return state;
+        },
+        { nodes: [], acc: -Math.PI / 2 },
+      ).nodes;
+      svg = (
+        <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
+          {sectors}
+        </svg>
+      );
+    } else if (chart.kind === "line") {
+      const xAt = (i: number) =>
+        padL + (cats.length <= 1 ? plotW / 2 : (i / (cats.length - 1)) * plotW);
+      const yAt = (v: number) => padT + plotH - (Math.abs(v) / maxV) * plotH;
+      const polylines = series.map((s, si) => (
+        <polyline
+          key={si}
+          points={s.values
+            .map((v, i) => `${xAt(i).toFixed(2)},${yAt(v).toFixed(2)}`)
+            .join(" ")}
+          fill="none"
+          stroke={colorOf(si, s)}
+          strokeWidth={1.5}
+        />
+      ));
+      const dots = series.flatMap((s, si) =>
+        s.values.map((v, i) => (
+          <circle
+            key={`${si}-${i}`}
+            cx={xAt(i)}
+            cy={yAt(v)}
+            r={1.2}
+            fill={colorOf(si, s)}
+          />
+        )),
+      );
+      svg = (
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
+          <line
+            x1={padL}
+            y1={padT + plotH}
+            x2={W - 2}
+            y2={padT + plotH}
+            stroke="var(--pptx-fixed-ink)"
+            strokeWidth={0.5}
+          />
+          {polylines}
+          {dots}
+        </svg>
+      );
+    } else {
+      const horizontal = chart.barDir === "bar";
+      const groupW = plotW / Math.max(1, cats.length);
+      const barW = Math.max(1.5, groupW / (series.length + 1));
+      const bars: ReactNode[] = [];
+      cats.forEach((_, ci) => {
+        series.forEach((s, si) => {
+          const v = s.values[ci] ?? 0;
+          const frac = Math.abs(v) / maxV;
+          if (horizontal) {
+            const y =
+              padT +
+              ci * (plotH / cats.length) +
+              (plotH / cats.length - barW) / 2 +
+              si * barW;
+            bars.push(
+              <rect
+                key={`${ci}-${si}`}
+                x={padL}
+                y={y.toFixed(2)}
+                width={(frac * plotW).toFixed(2)}
+                height={barW.toFixed(2)}
+                fill={colorOf(si, s)}
+              />,
+            );
+          } else {
+            const x =
+              padL +
+              ci * groupW +
+              (groupW - series.length * barW) / 2 +
+              si * barW;
+            bars.push(
+              <rect
+                key={`${ci}-${si}`}
+                x={x.toFixed(2)}
+                y={(padT + plotH - frac * plotH).toFixed(2)}
+                width={barW.toFixed(2)}
+                height={(frac * plotH).toFixed(2)}
+                fill={colorOf(si, s)}
+              />,
+            );
+          }
+        });
+      });
+      svg = (
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
+          <line
+            x1={padL}
+            y1={padT + plotH}
+            x2={W - 2}
+            y2={padT + plotH}
+            stroke="var(--pptx-fixed-ink)"
+            strokeWidth={0.5}
+          />
+          {bars}
+        </svg>
+      );
+    }
+  }
+
+  return (
+    <div
+      className={pctClass(thumbnail, "chart")}
+      data-testid={testid}
+      data-kind={shape.kind}
+      {...shapeIdAttr}
+      style={{
+        ...pos,
+        transform,
+        ...(chart.framed === false
+          ? {
+              padding: 0,
+              border: "none",
+              background: "transparent",
+              borderRadius: 0,
+            }
+          : {}),
+      }}
+    >
+      {chart.title ? (
+        <div className={pctClass(thumbnail, "chart-title")}>{chart.title}</div>
+      ) : null}
+      {hasData ? (
+        svg
+      ) : (
+        <div className={pctClass(thumbnail, "chart-empty")}>图表无数据</div>
+      )}
+      {chart.showLegend === false ? null : (
+        <div className={pctClass(thumbnail, "chart-legend")}>
+          {chart.series.map((s, i) => (
+            <span
+              key={i}
+              className={pctClass(thumbnail, "chart-series")}
+              style={{ color: colorOf(i, s) }}
+            >
+              {s.name || "系列"}
+            </span>
+          ))}
+          {chart.categories.map((c, i) => (
+            <span key={i} className={pctClass(thumbnail, "chart-category")}>
+              {c}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DiagramNode({
+  shape,
+  ctx,
+  testid,
+  thumbnail,
+}: {
+  shape: PptxShape;
+  ctx: RenderCtx;
+  testid?: string;
+  thumbnail?: boolean;
+}) {
+  const diagram = shape.diagram;
+  if (!diagram) return null;
+  const pos = pctPos(shape, ctx.width, ctx.height);
+  const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
+  const shapeIdAttr =
+    shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
+  return (
+    <div
+      className={pctClass(thumbnail, "diagram")}
+      data-testid={testid}
+      data-kind={shape.kind}
+      {...shapeIdAttr}
+      style={{ ...pos, transform }}
+    >
+      <ol className={pctClass(thumbnail, "diagram-nodes")}>
+        {diagram.nodes.map((n, i) => (
+          <li key={i} className={pctClass(thumbnail, "diagram-node")}>
+            {n.text}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function OleNode({
+  shape,
+  ctx,
+  testid,
+  thumbnail,
+  onOpenOle,
+}: {
+  shape: PptxShape;
+  ctx: RenderCtx;
+  testid?: string;
+  thumbnail?: boolean;
+  onOpenOle?: (ole: PptxOle) => void;
+}) {
+  const ole = shape.ole;
+  if (!ole) return null;
+  const pos = pctPos(shape, ctx.width, ctx.height);
+  const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
+  const shapeIdAttr =
+    shape.shapeId != null ? { "data-pptx-shape-id": shape.shapeId } : {};
+  const label = ole.name || ole.progId || "未命名";
+  const hint = ole.embedEntry ? "点击用外部应用打开" : "缺少内嵌对象";
+  const interactive =
+    !thumbnail && !!onOpenOle
+      ? {
+          role: "button" as const,
+          tabIndex: 0,
+          "aria-label": "用外部应用打开 OLE 对象",
+          onClick: () => {
+            onOpenOle?.(ole);
+          },
+          onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onOpenOle?.(ole);
+            }
+          },
+        }
+      : {};
+  return (
+    <div
+      className={pctClass(thumbnail, "ole")}
+      data-testid={testid}
+      data-kind={shape.kind}
+      {...shapeIdAttr}
+      style={{ ...pos, transform }}
+      {...interactive}
+    >
+      <div className={pctClass(thumbnail, "ole-title")}>OLE 对象</div>
+      <div className={pctClass(thumbnail, "ole-name")}>{label}</div>
+      <div className={pctClass(thumbnail, "ole-hint")}>{hint}</div>
+    </div>
+  );
+}
+
 function ShapeNode({
   shape,
   ctx,
@@ -895,6 +1438,7 @@ function ShapeNode({
   anim,
   node,
   imageSrc,
+  onOpenOle,
 }: {
   shape: PptxShape;
   ctx: RenderCtx;
@@ -905,8 +1449,13 @@ function ShapeNode({
   node?: PptxRenderNode;
   /** 按 imageEntry 解析出的本地图片路径（新模型按需加载）。 */
   imageSrc?: string | null;
+  onOpenOle?: (ole: PptxOle) => void;
 }) {
-  const pos = pctPos(shape, ctx.width, ctx.height);
+  // spAutoFit 形状按文本增高：渲染用 node.rect（含长高后的 BMW/H），否则文本
+  // 仍按原形状高度溢出边框（真机 p42 客户需求框文字压红框）。仅影响形状外框，
+  // 文本容器 inset:0 随之长高，内边距不变。
+  const rect = node?.rect ?? shape;
+  const pos = pctPos(rect, ctx.width, ctx.height);
   const transform = shape.rotation ? `rotate(${shape.rotation}deg)` : undefined;
   const markerId = useId().replace(/:/g, "");
   const clickable = !thumbnail && !!onOpenMedia && shapeIsClickableMedia(shape);
@@ -921,14 +1470,12 @@ function ShapeNode({
         tabIndex: 0,
         title: shape.mediaKind === "audio" ? "点击播放音频" : "点击播放视频",
         "data-pptx-media": "true",
-        onClick: (e: React.MouseEvent) => {
-          e.stopPropagation();
+        onClick: () => {
           onOpenMedia?.(shape);
         },
         onKeyDown: (e: React.KeyboardEvent) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            e.stopPropagation();
             onOpenMedia?.(shape);
           }
         },
@@ -938,9 +1485,59 @@ function ShapeNode({
   if (shape.kind === "image") {
     const src = shape.image ?? imageSrc ?? null;
     if (!src) return null;
+    const duotone = shape.duotone ?? null;
+    const imageClass = `${pctClass(thumbnail, "shape-image")}${clickable ? " pptx-shape-media" : ""}${animClass}`;
+    if (duotone) {
+      // a:duotone：先去饱和为灰度，再按 [暗端, 亮端] 逐通道线性重映射。
+      const toRgb = (hex: string): [number, number, number] => {
+        const c = hex.trim().replace(/^#/, "");
+        const v = c.length === 3
+          ? c.split("").map((ch) => ch + ch).join("")
+          : c.padEnd(6, "0").slice(0, 6);
+        return [
+          parseInt(v.slice(0, 2), 16) / 255,
+          parseInt(v.slice(2, 4), 16) / 255,
+          parseInt(v.slice(4, 6), 16) / 255,
+        ];
+      };
+      const [r1, g1, b1] = toRgb(duotone[0]);
+      const [r2, g2, b2] = toRgb(duotone[1]);
+      const duoId = `${markerId}-duotone`;
+      return (
+        <svg
+          className={imageClass}
+          data-testid={testid}
+          {...shapeIdAttr}
+          {...interaction}
+          style={{ ...pos, transform }}
+          viewBox="0 0 1 1"
+          preserveAspectRatio="none"
+        >
+          <defs>
+            <filter id={duoId} colorInterpolationFilters="sRGB">
+              <feColorMatrix type="saturate" values="0" />
+              <feComponentTransfer>
+                <feFuncR type="table" tableValues={`${r1} ${r2}`} />
+                <feFuncG type="table" tableValues={`${g1} ${g2}`} />
+                <feFuncB type="table" tableValues={`${b1} ${b2}`} />
+              </feComponentTransfer>
+            </filter>
+          </defs>
+          <image
+            href={src}
+            x="0"
+            y="0"
+            width="1"
+            height="1"
+            preserveAspectRatio="none"
+            filter={`url(#${duoId})`}
+          />
+        </svg>
+      );
+    }
     return (
       <img
-        className={`${pctClass(thumbnail, "shape-image")}${clickable ? " pptx-shape-media" : ""}${animClass}`}
+        className={imageClass}
         data-testid={testid}
         src={src}
         alt=""
@@ -966,6 +1563,40 @@ function ShapeNode({
     );
   }
 
+  if (shape.kind === "chart" && shape.chart) {
+    return (
+      <ChartNode
+        shape={shape}
+        ctx={ctx}
+        testid={testid}
+        thumbnail={thumbnail}
+      />
+    );
+  }
+
+  if (shape.kind === "diagram" && shape.diagram) {
+    return (
+      <DiagramNode
+        shape={shape}
+        ctx={ctx}
+        testid={testid}
+        thumbnail={thumbnail}
+      />
+    );
+  }
+
+  if (shape.kind === "ole" && shape.ole) {
+    return (
+      <OleNode
+        shape={shape}
+        ctx={ctx}
+        testid={testid}
+        thumbnail={thumbnail}
+        onOpenOle={onOpenOle}
+      />
+    );
+  }
+
   if (shape.kind === "line") {
     // 用形状真实 EMU 坐标绘制并给零宽/零高直线补描边厚度占位，避免竖线、
     // 横线因 SVG 宽/高为 0 而消失或溢出成斜线；支持肘形连接符与箭头。
@@ -974,16 +1605,49 @@ function ShapeNode({
     const W = Math.max(shape.w, 0) + sw;
     const H = Math.max(shape.h, 0) + sw;
     const g = (shape.geom ?? "line").toLowerCase();
-    const elbow = g.includes("connector") && g !== "line";
+    const adj = shape.adjust ?? undefined;
+    const av = (name: string, def: number): number => {
+      const v = adj?.[name];
+      return typeof v === "number" && Number.isFinite(v) ? v : def;
+    };
+    // 连接符 adj 是相对形状框的比例，但真实 deck 会出现远超 [0,1] 与负值
+    // （如 adj1=1800000、adj1=-47940），夹紧会让折点塌到端点、箭头不可见。
+    // 只挡非有限值，量级上限防溢出。
+    const frac = (name: string, def: number): number => {
+      const v = av(name, def) / 100000;
+      if (!Number.isFinite(v)) return def / 100000;
+      return Math.min(1_000_000, Math.max(-1_000_000, v));
+    };
     const fx = (x: number) => (shape.flipH ? shape.w - x : x) + pad;
     const fy = (y: number) => (shape.flipV ? shape.h - y : y) + pad;
     let d: string;
-    if (elbow) {
+    if (g === "line" || g === "straightconnector1") {
+      d = `M ${fx(0)} ${fy(0)} L ${fx(shape.w)} ${fy(shape.h)}`;
+    } else if (g === "bentconnector2") {
+      d = `M ${fx(0)} ${fy(0)} L ${fx(shape.w)} ${fy(0)} L ${fx(shape.w)} ${fy(shape.h)}`;
+    } else if (g === "bentconnector3") {
+      const x1 = shape.w * frac("adj1", 50000);
+      d = `M ${fx(0)} ${fy(0)} L ${fx(x1)} ${fy(0)} L ${fx(x1)} ${fy(shape.h)} L ${fx(shape.w)} ${fy(shape.h)}`;
+    } else if (g === "bentconnector4") {
+      const x1 = shape.w * frac("adj1", 50000);
+      const y1 = shape.h * frac("adj2", 50000);
+      d = `M ${fx(0)} ${fy(0)} L ${fx(x1)} ${fy(0)} L ${fx(x1)} ${fy(y1)} L ${fx(shape.w)} ${fy(y1)} L ${fx(shape.w)} ${fy(shape.h)}`;
+    } else if (g === "bentconnector5") {
+      const x1 = shape.w * frac("adj1", 50000);
+      const y1 = shape.h * frac("adj2", 50000);
+      const x2 = shape.w * frac("adj3", 50000);
+      d = `M ${fx(0)} ${fy(0)} L ${fx(x1)} ${fy(0)} L ${fx(x1)} ${fy(y1)} L ${fx(x2)} ${fy(y1)} L ${fx(x2)} ${fy(shape.h)} L ${fx(shape.w)} ${fy(shape.h)}`;
+    } else if (g.startsWith("curvedconnector")) {
       const xm = shape.w / 2;
-      if (g.includes("bentconnector2")) {
-        d = `M ${fx(0)} ${fy(0)} L ${fx(xm)} ${fy(0)} L ${fx(xm)} ${fy(shape.h)}`;
+      const ym = shape.h / 2;
+      if (g === "curvedconnector2") {
+        d = `M ${fx(0)} ${fy(0)} C ${fx(xm)} ${fy(0)} ${fx(xm)} ${fy(shape.h)} ${fx(shape.w)} ${fy(shape.h)}`;
+      } else if (g === "curvedconnector3") {
+        d = `M ${fx(0)} ${fy(0)} C ${fx(xm)} ${fy(0)} ${fx(xm)} ${fy(ym)} ${fx(shape.w)} ${fy(ym)} C ${fx(xm)} ${fy(ym)} ${fx(xm)} ${fy(shape.h)} ${fx(0)} ${fy(shape.h)}`;
+      } else if (g === "curvedconnector4") {
+        d = `M ${fx(0)} ${fy(0)} C ${fx(shape.w * 0.7)} ${fy(0)} ${fx(shape.w * 0.7)} ${fy(shape.h)} ${fx(0)} ${fy(shape.h)}`;
       } else {
-        d = `M ${fx(0)} ${fy(0)} L ${fx(xm)} ${fy(0)} L ${fx(xm)} ${fy(shape.h)} L ${fx(shape.w)} ${fy(shape.h)}`;
+        d = `M ${fx(0)} ${fy(0)} C ${fx(shape.w * 0.6)} ${fy(0)} ${fx(shape.w * 0.4)} ${fy(ym)} ${fx(shape.w * 0.8)} ${fy(ym)} C ${fx(shape.w * 0.4)} ${fy(ym)} ${fx(shape.w * 0.6)} ${fy(shape.h)} ${fx(0)} ${fy(shape.h)}`;
       }
     } else {
       d = `M ${fx(0)} ${fy(0)} L ${fx(shape.w)} ${fy(shape.h)}`;
@@ -991,16 +1655,19 @@ function ShapeNode({
     const stroke = shape.stroke ?? "var(--pptx-fixed-ink)";
     const headId = `${markerId}-head`;
     const tailId = `${markerId}-tail`;
+    // 细线（0.75pt）用 strokeWidth 单位只有 2.4pt 箭头，真机上不可见；
+    // 改用用户单位并设 7.5pt 下限，粗线仍按线宽 3.2 倍（3pt → 9.6pt）。
+    const markerSize = Math.max(sw * 3.2, 95250);
     const marker = (id: string) => (
       <marker
         id={id}
         viewBox="0 0 10 10"
-        refX="8"
+        refX="9"
         refY="5"
-        markerWidth="5"
-        markerHeight="5"
+        markerWidth={markerSize}
+        markerHeight={markerSize}
         orient="auto-start-reverse"
-        markerUnits="strokeWidth"
+        markerUnits="userSpaceOnUse"
       >
         <path d="M 0 0 L 10 5 L 0 10 z" style={{ fill: stroke }} />
       </marker>
@@ -1035,6 +1702,7 @@ function ShapeNode({
           style={{ stroke }}
           strokeLinecap="round"
           strokeLinejoin="round"
+          strokeDasharray={dashToStrokeDasharray(shape.dash, sw)}
           markerStart={shape.headEnd ? `url(#${headId})` : undefined}
           markerEnd={shape.tailEnd ? `url(#${tailId})` : undefined}
         />
@@ -1043,6 +1711,15 @@ function ShapeNode({
   }
 
   const geom = (shape.geom ?? "").toLowerCase();
+  // 简单几何走 CSS（背景 / 圆角 / 边框）；其余受支持预设走 SVG path。
+  const cssGeom =
+    geom === "rect" ||
+    geom === "roundrect" ||
+    geom === "round2diagrect" ||
+    geom === "round2samerect" ||
+    geom === "flowchartalternateprocess" ||
+    geom === "ellipse" ||
+    geom === "oval";
   const roundedGeom =
     geom === "roundrect" ||
     geom === "round2diagrect" ||
@@ -1052,12 +1729,15 @@ function ShapeNode({
     geom === "roundrect" ? (shape.roundAdj ?? 0.16667) : 0.16667;
   const radius = roundedGeom
     ? emuToCqw(Math.min(shape.w, shape.h) * roundRatio, ctx)
-    : geom === "ellipse"
+    : geom === "ellipse" || geom === "oval"
       ? "50%"
       : undefined;
-  const clip = geomClipPath(geom);
-  const hasClip = !!clip;
   const hasCustom = !!shape.customPath;
+  const presetPath =
+    !cssGeom && !hasCustom
+      ? presetGeometrySvgPath(shape.geom, shape.w, shape.h, shape.adjust ?? undefined)
+      : null;
+  const hasPresetGeom = !!presetPath;
   const shadowOf = shape.shadow
     ? (() => {
         const rad = (shape.shadow.dir * Math.PI) / 180;
@@ -1103,13 +1783,14 @@ function ShapeNode({
       style={{
         ...pos,
         transform,
-        background: hasClip || hasCustom ? "transparent" : fillCss,
+        background: hasCustom || hasPresetGeom ? "transparent" : fillCss,
         border:
-          shape.stroke && !hasCustom
-            ? `${borderWidth} solid ${shape.stroke}`
+          shape.stroke && !hasCustom && !hasPresetGeom
+            ? `${borderWidth} ${dashToBorderStyle(shape.dash) ?? "solid"} ${shape.stroke}`
             : undefined,
-        borderRadius: hasClip || hasCustom ? undefined : radius,
-        boxShadow: !hasClip && !hasCustom && shadowBox ? shadowBox : undefined,
+        borderRadius: hasCustom || hasPresetGeom ? undefined : radius,
+        boxShadow:
+          !hasCustom && !hasPresetGeom && shadowBox ? shadowBox : undefined,
         clipPath: undefined,
       }}
       {...interaction}
@@ -1139,18 +1820,67 @@ function ShapeNode({
                   (shape.w || 1)
                 : 0
             }
+            strokeDasharray={dashToStrokeDasharray(
+              shape.dash,
+              shape.stroke
+                ? ((shape.strokeWidth ?? 12700) * (shape.customPathW ?? 1)) /
+                    (shape.w || 1)
+                : 0,
+            )}
             strokeLinejoin="round"
           />
         </svg>
-      ) : hasClip && hasFill ? (
-        <div
-          className={pctClass(thumbnail, "shape-fill")}
+      ) : hasPresetGeom ? (
+        <svg
+          className={pctClass(thumbnail, "shape-geom")}
+          viewBox={`0 0 ${shape.w} ${shape.h}`}
+          preserveAspectRatio="none"
           style={{
-            background: fillCss,
-            clipPath: clip,
+            position: "absolute",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            overflow: "visible",
             filter: shadowFilter,
           }}
-        />
+        >
+          {shape.fill?.type === "linearGradient" ? (
+            <defs>
+              <linearGradient
+                id={`${markerId}-fill`}
+                x1="0"
+                y1="0"
+                x2="1"
+                y2="0"
+                gradientTransform={`rotate(${(shape.fill.angle ?? 90) / 2} 0.5 0.5)`}
+              >
+                {shape.fill.stops.map((s, i) => (
+                  <stop
+                    key={i}
+                    offset={`${(s.pos * 100).toFixed(2)}%`}
+                    stopColor={s.color}
+                  />
+                ))}
+              </linearGradient>
+            </defs>
+          ) : null}
+          <path
+            d={presetPath ?? ""}
+            fill={
+              shape.fill?.type === "linearGradient"
+                ? `url(#${markerId}-fill)`
+                : (fillSolidColor(shape.fill) ?? "none")
+            }
+            fillRule="evenodd"
+            stroke={shape.stroke ?? "none"}
+            strokeWidth={shape.strokeWidth ?? 12700}
+            strokeDasharray={dashToStrokeDasharray(
+              shape.dash,
+              shape.strokeWidth ?? 12700,
+            )}
+            strokeLinejoin="round"
+          />
+        </svg>
       ) : null}
       {shape.paragraphs && shape.paragraphs.length > 0 ? (
         <div
@@ -1213,6 +1943,72 @@ function slideDims(slide: PptxSlide): {
 
 function hasStructuredSlide(slide: PptxSlide): boolean {
   return Array.isArray(slide.shapes) && slide.shapes.length > 0;
+}
+
+/** 折叠空白串（含换行 / 制表）为单个空格并 trim，用于标题 / 文本块去重比较。 */
+function collapseText(s: string): string {
+  return s.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * 一组段落的文本：整段全文（各段 run 拼接）+ 每段折叠文本（跳过空段）。
+ * 标题 / 文本块只要与其中任一相等即视为「已被形状覆盖」，不再重复渲染。
+ */
+function paragraphTexts(paragraphs: PptxParagraph[] | undefined): string[] {
+  const list = paragraphs ?? [];
+  const full = list
+    .map((p) => (p.runs ?? []).map((r) => r.text ?? "").join(""))
+    .join(" ");
+  const texts = [collapseText(full)];
+  for (const p of list) {
+    const t = collapseText((p.runs ?? []).map((r) => r.text ?? "").join(""));
+    if (t) texts.push(t);
+  }
+  return texts;
+}
+
+/**
+ * 形状的全部文本：形状自身段落 + 表格每个单元格的段落（含 hidden 单元格，
+ * 其文本可能仍存在——漏掉会把表格文字当作未覆盖块重复倾倒到画布下方）。
+ */
+function shapeTexts(shape: PptxShape): string[] {
+  const texts = paragraphTexts(shape.paragraphs);
+  const table = shape.table;
+  if (table) {
+    for (const row of table.rows ?? []) {
+      for (const cell of row.cells ?? []) {
+        texts.push(...paragraphTexts(cell.paragraphs));
+      }
+    }
+  }
+  return texts;
+}
+
+/**
+ * 结构化页中未被形状覆盖的标题 / 文本块（#3012）：
+ * - title：slide.title 有值且不等于任何形状全文 / 段文本时才返回；
+ * - blocks：过滤掉被形状覆盖的、以及与新 title 相同的条目。
+ */
+function uncoveredSlideText(slide: PptxSlide): {
+  title: string | null;
+  blocks: string[];
+} {
+  const covered = new Set<string>();
+  for (const shape of slide.shapes ?? []) {
+    for (const t of shapeTexts(shape)) {
+      if (t) covered.add(t);
+    }
+  }
+  const title = slide.title ? collapseText(slide.title) : "";
+  const uncoveredTitle = title && !covered.has(title) ? slide.title : null;
+  const blocks = (slide.blocks ?? []).filter((b) => {
+    const t = collapseText(b);
+    if (!t) return false;
+    if (covered.has(t)) return false;
+    if (uncoveredTitle && t === collapseText(uncoveredTitle)) return false;
+    return true;
+  });
+  return { title: uncoveredTitle, blocks };
 }
 
 // ── 演示入场动画播放器（#2945）──────────────────────────────
@@ -1290,7 +2086,14 @@ function usePptxImageMap(
       })
         .then((resolved) => {
           if (cancelled) return;
-          setMap((prev) => new Map(prev).set(entry, resolved));
+          // 后端返回的是本地临时路径（/var/folders/...），WebView 不能直接当
+          // URL 用；转成 asset:// 协议才能加载（真机破图根因）。
+          setMap((prev) =>
+            new Map(prev).set(
+              entry,
+              resolved ? convertFileSrc(resolved) : null,
+            ),
+          );
         })
         .catch(() => {
           if (cancelled) return;
@@ -1308,12 +2111,14 @@ function SlideCanvas({
   slide,
   thumbnail,
   onOpenMedia,
+  onOpenOle,
   animFor,
   imageSrcMap,
 }: {
   slide: PptxSlide;
   thumbnail?: boolean;
   onOpenMedia?: (shape: PptxShape) => void;
+  onOpenOle?: (ole: PptxOle) => void;
   animFor?: (shape: PptxShape) => PptxShapeAnim | null;
   imageSrcMap?: Map<string, string | null>;
 }) {
@@ -1327,18 +2132,27 @@ function SlideCanvas({
       return null;
     }
   }, [slide]);
+  // 画布底色取不透明白；源背景为不透明色时直接作为底色，
+  // 半透明（带 alpha）背景在白底上以渐变层合成。
+  const bgTranslucent =
+    typeof slide.background === "string" && colorHasAlpha(slide.background);
+  const backgroundImage = slide.backgroundImage
+    ? `url("${slide.backgroundImage}")`
+    : slide.backgroundFill
+      ? (fillToCss(slide.backgroundFill) ?? undefined)
+      : bgTranslucent
+        ? `linear-gradient(${slide.background}, ${slide.background})`
+        : undefined;
   return (
     <div
       className={thumbnail ? "pptx-thumb-slide" : "pptx-slide-canvas"}
       data-testid={thumbnail ? undefined : "pptx-slide-canvas"}
       style={{
         aspectRatio: `${width} / ${height}`,
-        background: slide.background ?? "var(--pptx-fixed-paper)",
-        backgroundImage: slide.backgroundImage
-          ? `url("${slide.backgroundImage}")`
-          : fillToCss(slide.backgroundFill)
-            ? fillToCss(slide.backgroundFill)
-            : undefined,
+        backgroundColor: bgTranslucent
+          ? "var(--pptx-fixed-paper)"
+          : (slide.background ?? "var(--pptx-fixed-paper)"),
+        backgroundImage,
         backgroundSize: "cover",
         backgroundPosition: "center",
       }}
@@ -1350,6 +2164,7 @@ function SlideCanvas({
           ctx={ctx}
           thumbnail={thumbnail}
           onOpenMedia={onOpenMedia}
+          onOpenOle={onOpenOle}
           anim={animFor ? animFor(shape) : undefined}
           node={tree?.nodes[i]}
           imageSrc={
@@ -1408,31 +2223,51 @@ function TextSlideFallback({ slide }: { slide: PptxSlide }) {
 function StructuredSlide({
   slide,
   index,
+  active,
+  onSelect,
   onOpenMedia,
+  onOpenOle,
   slideRef,
   imageSrcMap,
 }: {
   slide: PptxSlide;
   index: number;
+  active: boolean;
+  onSelect?: (index: number) => void;
   onOpenMedia?: (shape: PptxShape) => void;
+  onOpenOle?: (ole: PptxOle) => void;
   slideRef: (node: HTMLElement | null) => void;
   imageSrcMap?: Map<string, string | null>;
 }) {
+  const { title, blocks } = uncoveredSlideText(slide);
   return (
     <section
-      className="pptx-slide pptx-slide-structured"
+      className={`pptx-slide pptx-slide-structured${active ? " pptx-slide-active" : ""}`}
       data-testid="pptx-slide"
       ref={slideRef}
       data-slide-index={index}
+      data-slide-active={active ? "true" : undefined}
+      onClick={() => onSelect?.(index)}
     >
       <div className="pptx-slide-number" aria-hidden="true">
         {index + 1}
       </div>
+      {title ? (
+        <h2 className="pptx-title" data-testid="pptx-title">
+          {title}
+        </h2>
+      ) : null}
       <SlideCanvas
         slide={slide}
         onOpenMedia={onOpenMedia}
+        onOpenOle={onOpenOle}
         imageSrcMap={imageSrcMap}
       />
+      {blocks.map((block, j) => (
+        <p className="pptx-block" key={j} data-testid="pptx-block">
+          {block}
+        </p>
+      ))}
     </section>
   );
 }
@@ -1665,9 +2500,14 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
   const [presenting, setPresenting] = useState(false);
   const [presentIndex, setPresentIndex] = useState(0);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
+  const [hifiAvailable, setHifiAvailable] = useState<string | null>(null);
+  const [hifiLoading, setHifiLoading] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const pendingScrollRef = useRef<number | null>(null);
+  const locateTimerRef = useRef<number | null>(null);
   const slideRefs = useRef<Map<number, HTMLElement>>(new Map());
+  const thumbRailRef = useRef<HTMLElement | null>(null);
+  const thumbRefs = useRef<Map<number, HTMLElement>>(new Map());
   const fullscreenGuardRef = useRef<ReturnType<
     typeof createWindowFullscreenGuard
   > | null>(null);
@@ -1719,6 +2559,23 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     };
   }, [filePath]);
 
+  // 高保真预览（LibreOffice 可选包）：读取完成后探测 soffice 是否可用，
+  // 决定工具条是否出现「高保真预览」次级入口（原生渲染仍是默认路径）。
+  useEffect(() => {
+    if (!filePath || slides.length === 0) return;
+    let cancelled = false;
+    invoke<string | null>("detect_libreoffice")
+      .then((soffice) => {
+        if (!cancelled) setHifiAvailable(soffice);
+      })
+      .catch(() => {
+        if (!cancelled) setHifiAvailable(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath, slides.length]);
+
   // 翻页滚动放到 activeIndex 提交后的 effect：在 click 同步阶段触发
   // scrollIntoView 会被紧随其后的 React 重渲染打断，最后一页经常滚不到顶。
   useEffect(() => {
@@ -1741,6 +2598,45 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     },
     [slides.length],
   );
+
+  // 正文页点击选中：只更新 activeIndex / presentIndex，不写 pendingScrollRef，
+  // 因此既有的 activeIndex effect 不会触发 scrollIntoView（正文不滚动）。
+  const selectSlide = useCallback(
+    (next: number) => {
+      const bounded = Math.max(0, Math.min(slides.length - 1, next));
+      pendingScrollRef.current = null;
+      setActiveIndex(bounded);
+      setPresentIndex(bounded);
+      setDiagnosticsOpen(false);
+    },
+    [slides.length],
+  );
+
+  // 缩略图 rail 自动滚动：activeIndex / showThumbs 变化时，把当前选中的缩略图
+  // 滚进 rail 可见区（nearest 语义，已可见则不动）。只改 rail 自身 scrollTop，
+  // 不触外层 body / .pptx-slides 滚动。
+  useEffect(() => {
+    if (!showThumbs) return;
+    const rail = thumbRailRef.current;
+    const thumb = thumbRefs.current.get(activeIndex);
+    if (!rail || !thumb) return;
+    const railRect = rail.getBoundingClientRect();
+    const thumbRect = thumb.getBoundingClientRect();
+    // 已完全可见（含容差）→ 不动，避免无谓跳动。
+    const tolerance = 1;
+    if (
+      thumbRect.top >= railRect.top - tolerance &&
+      thumbRect.bottom <= railRect.bottom + tolerance
+    ) {
+      return;
+    }
+    const delta =
+      thumbRect.top < railRect.top
+        ? thumbRect.top - railRect.top
+        : thumbRect.bottom - railRect.bottom;
+    const top = rail.scrollTop + delta;
+    rail.scrollTo({ top, behavior: "smooth" });
+  }, [activeIndex, showThumbs]);
 
   const syncWindowFullscreen = useCallback((on: boolean) => {
     if (!isTauriEnv()) return;
@@ -1777,6 +2673,9 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
       if (enteredFullscreenRef.current) {
         enteredFullscreenRef.current = false;
         syncWindowFullscreen(false);
+      }
+      if (locateTimerRef.current != null) {
+        window.clearTimeout(locateTimerRef.current);
       }
     },
     [syncWindowFullscreen],
@@ -1829,6 +2728,141 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     },
     [filePath],
   );
+
+  const locateShape = useCallback(
+    (shapeId: string) => {
+      const slide = slideRefs.current.get(activeIndex);
+      if (!slide) return;
+      const el = slide.querySelector(
+        `[data-pptx-shape-id="${CSS.escape(shapeId)}"]`,
+      );
+      if (!el) return;
+      if (typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+      el.classList.add("pptx-shape-locate");
+      if (locateTimerRef.current != null) {
+        window.clearTimeout(locateTimerRef.current);
+      }
+      locateTimerRef.current = window.setTimeout(() => {
+        el.classList.remove("pptx-shape-locate");
+        locateTimerRef.current = null;
+      }, 1200);
+    },
+    [activeIndex],
+  );
+
+  const openOle = useCallback(
+    async (ole: PptxOle) => {
+      if (!filePath || !ole.embedEntry) {
+        setMediaNotice("无法打开：缺少内嵌对象");
+        return;
+      }
+      try {
+        const resolved = await invoke<string>("resolve_pptx_embedding", {
+          path: filePath,
+          entry: ole.embedEntry,
+        });
+        await invoke("open_file_external", { path: resolved });
+      } catch (e: unknown) {
+        const message =
+          typeof e === "string"
+            ? e
+            : e instanceof Error
+              ? e.message
+              : "无法打开 OLE 对象";
+        setMediaNotice(message);
+      }
+    },
+    [filePath],
+  );
+
+  const openHifi = useCallback(async () => {
+    if (!filePath || hifiLoading) return;
+    setMediaNotice(null);
+    setHifiLoading(true);
+    try {
+      const pdfPath = await invoke<string>("convert_pptx_hifi", {
+        path: filePath,
+      });
+      window.dispatchEvent(
+        new CustomEvent("open-document-path", { detail: pdfPath }),
+      );
+    } catch (e: unknown) {
+      const message =
+        typeof e === "string"
+          ? e
+          : e instanceof Error
+            ? e.message
+            : "无法生成高保真预览";
+      setMediaNotice(message);
+    } finally {
+      setHifiLoading(false);
+    }
+  }, [filePath, hifiLoading]);
+
+  // 常驻入口：把当前 pptx 源文件交给系统默认应用打开（fire-and-forget，
+  // 无 loading / disabled 态；失败走既有 mediaNotice 横幅）。
+  const openExternal = useCallback(async () => {
+    if (!filePath) return;
+    setMediaNotice(null);
+    try {
+      await invoke("open_file_external", { path: filePath });
+    } catch (e: unknown) {
+      const message =
+        typeof e === "string"
+          ? e
+          : e instanceof Error
+            ? e.message
+            : "无法用系统默认应用打开";
+      setMediaNotice(message);
+    }
+  }, [filePath]);
+
+  // 非演示模式：方向键 / PageUp·PageDown / Home·End 翻页（夹紧不循环）。
+  useEffect(() => {
+    if (presenting || slides.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        typeof target.closest === "function" &&
+        target.closest(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .cm-editor, [role="textbox"]',
+        )
+      ) {
+        return;
+      }
+      const st = useStore.getState();
+      const active = st.activeTabId ? st.tabs[st.activeTabId] : null;
+      if (active && active.path !== filePath) return;
+      let next: number;
+      switch (e.key) {
+        case "ArrowRight":
+        case "PageDown":
+          next = activeIndex + 1;
+          break;
+        case "ArrowLeft":
+        case "PageUp":
+          next = activeIndex - 1;
+          break;
+        case "Home":
+          next = 0;
+          break;
+        case "End":
+          next = slides.length - 1;
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      goToSlide(next);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [presenting, slides.length, activeIndex, filePath, goToSlide]);
 
   const closePresentation = useCallback(() => {
     setPresenting(false);
@@ -1937,12 +2971,32 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     className="pptx-diagnostics-list"
                     data-testid="pptx-diagnostics-list"
                   >
-                    {activeDiagnostics.map((d, i) => (
-                      <li key={i}>
-                        <strong>{diagnosticLabel(d.kind)}</strong>
-                        <span>{d.detail}</span>
-                      </li>
-                    ))}
+                    {activeDiagnostics.map((d, i) => {
+                      const meta = `第 ${activeIndex + 1} 页${
+                        d.shapeId != null ? ` · 形状 #${d.shapeId}` : ""
+                      }${d.shapeName ? ` 「${d.shapeName}」` : ""}${
+                        d.tag ? ` <${d.tag}>` : ""
+                      }`;
+                      return (
+                        <li key={i}>
+                          <strong>{diagnosticLabel(d.kind)}</strong>
+                          <span className="pptx-diagnostic-detail">
+                            {d.detail}
+                          </span>
+                          <span className="pptx-diagnostic-loc">{meta}</span>
+                          {d.shapeId != null ? (
+                            <button
+                              type="button"
+                              className="pptx-diagnostic-locate"
+                              aria-label={`定位形状 ${d.shapeId}`}
+                              onClick={() => locateShape(String(d.shapeId))}
+                            >
+                              定位
+                            </button>
+                          ) : null}
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : null}
                 <button
@@ -1979,6 +3033,26 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     </button>
                   </>
                 ) : null}
+                {hifiAvailable != null ? (
+                  <button
+                    type="button"
+                    className="viewer-toolbar-button"
+                    data-testid="pptx-hifi"
+                    disabled={hifiLoading}
+                    onClick={openHifi}
+                  >
+                    {hifiLoading ? "转换中…" : "高保真预览"}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="viewer-toolbar-button"
+                  data-testid="pptx-open-external"
+                  aria-label="用系统默认应用打开当前演示"
+                  onClick={openExternal}
+                >
+                  用系统应用打开
+                </button>
               </>
             }
           />
@@ -2001,6 +3075,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                 className="pptx-thumbnails"
                 data-testid="pptx-thumbnails"
                 aria-label="幻灯片缩略图"
+                ref={thumbRailRef}
               >
                 {slides.map((s, i) => (
                   <button
@@ -2011,7 +3086,12 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     aria-label={`第 ${i + 1} 页`}
                     aria-current={i === activeIndex ? "true" : undefined}
                     onClick={() => goToSlide(i)}
+                    ref={(node) => {
+                      if (node) thumbRefs.current.set(i, node);
+                      else thumbRefs.current.delete(i);
+                    }}
                   >
+                    <span className="pptx-thumbnail-index">{i + 1}</span>
                     <span className="pptx-thumbnail-canvas">
                       {hasStructuredSlide(s) ? (
                         <SlideCanvas
@@ -2025,43 +3105,54 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                         </span>
                       )}
                     </span>
-                    <span className="pptx-thumbnail-index">{i + 1}</span>
                   </button>
                 ))}
               </aside>
             ) : null}
-            <div
-              className="pptx-slides"
-              ref={attachContainer}
-              style={{ zoom: zoom !== 1 ? zoom : undefined }}
-            >
-              {slides.map((slide, i) =>
-                hasStructuredSlide(slide) ? (
-                  <StructuredSlide
-                    key={i}
-                    slide={slide}
-                    index={i}
-                    onOpenMedia={openMedia}
-                    imageSrcMap={imageSrcMap}
-                    slideRef={(node) => {
-                      if (node) slideRefs.current.set(i, node);
-                      else slideRefs.current.delete(i);
-                    }}
-                  />
-                ) : (
-                  <section
-                    className="pptx-slide pptx-slide-text"
-                    key={i}
-                    data-testid="pptx-slide"
-                    ref={(node) => {
-                      if (node) slideRefs.current.set(i, node);
-                      else slideRefs.current.delete(i);
-                    }}
-                  >
-                    <TextSlideFallback slide={slide} />
-                  </section>
-                ),
-              )}
+            <div className="pptx-slides" ref={attachContainer}>
+              {/* 缩放走布局宽度（inner 宽度 = zoom×100%），不用 CSS zoom：
+               * zoom 会等比放大画布内所有 px/rem（含标题、页码、工具条），
+               * 而 inner 只改列宽，画布内形状 % 定位 + cqw 字号随宽度等比缩放，
+               * JS 预折行（EMU）不变 → 不二次折行、不溢出。 */}
+              <div
+                className="pptx-slides-inner"
+                data-testid="pptx-slides-inner"
+                style={{ width: `${zoom * 100}%` }}
+              >
+                {slides.map((slide, i) =>
+                  hasStructuredSlide(slide) ? (
+                    <StructuredSlide
+                      key={i}
+                      slide={slide}
+                      index={i}
+                      active={i === activeIndex}
+                      onSelect={selectSlide}
+                      onOpenMedia={openMedia}
+                      onOpenOle={openOle}
+                      imageSrcMap={imageSrcMap}
+                      slideRef={(node) => {
+                        if (node) slideRefs.current.set(i, node);
+                        else slideRefs.current.delete(i);
+                      }}
+                    />
+                  ) : (
+                    <section
+                      className={`pptx-slide pptx-slide-text${i === activeIndex ? " pptx-slide-active" : ""}`}
+                      key={i}
+                      data-testid="pptx-slide"
+                      data-slide-index={i}
+                      data-slide-active={i === activeIndex ? "true" : undefined}
+                      onClick={() => selectSlide(i)}
+                      ref={(node) => {
+                        if (node) slideRefs.current.set(i, node);
+                        else slideRefs.current.delete(i);
+                      }}
+                    >
+                      <TextSlideFallback slide={slide} />
+                    </section>
+                  ),
+                )}
+              </div>
             </div>
           </div>
         )}

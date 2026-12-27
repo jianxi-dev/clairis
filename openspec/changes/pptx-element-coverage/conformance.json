@@ -1,0 +1,148 @@
+{
+  "change": "pptx-element-coverage",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "诊断分型与真实样本台账（对应 spec：pptx 不支持元素分型诊断与基础元素覆盖）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "诊断携带原始标记 + 形状名",
+          "kind": "exact",
+          "assert": "打开含未支持图表族与未命中预设几何的 pptx，诊断列表每条显示「页码 · 形状名 · 原始 XML 标记 · 说明」，点击后跳到该页并定位到该形状",
+          "source": "决策:D1;实测:ledger"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "kind 稳定 token 集与去重",
+          "kind": "exact",
+          "assert": "后端 `PptxDiagnostic.kind` 仅取 12 个稳定 token（chart / smartart / ole / table / alternate-content / unknown-element / unsupported-geometry / unsupported-effect / media / missing-media / xml-error / slide-missing）；同一 `(kind, shapeId, shapeName, tag, detail)` 仅一条",
+          "source": "决策:D1"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "真实样本台账落档且可复现",
+          "kind": "exact",
+          "assert": "`sample-ledger.md` 由 `scripts/pptx-sample-ledger.py ~/Downloads` 生成，含 60 份 / 59 可读 / 1 份 zip 条目 >2000 被拒 / 69 种 prstGeom 令牌 / custGeom 39 / AlternateContent 30 / oleObj 5 / table 33 / diagram 9 / chart 2 / ole 5；复现命令写入文件头",
+          "source": "实测:ledger"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "台账 69 令牌全被共享列表覆盖",
+          "kind": "exact",
+          "assert": "69/69 观察到的大小写不敏感令牌命中 `src/lib/pptxPresetGeometries.json`（148 令牌），未观察到未覆盖令牌",
+          "source": "实测:ledger;决策:D2"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "高频预设几何 SVG 覆盖（对应 spec：pptx 不支持元素分型诊断与基础元素覆盖）",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "命中令牌渲染 SVG path",
+          "kind": "exact",
+          "assert": "`a:prstGeom/@prst` 为列表内令牌（如 `roundRect` / `snip2DiagRect` / `flowChartDocument`）时以 SVG path 渲染（非回退矩形），大小写不敏感匹配",
+          "source": "决策:D2;实测:ledger"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "未命中回退 + 诊断",
+          "kind": "state-machine",
+          "assert": "令牌不在列表内时回退矩形渲染并产出 `unsupported-geometry` 诊断（`tag = a:prstGeom`，`detail` 含原始令牌）",
+          "source": "决策:D2"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "高频令牌全覆盖",
+          "kind": "exact",
+          "assert": "台账前 40 高频令牌（rect 17465 / roundRect 4769 / ellipse 1531 / straightConnector1 1404 / line 1314 / bentConnector3 437 / chevron 237 / triangle 230 / snip2DiagRect 189 / flowChart* / callout / brace / arc 等）全部走 SVG path",
+          "source": "实测:ledger;决策:D2"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "图表 / SmartArt / OLE 基础解析与 OLE 外部打开（对应 spec：pptx 不支持元素分型诊断与基础元素覆盖）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "图表 bar / line / pie 渲染",
+          "kind": "exact",
+          "assert": "图形框 `a:graphicData/@uri` 为 chart 且族为 bar / line / pie（含 bar3D / line3D / pie3D / doughnut）时，从 `c:cache` 读类别与各系列值渲染，系列色沿用 `c:ser/c:spPr` 或主题色",
+          "source": "决策:D3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "不支持图表族占位 + 诊断",
+          "kind": "state-machine",
+          "assert": "族为 area / scatter / radar / bubble / stock / surface / ofPie 等未支持族时原位占位并产出 `chart` 诊断（`tag = c:chart`，`detail` 含族名）",
+          "source": "决策:D3"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "SmartArt 结构化文本",
+          "kind": "exact",
+          "assert": "图形框为 diagram（`dgm:relIds` → `ppt/diagrams/*.xml`）时按 `dgm:pt` 顺序渲染 `dgm:t` 文本列表；节点为空产出 `smartart` 诊断",
+          "source": "决策:D3"
+        },
+        {
+          "id": "A-3.4",
+          "claim": "OLE 外部打开（零执行）",
+          "kind": "state-machine",
+          "assert": "点击 `p:oleObj` 卡片且 `embedEntry` 存在时调 `resolve_pptx_embedding` 提取后经 `open_file_external` 交系统默认应用打开；应用内不加载 / 执行对象；缺嵌入或提取失败显示原因",
+          "source": "决策:D3"
+        },
+        {
+          "id": "A-3.5",
+          "claim": "AlternateContent 回退解析",
+          "kind": "exact",
+          "assert": "`p:spTree` 内含 `mc:AlternateContent` 时解析 Fallback（缺失时 Choice）分支形状并产出 `alternate-content` 诊断（`tag = mc:AlternateContent`）",
+          "source": "决策:D1;实测:ledger"
+        },
+        {
+          "id": "A-3.6",
+          "claim": "3D / WordArt 保持占位",
+          "kind": "exact",
+          "assert": "形状含 3D 挤出 / 斜面 / 光照或 WordArt 艺术字效果时保持原位占位，不解析其数据",
+          "source": "决策:D3"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "非演示模式键盘翻页（对应 spec：pptx 非演示模式键盘翻页）",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "非演示态翻页",
+          "kind": "state-machine",
+          "assert": "非演示态按 ArrowRight / PageDown 跳下一页，ArrowLeft / PageUp 跳上一页，Home / End 跳第一页 / 最后一页",
+          "source": "决策:D4"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "两端夹紧不循环",
+          "kind": "state-machine",
+          "assert": "第一页按 ArrowLeft / PageUp 或最后一页按 ArrowRight / PageDown 时停在该页（不回到另一端）",
+          "source": "决策:D4"
+        },
+        {
+          "id": "A-4.3",
+          "claim": "忽略条件",
+          "kind": "state-machine",
+          "assert": "焦点在 input / textarea / `[contenteditable]` / CM6，或 Ctrl / Meta / Alt 按下，或当前活动页签非本 pptx 时不翻页、不 `preventDefault`",
+          "source": "决策:D4"
+        },
+        {
+          "id": "A-4.4",
+          "claim": "演示覆盖层行为不变",
+          "kind": "state-machine",
+          "assert": "进入演示覆盖层后 ArrowRight / PageDown / ArrowLeft / PageUp 保持既有循环语义（末页前进回第一页、首页后退到末页）",
+          "source": "决策:D4"
+        }
+      ]
+    }
+  ]
+}

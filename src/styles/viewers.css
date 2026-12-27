@@ -722,12 +722,17 @@
 /* ── 3c. pptx ───────────────────────────────────────────
  * 结构化幻灯片：白底画布按原始 sldSz 比例自适应；形状 / 文字用 EMU → 百分比
  * 定位，字号用容器宽度查询单位（cqw），随画布与查看缩放等比缩放。
- * 文本回退视图（旧夹具）沿用 .pptx-title / .pptx-block 排版。 */
-.pptx-slides {
+ * 文本回退视图（旧夹具）沿用 .pptx-title / .pptx-block 排版。
+ * 缩放走布局宽度（.pptx-slides-inner 的 width），不用 CSS zoom：zoom 会等比
+ * 放大画布内固定 px/rem（标题 / 页码 / 光晕），宽度缩放则让画布内 % 定位 +
+ * cqw 字号等比跟随，JS 预折行（EMU）不变。 */
+.pptx-slides-inner {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
-  transition: zoom 120ms ease;
+  width: 100%;
+  min-width: 0;
+  transition: width 120ms ease;
 }
 
 .pptx-slide {
@@ -745,6 +750,34 @@
   border-bottom: 0;
 }
 
+/* 正文页选中态（Option A 选中可见但不凸显）：选中效果只落在页面画布
+ * .pptx-slide-canvas 上，section 本身无 outline / 无阴影，页码保持朴素。
+ * 对称微光晕环绕页面——中性近景 + 主题 accent 远景——四周等距、无方向偏移、
+ * 不上浮，四角 12px 圆角；光晕走 --viewer-selected-shadow token，随主题变化
+ * （亮/暖用 :root 值，暗色由 .dark 覆盖加强），纯 token 混色，无裸 hex。 */
+.pptx-slide-active {
+  outline: none;
+}
+
+.pptx-slide-active .pptx-slide-canvas {
+  border-radius: var(--viewer-radius-lg);
+  box-shadow: var(--viewer-selected-shadow);
+  transition: box-shadow 160ms ease;
+}
+
+/* 结构化页的标题 / 文本块条（#3012）：画布上方标题、下方正文，需与画布留白。 */
+.pptx-slide-structured .pptx-title {
+  margin-top: 0.8em;
+}
+
+.pptx-slide-structured .pptx-block {
+  margin-bottom: 0;
+}
+
+.pptx-slide-structured .pptx-block:last-child {
+  margin-bottom: 1.5em;
+}
+
 .pptx-slide-number {
   margin-bottom: 0.3rem;
   color: var(--viewer-ink-3);
@@ -757,12 +790,21 @@
   /* PPT 画布固定白底墨色（不随应用深浅主题反转，保持演示稿原貌）。 */
   --pptx-fixed-ink: #111111;
   --pptx-fixed-paper: #ffffff;
+  /* 图表固定调色板（PPT 默认色域，不随主题反转）。 */
+  --pptx-chart-1: #4472c4;
+  --pptx-chart-2: #ed7d31;
+  --pptx-chart-3: #a5a5a5;
+  --pptx-chart-4: #ffc000;
+  --pptx-chart-5: #5b9bd5;
+  --pptx-chart-6: #70ad47;
   position: relative;
   width: 100%;
   overflow: hidden;
   border: 0.0625rem solid var(--viewer-line);
   border-radius: var(--viewer-radius);
   container-type: inline-size;
+  /* 画布基准字号 ≈16px@860px：em 系后代（图表/占位/图例/SmartArt/OLE）随宽度缩放。 */
+  font-size: 1.8605cqw;
   /* 中文/空格优先苹方（接近微软雅黑度量，保留源文前导空格缩进；西文链接
    * 在 run 级单独切 Arial，见 PptxViewer 的 URL run 样式）。 */
   font-family:
@@ -770,6 +812,7 @@
     var(--type-font-body, sans-serif);
   box-shadow: 0 0.25rem 1rem
     color-mix(in srgb, var(--app-text) 12%, transparent);
+  transition: box-shadow 160ms ease;
 }
 
 .pptx-title {
@@ -1560,6 +1603,194 @@ html.warm .excalidraw {
   font-size: 0.86em;
 }
 
+/* ── 预设几何 SVG / 图表 / SmartArt / OLE / 诊断定位 ─────────── */
+
+.pptx-shape-geom,
+.pptx-thumb-shape-geom {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pptx-chart,
+.pptx-thumb-chart,
+.pptx-diagram,
+.pptx-thumb-diagram,
+.pptx-ole,
+.pptx-thumb-ole {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  overflow: hidden;
+  font-family: inherit;
+}
+
+.pptx-chart,
+.pptx-thumb-chart {
+  display: flex;
+  flex-direction: column;
+  padding: 0.3em;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--pptx-fixed-paper);
+  color: var(--pptx-fixed-ink);
+}
+
+.pptx-chart-title,
+.pptx-thumb-chart-title {
+  flex: 0 0 auto;
+  font-size: 0.72em;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.pptx-chart svg,
+.pptx-thumb-chart svg {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+}
+
+.pptx-chart-empty,
+.pptx-thumb-chart-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--viewer-ink-3);
+  font-size: 0.7em;
+}
+
+.pptx-chart-legend,
+.pptx-thumb-chart-legend {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25em 0.6em;
+  font-size: 0.62em;
+  line-height: 1.25;
+}
+
+.pptx-chart-series,
+.pptx-thumb-chart-series {
+  font-weight: 600;
+}
+
+.pptx-chart-category,
+.pptx-thumb-chart-category {
+  color: var(--viewer-ink-3);
+}
+
+.pptx-diagram,
+.pptx-thumb-diagram {
+  padding: 0.3em;
+}
+
+.pptx-diagram-nodes,
+.pptx-thumb-diagram-nodes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+}
+
+.pptx-diagram-node,
+.pptx-thumb-diagram-node {
+  padding: 0.2em 0.35em;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-sunken);
+  color: var(--pptx-fixed-ink);
+  font-size: 0.62em;
+  line-height: 1.25;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pptx-ole,
+.pptx-thumb-ole {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+  padding: 0.35em 0.45em;
+  border: 0.0625rem dashed var(--viewer-line-2);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-sunken);
+  color: var(--pptx-fixed-ink);
+}
+
+.pptx-ole[role="button"],
+.pptx-thumb-ole[role="button"] {
+  cursor: pointer;
+}
+
+.pptx-ole[role="button"]:hover,
+.pptx-thumb-ole[role="button"]:hover,
+.pptx-ole[role="button"]:focus-visible,
+.pptx-thumb-ole[role="button"]:focus-visible {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+  outline: none;
+}
+
+.pptx-ole-title,
+.pptx-thumb-ole-title {
+  font-size: 0.6em;
+  color: var(--viewer-ink-3);
+}
+
+.pptx-ole-name,
+.pptx-thumb-ole-name {
+  font-size: 0.72em;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.pptx-ole-hint,
+.pptx-thumb-ole-hint {
+  font-size: 0.58em;
+  color: var(--viewer-ink-3);
+}
+
+.pptx-diagnostic-detail,
+.pptx-diagnostic-loc {
+  display: block;
+}
+
+.pptx-diagnostic-loc {
+  color: var(--viewer-ink-3);
+  font-size: 0.92em;
+}
+
+.pptx-diagnostic-locate {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 0.1em 0.5em;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: var(--viewer-radius);
+  background: var(--viewer-sunken);
+  color: var(--viewer-ink-2);
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+
+.pptx-diagnostic-locate:hover {
+  border-color: var(--app-accent);
+  color: var(--app-accent);
+}
+
+.pptx-shape-locate,
+.pptx-thumb-shape-locate {
+  outline: 0.18cqw solid var(--app-accent);
+  outline-offset: 0.04cqw;
+}
+
 .pptx-readonly {
   display: flex;
   flex-direction: column;
@@ -1588,7 +1819,8 @@ html.warm .excalidraw {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding-right: 0.35rem;
+  /* 选中态光晕四周等距外扩，四边留白避免被本容器 overflow:auto 裁掉。 */
+  padding: 1rem 1rem 1.25rem 1rem;
 }
 
 .pptx-thumbnails {
@@ -1646,7 +1878,8 @@ html.warm .excalidraw {
 .pptx-thumbnail-index {
   flex: 0 0 auto;
   min-width: 1.1em;
-  padding-top: 0.1em;
+  text-align: center;
+  padding-top: 0.1rem;
   color: var(--viewer-ink-3);
   font-size: 0.72em;
   font-variant-numeric: tabular-nums;

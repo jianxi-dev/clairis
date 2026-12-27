@@ -229,8 +229,10 @@ test("结构化 pptx 幻灯片：形状文本 / 表格 / 图片、翻页与缩�
 
   await openFile(page, "/Users/test/structured.pptx", "");
   await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(2);
-  // 结构化模式不再回退成纯文本列表。
-  await expect(page.getByTestId("pptx-title")).toHaveCount(0);
+  // #3012：结构化页仍渲染未被形状覆盖的标题（封面 / 第二页 ≠ 各自形状文本）。
+  await expect(page.getByTestId("pptx-title")).toHaveCount(2);
+  await expect(page.getByTestId("pptx-title").nth(0)).toHaveText("封面");
+  await expect(page.getByTestId("pptx-title").nth(1)).toHaveText("第二页");
   await expect(page.locator(".pptx-shape-text")).toContainText("封面标题");
   const shape = page.locator(".pptx-shape").first();
   const geom = await shape.evaluate((el) => {
@@ -247,10 +249,11 @@ test("结构化 pptx 幻灯片：形状文本 / 表格 / 图片、翻页与缩�
   await expect(page.getByTestId("pptx-table")).toContainText("值一");
   await expect(page.getByTestId("pptx-table")).not.toContainText("值二");
   await expect(page.locator('[data-testid="pptx-image"]')).toHaveCount(1);
-  // 图片按需加载：src 为 resolve_pptx_image 解析出的本地缓存路径（非内联 data URL）。
+  // 图片按需加载：src 为 resolve_pptx_image 解析出的本地路径经 convertFileSrc
+  // 转换后的 asset:// URL（真机破图修复：WebView 不能直接加载本地路径）。
   await expect(page.locator('[data-testid="pptx-image"]')).toHaveAttribute(
     "src",
-    /pptx-media\/image1\.png$/,
+    "asset://localhost/%2FUsers%2Ftest%2Fpptx-media%2Fimage1.png",
   );
 
   await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
@@ -263,11 +266,16 @@ test("结构化 pptx 幻灯片：形状文本 / 表格 / 图片、翻页与缩�
     window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
   });
   await expect(page.getByTestId("viewer-zoom-value")).toHaveText("110%");
+  // 缩放走布局宽度：inner 宽度 110%，滚动容器不再挂 CSS zoom。
+  await expect(page.getByTestId("pptx-slides-inner")).toHaveAttribute(
+    "style",
+    /width:\s*110%/,
+  );
   expect(
     await page
       .locator(".pptx-slides")
       .evaluate((el) => getComputedStyle(el).zoom),
-  ).toBe("1.1");
+  ).toBe("1");
 });
 
 test("pptx 全屏演示首尾循环翻页（末页→回第 1 页 / 第 1 页←跳末页 / 点击舞台 / Home·End 直达）", async ({
@@ -1434,4 +1442,335 @@ test.describe("5.1 汇验：PPTX 四态全链", () => {
 
     expect(external).toEqual([]);
   });
+});
+
+test("pptx 非演示模式键盘翻页：ArrowRight / PageDown / ArrowLeft / PageUp / Home / End（夹紧不循环）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        { title: "第一页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第一页正文", size: 28 }] }] }] },
+        { title: "第二页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第二页正文", size: 28 }] }] }] }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/keyboard-deck.pptx", "");
+
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+  await expect(page.getByTestId("pptx-prev")).toBeDisabled();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await expect(page.getByTestId("pptx-next")).toBeDisabled();
+  // 末页再 → 夹紧，不循环。
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await page.keyboard.press("PageDown");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await page.keyboard.press("PageUp");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+  await page.keyboard.press("End");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  await page.keyboard.press("Home");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+});
+
+test("pptx 富元素：图表 / SmartArt / OLE 渲染与诊断富化（pptx-element-coverage）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "富元素页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "chart", shapeId: 11, x: 0, y: 0, w: 6000000, h: 3000000,
+              chart: { kind: "bar", title: "季度销售", categories: ["一季度", "二季度"],
+                series: [ { name: "华东", values: [120, 150], color: "#4472C4" }, { name: "华北", values: [90, 110] } ],
+                barDir: "col" } },
+            { kind: "diagram", shapeId: 12, x: 0, y: 3200000, w: 6000000, h: 2000000,
+              diagram: { nodes: [ { text: "需求" }, { text: "设计" }, { text: "交付" } ] } },
+            { kind: "ole", shapeId: 13, x: 6200000, y: 0, w: 3000000, h: 1500000,
+              ole: { name: "预算表.xlsx", progId: "Excel.Sheet.12", embedEntry: "ppt/embeddings/Workbook1.xlsx" } }
+          ],
+          diagnostics: [
+            { kind: "unsupported-geometry", shapeId: "11", shapeName: "图表 1", tag: "a:prstGeom", detail: "不支持的预设几何" },
+            { kind: "ole", shapeId: "13", shapeName: "OLE 1", tag: "p:oleObj", detail: "OLE 对象" }
+          ]
+        }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/rich-deck.pptx", "");
+
+  await expect(page.getByTestId("pptx-chart")).toContainText("季度销售");
+  await expect(page.getByTestId("pptx-chart")).toContainText("华东");
+  await expect(page.getByTestId("pptx-chart").locator("svg")).toHaveCount(1);
+  await expect(page.getByTestId("pptx-diagram")).toContainText("需求");
+  await expect(page.getByTestId("pptx-diagram").locator(".pptx-diagram-node")).toHaveCount(3);
+  await expect(page.getByTestId("pptx-ole")).toContainText("预算表.xlsx");
+  // OLE 自渲染卡片，占位 chip 不重复（2 条诊断只对应 1 个占位卡）。
+  await expect(
+    page.locator('[data-testid="pptx-slide"][data-slide-index="0"] [data-testid="pptx-placeholder-card"]'),
+  ).toHaveCount(1);
+  await expect(page.getByTestId("pptx-diagnostics")).toHaveText("2 项不支持元素");
+  await page.getByTestId("pptx-diagnostics").click();
+  const list = page.getByTestId("pptx-diagnostics-list");
+  await expect(list).toContainText("第 1 页");
+  await expect(list).toContainText("形状 #11");
+  await expect(list).toContainText("「图表 1」");
+  await expect(list).toContainText("<a:prstGeom>");
+  await list.locator(".pptx-diagnostic-locate").first().click();
+  await expect(
+    page.locator('[data-testid="pptx-slide"][data-slide-index="0"] [data-pptx-shape-id="11"]'),
+  ).toHaveClass(/pptx-shape-locate/);
+});
+
+test("结构化 pptx：未被形状覆盖的标题 / 文本块渲染，形状覆盖的不重复（#3012）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "页标题", blocks: ["形状内文本", "独立块"],
+          width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "shape", x: 0, y: 0, w: 6000000, h: 800000,
+              paragraphs: [{ runs: [{ text: "形状内文本", size: 28 }] }] }
+          ]
+        },
+        {
+          title: "同名标题", blocks: [],
+          width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "shape", x: 0, y: 0, w: 6000000, h: 800000,
+              paragraphs: [{ runs: [{ text: "同名标题", size: 28 }] }] }
+          ]
+        }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/uncovered.pptx", "");
+
+  const slide1 = page.locator(
+    '[data-testid="pptx-slide"][data-slide-index="0"]',
+  );
+  await expect(slide1.locator('[data-testid="pptx-title"]')).toHaveText(
+    "页标题",
+  );
+  await expect(slide1.locator('[data-testid="pptx-block"]')).toHaveText(
+    "独立块",
+  );
+  // 形状已覆盖的文本块不重复出现。
+  await expect(slide1.locator('[data-testid="pptx-block"]')).toHaveCount(1);
+
+  // 标题与形状段落文本完全一致：整份文档只有第 1 页的标题条。
+  await expect(page.getByTestId("pptx-title")).toHaveCount(1);
+  const slide2 = page.locator(
+    '[data-testid="pptx-slide"][data-slide-index="1"]',
+  );
+  await expect(slide2.locator('[data-testid="pptx-title"]')).toHaveCount(0);
+});
+
+test("pptx 表格页：单元格文字不重复倾倒为画布下方文本块（#3012 回归）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        {
+          title: "议程", blocks: ["议题A", "议题B", "说明块"],
+          width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [
+            { kind: "table", x: 0, y: 0, w: 12192000, h: 1000000,
+              table: { colWidths: [6000000, 6000000], rows: [
+                { height: 500000, cells: [
+                  { paragraphs: [{ runs: [{ text: "议题A", size: 18 }] }] },
+                  { paragraphs: [{ runs: [{ text: "议题B", size: 18 }] }] }
+                ] }
+              ] } },
+            { kind: "shape", x: 0, y: 1200000, w: 6000000, h: 800000,
+              paragraphs: [{ runs: [{ text: "说明块", size: 28 }] }] }
+          ]
+        }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/table-text.pptx", "");
+
+  await expect(page.getByTestId("pptx-table")).toContainText("议题A");
+  await expect(page.getByTestId("pptx-table")).toContainText("议题B");
+  // 表格单元格文字被形状覆盖：不得再作为 pptx-block 出现在画布下方。
+  await expect(page.getByTestId("pptx-block")).toHaveCount(0);
+});
+
+test("pptx 多页签方向键护栏：ArrowRight 只翻页，不变成另一个文档", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        { title: "第一页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第一页正文", size: 28 }] }] }] },
+        { title: "第二页", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000, paragraphs: [{ runs: [{ text: "第二页正文", size: 28 }] }] }] }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  // 先开 Markdown 文档，再开 pptx，确保 pptx 页签活动。
+  await openFile(page, "/Users/test/other.md", "# 另一个文档\n\nMarkdown 正文");
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_store__: { getState: () => { setEditorMode: (m: string) => void } };
+      }
+    ).__biaoyue_store__.getState().setEditorMode("edit");
+  });
+  await expect(page.locator(".cm-editor .cm-content")).toContainText(
+    "另一个文档",
+  );
+  await openFile(page, "/Users/test/multitab.pptx", "");
+  await expect(page.getByTestId("pptx-viewer")).toHaveCount(1);
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 1 / 2 页");
+
+  // 非演示态：→ 翻到第 2 页，活动页签仍是 pptx（不得变成 Markdown 文档）。
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 2 / 2 页");
+  const activePath = await page.evaluate(() => {
+    const st = window.__biaoyue_store__.getState();
+    return st.tabs[st.activeTabId]?.path ?? null;
+  });
+  expect(activePath).toBe("/Users/test/multitab.pptx");
+  await expect(page.getByTestId("pptx-viewer")).toBeVisible();
+  await expect(page.locator(".cm-editor .cm-content")).toBeHidden();
+
+  // 演示态：→ 仍停在演示层（第 2 页），不切换到别的文档。
+  await page.getByTestId("pptx-present").click();
+  await expect(page.getByTestId("pptx-presentation")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".pptx-presentation-canvas")).toContainText(
+    "第一页正文",
+  );
+  await expect(page.getByTestId("pptx-presentation")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("pptx-presentation")).toHaveCount(0);
+});
+
+test("pptx 高保真预览：LibreOffice 可选包（P3）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        { title: "封面", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000,
+            paragraphs: [{ runs: [{ text: "封面标题", size: 40 }] }] }] }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  // 未装 LibreOffice：按钮不出现。
+  await openFile(page, "/Users/test/hifi-off.pptx", "");
+  await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(1);
+  await expect(page.getByTestId("pptx-hifi")).toHaveCount(0);
+
+  // 已装：按钮出现；点击转换成功 → 派发 open-document-path（既有 PDF 查看链路）。
+  await page.evaluate(() => {
+    window.__biaoyue_pptx_hifi_soffice__ = true;
+  });
+  await openFile(page, "/Users/test/hifi-on.pptx", "");
+  await expect(page.getByTestId("pptx-hifi")).toBeVisible();
+  const opened: string[] = [];
+  page.on("request", (r) => {
+    if (/open_file_direct|read_file_base64/.test(r.url())) opened.push(r.url());
+  });
+  await page.evaluate(() => {
+    window.__hifi_open_paths__ = [];
+    window.addEventListener("open-document-path", (e) => {
+      window.__hifi_open_paths__.push((e as CustomEvent<string>).detail);
+    });
+  });
+  await page.getByTestId("pptx-hifi").click();
+  await page.waitForFunction(() => {
+    const w = window as unknown as { __hifi_open_paths__?: string[] };
+    return (w.__hifi_open_paths__ ?? []).length > 0;
+  });
+  const paths = await page.evaluate(() => {
+    const w = window as unknown as { __hifi_open_paths__?: string[] };
+    return w.__hifi_open_paths__ ?? [];
+  });
+  expect(paths.some((p) => /sample\.pdf$/.test(p))).toBe(true);
+
+  // 转换失败：可读错误提示。转换成功后 PDF 页签被激活、pptx 查看器隐藏，
+  // 先切回 pptx 页签再点。
+  await page.evaluate(() => {
+    window.__biaoyue_pptx_hifi_fail__ = "转换超时，请重试";
+  });
+  await page.getByRole("tab", { name: "hifi-on.pptx" }).click();
+  await expect(page.getByTestId("pptx-hifi")).toBeVisible();
+  await page.getByTestId("pptx-hifi").click();
+  await expect(page.locator(".pptx-media-notice")).toHaveText(
+    "转换超时，请重试",
+  );
+});
+
+test("pptx 用系统应用打开入口（常驻 + 点击）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_pptx_slides__ = [
+        { title: "封面", blocks: [], width: 12192000, height: 6858000, background: "#FFFFFF",
+          shapes: [{ kind: "shape", x: 0, y: 0, w: 6000000, h: 800000,
+            paragraphs: [{ runs: [{ text: "封面标题", size: 40 }] }] }] }
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/ext-open.pptx", "");
+
+  // 常驻：未装 LibreOffice（detect 未置位、无 pptx-hifi）时按钮仍可见。
+  await expect(page.getByTestId("pptx-hifi")).toHaveCount(0);
+  const btn = page.getByTestId("pptx-open-external");
+  await expect(btn).toBeVisible();
+  await expect(btn).toHaveText("用系统应用打开");
+
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__open_external_calls__ = [];
+  });
+  await btn.click();
+  await page.waitForFunction(() => {
+    const w = window as unknown as { __open_external_calls__?: string[] };
+    return (w.__open_external_calls__ ?? []).length > 0;
+  });
+  const calls = await page.evaluate(() => {
+    const w = window as unknown as { __open_external_calls__?: string[] };
+    return w.__open_external_calls__ ?? [];
+  });
+  expect(calls).toEqual(["/Users/test/ext-open.pptx"]);
+  // mock 成功路径：不出现错误横幅。
+  await expect(page.locator(".pptx-media-notice")).toHaveCount(0);
 });

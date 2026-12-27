@@ -8,7 +8,7 @@
 //! 三条 `MAX_ZIP_*` 常量）：拒绝对路径 / `..` 穿越 / symlink 条目，条目数 /
 //! 单文件 / 总字节三条上限防 zip bomb。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -20,6 +20,7 @@ use tauri::AppHandle;
 use crate::docx_viewer::{
     has_zip_magic, is_safe_entry_name, MAX_ZIP_ENTRIES, MAX_ZIP_FILE_BYTES, MAX_ZIP_TOTAL_BYTES,
 };
+use crate::emf;
 use crate::errors::AppError;
 
 #[path = "pptx_render.rs"]
@@ -41,6 +42,14 @@ const THEME_ENTRY: &str = "ppt/theme/theme1.xml";
 const TABLE_STYLES_ENTRY: &str = "ppt/tableStyles.xml";
 /// 图片媒体条目前缀。
 const MEDIA_PREFIX: &str = "ppt/media/";
+/// 图表条目前缀（`ppt/charts/*.xml`，排除 `_rels`）。
+const CHARTS_PREFIX: &str = "ppt/charts/";
+/// SmartArt 图表数据条目前缀（`ppt/diagrams/*.xml`，排除 `_rels`）。
+const DIAGRAMS_PREFIX: &str = "ppt/diagrams/";
+/// OLE 嵌入对象条目前缀（`ppt/embeddings/*.bin` 等）。
+const EMBEDDINGS_PREFIX: &str = "ppt/embeddings/";
+/// 单个 OLE 嵌入对象上限（128 MB；仅提取字节，不执行）。
+const MAX_PPTX_EMBEDDING_FILE_BYTES: u64 = 128 * 1024 * 1024;
 /// 单张嵌入图片上限（base64 进 JSON，避免单图把响应撑爆）。
 const MAX_PPTX_MEDIA_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// 所有嵌入图片合计上限。
@@ -153,7 +162,20 @@ pub struct PptxParts {
     /// 表格样式表 XML。
     pub table_styles_xml: Option<String>,
     /// 已读取的图片媒体：条目名 → 原始字节。
+    ///
+    /// 受 `MAX_PPTX_MEDIA_TOTAL_BYTES` 总预算限制，大媒体库（如 365 个媒体的
+    /// 演示）按 zip 顺序读满即停，后面条目不在此表中。
     pub media: HashMap<String, Vec<u8>>,
+    /// zip 内全部图片媒体条目名（零字节，仅记名）。
+    ///
+    /// 图片已按需加载（`resolve_pptx_image` 独立提取，不经此结构），解析期只需
+    /// 知道「条目存在」即可产出 `image_entry`；存在性判据用本集合而非 `media`
+    /// 字节缓存，避免 32MB 预算截断把后段图片误判为缺失（D10）。
+    pub media_names: HashSet<String>,
+    /// 图表 XML：条目名 → 原文（`ppt/charts/*.xml`，不含 `_rels`）。
+    pub charts: HashMap<String, String>,
+    /// SmartArt 图表数据 XML：条目名 → 原文（`ppt/diagrams/*.xml`，不含 `_rels`）。
+    pub diagrams: HashMap<String, String>,
 }
 
 /// 受限解包：按名只读 pptx 只读最小集，不解压整包到磁盘。
@@ -176,6 +198,8 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
     let mut wanted: Vec<String> = Vec::new();
     let mut media_names: Vec<String> = Vec::new();
     let mut seen: HashMap<String, ()> = HashMap::new();
+    // 全部图片媒体条目名（含字节未读的）：存在性判据与字节缓存分离（D10）。
+    let mut all_media_names: HashSet<String> = HashSet::new();
 
     for index in 0..entry_count {
         let name = match archive.by_index(index) {
@@ -194,12 +218,15 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
             || is_master_entry(&name)
             || is_master_rels_entry(&name)
             || is_theme_entry(&name)
+            || is_chart_entry(&name)
+            || is_diagram_entry(&name)
             || name == TABLE_STYLES_ENTRY;
         if is_core {
             if seen.insert(name.clone(), ()).is_none() {
                 wanted.push(name);
             }
         } else if is_media_image(&name) && seen.insert(name.clone(), ()).is_none() {
+            all_media_names.insert(name.clone());
             media_names.push(name);
         }
     }
@@ -287,37 +314,43 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
             parts.theme_xml = Some(buf);
         } else if raw_name == TABLE_STYLES_ENTRY {
             parts.table_styles_xml = Some(buf);
+        } else if is_chart_entry(&raw_name) {
+            parts.charts.insert(raw_name, buf);
+        } else if is_diagram_entry(&raw_name) {
+            parts.diagrams.insert(raw_name, buf);
         }
     }
 
     // 图片媒体单独限额读取：失败 / 超限跳过该图，不让整份演示失败。
+    // 注意：32MB 总预算读满即停，后面条目只留名不读字节（D10）。
     let mut media_total: u64 = 0;
     for name in media_names {
         if media_total >= MAX_PPTX_MEDIA_TOTAL_BYTES {
             break;
         }
-        let mut entry = match archive.by_name(&name) {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        if !is_safe_entry_name(&name) || entry.is_symlink() {
-            continue;
+        if let Some(buf) = read_media_entry(&mut archive, &name, media_total) {
+            media_total += buf.len() as u64;
+            parts.media.insert(name, buf);
         }
-        let declared = entry.size();
-        if declared > MAX_PPTX_MEDIA_FILE_BYTES {
-            continue;
-        }
-        let room = MAX_PPTX_MEDIA_FILE_BYTES.min(MAX_PPTX_MEDIA_TOTAL_BYTES - media_total);
-        let mut buf = Vec::new();
-        if entry.by_ref().take(room + 1).read_to_end(&mut buf).is_err() {
-            continue;
-        }
-        if buf.len() as u64 > room {
-            continue;
-        }
-        media_total += buf.len() as u64;
-        parts.media.insert(name, buf);
     }
+
+    // 定向补读背景图（D10）：master / layout / slide 的 `<p:bg>` 仍需字节做
+    // base64。解析已收进 parts 的 XML，取出背景 blip 对应的媒体条目，对「在名集
+    // 内但字节缺失」的条目补读——不受 32MB 总预算限制（每份演示背景图至多几个），
+    // 单文件仍受 MAX_PPTX_MEDIA_FILE_BYTES 限制；只读，失败跳过。
+    let bg_entries = background_media_entries(&parts);
+    for name in bg_entries {
+        if parts.media.contains_key(&name) {
+            continue;
+        }
+        if !all_media_names.contains(&name) {
+            continue;
+        }
+        if let Some(buf) = read_media_entry(&mut archive, &name, 0) {
+            parts.media.insert(name, buf);
+        }
+    }
+    parts.media_names = all_media_names;
 
     if parts.presentation_xml.is_empty() {
         return Err(validation(
@@ -327,6 +360,160 @@ pub fn extract_pptx_parts(path: &Path) -> Result<PptxParts, AppError> {
     }
 
     Ok(parts)
+}
+
+/// `ppt/slides/slide1.xml` → `ppt/slides/_rels/slide1.xml.rels`。
+fn rels_name_for(entry: &str) -> String {
+    let (dir, file) = entry.rsplit_once('/').unwrap_or(("", entry));
+    format!("{dir}/_rels/{file}.rels")
+}
+
+/// 关系目标 → zip 条目名（相对 `base_dir` 解析；绝对目标去前导斜杠）。
+fn resolve_rel_target_name(base_dir: &str, target: &str) -> Option<String> {
+    let target = target.trim().replace('\\', "/");
+    if target.starts_with('/') {
+        return Some(target.trim_start_matches('/').to_string());
+    }
+    let mut stack: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                stack.pop()?;
+            }
+            p => stack.push(p),
+        }
+    }
+    Some(stack.join("/"))
+}
+
+/// 读单个图片媒体条目：受单文件上限约束，累计已读字节超总预算时返回 None。
+fn read_media_entry(
+    archive: &mut zip::ZipArchive<std::fs::File>,
+    name: &str,
+    media_total: u64,
+) -> Option<Vec<u8>> {
+    let mut entry = archive.by_name(name).ok()?;
+    if !is_safe_entry_name(name) || entry.is_symlink() {
+        return None;
+    }
+    let declared = entry.size();
+    if declared > MAX_PPTX_MEDIA_FILE_BYTES {
+        return None;
+    }
+    let room = MAX_PPTX_MEDIA_FILE_BYTES.min(MAX_PPTX_MEDIA_TOTAL_BYTES - media_total);
+    let mut buf = Vec::new();
+    entry.by_ref().take(room + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= room).then_some(buf)
+}
+
+/// 从已收进 parts 的 master / layout / slide XML 中收集 `<p:bg>` 引用的媒体条目名。
+///
+/// 只解析 XML 结构（不读字节），返回去重后的条目名集合。
+fn background_media_entries(parts: &PptxParts) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut collect = |xml: &str, rels: Option<&String>, entry: &str| {
+        let base_dir = entry.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        collect_bg_media_entries(xml, rels, base_dir, &mut out);
+    };
+    for (entry, xml) in &parts.masters {
+        collect(xml, parts.master_rels.get(&rels_name_for(entry)), entry);
+    }
+    for (entry, xml) in &parts.layouts {
+        collect(xml, parts.layout_rels.get(&rels_name_for(entry)), entry);
+    }
+    for (entry, xml) in &parts.slides {
+        collect(xml, parts.slide_rels.get(entry), entry);
+    }
+    out
+}
+
+fn collect_bg_media_entries(
+    xml: &str,
+    rels_xml: Option<&String>,
+    base_dir: &str,
+    out: &mut HashSet<String>,
+) {
+    use quick_xml::events::Event;
+
+    let Some(rels_xml) = rels_xml else {
+        return;
+    };
+    let mut rels: HashMap<String, String> = HashMap::new();
+    let mut reader = quick_xml::Reader::from_str(rels_xml);
+    reader.config_mut().trim_text(false);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Empty(e)) if e.local_name().as_ref() == b"Relationship" => {
+                let mut id = None;
+                let mut target = None;
+                let mut is_image = false;
+                for attr in e.attributes().flatten() {
+                    let key = String::from_utf8_lossy(attr.key.as_ref()).to_ascii_lowercase();
+                    let value = String::from_utf8_lossy(&attr.value).into_owned();
+                    match key.as_str() {
+                        "id" => id = Some(value),
+                        "target" => target = Some(value),
+                        "type" => is_image = value.ends_with("/image"),
+                        _ => {}
+                    }
+                }
+                if let (Some(id), Some(target)) = (id, target) {
+                    if is_image {
+                        if let Some(path) = resolve_rel_target_name(base_dir, &target) {
+                            rels.insert(id, path);
+                        }
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    if rels.is_empty() {
+        return;
+    }
+
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    let mut bg_depth: Option<usize> = None;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let name = e.local_name();
+                if let Some(depth) = bg_depth {
+                    bg_depth = Some(depth + 1);
+                    if name.as_ref() == b"blip" {
+                        for attr in e.attributes().flatten() {
+                            let key =
+                                String::from_utf8_lossy(attr.key.as_ref()).to_ascii_lowercase();
+                            if key == "r:embed" || key == "embed" {
+                                let rid = String::from_utf8_lossy(&attr.value).into_owned();
+                                if let Some(entry) = rels.get(&rid) {
+                                    out.insert(entry.clone());
+                                }
+                            }
+                        }
+                    }
+                } else if name.as_ref() == b"bg" {
+                    bg_depth = Some(1);
+                }
+            }
+            Ok(Event::End(_)) => {
+                if let Some(depth) = bg_depth {
+                    if depth <= 1 {
+                        bg_depth = None;
+                    } else {
+                        bg_depth = Some(depth - 1);
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
 }
 
 fn is_slide_rels_entry(name: &str) -> bool {
@@ -365,6 +552,18 @@ fn is_theme_entry(name: &str) -> bool {
     name.starts_with("ppt/theme/") && name.ends_with(".xml")
 }
 
+fn is_chart_entry(name: &str) -> bool {
+    name.starts_with(CHARTS_PREFIX)
+        && !name.starts_with("ppt/charts/_rels/")
+        && name.ends_with(".xml")
+}
+
+fn is_diagram_entry(name: &str) -> bool {
+    name.starts_with(DIAGRAMS_PREFIX)
+        && !name.starts_with("ppt/diagrams/_rels/")
+        && name.ends_with(".xml")
+}
+
 fn is_media_image(name: &str) -> bool {
     let Some(rest) = name.strip_prefix(MEDIA_PREFIX) else {
         return false;
@@ -375,7 +574,7 @@ fn is_media_image(name: &str) -> bool {
     let ext = rest.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     matches!(
         ext.as_str(),
-        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg"
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "emf"
     )
 }
 
@@ -482,17 +681,24 @@ pub struct PptxSlide {
     pub diagnostics: Vec<PptxDiagnostic>,
 }
 
-/// 渲染级不支持项诊断：`kind` 为稳定 token，`shape_id` 内联 `cNvPr/@id`
-/// （只读，不新增形状字段——字段化由并行票负责），`detail` 为人类可读说明。
+/// 渲染级不支持项诊断：`kind` 为稳定 token，`shape_id` / `shape_name` 内联
+/// `cNvPr/@id` / `@name`，`tag` 记触发诊断的原始 XML 标记，`detail` 为人类可读说明。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PptxDiagnostic {
-    /// chart | unknown-element | unsupported-geometry | unsupported-effect |
-    /// media | missing-media | xml-error | slide-missing
+    /// chart | smartart | ole | table | alternate-content | unknown-element |
+    /// unsupported-geometry | unsupported-effect | media | missing-media |
+    /// xml-error | slide-missing
     pub kind: String,
     /// 关联形状 id（`p:cNvPr/@id` 的字符串形式；无则 None）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape_id: Option<String>,
+    /// 关联形状名（`p:cNvPr/@name`；无则 None）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape_name: Option<String>,
+    /// 触发诊断的原始 XML 标记（如 `a:prstGeom` / `c:chart` / `p:oleObj`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     pub detail: String,
 }
 
@@ -634,6 +840,72 @@ pub struct PptxTable {
     pub header_bold: Option<bool>,
 }
 
+/// 图表数据系列（`c:ser`）：名称 / 分类值 / 数值 / 单色。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxChartSeries {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub values: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// 逐数据点覆盖色（`c:dPt` 的 `c:spPr`）；长度 = values，无 dPt 时为空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub point_colors: Vec<Option<String>>,
+}
+
+/// 图表（`c:chart`）：kind 为 bar | line | pie。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxChart {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series: Vec<PptxChartSeries>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stacked: Option<bool>,
+    /// 柱状方向：col（竖）/ bar（横）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar_dir: Option<String>,
+    /// 是否显示图例（`c:legend` 存在与否）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_legend: Option<bool>,
+    /// chartSpace 根 / plotArea 是否声明可见填充或边框（有则按卡片渲染）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framed: Option<bool>,
+}
+
+/// SmartArt 节点（`dgm:pt`）的一段文本。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxDiagramNode {
+    pub text: String,
+}
+
+/// SmartArt 图表数据（`dgm:relIds` → `ppt/diagrams/*.xml`）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxDiagram {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<PptxDiagramNode>,
+}
+
+/// OLE 嵌入对象（`p:oleObj`）：仅登记元数据与嵌入条目，不解析对象内容。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxOle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prog_id: Option<String>,
+    /// 嵌入条目（`ppt/embeddings/...`）；供 `resolve_pptx_embedding` 提取。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embed_entry: Option<String>,
+}
+
 /// 形状外阴影（`a:effectLst/a:outerShdw`）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -652,7 +924,7 @@ pub struct PptxShadow {
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PptxShape {
-    /// shape | image | table | line
+    /// shape | image | table | line | chart | diagram | ole
     pub kind: String,
     pub x: f64,
     pub y: f64,
@@ -671,6 +943,9 @@ pub struct PptxShape {
     /// 线宽（EMU）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<f64>,
+    /// 线型（`a:ln/a:prstDash/@val`；solid 或缺省为 None）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paragraphs: Vec<PptxParagraph>,
     /// 图片 data URL（仅 image）。
@@ -683,6 +958,10 @@ pub struct PptxShape {
     /// 换取本地缓存路径。空表示无图片。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_entry: Option<String>,
+    /// 图片双色调（`a:blip/a:duotone`）：[暗端颜色, 亮端颜色]，各为 `#RRGGBB`。
+    /// 仅 image 且成功解析两色时下发；任一色解析失败则整体为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duotone: Option<[String; 2]>,
     /// 文本垂直锚点：top / middle / bottom。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
@@ -698,6 +977,9 @@ pub struct PptxShape {
     /// roundRect 等圆角调整值（0..0.5，相对短边比例；来自 `avLst/adj`，缺省 0.16667）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_adj: Option<f64>,
+    /// 预设几何 avLst 调整值：guide 名 → val 原值（如 adj1=50000 / adj2=102565 / adj=110714）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjust: Option<std::collections::BTreeMap<String, f64>>,
     /// 自定义几何（`a:custGeom`）：SVG path 数据（本地 path 坐标系）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_path: Option<String>,
@@ -745,6 +1027,15 @@ pub struct PptxShape {
     /// `normAutofit/@lnSpcReduction`（百分比，如 10000 → 10）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ln_spc_reduction: Option<f64>,
+    /// 图表数据（仅 kind=chart）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<PptxChart>,
+    /// SmartArt 数据（仅 kind=diagram）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagram: Option<PptxDiagram>,
+    /// OLE 元数据（仅 kind=ole）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ole: Option<PptxOle>,
 }
 
 #[derive(Debug, Default)]
@@ -754,10 +1045,13 @@ struct PptxParseState {
 
 impl PptxParseState {
     fn warn(&mut self, diagnostic: PptxDiagnostic) {
-        let already = self
-            .diagnostics
-            .iter()
-            .any(|d| d.kind == diagnostic.kind && d.shape_id == diagnostic.shape_id);
+        let already = self.diagnostics.iter().any(|d| {
+            d.kind == diagnostic.kind
+                && d.shape_id == diagnostic.shape_id
+                && d.shape_name == diagnostic.shape_name
+                && d.tag == diagnostic.tag
+                && d.detail == diagnostic.detail
+        });
         if !already {
             self.diagnostics.push(diagnostic);
         }
@@ -908,28 +1202,18 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
     let mut cur_para = String::new();
     // 已进入标题形状：其后同一形状内的 `<a:t>` 归标题，直到该形状闭合。
     let mut in_title_shape = false;
-    let mut depth = 0usize;
+    // 只收 `<a:t>` 内部文本：`<p:timing>` 里 `<p:attrName>`（style.visibility /
+    // ppt_x / ppt_y）等泄漏成块文本的问题由此根除（D11）。
+    let mut in_a_t = false;
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) => {
-                depth += 1;
-                match e.local_name().as_ref() {
-                    b"p" => cur_para.clear(),
-                    b"t" => {}
-                    b"ph" => {
-                        if let Some(kind) = attr_value(e.attributes(), "type") {
-                            let kind = kind.trim().to_ascii_lowercase();
-                            if (kind == "title" || kind == "ctrtitle") && !in_title_shape {
-                                in_title_shape = true;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == b"ph" {
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"t" => in_a_t = true,
+                b"p" => cur_para.clear(),
+                // `<a:br>` 非空写法（罕见）：与 Empty 同样补空格。
+                b"br" if !in_title_shape => cur_para.push(' '),
+                b"ph" => {
                     if let Some(kind) = attr_value(e.attributes(), "type") {
                         let kind = kind.trim().to_ascii_lowercase();
                         if (kind == "title" || kind == "ctrtitle") && !in_title_shape {
@@ -937,24 +1221,41 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
                         }
                     }
                 }
+                _ => {}
+            },
+            Ok(Event::Empty(e)) => {
+                let name = e.local_name();
+                if name.as_ref() == b"ph" {
+                    if let Some(kind) = attr_value(e.attributes(), "type") {
+                        let kind = kind.trim().to_ascii_lowercase();
+                        if (kind == "title" || kind == "ctrtitle") && !in_title_shape {
+                            in_title_shape = true;
+                        }
+                    }
+                }
+                // `<a:br/>` 在段落内是软换行：parse_paragraphs 会产出 "\n" run，
+                // 这里补一个空格，避免 blocks 与形状文本折叠后不等而被误判为未覆盖。
+                if name.as_ref() == b"br" && !in_title_shape {
+                    cur_para.push(' ');
+                }
             }
-            Ok(Event::Text(e)) => {
+            Ok(Event::Text(e)) if in_a_t => {
                 let text = e
                     .xml_content()
                     .map(|c| c.into_owned())
                     .unwrap_or_else(|_| String::from_utf8_lossy(e.as_ref()).into_owned());
-                if in_title_shape {
-                    if let Some(t) = title.as_mut() {
-                        t.push_str(&text);
-                    } else {
-                        title = Some(text);
-                    }
-                } else {
-                    cur_para.push_str(&text);
-                }
+                push_slide_text(&mut title, &mut cur_para, in_title_shape, text);
+            }
+            // quick-xml 0.39 把 `&amp;` 等实体作为独立 Event::GeneralRef 发出，
+            // 不还原会丢字符（`产品&团队` → `产品团队`，D11）。
+            Ok(Event::GeneralRef(e)) if in_a_t => {
+                push_slide_text(&mut title, &mut cur_para, in_title_shape, general_ref_text(&e));
             }
             Ok(Event::End(e)) => {
                 let name = e.local_name();
+                if name.as_ref() == b"t" {
+                    in_a_t = false;
+                }
                 if name.as_ref() == b"p" {
                     let block = collapse_whitespace(&cur_para);
                     if !block.is_empty() && !blocks.contains(&block) {
@@ -966,7 +1267,6 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
                 if matches!(name.as_ref(), b"sp" | b"pic" | b"graphicFrame") {
                     in_title_shape = false;
                 }
-                depth = depth.saturating_sub(1);
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
@@ -974,6 +1274,8 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
                 state.warn(PptxDiagnostic {
                     kind: "xml-error".into(),
                     shape_id: None,
+                    shape_name: None,
+                    tag: Some("p:sld".into()),
                     detail: format!("slide 解析失败：{e}"),
                 });
                 break;
@@ -991,6 +1293,38 @@ fn parse_slide(xml: &str, state: &mut PptxParseState) -> (Option<String>, Vec<St
         .map(|t| collapse_whitespace(&t))
         .filter(|t| !t.is_empty());
     (title, blocks)
+}
+
+/// 把一段 `<a:t>` 文本按当前是否标题形状分流。
+fn push_slide_text(
+    title: &mut Option<String>,
+    cur_para: &mut String,
+    in_title_shape: bool,
+    text: String,
+) {
+    if in_title_shape {
+        title.get_or_insert_with(String::new).push_str(&text);
+    } else {
+        cur_para.push_str(&text);
+    }
+}
+
+/// 还原 `Event::GeneralRef`（`&amp;` / `&#10;` 等）为文本。
+fn general_ref_text(e: &quick_xml::events::BytesRef<'_>) -> String {
+    if let Ok(Some(ch)) = e.resolve_char_ref() {
+        return ch.to_string();
+    }
+    let name = e.decode().map(|c| c.into_owned()).unwrap_or_default();
+    match name.as_str() {
+        "amp" => "&".to_string(),
+        "lt" => "<".to_string(),
+        "gt" => ">".to_string(),
+        "quot" => "\"".to_string(),
+        "apos" => "'".to_string(),
+        other => quick_xml::escape::unescape(&format!("&{other};"))
+            .map(|c| c.into_owned())
+            .unwrap_or_default(),
+    }
 }
 
 /// 折叠连续空白为单个空格并去首尾。
@@ -1036,6 +1370,8 @@ pub fn parse_pptx_document(path: &Path) -> Result<Vec<PptxSlide>, AppError> {
                 state.warn(PptxDiagnostic {
                     kind: "slide-missing".into(),
                     shape_id: None,
+                    shape_name: None,
+                    tag: Some("p:sldId".into()),
                     detail: format!("缺少 slide 条目：{entry}"),
                 });
                 continue;
@@ -1120,8 +1456,13 @@ fn percent_decode(input: &str) -> String {
 
 /// 把演示内的嵌入条目提取到临时缓存目录（按 `pptx 路径 + 条目名` 内容寻址）。
 /// 只读源 pptx；图片与音视频共用同一缓存目录，避免同一条目重复落盘。
-fn extract_pptx_entry(pptx_path: &Path, entry: &str, max_bytes: u64) -> Result<String, AppError> {
-    if !is_safe_entry_name(entry) || !entry.starts_with(MEDIA_PREFIX) {
+fn extract_pptx_entry(
+    pptx_path: &Path,
+    entry: &str,
+    allowed_prefix: &str,
+    max_bytes: u64,
+) -> Result<String, AppError> {
+    if !is_safe_entry_name(entry) || !entry.starts_with(allowed_prefix) {
         return Err(validation("pptx", format!("媒体条目非法：{entry}")));
     }
     let ext = entry.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -1193,7 +1534,7 @@ pub fn resolve_pptx_media_sync(
             return Err(validation("pptx", format!("不支持的媒体格式：{entry}")));
         }
         // 单个视频上限 512 MB（流式落盘，不整段进内存）。
-        return extract_pptx_entry(pptx_path, entry, 512 * 1024 * 1024);
+        return extract_pptx_entry(pptx_path, entry, MEDIA_PREFIX, 512 * 1024 * 1024);
     }
 
     if let Some(raw_href) = href.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1255,6 +1596,26 @@ pub async fn resolve_pptx_media(
     })?
 }
 
+/// 按 `embedEntry`（`ppt/embeddings/...`）提取 OLE 嵌入对象字节到本地缓存路径，
+/// 供外部应用打开。只读源 pptx，零执行：仅提取字节，不加载对象。
+#[tauri::command]
+pub async fn resolve_pptx_embedding(path: String, embed_entry: String) -> Result<String, AppError> {
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || {
+        extract_pptx_entry(
+            &target,
+            &embed_entry,
+            EMBEDDINGS_PREFIX,
+            MAX_PPTX_EMBEDDING_FILE_BYTES,
+        )
+    })
+    .await
+    .map_err(|e| AppError::Validation {
+        context: "pptx".into(),
+        message: format!("OLE 提取任务失败：{e}"),
+    })?
+}
+
 /// 只读查看入口（format-readonly-xlsx-pptx task4）：从 pptx 路径受限解包并
 /// 解析为受控幻灯片节点，序列化为 camelCase JSON 供前端只读渲染。
 ///
@@ -1276,17 +1637,94 @@ pub async fn read_pptx_document(app: AppHandle, path: String) -> Result<Vec<Pptx
 }
 
 /// 按 `imageEntry` 提取嵌入图片到本地缓存路径（模型 JSON 不再内联图片字节）。
+/// EMF 矢量图元先转 SVG 再落盘（前端 `<img>` 可直接显示）。
 #[tauri::command]
 pub async fn resolve_pptx_image(path: String, image_entry: String) -> Result<String, AppError> {
     let target = PathBuf::from(&path);
     tokio::task::spawn_blocking(move || {
-        extract_pptx_entry(&target, &image_entry, MAX_PPTX_MEDIA_FILE_BYTES)
+        let ext = image_entry
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext == "emf" {
+            return resolve_emf_image(&target, &image_entry);
+        }
+        extract_pptx_entry(
+            &target,
+            &image_entry,
+            MEDIA_PREFIX,
+            MAX_PPTX_MEDIA_FILE_BYTES,
+        )
     })
     .await
     .map_err(|e| AppError::Validation {
         context: "pptx".into(),
         message: format!("图片解析任务失败：{e}"),
     })?
+}
+
+/// 读取 EMF 条目并转 SVG 落盘缓存（内容寻址：pptx 路径 + 条目名）。
+fn resolve_emf_image(pptx_path: &Path, entry: &str) -> Result<String, AppError> {
+    let svg = emf::emf_to_svg(&read_emf_entry_bytes(pptx_path, entry)?).map_err(|e| {
+        AppError::Validation {
+            context: "pptx".into(),
+            message: format!("EMF 图片转换失败：{e}"),
+        }
+    })?;
+    let cache_dir = std::env::temp_dir().join("biaoyue-pptx-media");
+    std::fs::create_dir_all(&cache_dir).map_err(|e| io("创建媒体缓存目录", e))?;
+    let mut hasher = Sha256::new();
+    hasher.update(pptx_path.to_string_lossy().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(entry.as_bytes());
+    let digest = hasher.finalize();
+    let mut key = String::with_capacity(24);
+    for b in digest.iter().take(12) {
+        key.push_str(&format!("{b:02x}"));
+    }
+    let target = cache_dir.join(format!("{key}.svg"));
+    std::fs::write(&target, svg.as_bytes()).map_err(|e| io("写入 EMF 缓存", e))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// 安全读取 EMF 条目字节（复用 extract 的校验：安全名 / 前缀 / symlink / 大小上限）。
+fn read_emf_entry_bytes(pptx_path: &Path, entry: &str) -> Result<Vec<u8>, AppError> {
+    if !is_safe_entry_name(entry) || !entry.starts_with(MEDIA_PREFIX) {
+        return Err(validation("pptx", format!("媒体条目非法：{entry}")));
+    }
+    let file = std::fs::File::open(pptx_path)
+        .map_err(|e| io(&format!("打开 {}", pptx_path.display()), e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| zip_err("打开 zip", e))?;
+    let mut reader = archive
+        .by_name(entry)
+        .map_err(|_| validation("pptx", format!("演示内缺少媒体：{entry}")))?;
+    if reader.is_symlink() {
+        return Err(validation("pptx", "媒体条目为符号链接，已拒绝"));
+    }
+    let declared = reader.size();
+    if declared == 0 {
+        return Err(validation("pptx", "媒体文件为空"));
+    }
+    if declared > MAX_PPTX_MEDIA_FILE_BYTES {
+        return Err(validation(
+            "pptx",
+            format!(
+                "媒体文件过大（{declared} 字节，上限 {}）",
+                MAX_PPTX_MEDIA_FILE_BYTES
+            ),
+        ));
+    }
+    let mut buf = Vec::new();
+    let copied = std::io::copy(
+        &mut reader.by_ref().take(MAX_PPTX_MEDIA_FILE_BYTES + 1),
+        &mut buf,
+    )
+    .map_err(|e| io("读取嵌入媒体", e))?;
+    if copied > MAX_PPTX_MEDIA_FILE_BYTES {
+        return Err(validation("pptx", "媒体实际大小超过上限"));
+    }
+    Ok(buf)
 }
 
 #[cfg(test)]
@@ -1463,6 +1901,27 @@ mod tests {
         let err = extract_pptx_parts(&path).expect_err("条目数超限应被拒");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         assert!(err.to_string().contains("条目数"), "got {err}");
+    }
+
+    #[test]
+    fn entry_count_2500_is_accepted() {
+        // 真实样本 2261 条目（含 1208 个 WPS `ppt/tags` 工件）曾被 2000 拒收；
+        // 放宽到 8000 后 2500 个条目的合法 pptx 必须能通过条目数检查。
+        let dir = temp_dir("many-entries");
+        let path = dir.path().join("many.pptx");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for i in 0..2500 {
+            zip.start_file(format!("ppt/tags/tag{i}.xml"), options).unwrap();
+            zip.write_all(b"<tag/>").unwrap();
+        }
+        zip.start_file(PRESENTATION_ENTRY, options).unwrap();
+        zip.write_all(b"<p:presentation/>").unwrap();
+        zip.finish().unwrap();
+
+        assert!(extract_pptx_parts(&path).is_ok(), "2500 条目应被接受");
     }
 
     #[test]
@@ -2058,6 +2517,26 @@ mod tests {
         slide.diagnostics.iter().map(|d| d.kind.as_str()).collect()
     }
 
+    /// 单页 pptx，附 slide rels 与额外条目（图表 / SmartArt / OLE 用）。
+    fn single_slide_with_parts(
+        tag: &str,
+        slide_xml: &str,
+        slide_rels: &str,
+        extra: &[(&str, &[u8])],
+    ) -> Vec<PptxSlide> {
+        let dir = temp_dir(tag);
+        let path = dir.path().join("single.pptx");
+        let mut entries: Vec<(&str, &[u8])> = vec![
+            (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+            (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+            ("ppt/slides/slide1.xml", slide_xml.as_bytes()),
+            ("ppt/slides/_rels/slide1.xml.rels", slide_rels.as_bytes()),
+        ];
+        entries.extend_from_slice(extra);
+        build_zip(&path, &entries);
+        parse_pptx_document(&path).expect("应解析")
+    }
+
     #[test]
     fn diagnostics_chart_graphic_frame_is_reported() {
         let slide = r#"<p:sld><p:cSld><p:spTree>
@@ -2067,6 +2546,8 @@ mod tests {
         assert_eq!(kinds(&slides[0]), vec!["chart"]);
         let d = &slides[0].diagnostics[0];
         assert_eq!(d.shape_id.as_deref(), Some("9"));
+        assert_eq!(d.shape_name.as_deref(), Some("销售图表"));
+        assert_eq!(d.tag.as_deref(), Some("c:chart"));
         assert!(d.detail.contains("销售图表"), "got {}", d.detail);
     }
 
@@ -2077,7 +2558,11 @@ mod tests {
         </p:spTree></p:cSld></p:sld>"#;
         let slides = single_slide_with(slide);
         assert_eq!(kinds(&slides[0]), vec!["unsupported-geometry"]);
-        assert_eq!(slides[0].diagnostics[0].shape_id.as_deref(), Some("11"));
+        let d = &slides[0].diagnostics[0];
+        assert_eq!(d.shape_id.as_deref(), Some("11"));
+        assert_eq!(d.shape_name.as_deref(), Some("weird"));
+        assert_eq!(d.tag.as_deref(), Some("a:prstGeom"));
+        assert!(d.detail.contains("weirdCustomPrst"), "got {}", d.detail);
     }
 
     #[test]
@@ -2087,7 +2572,10 @@ mod tests {
         </p:spTree></p:cSld></p:sld>"#;
         let slides = single_slide_with(slide);
         assert_eq!(kinds(&slides[0]), vec!["unsupported-effect"]);
-        assert!(slides[0].diagnostics[0].detail.contains("glow"));
+        let d = &slides[0].diagnostics[0];
+        assert!(d.detail.contains("glow"));
+        assert_eq!(d.tag.as_deref(), Some("a:effectLst"));
+        assert_eq!(d.shape_name.as_deref(), Some("glow"));
         assert_eq!(slides[0].shapes.len(), 1, "形状仍渲染，不整体失败");
     }
 
@@ -2105,6 +2593,8 @@ mod tests {
         let json = serde_json::to_string(&PptxDiagnostic {
             kind: "chart".into(),
             shape_id: Some("9".into()),
+            shape_name: Some("销售图表".into()),
+            tag: Some("c:chart".into()),
             detail: "d".into(),
         })
         .unwrap();
@@ -2124,6 +2614,8 @@ mod tests {
             diagnostics: vec![PptxDiagnostic {
                 kind: "chart".into(),
                 shape_id: Some("9".into()),
+                shape_name: Some("销售图表".into()),
+                tag: Some("c:chart".into()),
                 detail: "d".into(),
             }],
         })
@@ -2181,6 +2673,122 @@ mod tests {
         slides[0].shapes.first().expect("形状").clone()
     }
 
+    fn pic_slide_xml(blip_fill: &str) -> String {
+        format!(
+            r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:pic><p:nvPicPr><p:cNvPr id="4" name="pic"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>{blip_fill}<p:spPr><a:xfrm><a:off x="100000" y="100000"/><a:ext cx="200000" cy="100000"/></a:xfrm></p:spPr></p:pic>
+        </p:spTree></p:cSld></p:sld>"#
+        )
+    }
+
+    fn parse_pic_slide(slide_xml: &str) -> PptxShape {
+        let dir = temp_dir("pic");
+        let path = dir.path().join("pic.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide_xml.as_bytes()),
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.emf"/></Relationships>"#.as_bytes(),
+                ),
+                ("ppt/media/image1.emf", b"EMFDATA"),
+            ],
+        );
+        let slides = parse_pptx_document(&path).expect("应解析");
+        slides[0].shapes.first().expect("图片形状").clone()
+    }
+
+    #[test]
+    fn pic_duotone_resolves_scheme_and_prst_colors() {
+        let theme = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="T"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:accent6><a:srgbClr val="00AE79"/></a:accent6></a:clrScheme></a:themeElements></a:theme>"#;
+        let dir = temp_dir("pic-duotone");
+        let path = dir.path().join("pic.pptx");
+        let slide = pic_slide_xml(
+            r#"<p:blipFill><a:blip r:embed="rId9"><a:duotone><a:schemeClr val="accent6"><a:shade val="45000"/><a:satMod val="135000"/></a:schemeClr><a:prstClr val="white"/></a:duotone></a:blip></p:blipFill>"#,
+        );
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.emf"/></Relationships>"#.as_bytes(),
+                ),
+                ("ppt/media/image1.emf", b"EMFDATA"),
+                ("ppt/theme/theme1.xml", theme.as_bytes()),
+            ],
+        );
+        let slides = parse_pptx_document(&path).expect("应解析");
+        let shape = slides[0].shapes.first().expect("图片形状");
+        let duotone = shape.duotone.as_ref().expect("应解析出 duotone");
+        assert_eq!(duotone.len(), 2);
+        assert_eq!(duotone[1], "#FFFFFF", "第二色为 prstClr white");
+        assert_eq!(
+            duotone[0], "#00855B",
+            "accent6 #00AE79 + shade45000 + satMod135000（线性光 shade），got {}",
+            duotone[0]
+        );
+    }
+
+    #[test]
+    fn pic_without_duotone_has_none() {
+        let slide = pic_slide_xml(r#"<p:blipFill><a:blip r:embed="rId9"/></p:blipFill>"#);
+        let shape = parse_pic_slide(&slide);
+        assert!(shape.duotone.is_none(), "无 duotone 应为 None");
+    }
+
+    #[test]
+    fn dash_prst_dash_sysdash_and_solid() {
+        let slide = gradient_slide_xml(
+            r#"<a:ln w="12700"><a:prstDash val="sysDash"/></a:ln>"#,
+        );
+        let shape = parse_single_shape_slide(&slide);
+        assert_eq!(shape.dash.as_deref(), Some("sysDash"), "sysDash 应下发");
+
+        let slide = gradient_slide_xml(
+            r#"<a:ln w="12700"><a:prstDash val="solid"/></a:ln>"#,
+        );
+        let shape = parse_single_shape_slide(&slide);
+        assert_eq!(shape.dash, None, "solid 应为 None");
+
+        let slide = gradient_slide_xml(r#"<a:ln w="12700"/>"#);
+        let shape = parse_single_shape_slide(&slide);
+        assert_eq!(shape.dash, None, "缺省 prstDash 应为 None");
+    }
+
+    #[test]
+    fn color_mods_shade_and_sat_mod() {
+        let dir = temp_dir("colormods");
+        let path = dir.path().join("c.pptx");
+        let slide = pic_slide_xml(
+            r#"<p:blipFill><a:blip r:embed="rId9"><a:duotone><a:srgbClr val="00AE79"><a:shade val="45000"/><a:satMod val="135000"/></a:srgbClr><a:prstClr val="white"/></a:duotone></a:blip></p:blipFill>"#,
+        );
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.emf"/></Relationships>"#.as_bytes(),
+                ),
+                ("ppt/media/image1.emf", b"EMFDATA"),
+            ],
+        );
+        let slides = parse_pptx_document(&path).expect("应解析");
+        let shape = slides[0].shapes.first().expect("图片形状");
+        let duotone = shape.duotone.as_ref().expect("srgbClr duotone");
+        assert_eq!(duotone[0], "#00855B", "got {}", duotone[0]);
+        assert_eq!(duotone[1], "#FFFFFF");
+        let _ = dir;
+    }
+
     #[test]
     fn gradient_two_stops_normalize_pos_and_angle() {
         let slide = gradient_slide_xml(
@@ -2230,6 +2838,7 @@ mod tests {
             .find(|d| d.kind == "unsupported-effect")
             .expect("应有 unsupported-effect 诊断");
         assert!(diag.detail.contains("stop"), "got {}", diag.detail);
+        assert_eq!(diag.tag.as_deref(), Some("a:gradFill"));
     }
 
     #[test]
@@ -2398,4 +3007,1166 @@ mod tests {
             file_bytes
         );
     }
+    #[test]
+    fn diagnostics_serialize_shape_name_and_tag() {
+        let json = serde_json::to_string(&PptxDiagnostic {
+            kind: "ole".into(),
+            shape_id: Some("7".into()),
+            shape_name: Some("表格1".into()),
+            tag: Some("p:oleObj".into()),
+            detail: "d".into(),
+        })
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["shapeName"], "表格1");
+        assert_eq!(v["tag"], "p:oleObj");
+        assert_eq!(v["shapeId"], "7");
+        assert!(v.get("detail").is_some());
+    }
+
+    #[test]
+    fn known_preset_from_shared_json_is_silent() {
+        // flowChartDocument 在共享 JSON 中，但不在旧硬编码清单里。
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="21" name="doc"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:prstGeom prst="flowChartDocument"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "共享 JSON 内预设不记诊断，got {:?}",
+            slides[0].diagnostics
+        );
+        assert_eq!(
+            slides[0].shapes[0].geom.as_deref(),
+            Some("flowChartDocument")
+        );
+    }
+
+    #[test]
+    fn unknown_sp_tree_child_is_reported_with_tag() {
+        let slide = r#"<p:sld><p:cSld><p:spTree>
+          <p:contentPart><p:nvContentPartPr><p:cNvPr id="31" name="cp"/></p:nvContentPartPr></p:contentPart>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        let d = slides[0]
+            .diagnostics
+            .iter()
+            .find(|d| d.tag.as_deref() == Some("p:contentPart"))
+            .unwrap_or_else(|| panic!("应有 p:contentPart 诊断，got {:?}", slides[0].diagnostics));
+        assert_eq!(d.kind, "unknown-element");
+        assert_eq!(d.shape_id.as_deref(), Some("31"));
+        assert_eq!(d.shape_name.as_deref(), Some("cp"));
+        assert!(d.detail.contains("contentPart"), "got {}", d.detail);
+    }
+
+    #[test]
+    fn structural_group_props_are_not_reported_as_unknown() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:nvGrpSpPr><p:cNvPr id="1" name="sld"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/><a:chOff x="0" y="0"/><a:chExt cx="12192000" cy="6858000"/></a:xfrm></p:grpSpPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="1000" y="2000"/><a:ext cx="3000" cy="4000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="112233"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:t>文本</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "结构属性不记诊断，got {:?}",
+            slides[0].diagnostics
+        );
+        assert!(
+            slides[0].shapes.iter().any(|s| s.kind == "shape"),
+            "spTree 内形状仍渲染，got {:?}",
+            slides[0].shapes
+        );
+    }
+
+    #[test]
+    fn alternate_content_fallback_renders_and_is_reported() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><p:cSld><p:spTree>
+          <mc:AlternateContent Requires="p14">
+            <mc:Fallback>
+              <p:sp><p:nvSpPr><p:cNvPr id="41" name="fb"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></p:spPr><p:txBody><a:p><a:r><a:t>回退</a:t></a:r></a:p></p:txBody></p:sp>
+            </mc:Fallback>
+          </mc:AlternateContent>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert_eq!(kinds(&slides[0]), vec!["alternate-content"]);
+        let d = &slides[0].diagnostics[0];
+        assert_eq!(d.tag.as_deref(), Some("mc:AlternateContent"));
+        assert!(d.detail.contains("Requires=\"p14\""), "got {}", d.detail);
+        assert_eq!(slides[0].shapes.len(), 1, "Fallback 形状仍渲染");
+        assert_eq!(slides[0].shapes[0].shape_id.as_deref(), Some("41"));
+    }
+
+    #[test]
+    fn chart_bar_parses_categories_series_and_title() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="51" name="销售图表"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="100" y="200"/><a:ext cx="3000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId10"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId10" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#;
+        let chart = r#"<?xml version="1.0"?>
+        <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <c:chart>
+            <c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>季度销售</a:t></a:r></a:p></c:rich></c:tx></c:title>
+            <c:plotArea>
+              <c:barChart>
+                <c:barDir val="col"/>
+                <c:grouping val="stacked"/>
+                <c:ser>
+                  <c:tx><c:strRef><c:f>Sheet1!$A$2</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>甲产品</c:v></c:pt></c:strCache></c:strRef></c:tx>
+                  <c:cat><c:strRef><c:f>Sheet1!$B$1:$C$1</c:f><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>一月</c:v></c:pt><c:pt idx="1"><c:v>二月</c:v></c:pt></c:strCache></c:strRef></c:cat>
+                  <c:val><c:numRef><c:f>Sheet1!$B$2:$C$2</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>12.5</c:v></c:pt><c:pt idx="1"><c:v>7</c:v></c:pt></c:numCache></c:numRef></c:val>
+                </c:ser>
+                <c:ser>
+                  <c:tx><c:strRef><c:f>Sheet1!$A$3</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>乙产品</c:v></c:pt></c:strCache></c:strRef></c:tx>
+                  <c:cat><c:strRef><c:f>Sheet1!$B$1:$C$1</c:f><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>一月</c:v></c:pt><c:pt idx="1"><c:v>二月</c:v></c:pt></c:strCache></c:strRef></c:cat>
+                  <c:val><c:numRef><c:f>Sheet1!$B$3:$C$3</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>9.25</c:v></c:pt></c:numCache></c:numRef></c:val>
+                </c:ser>
+              </c:barChart>
+            </c:plotArea>
+          </c:chart>
+        </c:chartSpace>"#;
+        let slides = single_slide_with_parts(
+            "chart-bar",
+            slide,
+            rels,
+            &[("ppt/charts/chart1.xml", chart.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        let shape = slides[0]
+            .shapes
+            .iter()
+            .find(|s| s.kind == "chart")
+            .expect("chart shape");
+        let chart = shape.chart.as_ref().expect("chart payload");
+        assert_eq!(chart.kind, "bar");
+        assert_eq!(chart.title.as_deref(), Some("季度销售"));
+        assert_eq!(chart.bar_dir.as_deref(), Some("col"));
+        assert_eq!(chart.stacked, Some(true));
+        assert_eq!(
+            chart.categories,
+            vec!["一月".to_string(), "二月".to_string()]
+        );
+        assert_eq!(chart.series.len(), 2);
+        assert_eq!(chart.series[0].name.as_deref(), Some("甲产品"));
+        assert_eq!(chart.series[0].values, vec![12.5, 7.0]);
+        assert_eq!(chart.series[1].values, vec![3.0, 9.25]);
+        assert_eq!((shape.x, shape.y), (100.0, 200.0));
+    }
+
+    #[test]
+    fn chart_pie_parses_and_pads_categories() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="52" name="占比图"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="2000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId11"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId11" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart2.xml"/></Relationships>"#;
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:pieChart>
+          <c:ser>
+            <c:cat><c:numRef><c:f>Sheet1!$B$1:$C$1</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>2013</c:v></c:pt><c:pt idx="1"><c:v>2014</c:v></c:pt></c:numCache></c:numRef></c:cat>
+            <c:val><c:numRef><c:f>Sheet1!$B$2:$C$2</c:f><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>4</c:v></c:pt><c:pt idx="1"><c:v>6</c:v></c:pt></c:numCache></c:numRef></c:val>
+          </c:ser>
+        </c:pieChart></c:plotArea></c:chart></c:chartSpace>"#;
+        let slides = single_slide_with_parts(
+            "chart-pie",
+            slide,
+            rels,
+            &[("ppt/charts/chart2.xml", chart.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        let chart = slides[0].shapes[0].chart.as_ref().expect("chart");
+        assert_eq!(chart.kind, "pie");
+        assert_eq!(
+            chart.categories,
+            vec!["2013".to_string(), "2014".to_string()],
+            "嵌套 numRef/numCache 分类应解析"
+        );
+        assert_eq!(chart.series[0].values, vec![4.0, 6.0]);
+    }
+
+    #[test]
+    fn chart_missing_categories_pads_with_indices() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="54" name="无分类"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="2000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId13"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId13" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart4.xml"/></Relationships>"#;
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:pieChart>
+          <c:ser><c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>4</c:v></c:pt><c:pt idx="1"><c:v>6</c:v></c:pt><c:pt idx="2"><c:v>8</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>
+        </c:pieChart></c:plotArea></c:chart></c:chartSpace>"#;
+        let slides = single_slide_with_parts(
+            "chart-pie-pad",
+            slide,
+            rels,
+            &[("ppt/charts/chart4.xml", chart.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        let chart = slides[0].shapes[0].chart.as_ref().expect("chart");
+        assert_eq!(chart.categories, vec!["1", "2", "3"], "缺分类按序号补齐");
+        assert_eq!(chart.series[0].values, vec![4.0, 6.0, 8.0]);
+    }
+
+    #[test]
+    fn chart_nested_caches_and_rich_title_parse() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="55" name="真实结构"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="3000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId14"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId14" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart5.xml"/></Relationships>"#;
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>
+          <c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>装备制造业</a:t></a:r><a:r><a:t>占比</a:t></a:r></a:p></c:rich></c:tx></c:title>
+          <c:plotArea><c:lineChart><c:grouping val="standard"/><c:ser>
+            <c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>甲</c:v></c:pt></c:strCache></c:strRef></c:tx>
+            <c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>2015年</c:v></c:pt><c:pt idx="1"><c:v>2016年</c:v></c:pt></c:strCache></c:strRef></c:cat>
+            <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>0.318</c:v></c:pt><c:pt idx="1"><c:v>0.329</c:v></c:pt></c:numCache></c:numRef></c:val>
+          </c:ser></c:lineChart></c:plotArea>
+        </c:chart></c:chartSpace>"#;
+        let slides = single_slide_with_parts(
+            "chart-nested",
+            slide,
+            rels,
+            &[("ppt/charts/chart5.xml", chart.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        let chart = slides[0].shapes[0].chart.as_ref().expect("chart");
+        assert_eq!(chart.title.as_deref(), Some("装备制造业 占比"));
+        assert_eq!(chart.categories, vec!["2015年".to_string(), "2016年".to_string()]);
+        assert_eq!(chart.series[0].name.as_deref(), Some("甲"));
+        assert_eq!(chart.series[0].values, vec![0.318, 0.329]);
+    }
+
+    #[test]
+    fn chart_empty_rich_title_is_none() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="56" name="空标题"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="2000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId15"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId15" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart6.xml"/></Relationships>"#;
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>
+          <c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:endParaRPr lang="zh-CN"/></a:p></c:rich></c:tx><c:overlay val="1"/></c:title>
+          <c:autoTitleDeleted val="0"/>
+          <c:plotArea><c:pieChart><c:ser><c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:pieChart></c:plotArea>
+        </c:chart></c:chartSpace>"#;
+        let slides = single_slide_with_parts(
+            "chart-empty-title",
+            slide,
+            rels,
+            &[("ppt/charts/chart6.xml", chart.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        let chart = slides[0].shapes[0].chart.as_ref().expect("chart");
+        assert_eq!(chart.title, None, "空 rich 标题应返回 None");
+    }
+
+    #[test]
+    fn unsupported_chart_family_is_reported() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="53" name="雷达图"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="2000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId12"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId12" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart3.xml"/></Relationships>"#;
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:radarChart><c:ser><c:val><c:numCache><c:pt idx="0"><c:v>1</c:v></c:pt></c:numCache></c:val></c:ser></c:radarChart></c:plotArea></c:chart></c:chartSpace>"#;
+        let slides = single_slide_with_parts(
+            "chart-radar",
+            slide,
+            rels,
+            &[("ppt/charts/chart3.xml", chart.as_bytes())],
+        );
+        assert_eq!(kinds(&slides[0]), vec!["chart"]);
+        let d = &slides[0].diagnostics[0];
+        assert!(d.detail.contains("不支持的图表类型"), "got {}", d.detail);
+        assert!(d.detail.contains("雷达图"), "got {}", d.detail);
+        assert_eq!(d.tag.as_deref(), Some("c:chart"));
+        assert!(slides[0].shapes.is_empty(), "不支持图表不产形状");
+    }
+
+    #[test]
+    fn smartart_diagram_parses_nodes_and_skips_transitions() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="61" name="流程"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="3000" cy="1000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId20"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId20" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>"#;
+        let diagram = r#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <dgm:ptLst>
+            <dgm:pt type="parTrans"><dgm:t><dgm:p><dgm:r><dgm:t>跳过我</dgm:t></dgm:r></dgm:p></dgm:t></dgm:pt>
+            <dgm:pt type="node"><dgm:t><dgm:p><dgm:r><dgm:t>第一步</dgm:t></dgm:r></dgm:p><dgm:p><dgm:r><dgm:t>补充说明</dgm:t></dgm:r></dgm:p></dgm:t></dgm:pt>
+            <dgm:pt type="node"><dgm:t><dgm:p><dgm:r><dgm:t>第二步</dgm:t></dgm:r></dgm:p></dgm:t></dgm:pt>
+          </dgm:ptLst>
+        </dgm:dataModel>"#;
+        let slides = single_slide_with_parts(
+            "smartart",
+            slide,
+            rels,
+            &[("ppt/diagrams/data1.xml", diagram.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        let shape = slides[0]
+            .shapes
+            .iter()
+            .find(|s| s.kind == "diagram")
+            .expect("diagram shape");
+        let d = shape.diagram.as_ref().expect("diagram payload");
+        assert_eq!(d.nodes.len(), 2, "转换节点被跳过，got {}", d.nodes.len());
+        assert_eq!(d.nodes[0].text, "第一步\n补充说明");
+        assert_eq!(d.nodes[1].text, "第二步");
+    }
+
+    #[test]
+    fn smartart_drawing_replaces_diagram_with_concrete_shapes() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="61" name="漏斗"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="239349" y="1288350"/><a:ext cx="11905324" cy="5376597"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId2" r:lo="rId3" r:qs="rId4" r:cs="rId5"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/>
+          <Relationship Id="rId6" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="../diagrams/drawing1.xml"/>
+        </Relationships>"#;
+        let drawing = r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <dsp:spTree>
+            <dsp:sp><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr>
+              <a:xfrm rot="10800000"><a:off x="0" y="0"/><a:ext cx="11905323" cy="597399"/></a:xfrm>
+              <a:prstGeom prst="trapezoid"><a:avLst><a:gd name="adj" fmla="val 110714"/></a:avLst></a:prstGeom>
+              <a:solidFill><a:schemeClr val="accent1"><a:hueOff val="0"/><a:satOff val="0"/><a:lumOff val="0"/><a:alphaOff val="0"/></a:schemeClr></a:solidFill>
+            </dsp:spPr><dsp:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:rPr sz="1300"/><a:t>电子政务</a:t></a:r></a:p></dsp:txBody></dsp:sp>
+            <dsp:sp><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr>
+              <a:xfrm><a:off x="4306" y="0"/><a:ext cx="1882950" cy="958850"/></a:xfrm>
+              <a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 10000"/></a:avLst></a:prstGeom>
+              <a:solidFill><a:schemeClr val="accent1"/></a:solidFill>
+            </dsp:spPr><dsp:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:rPr sz="2400"/><a:t>密级定义</a:t></a:r></a:p></dsp:txBody></dsp:sp>
+          </dsp:spTree>
+        </dsp:drawing>"#;
+        let slides = single_slide_with_parts(
+            "smartart_drawing",
+            slide,
+            rels,
+            &[("ppt/diagrams/drawing1.xml", drawing.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        assert!(
+            slides[0].shapes.iter().all(|s| s.kind != "diagram"),
+            "绘图已解析，不应再有 diagram 占位：{:?}",
+            slides[0].shapes.iter().map(|s| &s.kind).collect::<Vec<_>>()
+        );
+        assert_eq!(slides[0].shapes.len(), 2);
+        let trap = slides[0]
+            .shapes
+            .iter()
+            .find(|s| s.geom.as_deref() == Some("trapezoid"))
+            .expect("trapezoid");
+        assert_eq!(trap.shape_id, None, "dsp:sp 的 id=0 不作形状 id");
+        assert!((trap.x - 239349.0).abs() < 1.0, "x 平移，got {}", trap.x);
+        assert!((trap.y - 1288350.0).abs() < 1.0, "y 平移，got {}", trap.y);
+        assert!((trap.w - 11905323.0).abs() < 2.0, "w 1:1，got {}", trap.w);
+        let adj = trap.adjust.as_ref().expect("adjust");
+        assert_eq!(adj.get("adj"), Some(&110714.0));
+        assert_eq!(
+            trap.fill.as_ref().and_then(|f| match f {
+                crate::pptx_viewer::PptxFill::Solid { color } => Some(color.as_str()),
+                _ => None,
+            }),
+            Some("#4472C4"),
+            "accent1 解析为具体色"
+        );
+        let text = trap
+            .paragraphs
+            .iter()
+            .flat_map(|p| p.runs.iter())
+            .map(|r| r.text.as_str())
+            .collect::<String>();
+        assert!(text.contains("电子政务"), "got {text}");
+        let round = slides[0]
+            .shapes
+            .iter()
+            .find(|s| s.geom.as_deref() == Some("roundRect"))
+            .expect("roundRect");
+        assert!(
+            (round.x - (239349.0 + 4306.0)).abs() < 1.0,
+            "got {}",
+            round.x
+        );
+        assert_eq!(round.adjust.as_ref().unwrap().get("adj"), Some(&10000.0));
+        assert!((round.round_adj.unwrap() - 0.1).abs() < 1e-9);
+    }
+
+    fn smartart_tx_xfrm_slide(drawing: &str) -> Vec<PptxSlide> {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="61" name="漏斗"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="239349" y="1288350"/><a:ext cx="11905324" cy="5376597"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId2"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/>
+          <Relationship Id="rId6" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="../diagrams/drawing1.xml"/>
+        </Relationships>"#;
+        single_slide_with_parts(
+            "smartart_tx_xfrm",
+            slide,
+            rels,
+            &[("ppt/diagrams/drawing1.xml", drawing.as_bytes())],
+        )
+    }
+
+    #[test]
+    fn smartart_tx_xfrm_rot_cancels_shape_rotation() {
+        let drawing = r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <dsp:spTree>
+            <dsp:sp><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr>
+              <a:xfrm rot="10800000"><a:off x="0" y="0"/><a:ext cx="1000000" cy="500000"/></a:xfrm>
+              <a:prstGeom prst="trapezoid"><a:avLst><a:gd name="adj" fmla="val 110714"/></a:avLst></a:prstGeom>
+              <a:solidFill><a:schemeClr val="accent1"/></a:solidFill>
+            </dsp:spPr><dsp:txXfrm rot="-10800000"><a:off x="100000" y="100000"/><a:ext cx="500000" cy="300000"/></dsp:txXfrm><dsp:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:rPr sz="1300"/><a:t>文本</a:t></a:r></a:p></dsp:txBody></dsp:sp>
+          </dsp:spTree>
+        </dsp:drawing>"#;
+        let slides = smartart_tx_xfrm_slide(drawing);
+        let shapes = &slides[0].shapes;
+        assert_eq!(shapes.len(), 2, "几何 + 文本两形状：{}", shapes.len());
+        let geom = &shapes[0];
+        assert_eq!(geom.geom.as_deref(), Some("trapezoid"));
+        assert!(geom.paragraphs.is_empty(), "几何形状不带文本");
+        assert!((geom.rotation.unwrap() - 180.0).abs() < 1e-9);
+        let text = &shapes[1];
+        assert_eq!(text.geom.as_deref(), Some("rect"));
+        assert!(
+            text.rotation.unwrap().abs() < 1e-9,
+            "180 + (-180) → 0，got {}",
+            text.rotation.unwrap()
+        );
+        // tx 矩形中心绕形状中心转 180° 后的期望矩形（bbox 归一 + 框缩放）。
+        let sx = 11905324.0 / 1000000.0;
+        let sy = 5376597.0 / 500000.0;
+        let exp_x = 239349.0 + (650000.0 - 250000.0) * sx;
+        let exp_y = 1288350.0 + (250000.0 - 150000.0) * sy;
+        assert!((text.x - exp_x).abs() < 1.0, "x {} vs {exp_x}", text.x);
+        assert!((text.y - exp_y).abs() < 1.0, "y {} vs {exp_y}", text.y);
+        assert!((text.w - 500000.0 * sx).abs() < 1.0, "w {}", text.w);
+        assert!((text.h - 300000.0 * sy).abs() < 1.0, "h {}", text.h);
+        assert!(!text.paragraphs.is_empty(), "文本形状带段落");
+        let content = text
+            .paragraphs
+            .iter()
+            .flat_map(|p| p.runs.iter())
+            .map(|r| r.text.as_str())
+            .collect::<String>();
+        assert!(content.contains("文本"));
+    }
+
+    #[test]
+    fn smartart_tx_xfrm_without_rot_keeps_rect_offset() {
+        let drawing = r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <dsp:spTree>
+            <dsp:sp><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr>
+              <a:xfrm><a:off x="4306" y="0"/><a:ext cx="1882950" cy="958850"/></a:xfrm>
+              <a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 10000"/></a:avLst></a:prstGeom>
+              <a:solidFill><a:schemeClr val="accent1"/></a:solidFill>
+            </dsp:spPr><dsp:txXfrm><a:off x="32390" y="28084"/><a:ext cx="1826782" cy="902682"/></dsp:txXfrm><dsp:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:rPr sz="2400"/><a:t>密级定义</a:t></a:r></a:p></dsp:txBody></dsp:sp>
+          </dsp:spTree>
+        </dsp:drawing>"#;
+        let slides = smartart_tx_xfrm_slide(drawing);
+        let shapes = &slides[0].shapes;
+        assert_eq!(shapes.len(), 2, "几何 + 文本两形状");
+        let geom = &shapes[0];
+        assert!(geom.paragraphs.is_empty());
+        assert!(geom.rotation.unwrap().abs() < 1e-9);
+        let text = &shapes[1];
+        assert!(text.rotation.unwrap().abs() < 1e-9);
+        let sx = 11905324.0 / 1882950.0;
+        let sy = 5376597.0 / 958850.0;
+        let exp_x = 239349.0 + (32390.0 - 4306.0) * sx;
+        let exp_y = 1288350.0 + 28084.0 * sy;
+        assert!((text.x - exp_x).abs() < 1.0, "x {} vs {exp_x}", text.x);
+        assert!((text.y - exp_y).abs() < 1.0, "y {} vs {exp_y}", text.y);
+        assert!((text.w - 1826782.0 * sx).abs() < 1.0);
+        assert!((text.h - 902682.0 * sy).abs() < 1.0);
+        let content = text
+            .paragraphs
+            .iter()
+            .flat_map(|p| p.runs.iter())
+            .map(|r| r.text.as_str())
+            .collect::<String>();
+        assert!(content.contains("密级定义"));
+    }
+
+    #[test]
+    fn smartart_tx_xfrm_rotates_rect_with_shape_rotation() {
+        let drawing = r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <dsp:spTree>
+            <dsp:sp><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr>
+              <a:xfrm rot="5400000"><a:off x="0" y="0"/><a:ext cx="11905324" cy="5376597"/></a:xfrm>
+              <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+              <a:solidFill><a:schemeClr val="accent1"/></a:solidFill>
+            </dsp:spPr><dsp:txXfrm><a:off x="5452662" y="1438298"/><a:ext cx="1000000" cy="500000"/></dsp:txXfrm><dsp:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:rPr sz="1300"/><a:t>文本</a:t></a:r></a:p></dsp:txBody></dsp:sp>
+          </dsp:spTree>
+        </dsp:drawing>"#;
+        let slides = smartart_tx_xfrm_slide(drawing);
+        let shapes = &slides[0].shapes;
+        assert_eq!(shapes.len(), 2);
+        let geom = &shapes[0];
+        assert!((geom.rotation.unwrap() - 90.0).abs() < 1e-9);
+        assert!(geom.paragraphs.is_empty());
+        let text = &shapes[1];
+        assert!(
+            (text.rotation.unwrap() - 90.0).abs() < 1e-9,
+            "形状 90° 传递到文本"
+        );
+        // 形状中心上方 d 的文本中心，随形状顺时针旋转 90° 后应位于形状中心右侧 d。
+        let shape_cx = 239349.0 + 11905324.0 / 2.0;
+        let shape_cy = 1288350.0 + 5376597.0 / 2.0;
+        let d = shape_cy - (1288350.0 + 1438298.0 + 250000.0);
+        let exp_x = shape_cx + d - 500000.0;
+        let exp_y = shape_cy - 250000.0;
+        assert!((text.x - exp_x).abs() < 1.0, "x {} vs {exp_x}", text.x);
+        assert!((text.y - exp_y).abs() < 1.0, "y {} vs {exp_y}", text.y);
+        assert!((text.w - 1000000.0).abs() < 1.0);
+        assert!((text.h - 500000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn smartart_drawing_fallback_kept_without_drawing_rel() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="61" name="流程"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="3000" cy="1000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId20"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId20" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>"#;
+        let diagram = r#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <dgm:ptLst><dgm:pt type="node"><dgm:t><dgm:p><dgm:r><dgm:t>第一步</dgm:t></dgm:r></dgm:p></dgm:t></dgm:pt></dgm:ptLst>
+        </dgm:dataModel>"#;
+        let slides = single_slide_with_parts(
+            "smartart_fallback",
+            slide,
+            rels,
+            &[("ppt/diagrams/data1.xml", diagram.as_bytes())],
+        );
+        assert_eq!(
+            slides[0]
+                .shapes
+                .iter()
+                .filter(|s| s.kind == "diagram")
+                .count(),
+            1,
+            "无绘图关系时保留 diagram 占位"
+        );
+    }
+
+    #[test]
+    fn preset_geometry_adjust_and_connector_adjust() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="1" name="上箭头"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="2000"/></a:xfrm><a:prstGeom prst="upArrow"><a:avLst><a:gd name="adj1" fmla="val 50000"/><a:gd name="adj2" fmla="val 102565"/></a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></p:spPr></p:sp>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="L 角"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:prstGeom prst="corner"><a:avLst><a:gd name="adj1" fmla="val 25000"/><a:gd name="adj2" fmla="val 50000"/></a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></p:spPr></p:sp>
+          <p:sp><p:nvSpPr><p:cNvPr id="3" name="梯形"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="4000" cy="1000"/></a:xfrm><a:prstGeom prst="trapezoid"><a:avLst><a:gd name="adj" fmla="val 110714"/></a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></p:spPr></p:sp>
+          <p:cxnSp><p:nvCxnSpPr><p:cNvPr id="4" name="弯折连接符"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2000" cy="1000"/></a:xfrm><a:prstGeom prst="bentConnector4"><a:avLst><a:gd name="adj1" fmla="val 25000"/><a:gd name="adj2" fmla="val 75000"/></a:avLst></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr></p:cxnSp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert_eq!(kinds(&slides[0]), Vec::<&str>::new(), "已知预设不记诊断");
+        let by_id = |id: &str| {
+            slides[0]
+                .shapes
+                .iter()
+                .find(|s| s.shape_id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("缺形状 {id}"))
+        };
+        let arrow = by_id("1");
+        assert_eq!(arrow.adjust.as_ref().unwrap().get("adj1"), Some(&50000.0));
+        assert_eq!(arrow.adjust.as_ref().unwrap().get("adj2"), Some(&102565.0));
+        let corner = by_id("2");
+        assert_eq!(corner.adjust.as_ref().unwrap().get("adj1"), Some(&25000.0));
+        assert_eq!(corner.adjust.as_ref().unwrap().get("adj2"), Some(&50000.0));
+        assert_eq!(
+            by_id("3").adjust.as_ref().unwrap().get("adj"),
+            Some(&110714.0)
+        );
+        assert_eq!(by_id("3").round_adj, None);
+        let conn = by_id("4");
+        assert_eq!(conn.kind, "line");
+        assert_eq!(conn.geom.as_deref(), Some("bentConnector4"));
+        assert_eq!(conn.adjust.as_ref().unwrap().get("adj1"), Some(&25000.0));
+        assert_eq!(conn.adjust.as_ref().unwrap().get("adj2"), Some(&75000.0));
+        let v = serde_json::to_value(arrow).expect("json");
+        assert_eq!(v["adjust"]["adj2"], serde_json::json!(102565.0));
+    }
+
+    #[test]
+    fn ole_object_is_reported_and_rendered_with_embed_entry() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="71" name="表格1"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="10" y="20"/><a:ext cx="3000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole"><p:oleObj name="Workbook1.xlsx" progId="Excel.Sheet.12" r:id="rId30"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId30" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/Workbook1.xlsx"/></Relationships>"#;
+        let slides = single_slide_with_parts(
+            "ole",
+            slide,
+            rels,
+            &[("ppt/embeddings/Workbook1.xlsx", b"XLSXBYTES")],
+        );
+        assert_eq!(kinds(&slides[0]), vec!["ole"]);
+        let d = &slides[0].diagnostics[0];
+        assert_eq!(d.tag.as_deref(), Some("p:oleObj"));
+        assert_eq!(d.shape_name.as_deref(), Some("表格1"));
+        assert!(d.detail.contains("Workbook1.xlsx"), "got {}", d.detail);
+        let shape = slides[0]
+            .shapes
+            .iter()
+            .find(|s| s.kind == "ole")
+            .expect("ole shape");
+        let ole = shape.ole.as_ref().expect("ole payload");
+        assert_eq!(ole.name.as_deref(), Some("Workbook1.xlsx"));
+        assert_eq!(ole.prog_id.as_deref(), Some("Excel.Sheet.12"));
+        assert_eq!(
+            ole.embed_entry.as_deref(),
+            Some("ppt/embeddings/Workbook1.xlsx")
+        );
+        assert_eq!((shape.x, shape.y), (10.0, 20.0));
+    }
+
+    #[test]
+    fn table_graphic_frame_failure_is_reported_as_table() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="81" name="坏表"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="2000" cy="1000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/></a:tbl></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert_eq!(kinds(&slides[0]), vec!["table"]);
+        let d = &slides[0].diagnostics[0];
+        assert_eq!(d.tag.as_deref(), Some("a:tbl"));
+        assert_eq!(d.shape_name.as_deref(), Some("坏表"));
+    }
+
+    #[test]
+    fn resolve_pptx_embedding_extracts_and_rejects_bad_prefix() {
+        let dir = temp_dir("ole-embed");
+        let path = dir.path().join("deck.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, b"<presentation/>"),
+                ("ppt/embeddings/Workbook1.xlsx", b"XLSXBYTES"),
+            ],
+        );
+        let extracted = extract_pptx_entry(
+            &path,
+            "ppt/embeddings/Workbook1.xlsx",
+            EMBEDDINGS_PREFIX,
+            MAX_PPTX_EMBEDDING_FILE_BYTES,
+        )
+        .expect("应提取 OLE 嵌入");
+        assert_eq!(std::fs::read(&extracted).unwrap(), b"XLSXBYTES");
+        let _ = std::fs::remove_file(&extracted);
+
+        // 前缀不符（media 条目）与路径穿越都必须拒绝。
+        assert!(extract_pptx_entry(
+            &path,
+            "ppt/media/x.xlsx",
+            EMBEDDINGS_PREFIX,
+            MAX_PPTX_EMBEDDING_FILE_BYTES,
+        )
+        .is_err());
+        assert!(extract_pptx_entry(
+            &path,
+            "ppt/embeddings/../evil.xlsx",
+            EMBEDDINGS_PREFIX,
+            MAX_PPTX_EMBEDDING_FILE_BYTES,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn flowchart_connector_is_shape_with_fill_stroke_and_text() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="91" name="连接"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="100" y="200"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:prstGeom prst="flowChartConnector"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="00B050"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="005020"/></a:solidFill></a:ln></p:spPr><p:txBody><a:p><a:r><a:t>S</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert_eq!(kinds(&slides[0]), Vec::<&str>::new(), "已知预设不记诊断");
+        let shape = slides[0]
+            .shapes
+            .iter()
+            .find(|s| s.shape_id.as_deref() == Some("91"))
+            .expect("形状应渲染");
+        assert_eq!(shape.kind, "shape", "flowChartConnector 是形状，不是连线");
+        assert_eq!(shape.geom.as_deref(), Some("flowChartConnector"));
+        assert_eq!(
+            shape.fill,
+            Some(PptxFill::Solid {
+                color: "#00B050".into()
+            })
+        );
+        assert_eq!(shape.stroke.as_deref(), Some("#005020"));
+        assert_eq!(shape.stroke_width, Some(12700.0));
+        assert_eq!(shape.paragraphs.len(), 1);
+        assert_eq!(shape.paragraphs[0].runs[0].text, "S");
+    }
+
+    #[test]
+    fn line_and_cxn_sp_presets_stay_lines() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="92" name="直线"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000" cy="1000"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr></p:sp>
+          <p:sp><p:nvSpPr><p:cNvPr id="93" name="折线"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000" cy="2000"/></a:xfrm><a:prstGeom prst="bentConnector3"><a:avLst/></a:prstGeom><a:ln w="12700"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln></p:spPr></p:sp>
+          <p:cxnSp><p:nvCxnSpPr><p:cNvPr id="94" name="连线"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000" cy="2000"/></a:xfrm><a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln w="12700"><a:prstDash val="dash"/><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln></p:spPr></p:cxnSp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        assert_eq!(kinds(&slides[0]), Vec::<&str>::new(), "已知预设不记诊断");
+        let by_id = |id: &str| {
+            slides[0]
+                .shapes
+                .iter()
+                .find(|s| s.shape_id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("缺形状 {id}，got {:?}", slides[0].shapes))
+        };
+        for id in ["92", "93", "94"] {
+            assert_eq!(by_id(id).kind, "line", "{id} 应为连线");
+        }
+        assert_eq!(by_id("92").geom.as_deref(), Some("line"));
+        assert_eq!(by_id("93").geom.as_deref(), Some("bentConnector3"));
+        assert_eq!(by_id("94").geom.as_deref(), Some("straightConnector1"));
+        assert_eq!(by_id("94").stroke.as_deref(), Some("#0000FF"));
+        assert_eq!(by_id("94").dash.as_deref(), Some("dash"), "cxnSp 线型");
+        assert_eq!(by_id("92").dash, None, "无 prstDash 应为 None");
+    }
+
+    #[test]
+    fn chart_point_colors_legend_and_framed_parse() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="95" name="点色图"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="3000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId90"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId90" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart9.xml"/></Relationships>"#;
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <c:chart>
+            <c:legend><c:legendPos val="r"/></c:legend>
+            <c:plotArea><c:pieChart><c:ser>
+              <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:val>
+              <c:dPt><c:idx val="1"/><c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr></c:dPt>
+            </c:ser></c:pieChart></c:plotArea>
+          </c:chart>
+        </c:chartSpace>"#;
+        let slides = single_slide_with_parts(
+            "chart-dpt",
+            slide,
+            rels,
+            &[("ppt/charts/chart9.xml", chart.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        let chart = slides[0].shapes[0].chart.as_ref().expect("chart");
+        assert_eq!(chart.show_legend, Some(true));
+        assert_eq!(chart.framed, Some(false), "无 spPr 填充 / 边框");
+        assert_eq!(chart.series.len(), 1);
+        assert_eq!(
+            chart.series[0].point_colors,
+            vec![None, Some("#4472C4".to_string())],
+            "dPt idx=1 覆盖第二点，首点保持 None"
+        );
+        let json = serde_json::to_string(chart).unwrap();
+        assert!(json.contains("\"pointColors\":[null,\"#4472C4\"]"), "got {json}");
+        assert!(json.contains("\"showLegend\":true"), "got {json}");
+        assert!(json.contains("\"framed\":false"), "got {json}");
+    }
+
+    #[test]
+    fn chart_without_dpt_omits_point_colors_and_no_legend() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="96" name="无点色"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="3000" cy="2000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId91"/></a:graphicData></a:graphic></p:graphicFrame>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId91" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart10.xml"/></Relationships>"#;
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>
+          <c:chart><c:plotArea><c:pieChart><c:ser>
+            <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>3</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt></c:numCache></c:numRef></c:val>
+          </c:ser></c:pieChart></c:plotArea></c:chart>
+        </c:chartSpace>"#;
+        let slides = single_slide_with_parts(
+            "chart-nodpt",
+            slide,
+            rels,
+            &[("ppt/charts/chart10.xml", chart.as_bytes())],
+        );
+        assert!(
+            slides[0].diagnostics.is_empty(),
+            "got {:?}",
+            slides[0].diagnostics
+        );
+        let chart = slides[0].shapes[0].chart.as_ref().expect("chart");
+        assert_eq!(chart.show_legend, Some(false), "无 c:legend");
+        assert_eq!(chart.framed, Some(true), "chartSpace 有 solidFill");
+        assert!(
+            chart.series[0].point_colors.is_empty(),
+            "无 dPt 时 point_colors 为空 vec"
+        );
+        let json = serde_json::to_string(chart).unwrap();
+        assert!(!json.contains("pointColors"), "空 vec 应省略字段，got {json}");
+        assert!(json.contains("\"showLegend\":false"), "got {json}");
+        assert!(json.contains("\"framed\":true"), "got {json}");
+    }
+
+    // ── D10：大媒体库丢图 ─────────────────────────────────────
+
+    fn slide_with_pic(embed: &str) -> String {
+        format!(
+            r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+              <p:pic>
+                <p:nvPicPr><p:cNvPr id="2" name="封面"/></p:nvPicPr>
+                <p:blipFill><a:blip r:embed="{embed}"/></p:blipFill>
+                <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr>
+              </p:pic>
+            </p:spTree></p:cSld></p:sld>"#
+        )
+    }
+
+    fn slide_rels_for(embed: &str, target: &str) -> String {
+        format!(
+            r#"<?xml version="1.0"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="{embed}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="{target}"/>
+            </Relationships>"#
+        )
+    }
+
+    #[test]
+    fn media_names_contains_all_media_entries_even_beyond_budget() {
+        // 名集记录全部图片条目，不受 32MB 字节预算截断影响。
+        let dir = temp_dir("media-names");
+        let path = dir.path().join("sample.pptx");
+        let mut entries = sample_entries();
+        entries.push(("ppt/media/image1.png", b"\x89PNG\r\n\x1a\n"));
+        entries.push(("ppt/media/image2.png", b"\x89PNG\r\n\x1a\n"));
+        build_zip(&path, &entries);
+
+        let parts = extract_pptx_parts(&path).expect("应解包");
+        assert!(parts.media_names.contains("ppt/media/image1.png"));
+        assert!(parts.media_names.contains("ppt/media/image2.png"));
+        assert!(parts.media.contains_key("ppt/media/image1.png"));
+    }
+
+    #[test]
+    fn pic_with_entry_in_name_set_but_no_bytes_still_renders() {
+        // 条目在名集内但字节未读（预算截断）：仍产 image_entry，不丢形状。
+        let dir = temp_dir("pic-nonbytes");
+        let path = dir.path().join("sample.pptx");
+        let slide = slide_with_pic("rId1");
+        let rels = slide_rels_for("rId1", "../media/image9.png");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                ("ppt/slides/_rels/slide1.xml.rels", rels.as_bytes()),
+                ("ppt/media/image9.png", b"\x89PNG\r\n\x1a\n"),
+            ],
+        );
+
+        let slides = parse_pptx_document(&path).expect("应解析");
+        let pics: Vec<_> = slides[0]
+            .shapes
+            .iter()
+            .filter(|s| s.kind == "image")
+            .collect();
+        assert_eq!(
+            pics.len(),
+            1,
+            "图片不应因缺字节被丢：shapes={:?} diags={:?}",
+            slides[0].shapes,
+            slides[0].diagnostics
+        );
+        assert_eq!(
+            pics[0].image_entry.as_deref(),
+            Some("ppt/media/image9.png")
+        );
+        assert!(
+            !slides[0]
+                .diagnostics
+                .iter()
+                .any(|d| d.kind == "missing-media"),
+            "名集内条目不应报 missing-media：{:?}",
+            slides[0].diagnostics
+        );
+    }
+
+    #[test]
+    fn pic_with_unknown_entry_still_reports_missing_media() {
+        // 条目确实不存在（名集也没有）：保留 missing-media 诊断，不静默。
+        let dir = temp_dir("pic-missing");
+        let path = dir.path().join("sample.pptx");
+        let slide = slide_with_pic("rId1");
+        let rels = slide_rels_for("rId1", "media/image_absent.png");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                ("ppt/slides/_rels/slide1.xml.rels", rels.as_bytes()),
+            ],
+        );
+
+        let slides = parse_pptx_document(&path).expect("应解析");
+        assert!(
+            slides[0]
+                .diagnostics
+                .iter()
+                .any(|d| d.kind == "missing-media"),
+            "不存在的条目应报 missing-media：{:?}",
+            slides[0].diagnostics
+        );
+    }
+
+    #[test]
+    fn bg_image_entry_beyond_budget_is_read_targeted() {
+        // master 背景图条目在名集内但字节被预算截断：定向补读后仍有 data URL。
+        let dir = temp_dir("bg-reread");
+        let path = dir.path().join("sample.pptx");
+        let master = r#"<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld>
+            <p:bg><p:bgPr><a:blipFill><a:blip r:embed="rIdBg"/></a:blipFill></p:bgPr></p:bg>
+          </p:cSld></p:sldMaster>"#;
+        let master_rels = r#"<?xml version="1.0"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rIdBg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/bg.png"/>
+            </Relationships>"#;
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sld>"#;
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slideMasters/slideMaster1.xml", master.as_bytes()),
+                (
+                    "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+                    master_rels.as_bytes(),
+                ),
+                ("ppt/slides/slide1.xml", slide.as_bytes()),
+                ("ppt/media/bg.png", b"\x89PNG\r\n\x1a\n"),
+            ],
+        );
+
+        let parts = extract_pptx_parts(&path).expect("应解包");
+        assert!(
+            parts.media.contains_key("ppt/media/bg.png"),
+            "背景图应被定向补读：{:?}",
+            parts.media.keys().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn emf_image_entry_is_converted_to_svg() {
+        let dir = temp_dir("emf");
+        let path = dir.path().join("emf.pptx");
+        // 最小 EMF：HEADER + EOF。
+        let mut emf = Vec::new();
+        emf.extend_from_slice(&1u32.to_le_bytes());
+        emf.extend_from_slice(&108u32.to_le_bytes());
+        emf.extend_from_slice(
+            &[
+                0i32.to_le_bytes(),
+                0i32.to_le_bytes(),
+                100i32.to_le_bytes(),
+                100i32.to_le_bytes(),
+            ]
+            .concat(),
+        );
+        emf.extend_from_slice(
+            &[
+                0i32.to_le_bytes(),
+                0i32.to_le_bytes(),
+                1000i32.to_le_bytes(),
+                1000i32.to_le_bytes(),
+            ]
+            .concat(),
+        );
+        emf.extend_from_slice(&0x464D_4520u32.to_le_bytes());
+        emf.extend_from_slice(&0x10000u32.to_le_bytes());
+        emf.extend_from_slice(&128u32.to_le_bytes());
+        emf.extend_from_slice(&1u32.to_le_bytes());
+        emf.extend_from_slice(&[0u8; 12].to_vec());
+        emf.extend_from_slice(&100i32.to_le_bytes());
+        emf.extend_from_slice(&100i32.to_le_bytes());
+        emf.extend_from_slice(&[0u8; 32].to_vec());
+        emf.extend_from_slice(&14u32.to_le_bytes());
+        emf.extend_from_slice(&20u32.to_le_bytes());
+        emf.extend_from_slice(&[0u8; 12].to_vec());
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, PRESENTATION_XML.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", SLIDE1_XML.as_bytes()),
+                ("ppt/media/image1.emf", &emf),
+            ],
+        );
+        let out = resolve_emf_image(&path, "ppt/media/image1.emf").expect("应转换");
+        assert!(out.ends_with(".svg"), "got {out}");
+        let svg = std::fs::read_to_string(&out).expect("读 svg");
+        assert!(svg.starts_with("<svg"), "got {}", &svg[..svg.len().min(80)]);
+        assert!(svg.ends_with("</svg>"));
+    }
+
+    #[test]
+    fn emf_media_name_is_recognized() {
+        assert!(is_media_image("ppt/media/image221.emf"));
+        assert!(!is_media_image("ppt/media/image221.wmf"));
+    }
+
+    // ── D11：quick-xml 0.39 实体丢失 / timing 泄漏 ─────────────
+
+    #[test]
+    fn slide_text_restores_entities_and_excludes_timing_attrs() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><a:txBody><a:p><a:r><a:t>产品&amp;团队</a:t></a:r></a:p></a:txBody></p:sp>
+          <p:sp><a:txBody><a:p><a:r><a:t>党政-&gt;金融</a:t></a:r></a:p></a:txBody></p:sp>
+        </p:spTree></p:cSld>
+        <p:timing><p:tnLst><p:par><p:attrName>style.visibility</p:attrName></p:par></p:tnLst></p:timing>
+        </p:sld>"#;
+        let mut state = PptxParseState::default();
+        let (_title, blocks) = parse_slide(slide, &mut state);
+        assert!(
+            blocks.iter().any(|b| b.contains('&')),
+            "实体 & 应还原：{blocks:?}"
+        );
+        assert!(
+            blocks.iter().any(|b| b.contains('>')),
+            "实体 > 应还原：{blocks:?}"
+        );
+        assert!(
+            !blocks.iter().any(|b| b.contains("style.visibility")),
+            "timing attrName 不应泄漏成块文本：{blocks:?}"
+        );
+    }
+
+    #[test]
+    fn slide_br_matches_shape_paragraph_text() {
+        // 信创 slide30 形状文本框：`<a:br/>` 两侧的 run 在 parse_paragraphs 里
+        // 折叠成 "… 密级 …"（空格分隔），blocks 必须一致，否则会被当成未覆盖文本。
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="4" name="文本框 4"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+            <p:txBody><a:bodyPr/><a:lstStyle/>
+              <a:p><a:r><a:t>2）人员密级</a:t></a:r><a:br/><a:r><a:t>3）人员密级可访问的文件密级范围</a:t></a:r></a:p>
+            </p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let mut state = PptxParseState::default();
+        let (_title, blocks) = parse_slide(slide, &mut state);
+        assert_eq!(
+            blocks,
+            vec!["2）人员密级 3）人员密级可访问的文件密级范围".to_string()],
+            "br 应补空格，got {blocks:?}"
+        );
+        // 与形状段落折叠文本一致（前端 uncoveredSlideText 的判据）。
+        let slides = single_slide_with(slide);
+        let shape = &slides[0].shapes[0];
+        let full = shape
+            .paragraphs
+            .iter()
+            .flat_map(|p| p.runs.iter())
+            .map(|r| r.text.as_str())
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(full, blocks[0], "blocks 与形状全文折叠后应相等");
+    }
+
+    #[test]
+    fn slide_title_text_restores_entities() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:cNvPr id="1" name="t"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr><a:txBody><a:p><a:r><a:t>A&amp;B</a:t></a:r></a:p></a:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let mut state = PptxParseState::default();
+        let (title, _blocks) = parse_slide(slide, &mut state);
+        assert_eq!(title.as_deref(), Some("A&B"), "标题实体应还原");
+    }
+
+    #[test]
+    fn group_rotation_composes_with_child_rotation() {
+        // 组 rot=16200000（270° 顺时针），子泪滴形自身 rot=8067191（≈134.45°）。
+        // 合成后应为 44.45°，且中心为子矩形中心绕组盒中心旋转 270° 后的位置。
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:grpSp><p:nvGrpSpPr><p:cNvPr id="1" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm rot="16200000"><a:off x="533400" y="1277937"/><a:ext cx="1503363" cy="1503363"/><a:chOff x="5341142" y="1480823"/><a:chExt cx="1509711" cy="1509711"/></a:xfrm></p:grpSpPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="泪滴形 5"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm rot="8067191"><a:off x="6000000" y="1600000"/><a:ext cx="400000" cy="300000"/></a:xfrm><a:prstGeom prst="teardrop"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></p:spPr></p:sp>
+          </p:grpSp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        let shape = slides[0]
+            .shapes
+            .iter()
+            .find(|s| s.shape_id.as_deref() == Some("2"))
+            .expect("组内泪滴形应渲染");
+        let rot = shape.rotation.expect("应有旋转角");
+        assert!(
+            (rot - 44.45).abs() < 0.05,
+            "组 270° + 子 134.45° 应合成 44.45°，got {rot}"
+        );
+        // 子中心（组内坐标）→ 组盒 → 绕组盒中心 (6085681.5, 2029618.5) 顺时针 270°。
+        let sx = 1503363.0 / 1509711.0;
+        let sy = 1503363.0 / 1509711.0;
+        let cx_local = 6000000.0 + 400000.0 / 2.0;
+        let cy_local = 1600000.0 + 300000.0 / 2.0;
+        let gx = 533400.0 + (cx_local - 5341142.0) * sx;
+        let gy = 1277937.0 + (cy_local - 1480823.0) * sy;
+        let gcx = 533400.0 + 1503363.0 / 2.0;
+        let gcy = 1277937.0 + 1503363.0 / 2.0;
+        let dx = gx - gcx;
+        let dy = gy - gcy;
+        // 顺时针 270° 等价逆时针 90°：(x, y) → (y, -x)。
+        let ex = gcx + dy;
+        let ey = gcy - dx;
+        assert!(
+            (shape.x + shape.w / 2.0 - ex).abs() < 1.0 && (shape.y + shape.h / 2.0 - ey).abs() < 1.0,
+            "子中心应为旋转后的 ({ex}, {ey})，got ({}, {})",
+            shape.x + shape.w / 2.0,
+            shape.y + shape.h / 2.0
+        );
+        assert!((shape.w - 400000.0 * sx).abs() < 1.0, "w 应缩放");
+        assert!((shape.h - 300000.0 * sy).abs() < 1.0, "h 应缩放");
+    }
+
+    #[test]
+    fn group_zero_rotation_keeps_child_position_and_rotation() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:grpSp><p:nvGrpSpPr><p:cNvPr id="1" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="2000000" cy="1000000"/><a:chOff x="0" y="0"/><a:chExt cx="1000" cy="1000"/></a:xfrm></p:grpSpPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="child"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="100" y="200"/><a:ext cx="300" cy="400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="112233"/></a:solidFill></p:spPr></p:sp>
+          </p:grpSp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        let shape = &slides[0].shapes[0];
+        assert_eq!((shape.x, shape.y, shape.w, shape.h), (1200000.0, 1200000.0, 600000.0, 400000.0));
+        assert!(shape.rotation.unwrap().abs() < 1e-9, "零旋转组子形状旋转应为 0");
+    }
+
+    #[test]
+    fn group_flip_h_mirrors_child_center_and_keeps_rotation_zero() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:grpSp><p:nvGrpSpPr><p:cNvPr id="1" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+          <p:grpSpPr><a:xfrm flipH="1"><a:off x="1000000" y="1000000"/><a:ext cx="2000000" cy="1000000"/><a:chOff x="0" y="0"/><a:chExt cx="2000000" cy="1000000"/></a:xfrm></p:grpSpPr>
+          <p:sp><p:nvSpPr><p:cNvPr id="2" name="child"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="1500000" y="250000"/><a:ext cx="300000" cy="200000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="112233"/></a:solidFill></p:spPr></p:sp>
+          </p:grpSp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let slides = single_slide_with(slide);
+        let shape = &slides[0].shapes[0];
+        // 子中心经 chOff/chExt 映射到组盒 (2650000, 1350000)，绕中心 (2000000,1500000) 水平镜像后 (1350000, 1350000)。
+        let cx = shape.x + shape.w / 2.0;
+        let cy = shape.y + shape.h / 2.0;
+        assert!((cx - 1350000.0).abs() < 1.0, "flipH 应镜像中心 x，got {cx}");
+        assert!((cy - 1350000.0).abs() < 1.0, "y 不变，got {cy}");
+        assert!(shape.rotation.unwrap().abs() < 1e-9, "flipH 无旋转时旋转角仍为 0");
+    }
+
 }
