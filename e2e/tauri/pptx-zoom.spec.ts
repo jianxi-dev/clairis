@@ -3,7 +3,7 @@ import { test, expect, type Page } from "@playwright/test";
 /**
  * PPTX 查看器缩放回归（布局宽度缩放，替代 CSS zoom）。
  *
- * 缩放只改 .pptx-slides-inner 的 width（zoom×100%）；画布内形状 % 定位 +
+ * 缩放只改 .pptx-slides-inner 的 width（基准 min(960px, 100%) × zoom）；画布内形状 % 定位 +
  * cqw 字号随宽度等比缩放，JS 预折行（EMU）不变。因此放大后：
  * - 画布宽度 ≈ zoom×，字号 ≈ zoom×（font/canvas 比恒定）；
  * - 段落行数不变（无浏览器二次折行）；
@@ -17,6 +17,8 @@ const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 const SLIDE_W = 12_192_000;
 const SLIDE_H = 6_858_000;
+// 见 docs/design/system/decisions.md「pptx 页面基准宽与全幅（pptx-pages-view）」。
+const BASE_SLIDE_WIDTH = 960;
 
 const LONG_TEXT =
   "在信创环境建设过程中，需要统筹考虑基础设施、应用系统与数据资源的整体迁移方案，" +
@@ -122,9 +124,14 @@ async function measure(page: Page) {
       '[data-testid="pptx-slides-inner"]',
     ) as HTMLElement;
     const slides = document.querySelector(".pptx-slides") as HTMLElement;
+    const slidesStyle = getComputedStyle(slides);
     return {
       innerWidth: inner.style.width,
       innerComputedWidth: inner.getBoundingClientRect().width,
+      slidesAvailableWidth:
+        slides.clientWidth -
+        parseFloat(slidesStyle.paddingLeft) -
+        parseFloat(slidesStyle.paddingRight),
       slidesScrollWidth: slides.scrollWidth,
       slidesClientWidth: slides.clientWidth,
       slidesZoom: getComputedStyle(slides).zoom,
@@ -166,7 +173,12 @@ test.describe("pptx 缩放（布局宽度）", () => {
   }) => {
     await boot(page);
     const m = await measure(page);
-    expect(m.innerWidth).toBe("100%");
+    // 100% 基准 = min(960px, 窗格可用宽)，误差 ≤1px；画布宽随列宽。
+    const baseline = Math.min(BASE_SLIDE_WIDTH, m.slidesAvailableWidth);
+    expect(Math.abs(m.innerComputedWidth - baseline)).toBeLessThanOrEqual(1);
+    expect(Math.abs(m.canvasWidth - m.innerComputedWidth)).toBeLessThanOrEqual(1);
+    // 100% 不出现横向滚动。
+    expect(m.slidesScrollWidth).toBeLessThanOrEqual(m.slidesClientWidth + 1);
     expect(m.slidesZoom).toBe("1");
     expect(m.paras.length).toBeGreaterThanOrEqual(1);
     for (const p of m.paras) {
@@ -189,7 +201,12 @@ test.describe("pptx 缩放（布局宽度）", () => {
     await expect(page.getByTestId("viewer-zoom-value")).toHaveText("214%");
     const zoomed = await measure(page);
 
-    expect(zoomed.innerWidth).toBe("214.359%");
+    // 内联宽度进入 calc 乘数形态（214% 档 zoom ≈ 2.1436）。
+    expect(zoomed.innerWidth).toMatch(
+      new RegExp(
+        `calc\\(\\s*(?:min\\(${BASE_SLIDE_WIDTH}px,\\s*100%\\)\\s*\\*\\s*2\\.143|2\\.143\\d*\\s*\\*\\s*min\\(${BASE_SLIDE_WIDTH}px,\\s*100%\\))`,
+      ),
+    );
     // 布局宽度：inner 计算宽 ≈ 基准 × zoom。
     expect(zoomed.innerComputedWidth / base.innerComputedWidth).toBeCloseTo(
       2.1436,
@@ -227,7 +244,7 @@ test.describe("pptx 缩放（布局宽度）", () => {
     await expect(page.getByTestId("viewer-zoom-value")).toHaveText("50%");
     const small = await measure(page);
 
-    expect(parseFloat(small.innerWidth)).toBeLessThan(100);
+    expect(small.innerComputedWidth).toBeLessThan(base.innerComputedWidth);
     expect(small.canvasWidth / base.canvasWidth).toBeCloseTo(0.5, 1);
     expect(small.fontToCanvas / base.fontToCanvas).toBeGreaterThan(0.98);
     expect(small.fontToCanvas / base.fontToCanvas).toBeLessThan(1.02);
@@ -238,15 +255,19 @@ test.describe("pptx 缩放（布局宽度）", () => {
     }
   });
 
-  test("复位 100%：inner 宽度回到 100%", async ({ page }) => {
+  test("复位 100%：inner 宽度回到 min(960px, 100%)", async ({ page }) => {
     await boot(page);
+    const base = await measure(page);
     await setZoom(page, 1.46);
     await expect(page.getByTestId("viewer-zoom-value")).not.toHaveText("100%");
     await page.getByTestId("viewer-zoom-value").click();
     await expect(page.getByTestId("viewer-zoom-value")).toHaveText("100%");
+    await page.waitForTimeout(200);
     await expect(page.getByTestId("pptx-slides-inner")).toHaveAttribute(
       "style",
-      /width:\s*100%/,
+      new RegExp(`width:\\s*min\\(${BASE_SLIDE_WIDTH}px,\\s*100%\\)`),
     );
+    const reset = await measure(page);
+    expect(Math.abs(reset.canvasWidth - base.canvasWidth)).toBeLessThanOrEqual(1);
   });
 });

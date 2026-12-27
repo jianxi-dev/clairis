@@ -112,6 +112,15 @@ describe("PptxViewer 只读渲染", () => {
 });
 
 describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
+  /** 解析 .pptx-slides-inner 内联 calc 末尾乘数（jsdom 归一为 `calc(min(960px,100%) *1.1)`）。 */
+  const innerZoomOf = (container: HTMLElement) => {
+    const inner = container.querySelector(
+      '[data-testid="pptx-slides-inner"]',
+    ) as HTMLElement;
+    const m = /\*\s*([0-9.]+)\s*\)?$/.exec(inner.style.width);
+    return m ? parseFloat(m[1]) : Number.NaN;
+  };
+
   const STRUCTURED: PptxSlide[] = [
     {
       title: "封面",
@@ -377,21 +386,16 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
     ).toHaveLength(1);
   });
 
-  it("preview-scale 放大幻灯片列宽（inner 110%），工具条缩放值同步更新", async () => {
+  it("preview-scale 放大幻灯片列宽（inner ×1.1），工具条缩放值同步更新", async () => {
     invokeMock.mockResolvedValue(STRUCTURED);
     const { container } = render(<PptxViewer filePath="/tmp/real.pptx" />);
     await waitFor(() => {
       expect(container.querySelector(".pptx-slides")).not.toBeNull();
     });
-    const inner = () =>
-      container.querySelector(
-        '[data-testid="pptx-slides-inner"]',
-      ) as HTMLElement;
-    const innerWidth = () => parseFloat(inner().style.width);
-    expect(innerWidth()).toBeCloseTo(100, 3);
+    expect(innerZoomOf(container)).toBeCloseTo(1, 3);
     window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
     await waitFor(() => {
-      expect(innerWidth()).toBeCloseTo(110, 3);
+      expect(innerZoomOf(container)).toBeCloseTo(1.1, 3);
     });
     expect(
       (container.querySelector(".pptx-slides") as HTMLElement).style.zoom,
@@ -409,11 +413,7 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
     await waitFor(() => {
       expect(container.querySelector(".pptx-slides-inner")).not.toBeNull();
     });
-    const inner = () =>
-      container.querySelector(
-        '[data-testid="pptx-slides-inner"]',
-      ) as HTMLElement;
-    const innerWidth = () => parseFloat(inner().style.width);
+    const innerZoom = () => innerZoomOf(container);
     const slides = () =>
       container.querySelector(".pptx-slides") as HTMLElement;
     const scale = (delta: number) =>
@@ -422,17 +422,17 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
       });
 
     scale(-1);
-    await waitFor(() => expect(innerWidth()).toBeCloseTo(100 / 1.1, 3));
+    await waitFor(() => expect(innerZoom()).toBeCloseTo(1 / 1.1, 3));
     scale(-1);
-    await waitFor(() => expect(innerWidth()).toBeCloseTo(100 / 1.21, 3));
+    await waitFor(() => expect(innerZoom()).toBeCloseTo(1 / 1.21, 3));
     // 连续放大越过 200%（1.1^8 ≈ 2.1436，未触顶 VIEWER_ZOOM_MAX=3）。
     for (let i = 0; i < 12; i += 1) scale(1);
-    await waitFor(() => expect(innerWidth()).toBeGreaterThan(200));
+    await waitFor(() => expect(innerZoom()).toBeGreaterThan(2));
     scale(0);
-    await waitFor(() => expect(innerWidth()).toBeCloseTo(100, 3));
+    await waitFor(() => expect(innerZoom()).toBeCloseTo(1, 3));
     // 缩小到下限 50%（VIEWER_ZOOM_MIN）。
     for (let i = 0; i < 20; i += 1) scale(-1);
-    await waitFor(() => expect(innerWidth()).toBeCloseTo(50, 3));
+    await waitFor(() => expect(innerZoom()).toBeCloseTo(0.5, 3));
     expect(slides().style.zoom).toBe("");
     expect(getByTestId("viewer-zoom-value").textContent).toBe("50%");
   });
@@ -445,6 +445,9 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
     expect(css).toMatch(/\.pptx-slides-inner\s*\{[^}]*width:\s*100%/);
     expect(css).toMatch(
       /\.pptx-slides-inner\s*\{[^}]*transition:\s*width 120ms ease/,
+    );
+    expect(css).toMatch(
+      /\.viewer-scope\.pptx-readonly\s*\{[^}]*max-width:\s*none/,
     );
     const slidesRule = /\.pptx-slides\s*\{([^}]*)\}/.exec(css)![1];
     expect(slidesRule).not.toContain("transition: zoom");

@@ -731,6 +731,7 @@
   flex-direction: column;
   gap: 1.25rem;
   width: 100%;
+  margin-inline: auto;
   min-width: 0;
   transition: width 120ms ease;
 }
@@ -1789,6 +1790,14 @@ html.warm .excalidraw {
 .pptx-thumb-shape-locate {
   outline: 0.18cqw solid var(--app-accent);
   outline-offset: 0.04cqw;
+}
+
+/* pptx 只读全幅（pptx-pages-view 1.1）：去掉 .viewer-scope 的正文列宽与居中，
+ * 铺满窗格内容宽（与 drawio 只读同口径）。仅 pptx 作用域，其他 viewer 与
+ * Markdown 正文列宽不变；960px 基准宽由 .pptx-slides-inner 内联 width 控制。 */
+.viewer-scope.pptx-readonly {
+  max-width: none;
+  margin-inline: 0;
 }
 
 .pptx-readonly {

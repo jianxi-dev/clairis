@@ -347,6 +347,9 @@ interface PptxViewerProps {
 const FALLBACK_W = 12_192_000;
 const FALLBACK_H = 6_858_000;
 
+/** PPTX 页面 100% 基准显示宽（960px；见 docs/design/system/decisions.md「pptx 页面基准宽与全幅（pptx-pages-view）」）。 */
+const PPTX_SLIDE_BASE_WIDTH = 960;
+
 // 会话级只读缓存（#2947）：同一文件二次打开直接命中，不再等 IPC。
 // 只存已解析的幻灯片节点，按路径 FIFO 限 4 条，关页签 / 重启即失效。
 const pptxSlideCache = new Map<string, PptxSlide[]>();
@@ -3110,14 +3113,18 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
               </aside>
             ) : null}
             <div className="pptx-slides" ref={attachContainer}>
-              {/* 缩放走布局宽度（inner 宽度 = zoom×100%），不用 CSS zoom：
-               * zoom 会等比放大画布内所有 px/rem（含标题、页码、工具条），
-               * 而 inner 只改列宽，画布内形状 % 定位 + cqw 字号随宽度等比缩放，
-               * JS 预折行（EMU）不变 → 不二次折行、不溢出。 */}
+              {/* 缩放走布局宽度（inner 宽度 = min(960px, 100%) × zoom），不用
+               * CSS zoom：zoom 会等比放大画布内所有 px/rem（含标题、页码、
+               * 工具条），而 inner 只改列宽，画布内形状 % 定位 + cqw 字号随
+               * 宽度等比缩放，JS 预折行（EMU）不变 → 不二次折行、不溢出。
+               * 100% 基准 960px；窗格 <960px 时 100% 缩到可用宽（无横向滚动），
+               * ≥960px 保持 960 居中；zoom>1 可超出窗格并横向滚动。 */}
               <div
                 className="pptx-slides-inner"
                 data-testid="pptx-slides-inner"
-                style={{ width: `${zoom * 100}%` }}
+                style={{
+                  width: `calc(min(${PPTX_SLIDE_BASE_WIDTH}px, 100%) * ${zoom})`,
+                }}
               >
                 {slides.map((slide, i) =>
                   hasStructuredSlide(slide) ? (
