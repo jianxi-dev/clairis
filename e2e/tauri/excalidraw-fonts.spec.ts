@@ -152,6 +152,9 @@ test("小赖字体可选并渲染中文；本地字体列表可选；零远程�
   ).toHaveCount(1);
 
   // 选中本地字体「苹方-简」→ 保存后 fontFamily 字段为对应数字 id。
+  // 1.2 起 id 按族名字典序稳定分配：Arial=2000、PingFang SC=2001、
+  // Songti SC=2002、Xiaolai=2003（见 excalidrawInitialData.sortLocalFonts）。
+  const PINGFANG_ID = 2001;
   await page
     .locator(".dropdown-menu.fonts .dropdown-menu-item", { hasText: "苹方-简" })
     .click();
@@ -178,7 +181,7 @@ test("小赖字体可选并渲染中文；本地字体列表可选；零远程�
       return [] as (number | null)[];
     }
   });
-  expect(savedFontFamilies).toContain(2000);
+  expect(savedFontFamilies).toContain(PINGFANG_ID);
 
   // 重开：fontFamily 回显（保存内容里数字 id 不变）。
   await page.getByTestId("excalidraw-exit-edit").click();

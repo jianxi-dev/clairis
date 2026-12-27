@@ -36,13 +36,42 @@ export const FONT_FAMILY = {
 
 /**
  * 本地系统字体 id 段起始（1.9 / A-9.2）：宿主把 `list_system_fonts` 的结果按
- * `LOCAL_FONT_ID_BASE + index` 注入官方注册表，避免与内置常量冲突。
- * 官方 `Un["Segoe UI Emoji"] = 1000`，故从 2000 起避开该 id 段。
+ * 稳定键（族名字典序）映射到 `LOCAL_FONT_ID_BASE + index` 注入官方注册表，
+ * 避免与内置常量冲突。官方 `Un["Segoe UI Emoji"] = 1000`，故从 2000 起避开该 id 段。
+ *
+ * 1.2 / A-2.2：id 不再取枚举顺序（Rust 返回序会随本机字体集变化），改为按
+ * 族名排序后的下标，保证「重开 / 换机重枚举」后同一族名仍拿到同一 id，
+ * 保存的 `fontFamily` 数字才能稳定回显到同一字族。
  */
 export const LOCAL_FONT_ID_BASE = 2000;
 
+/**
+ * 族名 → 本地字体 id 的稳定映射（1.2 / A-2.2）。
+ *
+ * 官方注册表按数字 id 收录，但 id 是枚举顺序的函数；直接保存数字在字体集
+ * 变化后会指向别的族。这里额外记「族名 → id」，只读映射 / 保存回显按族名
+ * 反查，重开时先用已注册族名还原 id，再落盘数字。
+ */
+const LOCAL_FONT_IDS = new Map<string, number>();
+
 /** 本地字体 id → 族名（宿主注入，供只读映射 / 保存回显查名）。 */
 const LOCAL_FONT_NAMES = new Map<number, string>();
+
+/** 稳定排序键：族名（大小写不敏感）字典序；同族名只保留首个。 */
+function sortLocalFonts(
+  fonts: readonly { family: string; localized: string }[],
+): { family: string; localized: string }[] {
+  const seen = new Set<string>();
+  return fonts
+    .filter((font) => font.family && !seen.has(font.family) && seen.add(font.family))
+    .sort((a, b) =>
+      a.family.toLowerCase() < b.family.toLowerCase()
+        ? -1
+        : a.family.toLowerCase() > b.family.toLowerCase()
+          ? 1
+          : 0,
+    );
+}
 
 /**
  * 注册本机字体 id → 族名（宿主在挂载编辑引擎前调用；只读映射也读它）。
@@ -54,6 +83,7 @@ export function registerLocalFontFamilies(
   for (const font of fonts) {
     if (Number.isFinite(font.id) && font.family) {
       LOCAL_FONT_NAMES.set(font.id, font.family);
+      LOCAL_FONT_IDS.set(font.family, font.id);
     }
   }
 }
@@ -61,6 +91,11 @@ export function registerLocalFontFamilies(
 /** 本地字体 id → 族名（未注册返回 null）。 */
 export function localFontNameOf(id: number): string | null {
   return LOCAL_FONT_NAMES.get(id) ?? null;
+}
+
+/** 本地字体族名 → id（未注册返回 null）。 */
+export function localFontIdOf(family: string): number | null {
+  return LOCAL_FONT_IDS.get(family) ?? null;
 }
 
 /** 官方 `TEXT_ALIGN` / `VERTICAL_ALIGN` / `ROUNDNESS` 常量值。 */
@@ -122,6 +157,8 @@ function fontFamilyOf(el: ExcalidrawElement): number {
   if (Number.isFinite(asNumber) && asNumber >= LOCAL_FONT_ID_BASE) {
     return localFontNameOf(asNumber) ? asNumber : FONT_FAMILY.Excalifont;
   }
+  const localId = localFontIdOf(raw);
+  if (localId != null) return localId;
   const byName = raw as keyof typeof FONT_FAMILY;
   return FONT_FAMILY[byName] ?? FONT_FAMILY.Excalifont;
 }
@@ -352,7 +389,8 @@ export async function registerSystemFontFamilies(
   }
   const registerLocalFont = mod.registerLocalFont;
   if (!registerLocalFont) return registered;
-  fonts.forEach((font, index) => {
+  const sorted = sortLocalFonts(fonts);
+  sorted.forEach((font, index) => {
     if (!font.family) return;
     const id = LOCAL_FONT_ID_BASE + index;
     try {
@@ -363,7 +401,7 @@ export async function registerSystemFontFamilies(
       });
     } catch {
       return;
-    };
+    }
     registered.push({ id, family: font.family, localized: font.localized });
   });
   registerLocalFontFamilies(
