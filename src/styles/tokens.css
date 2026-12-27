@@ -129,6 +129,12 @@
   --app-shadow:
     0 1px 2px rgba(31, 26, 20, 0.05), 0 8px 24px rgba(31, 26, 20, 0.05);
 
+  /* PPTX 正文选中页画布光晕（随主题变化）：亮/暖=中性近晕+accent 远晕；
+     暗色在下方 .dark 覆盖（黑底上中性深影不可见）。 */
+  --viewer-selected-shadow:
+    0 0 0.375rem color-mix(in srgb, var(--app-text) 9%, transparent),
+    0 0 1.125rem color-mix(in srgb, var(--app-accent) 26%, transparent);
+
   /* 主题阴影 5 档（design-system §5；editor-batch3-lowcost D3）。
      亮值取 Quiet theme.rs:245-300 阶梯；暗色同几何、alpha ×3 上限 0.6，
      暖色沿用亮值。新代码一律用这 5 档，存量字面量下次触及组件时改引。 */
@@ -167,6 +173,11 @@
 
   --app-border: #2e3138;
   --app-border-strong: #3d4149;
+
+  /* 暗色选中光晕：浅色内晕 + 更强 accent 外晕，保证黑底上清晰可见但不抢眼。 */
+  --viewer-selected-shadow:
+    0 0 0.375rem color-mix(in srgb, var(--app-text) 22%, transparent),
+    0 0 1.375rem color-mix(in srgb, var(--app-accent) 58%, transparent);
 
   /* 阴影暗色：同一几何、alpha ×3 上限 0.6（design-system §5）。 */
   --shadow-menu: 0 1px 3px rgba(0, 0, 0, 0.15), 0 8px 24px rgba(0, 0, 0, 0.3);

@@ -537,6 +537,38 @@ test.describe("pptx 正文页点击选中 / 缩略图联动", () => {
       });
     expect(numberStyle.outlineStyle).toBe("none");
     expect(numberStyle.boxShadow).toBe("none");
+
+    // 暗色主题：同一 token 由 .dark 覆盖，光晕整体增强（内晕 22% / 外晕 58%），
+    // 黑底上仍两层零偏移、模糊半径 6px / 22px；未选中页基础阴影不受影响。
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await page.waitForTimeout(250);
+
+    const darkCanvasStyle = await activeCanvas.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { boxShadow: cs.boxShadow, borderRadius: cs.borderRadius };
+    });
+    expect(darkCanvasStyle.boxShadow).not.toBe(canvasStyle.boxShadow);
+    const darkLayers = darkCanvasStyle.boxShadow.split(/,(?![^(]*\))/);
+    expect(darkLayers).toHaveLength(2);
+    expect(darkCanvasStyle.boxShadow).toContain("0.22");
+    expect(darkCanvasStyle.boxShadow).toContain("0.58");
+    expect(darkCanvasStyle.boxShadow).toContain("6px");
+    expect(darkCanvasStyle.boxShadow).toContain("22px");
+    for (const layer of darkLayers) {
+      expect(layer).toMatch(/0px 0px/);
+    }
+    expect(darkCanvasStyle.borderRadius).toBe("12px");
+
+    const darkUnselectedStyle = await page
+      .locator('[data-slide-index="1"] .pptx-slide-canvas')
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { boxShadow: cs.boxShadow };
+      });
+    expect(darkUnselectedStyle.boxShadow).not.toBe("none");
+    expect(darkUnselectedStyle.boxShadow).not.toBe(darkCanvasStyle.boxShadow);
+
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
   });
 
   test("缩略图 rail 自动滚动：选中页滚进可见区，已可见不跳", async ({

@@ -747,17 +747,16 @@
 
 /* 正文页选中态（Option A 选中可见但不凸显）：选中效果只落在页面画布
  * .pptx-slide-canvas 上，section 本身无 outline / 无阴影，页码保持朴素。
- * 对称微光晕环绕页面——中性 9% 近景 + 主题 accent 26% 远景——四周等距、无方向
- * 偏移、不上浮，四角 12px 圆角；纯 token 混色，无裸 hex。 */
+ * 对称微光晕环绕页面——中性近景 + 主题 accent 远景——四周等距、无方向偏移、
+ * 不上浮，四角 12px 圆角；光晕走 --viewer-selected-shadow token，随主题变化
+ * （亮/暖用 :root 值，暗色由 .dark 覆盖加强），纯 token 混色，无裸 hex。 */
 .pptx-slide-active {
   outline: none;
 }
 
 .pptx-slide-active .pptx-slide-canvas {
   border-radius: var(--viewer-radius-lg);
-  box-shadow:
-    0 0 0.375rem color-mix(in srgb, var(--app-text) 9%, transparent),
-    0 0 1.125rem color-mix(in srgb, var(--app-accent) 26%, transparent);
+  box-shadow: var(--viewer-selected-shadow);
   transition: box-shadow 160ms ease;
 }
 

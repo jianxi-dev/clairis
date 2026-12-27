@@ -318,3 +318,11 @@
 - [x] 29.1 CSS：选中画布两层零偏移对称光晕（中性 9% 0 0 .375rem + accent 26% 0 0 1.125rem）+ `border-radius: var(--viewer-radius-lg)`；去 translateY/transform 过渡；`.pptx-slides` 四边 padding `1rem 1rem 1.25rem 1rem` 防裁边；其他页/页码/缩略图不变（A-26.1/A-26.2）
 - [x] 29.2 测试：PptxViewer 单测更新（2 层零偏移光晕、无 transform、radius lg）；e2e round4 视觉断言改为 2 层 `0px 0px 6px/18px`、transform none、borderRadius 12px（8/8）；`npm test` 311 files / 4262 passed；tsc/eslint 0
 - [x] 29.3 文档：anchors R-26 / design D29 / decisions 修订 4 / requirements；conformance verify；DOM 实测与截图 /tmp/shots9/selB.png
+
+## 30. 2026-12-27 选中光晕随主题变化（暗色可见，D30）
+
+**视觉锚点**: ledger:pptx 正文页选中态（修订 5 · 随主题光晕）
+
+- [x] 30.1 tokens.css：`:root --viewer-selected-shadow`（亮/暖 9%6px+26%18px）；`.dark` 覆盖 22%6px+58%22px；viewers.css 改用 var；圆角/过渡/无位移不变
+- [x] 30.2 测试：PptxViewer 单测读取 tokens.css 断言 root 与 .dark 两套值（79 passed）；e2e round4 亮色断言不变 + 暗色段（加 .dark 断言 0.22/0.58、6px/22px、0 偏移；8/8）
+- [x] 30.3 验证/文档：暗色截图 /tmp/shots11/dark.png 光晕可见；anchors R-27 / design D30 / decisions 修订 5 / requirements；conformance verify；vitest 4262 passed

@@ -2838,9 +2838,13 @@ describe("PptxViewer 正文页点击选中 / 缩略图联动", () => {
     expect(sections()[1].classList.contains("pptx-slide-active")).toBe(true);
   });
 
-  it("选中视觉（Option A）：画布对称微光晕（中性 9% + accent 26%）+ 12px 圆角，无位移，section 无 outline", () => {
+  it("选中视觉（Option A）：画布对称微光晕走主题 token（亮 9%/26%，暗 22%/58%）+ 12px 圆角，无位移，section 无 outline", () => {
     const css = fs.readFileSync(
       path.resolve(repoRoot, "src/styles/viewers.css"),
+      "utf8",
+    );
+    const tokens = fs.readFileSync(
+      path.resolve(repoRoot, "src/styles/tokens.css"),
       "utf8",
     );
     const rule = /\.pptx-slide-active\s+\.pptx-slide-canvas\s*\{([^}]*)\}/.exec(
@@ -2848,18 +2852,31 @@ describe("PptxViewer 正文页点击选中 / 缩略图联动", () => {
     );
     expect(rule).not.toBeNull();
     const body = rule![1];
-    // 两层对称光晕：中性 9% 近景 + 主题 accent 26% 远景。
-    expect(body).toContain("var(--app-text) 9%");
-    expect(body).toContain("var(--app-accent) 26%");
-    expect(body.match(/color-mix\(/g) ?? []).toHaveLength(2);
-    // 光晕四周等距：两层 x/y 偏移均为 0。
-    expect(body).toContain("0 0 0.375rem");
-    expect(body).toContain("0 0 1.125rem");
+    // 光晕值集中在 token，规则体只引用（主题感知的唯一来源）。
+    expect(body).toContain("box-shadow: var(--viewer-selected-shadow)");
     expect(body).toContain("border-radius: var(--viewer-radius-lg)");
     // 不再上浮 / 不再过渡 transform。
     expect(body).not.toContain("translateY");
     expect(body).not.toContain("transform");
     expect(body).toContain("transition: box-shadow 160ms ease");
     expect(css).toMatch(/\.pptx-slide-active\s*\{\s*outline:\s*none;\s*\}/);
+
+    // :root 亮/暖值：中性近晕 9% + accent 远晕 26%。
+    const root = /:root\s*\{([\s\S]*?)\n\}/.exec(tokens)![1];
+    expect(root).toContain("--viewer-selected-shadow");
+    expect(root).toContain("0 0 0.375rem");
+    expect(root).toContain("0 0 1.125rem");
+    expect(root).toContain("9%");
+    expect(root).toContain("26%");
+
+    // .dark 覆盖：浅色内晕 22% + 更强 accent 外晕 58%，黑底上可见。
+    const dark = /\.dark,\s*\[data-media-theme="dark"\]\s*\{([\s\S]*?)\n\}/.exec(
+      tokens,
+    )![1];
+    expect(dark).toContain("--viewer-selected-shadow");
+    expect(dark).toContain("0 0 0.375rem");
+    expect(dark).toContain("0 0 1.375rem");
+    expect(dark).toContain("22%");
+    expect(dark).toContain("58%");
   });
 });
