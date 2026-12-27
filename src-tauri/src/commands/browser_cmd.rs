@@ -506,6 +506,61 @@ const HISTORY_JS: &str = r#"(function(){
 })();
 "#;
 
+/// addLibrary 深链拦截（excalidraw-editor-4 1.7 / D7b）：素材库页点
+/// 「Add to Excalidraw」会改 hash 到 `#addLibrary=<url>&token=...`，excalidraw.com
+/// 页面自身会 fetch 该 URL 导入它自己的画布。标月要的是导入**当前打开的白板编辑器**，
+/// 故在 guest 层拦截：命中 addLibrary 参数时经既有桥上报主 webview，并把 hash
+/// 还原到旧 URL（用 replaceState 不触发新的 hashchange），阻止页面自身导入。
+const LIBRARY_JS: &str = r#"(function(){
+  if (window.top !== window) return;
+  if (window.__biaoyueLibraryHook) return;
+  window.__biaoyueLibraryHook = true;
+  var lastUrl = String(location.href);
+  function addLibraryFromUrl(url) {
+    try {
+      var hash = String(url || '').split('#')[1] || '';
+      if (!hash) return false;
+      var params = new URLSearchParams(hash);
+      var libraryUrl = params.get('addLibrary');
+      if (!libraryUrl) return false;
+      var idToken = params.get('token');
+      if (window.__biaoyueBridge) {
+        window.__biaoyueBridge.post('addLibrary', {
+          libraryUrl: libraryUrl,
+          idToken: idToken
+        });
+      }
+      try {
+        history.replaceState({}, '', lastUrl);
+      } catch (e) {}
+      return true;
+    } catch (e) { return false; }
+  }
+  var push = history.pushState;
+  history.pushState = function() {
+    var r = push.apply(this, arguments);
+    var url = String(location.href);
+    if (addLibraryFromUrl(url)) return r;
+    lastUrl = url;
+    return r;
+  };
+  var replace = history.replaceState;
+  history.replaceState = function() {
+    var r = replace.apply(this, arguments);
+    var url = String(location.href);
+    if (addLibraryFromUrl(url)) return r;
+    lastUrl = url;
+    return r;
+  };
+  window.addEventListener('hashchange', function() {
+    var url = String(location.href);
+    if (addLibraryFromUrl(url)) return;
+    lastUrl = url;
+  });
+  addLibraryFromUrl(String(location.href));
+})();
+"#;
+
 /// 只读提取器初始化脚本（browser-agent-evidence-6a D1/D2）：暴露
 /// `window.__biaoyueExtract.run(mode, requestId)`，经既有注入桥回传
 /// `extract` 消息（带 requestId 供宿主 pending 表关联）。只读 DOM，不点击/
@@ -1756,7 +1811,8 @@ fn make_builder(
         .initialization_script(EXTRACT_JS)
         .initialization_script(ACTION_JS)
         .initialization_script(SELECTION_JS)
-        .initialization_script(HISTORY_JS);
+        .initialization_script(HISTORY_JS)
+        .initialization_script(LIBRARY_JS);
 
     // WKWebView 缺省 UA 缺少 Safari/Version 令牌（形如 `...biaoyue/0.4.0`），
     // 站点 UA 解析不到浏览器名就判「浏览器版本过低」。伪装 Safari 26 后真机

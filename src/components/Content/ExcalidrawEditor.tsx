@@ -7,6 +7,10 @@ import {
   registerExcalidrawSave,
   unregisterExcalidrawSave,
 } from "./excalidrawSaveBridge";
+import {
+  registerExcalidrawLibraryImport,
+  unregisterExcalidrawLibraryImport,
+} from "./excalidrawLibraryBridge";
 import { mergeExcalidrawSavedScene } from "./excalidrawMerge";
 import {
   loadExcalidraw,
@@ -82,6 +86,13 @@ interface ExcalidrawImperativeAPI {
     opts?: { fitToContent?: boolean; animate?: boolean },
   ) => void;
   updateScene: (scene: { appState?: Record<string, unknown> }) => void;
+  /** 官方库导入通路（1.7 / D7b）：接受库 Blob，merge 进当前编辑器素材库。 */
+  updateLibrary: (opts: {
+    libraryItems: Blob;
+    merge?: boolean;
+    defaultStatus?: "published" | "unpublished";
+    openLibraryMenu?: boolean;
+  }) => Promise<unknown>;
 }
 
 const IS_DARWIN =
@@ -137,12 +148,37 @@ function sceneFingerprint(elements: unknown): string {
 
 type EditorModule = ExcalidrawModule;
 
+/** 有界等待官方 API 就绪（挂载早期 apiRef 为 null）。 */
+function waitForApi(
+  ref: React.MutableRefObject<ExcalidrawImperativeAPI | null>,
+  timeoutMs: number,
+): Promise<ExcalidrawImperativeAPI | null> {
+  const start = Date.now();
+  return new Promise((resolve) => {
+    const tick = () => {
+      const api = ref.current;
+      if (api) {
+        resolve(api);
+        return;
+      }
+      if (Date.now() - start >= timeoutMs) {
+        resolve(null);
+        return;
+      }
+      setTimeout(tick, 50);
+    };
+    tick();
+  });
+}
+
 export interface ExcalidrawEditorProps {
   tabId: string;
   filePath: string;
   initialData: unknown;
   theme: ExcalidrawTheme;
   baseSha256: string;
+  /** 容器格式（excalidraw / excalidraw-md / excalidraw-svg / excalidraw-png）。 */
+  format: string;
   onExit: () => void;
   onSaved: (sha256: string) => void;
 }
@@ -348,6 +384,7 @@ export default function ExcalidrawEditor({
   initialData,
   theme,
   baseSha256,
+  format,
   onExit,
   onSaved,
 }: ExcalidrawEditorProps) {
@@ -380,6 +417,34 @@ export default function ExcalidrawEditor({
   const [handleDirty] = useState(() => () => {
     setDirty(true);
     useStore.getState().setTabDirty?.(tabId, true);
+  });
+
+  // 1.7 / D7a：脏时把当前场景序列化进 store 草稿，切页签 / 浏览器页签激活卸载
+  // 编辑宿主后切回可恢复未保存内容（否则重新进编辑会从磁盘重载，丢失改动）。
+  const storeDraft = useCallback(async () => {
+    const api = apiRef.current;
+    if (!api) return;
+    try {
+      const mod = await loadExcalidraw();
+      const serialized = mod.serializeAsJSON(
+        api.getSceneElements(),
+        api.getAppState(),
+        api.getFiles(),
+        "local",
+      );
+      useStore.getState().setExcalidrawDraft(tabId, {
+        content: serialized,
+        baseSha256: baseShaRef.current,
+        format,
+      });
+    } catch {
+      // 草稿失败不阻塞编辑（仅影响切回恢复）。
+    }
+  }, [tabId, format]);
+
+  const [handleDirtyWithDraft] = useState(() => () => {
+    handleDirty();
+    void storeDraft();
   });
 
   const cleanBaselineRef = useRef<() => void>(() => {});
@@ -428,6 +493,8 @@ export default function ExcalidrawEditor({
       handleCleanBaseline();
       setDirty(false);
       useStore.getState().setTabDirty?.(tabId, false);
+      // 保存成功清草稿（1.7 / D7a）：磁盘已是新内容，切回无需恢复。
+      useStore.getState().setExcalidrawDraft(tabId, null);
       onSaved(result.sha256);
     } catch (e: unknown) {
       log.warn("ExcalidrawEditor", "保存 excalidraw 失败", e);
@@ -453,6 +520,53 @@ export default function ExcalidrawEditor({
       unregisterExcalidrawSave(tabId);
     };
   }, [tabId, save]);
+
+  // 1.7 / D7b：把库 URL 导入当前编辑器。官方 `updateLibrary` 接受 Blob 作
+  // source（与官方 `useHandleLibrary` 同路径）；fetch 失败给可读错误。
+  const importLibrary = useCallback(
+    async (libraryUrl: string) => {
+      // 挂载早期 API 可能未就绪（Canvas 异步挂载）：有界等待，避免导入请求
+      // 在 apiRef 为 null 时被静默丢弃。
+      const api = await waitForApi(apiRef, 2000);
+      if (!api) return;
+      setAlert(null);
+      try {
+        const res = await fetch(libraryUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        await api.updateLibrary({
+          libraryItems: blob,
+          merge: true,
+          defaultStatus: "published",
+          openLibraryMenu: true,
+        });
+      } catch (e: unknown) {
+        log.warn("ExcalidrawEditor", "导入素材库失败", e);
+        setAlert(excalidrawErrorMessage(e, "无法导入素材库，请重试"));
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    registerExcalidrawLibraryImport(tabId, importLibrary);
+    return () => {
+      unregisterExcalidrawLibraryImport(tabId);
+    };
+  }, [tabId, importLibrary]);
+
+  // 1.7 / D7b：无编辑中编辑器时到达的 addLibrary 先存 store，进入编辑态后在此消费。
+  // 用 ref 记已消费的 URL：StrictMode 双挂载会让 effect 同帧跑两次，读到同一份
+  // pending 闭包 → 重复导入（库条目翻倍）。
+  const consumedPendingRef = useRef<string | null>(null);
+  const pendingLibraryImport = useStore((s) => s.pendingLibraryImport);
+  useEffect(() => {
+    if (!pendingLibraryImport) return;
+    if (consumedPendingRef.current === pendingLibraryImport.libraryUrl) return;
+    consumedPendingRef.current = pendingLibraryImport.libraryUrl;
+    useStore.getState().setPendingLibraryImport(null);
+    void importLibrary(pendingLibraryImport.libraryUrl);
+  }, [pendingLibraryImport, importLibrary]);
 
   const canvasBackground = resolveCanvasBackgroundColor();
 
@@ -532,7 +646,7 @@ export default function ExcalidrawEditor({
         canvasBackground={canvasBackground}
         onStatus={handleStatus}
         onApi={handleApi}
-        onDirty={handleDirty}
+        onDirty={handleDirtyWithDraft}
         onCleanBaseline={(fn) => {
           cleanBaselineRef.current = fn;
         }}
