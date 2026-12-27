@@ -1134,10 +1134,12 @@ test("捏合提交按最终倍率重算目标：末次 change 与 end 同任务�
       const br = box.getBoundingClientRect();
       const ax = mx - sr.left - 16;
       const ay = my - sr.top - 16;
-      const fx0 = (window as unknown as { __pinch3277_fx__: number })
-        .__pinch3277_fx__;
-      const fy0 = (window as unknown as { __pinch3277_fy__: number })
-        .__pinch3277_fy__;
+      const fx0 = (
+        window as unknown as { __pinch3277_fx__: number }
+      ).__pinch3277_fx__;
+      const fy0 = (
+        window as unknown as { __pinch3277_fy__: number }
+      ).__pinch3277_fy__;
       const contentW = stage.clientWidth - 32;
       const contentH = stage.clientHeight - 32;
       const clientW = stage.clientWidth;
@@ -1177,7 +1179,5 @@ test("捏合提交按最终倍率重算目标：末次 change 与 end 同任务�
   // 提交滚动须等于按最终倍率算出的锚定滚动（旧实现用旧倍率 target → 漂移）。
   expect(Math.abs(res.scrollDriftX)).toBeLessThan(1);
   expect(Math.abs(res.scrollDriftY)).toBeLessThan(1);
-  await page.screenshot({
-    path: path.join(ART, "15-pinch-commit-final-scale.png"),
-  });
+  await page.screenshot({ path: path.join(ART, "15-pinch-commit-final-scale.png") });
 });

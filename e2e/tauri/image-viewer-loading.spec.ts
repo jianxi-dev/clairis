@@ -863,12 +863,7 @@ test("#3277 交接层为不透明整屏覆盖且旧帧矩形与旧内容视觉�
     const host = el.parentElement as HTMLElement;
     const r = host.getBoundingClientRect();
     const lr = el.getBoundingClientRect();
-    return {
-      rootW: r.width,
-      rootH: r.height,
-      layerW: lr.width,
-      layerH: lr.height,
-    };
+    return { rootW: r.width, rootH: r.height, layerW: lr.width, layerH: lr.height };
   });
   expect(Math.abs(root.layerW - root.rootW)).toBeLessThan(1);
   expect(Math.abs(root.layerH - root.rootH)).toBeLessThan(1);

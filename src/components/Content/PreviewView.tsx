@@ -1696,16 +1696,14 @@ function ImageViewer({
   // scheduleOutgoingClear（swap-fallback 与 switch 同 tick 调用）读到的还是旧值
   // null → 直接 return，无人重排 → 只能等 3s safety 兜底（真机「卡 3 秒」）。
   const armOutgoing = useCallback(
-    (
-      next: {
-        src: string;
-        left: number;
-        top: number;
-        width: number;
-        height: number;
-        rotation: number;
-      } | null,
-    ): void => {
+    (next: {
+      src: string;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      rotation: number;
+    } | null): void => {
       outgoingPreviewRef.current = next;
       setOutgoingPreview(next);
     },
@@ -1715,71 +1713,71 @@ function ImageViewer({
   // #3269：交接层撤下的唯一出口——把原先散落各处的 inline setOutgoingPreview(null)
   // 收敛到一个带 reason 的辅助函数，纯探针（不改变撤下时机/条件，只加一行日志）。
   // #3277：与 armOutgoing 对称，ref 同步清空。
-  const clearOutgoing = useCallback((reason: string): void => {
-    if (outgoingTimerRef.current !== null) {
-      window.clearTimeout(outgoingTimerRef.current);
-      outgoingTimerRef.current = null;
-    }
-    if (outgoingPreviewRef.current === null) return;
-    outgoingPreviewRef.current = null;
-    setOutgoingPreview(null);
-    appendSwitchLog({
-      ev: "outgoing-clear",
-      ms: Math.round(performance.now() - switchStartRef.current),
-      reason,
-    });
-  }, []);
+  const clearOutgoing = useCallback(
+    (reason: string): void => {
+      if (outgoingTimerRef.current !== null) {
+        window.clearTimeout(outgoingTimerRef.current);
+        outgoingTimerRef.current = null;
+      }
+      if (outgoingPreviewRef.current === null) return;
+      outgoingPreviewRef.current = null;
+      setOutgoingPreview(null);
+      appendSwitchLog({
+        ev: "outgoing-clear",
+        ms: Math.round(performance.now() - switchStartRef.current),
+        reason,
+      });
+    },
+    [],
+  );
 
   /**
    * #3271：交接层撤下的唯一正常路径——新画面就绪后调用。等两帧（commit 绘制
    * 完成）+ 短 grace 再撤，避免 WKWebView 异步栅格化未完成时露黑底。幂等：
    * 只撤调用时仍是当前 outgoing 的那一帧；新 swap/epoch/错误/卸载会取消句柄。
    */
-  const scheduleOutgoingClear = useCallback(
-    (reason: string): void => {
-      const target = outgoingPreviewRef.current;
-      if (!target) return;
-      outgoingClearTargetRef.current = target;
-      if (outgoingGraceRef.current !== null) {
-        window.clearTimeout(outgoingGraceRef.current);
-        outgoingGraceRef.current = null;
+  const scheduleOutgoingClear = useCallback((reason: string): void => {
+    const target = outgoingPreviewRef.current;
+    if (!target) return;
+    outgoingClearTargetRef.current = target;
+    if (outgoingGraceRef.current !== null) {
+      window.clearTimeout(outgoingGraceRef.current);
+      outgoingGraceRef.current = null;
+    }
+    if (outgoingRafRef.current !== null) {
+      cancelAnimationFrame(outgoingRafRef.current);
+      outgoingRafRef.current = null;
+    }
+    const clear = (): void => {
+      outgoingRafRef.current = null;
+      outgoingGraceRef.current = null;
+      const t = outgoingClearTargetRef.current;
+      if (
+        !t ||
+        outgoingPreviewRef.current?.src !== t.src ||
+        outgoingPreviewRef.current?.left !== t.left ||
+        outgoingPreviewRef.current?.top !== t.top ||
+        outgoingPreviewRef.current?.width !== t.width ||
+        outgoingPreviewRef.current?.height !== t.height ||
+        outgoingPreviewRef.current?.rotation !== t.rotation
+      ) {
+        return;
       }
-      if (outgoingRafRef.current !== null) {
-        cancelAnimationFrame(outgoingRafRef.current);
-        outgoingRafRef.current = null;
-      }
-      const clear = (): void => {
-        outgoingRafRef.current = null;
-        outgoingGraceRef.current = null;
-        const t = outgoingClearTargetRef.current;
-        if (
-          !t ||
-          outgoingPreviewRef.current?.src !== t.src ||
-          outgoingPreviewRef.current?.left !== t.left ||
-          outgoingPreviewRef.current?.top !== t.top ||
-          outgoingPreviewRef.current?.width !== t.width ||
-          outgoingPreviewRef.current?.height !== t.height ||
-          outgoingPreviewRef.current?.rotation !== t.rotation
-        ) {
-          return;
-        }
-        outgoingClearTargetRef.current = null;
-        clearOutgoing(reason);
-      };
-      const scheduleGrace = (): void => {
-        outgoingRafRef.current = null;
-        outgoingGraceRef.current = window.setTimeout(
-          clear,
-          OUTGOING_PAINT_GRACE_MS,
-        );
-      };
-      const secondFrame = (): void => {
-        outgoingRafRef.current = requestAnimationFrame(scheduleGrace);
-      };
-      outgoingRafRef.current = requestAnimationFrame(secondFrame);
-    },
-    [clearOutgoing],
-  );
+      outgoingClearTargetRef.current = null;
+      clearOutgoing(reason);
+    };
+    const scheduleGrace = (): void => {
+      outgoingRafRef.current = null;
+      outgoingGraceRef.current = window.setTimeout(
+        clear,
+        OUTGOING_PAINT_GRACE_MS,
+      );
+    };
+    const secondFrame = (): void => {
+      outgoingRafRef.current = requestAnimationFrame(scheduleGrace);
+    };
+    outgoingRafRef.current = requestAnimationFrame(secondFrame);
+  }, [clearOutgoing]);
 
   // #3244：原子 swap 的唯一落点——一个 React 批次里换显示内容、尺寸、
   // 缩放/旋转、滚动复位。fullLoaded=false 用于预览 swap（原图重新等待 load）；
@@ -1873,12 +1871,7 @@ function ImageViewer({
     switchStartRef.current = performance.now();
     switchLastSnapRef.current = "";
     switchLastLogAtRef.current = 0;
-    appendSwitchLog({
-      ev: "switch",
-      from: switchPathRef.current,
-      to: path,
-      epoch,
-    });
+    appendSwitchLog({ ev: "switch", from: switchPathRef.current, to: path, epoch });
     // #3271：切图开始即冻结「旧显示帧」为交接层（不再等 swap）。延迟重置（#3244）
     // 下此 effect 运行时 state/refs 仍描述旧图，故按旧态判定哪一层可见：
     //   - 预览层可见：previewReady && previewSrc && !(needFull && fullReady)
@@ -1946,8 +1939,7 @@ function ImageViewer({
       if (previewVisible) {
         outSrc = previewSrcRef.current;
       } else if (fullVisible) {
-        outSrc =
-          loadedSrcRef.current ?? (prevPath ? convertFileSrc(prevPath) : null);
+        outSrc = loadedSrcRef.current ?? (prevPath ? convertFileSrc(prevPath) : null);
       } else if (tinySrcRef.current) {
         outSrc = tinySrcRef.current;
       }
@@ -2063,9 +2055,9 @@ function ImageViewer({
       const pick = (
         testid: string,
       ): { el: HTMLImageElement | null; vis: boolean; rect: number[] } => {
-        const img = el.querySelector(
-          '[data-testid="' + testid + '"]',
-        ) as HTMLImageElement | null;
+        const img = el.querySelector('[data-testid="' + testid + '"]') as
+          | HTMLImageElement
+          | null;
         if (!img) return { el: null, vis: false, rect: [] };
         const s = getComputedStyle(img);
         const r = img.getBoundingClientRect();
@@ -2527,9 +2519,7 @@ function ImageViewer({
           scrollLeft: stage.scrollLeft,
           scrollTop: stage.scrollTop,
           boxRect: rectPlain(box.getBoundingClientRect()),
-          contentRect: content
-            ? rectPlain(content.getBoundingClientRect())
-            : null,
+          contentRect: content ? rectPlain(content.getBoundingClientRect()) : null,
           stageRect: rectPlain(stage.getBoundingClientRect()),
           offsetLeft: box.offsetLeft,
           offsetTop: box.offsetTop,
@@ -3067,9 +3057,7 @@ function ImageViewer({
                 scrollTop: target.scrollTop,
               },
               // 强制布局读（getBoundingClientRect）——仅 DEV 探针，接受这次 reflow。
-              contentRect: content
-                ? rectPlain(content.getBoundingClientRect())
-                : null,
+              contentRect: content ? rectPlain(content.getBoundingClientRect()) : null,
               tRel: Math.round(now - s.startPerf),
               events: s.events,
               lastPointer: s.lastPointer,
@@ -3459,25 +3447,25 @@ function ImageViewer({
       if (dims && isSwappedForCurrentEpoch(path)) {
         setNaturalSize(dims);
       }
-      setFullReady(true);
-      setLoadedSrc(img.currentSrc);
-      setImgLoading(false);
-      appendSwitchLog({
-        ev: "full-load",
-        ms: Math.round(performance.now() - switchStartRef.current),
-        nw: img.naturalWidth,
-        nh: img.naturalHeight,
-      });
-      // #3244：预览确定不可用时，原图 load 触发原子 swap（预览仍在后台预取时
-      // tryFullFallbackSwap 早退，不会提前撤下旧预览）。
-      if (!isSwappedForCurrentEpoch(path)) {
-        tryFullFallbackSwap();
-      } else if (!previewSrcRef.current) {
-        // #3271：原图层显示（无预览）切图后新原图已 load → 新画面就绪，按绘制宽限
-        // 撤下。预览层为目标时原图 load 不撤（新预览仍在加载，交接层需撑住）。
-        scheduleOutgoingClear("full-load");
-      }
-    },
+    setFullReady(true);
+    setLoadedSrc(img.currentSrc);
+    setImgLoading(false);
+    appendSwitchLog({
+      ev: "full-load",
+      ms: Math.round(performance.now() - switchStartRef.current),
+      nw: img.naturalWidth,
+      nh: img.naturalHeight,
+    });
+    // #3244：预览确定不可用时，原图 load 触发原子 swap（预览仍在后台预取时
+    // tryFullFallbackSwap 早退，不会提前撤下旧预览）。
+    if (!isSwappedForCurrentEpoch(path)) {
+      tryFullFallbackSwap();
+    } else if (!previewSrcRef.current) {
+      // #3271：原图层显示（无预览）切图后新原图已 load → 新画面就绪，按绘制宽限
+      // 撤下。预览层为目标时原图 load 不撤（新预览仍在加载，交接层需撑住）。
+      scheduleOutgoingClear("full-load");
+    }
+  },
     [
       path,
       fullNonce,
@@ -3728,9 +3716,7 @@ function ImageViewer({
         blankProbeLastRef.current = now;
         const layer = el.closest(".image-keepalive-layer");
         const scrollEl = document.querySelector(".content-scroll");
-        const layerRect = layer
-          ? rectPlain(layer.getBoundingClientRect())
-          : null;
+        const layerRect = layer ? rectPlain(layer.getBoundingClientRect()) : null;
         const viewerRect = rectPlain(el.getBoundingClientRect());
         const line = JSON.stringify({
           t: now,
@@ -4012,8 +3998,7 @@ function ImageViewer({
                 left: 0,
                 top: 0,
                 width: contentSize.width > 0 ? contentSize.width : baseWidth,
-                height:
-                  contentSize.height > 0 ? contentSize.height : baseHeight,
+                height: contentSize.height > 0 ? contentSize.height : baseHeight,
                 transformOrigin: "0 0",
                 // #3271：translate 承载 fits 锚定与 flex 居中布局的差值。
                 transform: `translate(${contentOffset.x}px, ${contentOffset.y}px) scale(${scale})`,
@@ -4035,8 +4020,7 @@ function ImageViewer({
                     width: "100%",
                     height: "100%",
                     objectFit: "contain",
-                    transform:
-                      rotation !== 0 ? `rotate(${rotation}deg)` : undefined,
+                    transform: rotation !== 0 ? `rotate(${rotation}deg)` : undefined,
                     transformOrigin: "center",
                     pointerEvents: "none",
                     userSelect: "none",
@@ -4061,8 +4045,7 @@ function ImageViewer({
                   height: "100%",
                   objectFit: "contain",
                   // #3248：rotation=0 时不写 rotate()，避免常驻合成层（叠影来源）。
-                  transform:
-                    rotation !== 0 ? `rotate(${rotation}deg)` : undefined,
+                  transform: rotation !== 0 ? `rotate(${rotation}deg)` : undefined,
                   transformOrigin: "center",
                   zIndex: 1,
                   visibility: fullVisible ? "visible" : "hidden",
@@ -4118,8 +4101,7 @@ function ImageViewer({
                     width: "100%",
                     height: "100%",
                     objectFit: "contain",
-                    transform:
-                      rotation !== 0 ? `rotate(${rotation}deg)` : undefined,
+                    transform: rotation !== 0 ? `rotate(${rotation}deg)` : undefined,
                     transformOrigin: "center",
                     pointerEvents: "none",
                     userSelect: "none",
