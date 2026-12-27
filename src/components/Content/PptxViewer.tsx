@@ -20,6 +20,12 @@ import {
   type PptxRenderNode,
 } from "../../lib/pptxRenderTree";
 import { presetGeometrySvgPath } from "../../lib/pptxGeom";
+import {
+  marqueeHits,
+  rangeSelection,
+  singleSelection,
+  toggleSelection,
+} from "../../lib/pptxSelection";
 
 /**
  * pptx 只读查看（format-readonly-xlsx-pptx task4）。
@@ -259,6 +265,12 @@ export interface PptxSlide {
   shapes?: PptxShape[];
   animations?: PptxAnimationStep[] | null;
   diagnostics?: PptxDiagnostic[];
+}
+
+/** 分区（`p14:sectionLst`）：名称 + 0-based 页序号（Rust `read_pptx_sections`）。 */
+export interface PptxSection {
+  name: string;
+  slideIndices: number[];
 }
 
 /** 诊断 kind → 占位卡类型名（未知 token 原样显示）。 */
@@ -2506,11 +2518,30 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
   const [hifiAvailable, setHifiAvailable] = useState<string | null>(null);
   const [hifiLoading, setHifiLoading] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [sorter, setSorter] = useState(false);
+  const [sections, setSections] = useState<PptxSection[]>([]);
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [selAnchor, setSelAnchor] = useState<number | null>(null);
   const pendingScrollRef = useRef<number | null>(null);
   const locateTimerRef = useRef<number | null>(null);
   const slideRefs = useRef<Map<number, HTMLElement>>(new Map());
   const thumbRailRef = useRef<HTMLElement | null>(null);
   const thumbRefs = useRef<Map<number, HTMLElement>>(new Map());
+  const sorterRef = useRef<HTMLDivElement | null>(null);
+  const marqueeRef = useRef<{
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    active: boolean;
+    suppressClick: boolean;
+  } | null>(null);
+  const [marquee, setMarquee] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const fullscreenGuardRef = useRef<ReturnType<
     typeof createWindowFullscreenGuard
   > | null>(null);
@@ -2524,6 +2555,10 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
       setLoaded(false);
       setError(null);
       setPresenting(false);
+      setSorter(false);
+      setSections([]);
+      setSelected(new Set());
+      setSelAnchor(null);
       return;
     }
     if (!isTauriEnv()) {
@@ -2535,6 +2570,10 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     setActiveIndex(0);
     setPresenting(false);
     setMediaNotice(null);
+    setSorter(false);
+    setSections([]);
+    setSelected(new Set());
+    setSelAnchor(null);
     slideRefs.current.clear();
     const cached = pptxSlideCache.get(filePath);
     if (cached) {
@@ -2579,8 +2618,37 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     };
   }, [filePath, slides.length]);
 
+  // 幻灯片浏览分区：读取完成后单独拉取（read_pptx_sections 失败 / 无分区降级为空）。
+  useEffect(() => {
+    if (!filePath || slides.length === 0) {
+      setSections([]);
+      return;
+    }
+    let cancelled = false;
+    invoke<PptxSection[]>("read_pptx_sections", { path: filePath })
+      .then((result) => {
+        if (cancelled) return;
+        // 形状校验：mock / 旧后端可能把幻灯片数组回给任何命令，逐条过滤。
+        const valid = (Array.isArray(result) ? result : []).filter(
+          (s): s is PptxSection =>
+            !!s &&
+            typeof s.name === "string" &&
+            Array.isArray(s.slideIndices),
+        );
+        setSections(valid);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSections([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath, slides.length]);
+
   // 翻页滚动放到 activeIndex 提交后的 effect：在 click 同步阶段触发
   // scrollIntoView 会被紧随其后的 React 重渲染打断，最后一页经常滚不到顶。
+  // 依赖含 sorter：退出浏览视图时正文页流重新挂载，需要再滚一次定位。
   useEffect(() => {
     const target = pendingScrollRef.current;
     if (target == null) return;
@@ -2589,7 +2657,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     if (node && typeof node.scrollIntoView === "function") {
       node.scrollIntoView({ block: "start", behavior: "smooth" });
     }
-  }, [activeIndex]);
+  }, [activeIndex, sorter]);
 
   const goToSlide = useCallback(
     (next: number) => {
@@ -2614,6 +2682,177 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     },
     [slides.length],
   );
+
+  // ── 幻灯片浏览（pptx-pages-view 1.2 / D2·D4）─────────────────
+  // 选中集与当前页解耦：selected 只描述选中页；anchor 只服务 Shift 区间。
+  // 页网格内点击不滚动阅读列表（设计 D4）；双击才回阅读视图并定位。
+
+  const sorterGroups = useMemo(() => {
+    const total = slides.length;
+    if (total === 0) return [] as { name: string; indices: number[] }[];
+    const seen = new Set<number>();
+    const groups: { name: string; indices: number[] }[] = [];
+    for (const section of sections) {
+      const indices: number[] = [];
+      for (const raw of section.slideIndices) {
+        const i = Number(raw);
+        if (!Number.isInteger(i) || i < 0 || i >= total) continue;
+        if (seen.has(i)) continue;
+        seen.add(i);
+        indices.push(i);
+      }
+      if (indices.length > 0) groups.push({ name: section.name, indices });
+    }
+    const rest: number[] = [];
+    for (let i = 0; i < total; i += 1) {
+      if (!seen.has(i)) rest.push(i);
+    }
+    if (rest.length > 0) groups.push({ name: "", indices: rest });
+    return groups;
+  }, [sections, slides.length]);
+
+  const onSorterItemClick = useCallback(
+    (index: number, e: React.MouseEvent) => {
+      if (e.metaKey || e.ctrlKey) {
+        setSelected((prev) => toggleSelection(prev, index));
+        return;
+      }
+      if (e.shiftKey) {
+        const anchor = selAnchor ?? activeIndex;
+        setSelected(rangeSelection(anchor, index));
+        return;
+      }
+      setSelected(singleSelection(index));
+      setSelAnchor(index);
+      selectSlide(index);
+    },
+    [activeIndex, selAnchor, selectSlide],
+  );
+
+  const onSorterItemDoubleClick = useCallback(
+    (index: number) => {
+      setSelected(new Set());
+      setSelAnchor(null);
+      setSorter(false);
+      goToSlide(index);
+    },
+    [goToSlide],
+  );
+
+  // 空白拖拽圈选：pointerdown 在空白处起拖，>3px 显示矩形；pointerup 计算
+  // 相交页。用 ref 存监听回调，避免闭包捕获旧 state。
+  useEffect(() => {
+    if (!sorter) return;
+    const root = sorterRef.current;
+    if (!root) return;
+
+    const itemsWithRect = () =>
+      Array.from(
+        root.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-sorter-item"]',
+        ),
+      ).map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          index: Number(el.dataset.slideIndex),
+          left: r.left,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+        };
+      });
+
+    const onMove = (e: PointerEvent) => {
+      const m = marqueeRef.current;
+      if (!m || !m.active) return;
+      const x = e.clientX;
+      const y = e.clientY;
+      m.x = x;
+      m.y = y;
+      if (Math.hypot(x - m.startX, y - m.startY) <= 3) return;
+      m.suppressClick = true;
+      setMarquee({
+        left: Math.min(m.startX, x),
+        top: Math.min(m.startY, y),
+        width: Math.abs(x - m.startX),
+        height: Math.abs(y - m.startY),
+      });
+    };
+
+    const onUp = (e: PointerEvent) => {
+      const m = marqueeRef.current;
+      if (!m || !m.active) return;
+      m.active = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setMarquee(null);
+      if (!m.suppressClick) return;
+      const rect = {
+        left: Math.min(m.startX, m.x),
+        top: Math.min(m.startY, m.y),
+        right: Math.max(m.startX, m.x),
+        bottom: Math.max(m.startY, m.y),
+      };
+      const hits = marqueeHits(itemsWithRect(), rect);
+      setSelected((prev) =>
+        e.metaKey || e.ctrlKey ? new Set([...prev, ...hits]) : hits,
+      );
+      const smallest = hits.size > 0 ? Math.min(...hits) : null;
+      setSelAnchor(smallest);
+    };
+
+    const onCancel = () => {
+      const m = marqueeRef.current;
+      if (!m) return;
+      m.active = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setMarquee(null);
+    };
+
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-testid="pptx-sorter-item"]')) return;
+      marqueeRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        x: e.clientX,
+        y: e.clientY,
+        active: true,
+        suppressClick: false,
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+    };
+
+    const onBlankClick = (e: MouseEvent) => {
+      const m = marqueeRef.current;
+      if (m?.suppressClick) {
+        m.suppressClick = false;
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-testid="pptx-sorter-item"]')) return;
+      setSelected(new Set());
+      setSelAnchor(null);
+    };
+
+    root.addEventListener("pointerdown", onDown);
+    root.addEventListener("click", onBlankClick);
+    return () => {
+      root.removeEventListener("pointerdown", onDown);
+      root.removeEventListener("click", onBlankClick);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      marqueeRef.current = null;
+      setMarquee(null);
+    };
+  }, [sorter]);
 
   // 缩略图 rail 自动滚动：activeIndex / showThumbs 变化时，把当前选中的缩略图
   // 滚进 rail 可见区（nearest 语义，已可见则不动）。只改 rail 自身 scrollTop，
@@ -3012,6 +3251,15 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                 >
                   下一页 ›
                 </button>
+                <button
+                  type="button"
+                  className="viewer-toolbar-button"
+                  data-testid="pptx-sorter-toggle"
+                  aria-pressed={sorter}
+                  onClick={() => setSorter((v) => !v)}
+                >
+                  幻灯片浏览
+                </button>
                 {structuredCount > 0 ? (
                   <>
                     <button
@@ -3069,6 +3317,71 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
           loaded ? (
             <p style={{ color: "var(--viewer-ink-3)" }}>（空演示）</p>
           ) : null
+        ) : sorter ? (
+          <div
+            className="pptx-sorter"
+            data-testid="pptx-sorter"
+            ref={sorterRef}
+          >
+            {sorterGroups.map((group, gi) => (
+              <section className="pptx-sorter-group" key={gi}>
+                {group.name ? (
+                  <h3
+                    className="pptx-sorter-section-title"
+                    data-testid="pptx-sorter-section-title"
+                  >
+                    {group.name}
+                  </h3>
+                ) : null}
+                <div className="pptx-sorter-grid">
+                  {group.indices.map((i) => {
+                    const s = slides[i];
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        className={`pptx-sorter-item${i === activeIndex ? " is-active" : ""}${selected.has(i) ? " is-selected" : ""}`}
+                        data-testid="pptx-sorter-item"
+                        data-slide-index={i}
+                        aria-label={`第 ${i + 1} 页`}
+                        aria-pressed={selected.has(i)}
+                        onClick={(e) => onSorterItemClick(i, e)}
+                        onDoubleClick={() => onSorterItemDoubleClick(i)}
+                      >
+                        <span className="pptx-sorter-index">{i + 1}</span>
+                        <span className="pptx-sorter-canvas">
+                          {hasStructuredSlide(s) ? (
+                            <SlideCanvas
+                              slide={s}
+                              thumbnail
+                              imageSrcMap={imageSrcMap}
+                            />
+                          ) : (
+                            <span className="pptx-thumbnail-text">
+                              {s.title || s.blocks[0] || `${i + 1}`}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+            {marquee ? (
+              <div
+                className="pptx-marquee"
+                data-testid="pptx-marquee"
+                style={{
+                  position: "fixed",
+                  left: marquee.left,
+                  top: marquee.top,
+                  width: marquee.width,
+                  height: marquee.height,
+                }}
+              />
+            ) : null}
+          </div>
         ) : (
           <div
             className={`pptx-workbench${showThumbs && structuredCount > 0 ? " has-thumbs" : ""}`}

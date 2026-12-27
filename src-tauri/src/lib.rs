@@ -765,6 +765,7 @@ pub fn run() {
             xlsx_viewer::read_xlsx_document,
             xlsx_viewer::read_xlsx_model,
             pptx_viewer::read_pptx_document,
+            pptx_viewer::read_pptx_sections,
             pptx_viewer::resolve_pptx_media,
             pptx_viewer::resolve_pptx_image,
             pptx_viewer::resolve_pptx_embedding,

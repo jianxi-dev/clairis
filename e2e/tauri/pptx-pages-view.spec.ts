@@ -354,3 +354,263 @@ test.describe("pptx 页面宽度自适应（pptx-pages-view 1.1）", () => {
     expect(pageErrors).toEqual([]);
   });
 });
+
+// ── pptx-pages-view 1.2 幻灯片浏览视图（R-2 / A-2.1..A-2.3）──────────
+//
+// 工具条「幻灯片浏览」开关进入 WPS 式页网格：每项缩略图 + 上方页码；有分区
+// （p14:sectionLst）按分区标题分组，无分区平铺。多选四态（单击 / Ctrl 跳选 /
+// Shift 连选 / 空白拖拽圈选）+ --app-accent 选中边框；双击页回阅读视图定位。
+
+const SORTER_SLIDES = Array.from({ length: 6 }, (_, i) => ({
+  title: `第${i + 1}页`,
+  blocks: [`第${i + 1}页正文`],
+  width: SLIDE_W,
+  height: SLIDE_H,
+  background: "#FFFFFF",
+  shapes: [
+    {
+      kind: "shape",
+      x: 0,
+      y: 0,
+      w: 6_000_000,
+      h: 800_000,
+      paragraphs: [{ runs: [{ text: `第${i + 1}页`, size: 28 }] }],
+    },
+  ],
+}));
+
+const SORTER_SECTIONS = [
+  { name: "第一部分", slideIndices: [0, 1, 2] },
+  { name: "第二部分", slideIndices: [3, 4, 5] },
+];
+
+async function bootSorter(
+  page: Page,
+  sections?: { name: string; slideIndices: number[] }[],
+): Promise<void> {
+  fs.mkdirSync(".artifacts/3305", { recursive: true });
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_pptx_slides__ = ${JSON.stringify(SORTER_SLIDES)};`,
+  });
+  await page.addInitScript({
+    content: `window.__biaoyue_pptx_sections__ = ${JSON.stringify(sections ?? [])};`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/pptx-sorter.pptx");
+  await expect(page.getByTestId("pptx-viewer-content")).toHaveCount(1);
+  await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(6);
+}
+
+test.describe("pptx 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
+  test("幻灯片浏览页网格与分区", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page, SORTER_SECTIONS);
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(1);
+    await expect(page.getByTestId("pptx-sorter-item")).toHaveCount(6);
+    await expect(
+      page.getByTestId("pptx-sorter-item").locator(".pptx-sorter-index"),
+    ).toHaveText(["1", "2", "3", "4", "5", "6"]);
+    await expect(page.getByTestId("pptx-sorter-section-title")).toHaveText([
+      "第一部分",
+      "第二部分",
+    ]);
+    await page.screenshot({ path: ".artifacts/3305/sorter-sections.png" });
+    console.log(
+      "PROBE_3305 sorter-sections " +
+        JSON.stringify(
+          await page.evaluate(() => ({
+            items: document.querySelectorAll('[data-testid="pptx-sorter-item"]')
+              .length,
+            sectionTitles: Array.from(
+              document.querySelectorAll(
+                '[data-testid="pptx-sorter-section-title"]',
+              ),
+            ).map((el) => el.textContent),
+            indices: Array.from(
+              document.querySelectorAll(".pptx-sorter-index"),
+            ).map((el) => el.textContent),
+          })),
+        ),
+    );
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(0);
+  });
+
+  test("无分区平铺：无分区标题、6 页平铺", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter-item")).toHaveCount(6);
+    await expect(page.getByTestId("pptx-sorter-section-title")).toHaveCount(0);
+    await page.screenshot({ path: ".artifacts/3305/sorter-flat.png" });
+    console.log(
+      "PROBE_3305 sorter-flat " +
+        JSON.stringify(
+          await page.evaluate(() => ({
+            items: document.querySelectorAll('[data-testid="pptx-sorter-item"]')
+              .length,
+            sectionTitles: document.querySelectorAll(
+              '[data-testid="pptx-sorter-section-title"]',
+            ).length,
+          })),
+        ),
+    );
+  });
+
+  test("多选四态与选中边框", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    const items = page.getByTestId("pptx-sorter-item");
+    await expect(items).toHaveCount(6);
+
+    await items.nth(1).click();
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(1);
+
+    await items.nth(3).click({ modifiers: ["ControlOrMeta"] });
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(2);
+
+    await items.nth(5).click({ modifiers: ["Shift"] });
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(5);
+    await expect(
+      page.locator(
+        '[data-testid="pptx-sorter-item"][data-slide-index="0"].is-selected',
+      ),
+    ).toHaveCount(0);
+    for (const i of [1, 2, 3, 4, 5]) {
+      await expect(
+        page.locator(
+          `[data-testid="pptx-sorter-item"][data-slide-index="${i}"].is-selected`,
+        ),
+      ).toHaveCount(1);
+    }
+
+    // 选中边框：outline 0.125rem 实线 + --app-accent 色。
+    const style = await page
+      .locator(
+        '[data-testid="pptx-sorter-item"][data-slide-index="2"].is-selected',
+      )
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const probe = document.createElement("span");
+        probe.style.color = "var(--app-accent)";
+        document.body.appendChild(probe);
+        const accent = getComputedStyle(probe).color;
+        probe.remove();
+        return {
+          outlineStyle: cs.outlineStyle,
+          outlineWidth: cs.outlineWidth,
+          outlineColor: cs.outlineColor,
+          accent,
+        };
+      });
+    expect(style.outlineStyle).toBe("solid");
+    expect(style.outlineWidth).toBe("2px");
+    expect(style.outlineColor).toBe(style.accent);
+    await page.screenshot({ path: ".artifacts/3305/sorter-multiselect.png" });
+    console.log(
+      "PROBE_3305 sorter-multiselect " +
+        JSON.stringify({
+          selected: await page
+            .locator('[data-testid="pptx-sorter-item"].is-selected')
+            .evaluateAll((els) =>
+              els.map((el) => Number((el as HTMLElement).dataset.slideIndex)),
+            ),
+          style,
+        }),
+    );
+
+    // 空白拖拽圈选：从第 2、3 项之间拖到第 5、6 项之间 → 命中第 3、4、5 项。
+    const rects = await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('[data-testid="pptx-sorter-item"]'),
+      ).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      }),
+    );
+    const y = (rects[0].top + rects[0].bottom) / 2;
+    const x1 = (rects[1].right + rects[2].left) / 2;
+    const x2 = (rects[4].right + rects[5].left) / 2;
+    await page.mouse.move(x1, y);
+    await page.mouse.down();
+    await page.mouse.move(x1 + (x2 - x1) / 2, y, { steps: 4 });
+    await page.mouse.move(x2, y, { steps: 4 });
+    await expect(page.getByTestId("pptx-marquee")).toHaveCount(1);
+    await page.mouse.up();
+    await expect(page.getByTestId("pptx-marquee")).toHaveCount(0);
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(3);
+    for (const i of [2, 3, 4]) {
+      await expect(
+        page.locator(
+          `[data-testid="pptx-sorter-item"][data-slide-index="${i}"].is-selected`,
+        ),
+      ).toHaveCount(1);
+    }
+
+    // 点空白清除选中。
+    const blank = await page.evaluate(() => {
+      const sorter = document.querySelector(
+        '[data-testid="pptx-sorter"]',
+      ) as HTMLElement;
+      const r = sorter.getBoundingClientRect();
+      return { x: r.left + 8, y: r.bottom - 8 };
+    });
+    await page.mouse.click(blank.x, blank.y);
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(0);
+  });
+
+  test("双击页回到阅读视图定位", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter-item")).toHaveCount(6);
+    await page.getByTestId("pptx-sorter-item").nth(2).dblclick();
+
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(0);
+    await expect(page.locator('[data-slide-active="true"]')).toHaveCount(1);
+    await expect(page.locator('[data-slide-active="true"]')).toHaveAttribute(
+      "data-slide-index",
+      "2",
+    );
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText(
+      "第 3 / 6 页",
+    );
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(0);
+    await page.screenshot({
+      path: ".artifacts/3305/sorter-return-reading.png",
+    });
+    console.log(
+      "PROBE_3305 sorter-return-reading " +
+        JSON.stringify({
+          sorterNodes: await page.getByTestId("pptx-sorter").count(),
+          activeIndex: await page
+            .locator('[data-slide-active="true"]')
+            .getAttribute("data-slide-index"),
+          slideIndexText: await page
+            .getByTestId("pptx-slide-index")
+            .innerText(),
+        }),
+    );
+  });
+});

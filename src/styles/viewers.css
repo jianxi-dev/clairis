@@ -1937,6 +1937,108 @@ html.warm .excalidraw {
   line-height: 1.25;
 }
 
+/* 幻灯片浏览（pptx-pages-view 1.2）：WPS 式页网格 + 分区标题 + 多选选中框。
+ * 数值见 docs/design/system/decisions.md「pptx 幻灯片浏览网格列宽」。 */
+.pptx-sorter {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 1rem 1rem 1.25rem;
+  user-select: none;
+}
+
+.pptx-sorter-group + .pptx-sorter-group {
+  margin-top: 1.5rem;
+}
+
+.pptx-sorter-section-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--viewer-ink-2);
+}
+
+.pptx-sorter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11.25rem, 1fr));
+  gap: 1rem;
+}
+
+.pptx-sorter-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  padding: 0.25rem;
+  border: 0.0625rem solid transparent;
+  border-radius: var(--viewer-radius);
+  background: transparent;
+  color: var(--viewer-ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pptx-sorter-item:hover {
+  background: var(--viewer-sunken);
+}
+
+.pptx-sorter-item.is-active {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+
+.pptx-sorter-item.is-active .pptx-sorter-index {
+  color: var(--app-accent);
+  font-weight: 650;
+}
+
+.pptx-sorter-item.is-selected {
+  outline: 0.125rem solid var(--app-accent);
+  outline-offset: 0.125rem;
+}
+
+.pptx-sorter-index {
+  flex: 0 0 auto;
+  min-width: 1.1em;
+  text-align: center;
+  padding-top: 0.1rem;
+  color: var(--viewer-ink-3);
+  font-size: 0.72em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pptx-sorter-item.is-selected .pptx-sorter-index {
+  color: var(--app-accent);
+  font-weight: 650;
+}
+
+.pptx-sorter-canvas {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  border: 0.0625rem solid var(--viewer-line);
+  border-radius: 0.25rem;
+  background: #ffffff;
+  pointer-events: none;
+}
+
+.pptx-sorter-canvas .pptx-thumb-slide {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.pptx-marquee {
+  position: fixed;
+  z-index: 20;
+  border: 0.0625rem solid var(--app-accent);
+  background: color-mix(in srgb, var(--app-accent) 12%, transparent);
+  pointer-events: none;
+}
+
 .pptx-presentation {
   position: fixed;
   inset: 0;
