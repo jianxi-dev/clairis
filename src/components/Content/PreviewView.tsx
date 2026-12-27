@@ -1211,6 +1211,30 @@ function appendZoomLog(line: Record<string, unknown>): void {
  * #3269 切图探针追加：与 appendZoomLog 同构（0ms 批量、环形裁剪、错误全吞），
  * 独立路径 /tmp/biaoyue-switch.log 与独立 600 行窗口。
  */
+/** #3271：探针安全的 DOMRect 序列化——jsdom 的 getBoundingClientRect 结果无
+ * toJSON（vitest 下直接调用会未捕获异常），统一转普通对象。 */
+function rectPlain(r: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}): Record<string, number> {
+  return {
+    x: r.x,
+    y: r.y,
+    width: r.width,
+    height: r.height,
+    top: r.top,
+    right: r.right,
+    bottom: r.bottom,
+    left: r.left,
+  };
+}
+
 function appendSwitchLog(line: Record<string, unknown>): void {
   if (!import.meta.env.DEV) return;
   switchLogState.buf.push(JSON.stringify({ t: Date.now(), ...line }));
@@ -1944,7 +1968,7 @@ function ImageViewer({
         path,
         scale: scaleRef.current,
         naturalSize: naturalSizeRef.current,
-        wrapperRect: box.getBoundingClientRect().toJSON(),
+        wrapperRect: rectPlain(box.getBoundingClientRect()),
         visible: {
           full: vis('[data-testid="image-preview-img"]'),
           preview: vis('[data-testid="image-preview-lowres"]'),
@@ -2437,9 +2461,9 @@ function ImageViewer({
           contentOffset: { x: Math.round(ox), y: Math.round(oy) },
           scrollLeft: stage.scrollLeft,
           scrollTop: stage.scrollTop,
-          boxRect: box.getBoundingClientRect().toJSON(),
-          contentRect: content?.getBoundingClientRect().toJSON() ?? null,
-          stageRect: stage.getBoundingClientRect().toJSON(),
+          boxRect: rectPlain(box.getBoundingClientRect()),
+          contentRect: content ? rectPlain(content.getBoundingClientRect()) : null,
+          stageRect: rectPlain(stage.getBoundingClientRect()),
           offsetLeft: box.offsetLeft,
           offsetTop: box.offsetTop,
           sizerW: box.offsetWidth,
@@ -2458,7 +2482,7 @@ function ImageViewer({
               transform: c.style.transform,
               ox: Math.round(contentOffsetRef.current.x),
               oy: Math.round(contentOffsetRef.current.y),
-              contentRect: c.getBoundingClientRect().toJSON(),
+              contentRect: rectPlain(c.getBoundingClientRect()),
               scrollLeft: st.scrollLeft,
               scrollTop: st.scrollTop,
               scale: scaleRef.current,
@@ -2859,8 +2883,8 @@ function ImageViewer({
           // 布局盒的相对关系，单看 transform 无法区分是锚点错还是重排抖。
           pointer: { cx, cy },
           dpr: window.devicePixelRatio,
-          stageRect: stageRect.toJSON(),
-          contentRect: content.getBoundingClientRect().toJSON(),
+          stageRect: rectPlain(stageRect),
+          contentRect: rectPlain(content.getBoundingClientRect()),
           geo: {
             imgW: session.geo.imgW,
             imgH: session.geo.imgH,
@@ -2949,7 +2973,7 @@ function ImageViewer({
                 scrollTop: target.scrollTop,
               },
               // 强制布局读（getBoundingClientRect）——仅 DEV 探针，接受这次 reflow。
-              contentRect: content?.getBoundingClientRect().toJSON() ?? null,
+              contentRect: content ? rectPlain(content.getBoundingClientRect()) : null,
               tRel: Math.round(now - s.startPerf),
               events: s.events,
               lastPointer: s.lastPointer,
@@ -3111,7 +3135,7 @@ function ImageViewer({
               scrollLeft: target.scrollLeft,
               scrollTop: target.scrollTop,
             },
-            contentRect: content.getBoundingClientRect().toJSON(),
+            contentRect: rectPlain(content.getBoundingClientRect()),
             tRel: Math.round(now - gestureStartPerfRef.current),
           });
         }
@@ -3608,8 +3632,8 @@ function ImageViewer({
         blankProbeLastRef.current = now;
         const layer = el.closest(".image-keepalive-layer");
         const scrollEl = document.querySelector(".content-scroll");
-        const layerRect = layer ? layer.getBoundingClientRect().toJSON() : null;
-        const viewerRect = el.getBoundingClientRect().toJSON();
+        const layerRect = layer ? rectPlain(layer.getBoundingClientRect()) : null;
+        const viewerRect = rectPlain(el.getBoundingClientRect());
         const line = JSON.stringify({
           t: now,
           path,
