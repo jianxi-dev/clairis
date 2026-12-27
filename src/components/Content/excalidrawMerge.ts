@@ -23,6 +23,16 @@ const SERIALIZED_WINS = [
 ] as const;
 
 /**
+ * 官方 `initialData` 的引擎提示键，不是场景数据，不写盘。
+ *
+ * `scrollToContent` 由 `ignoreStoredViewport`（excalidraw-editor-3 1.2 / D2）
+ * 注入，用来让官方 restore 按内容居中；它会随 `initialData` 一起成为保存
+ * merge 底（`ExcalidrawCanvas` 的 `originalScene` 快照），若照原样保留就会
+ * 漏进用户文件。这里在合并底中剔除，用户自定义的未知顶层字段仍照常保留。
+ */
+const INITIAL_DATA_HINT_KEYS = ["scrollToContent"] as const;
+
+/**
  * 把编辑态序列化结果合并回原始 `.excalidraw` JSON，返回可写盘的 JSON 字符串。
  *
  * `originalObj` 为进入编辑前解析好的原始对象（只读，不被修改）；
@@ -44,6 +54,9 @@ export function mergeExcalidrawSavedScene(
   }
 
   const merged: Record<string, unknown> = { ...original };
+  for (const key of INITIAL_DATA_HINT_KEYS) {
+    delete merged[key];
+  }
   for (const key of SERIALIZED_WINS) {
     if (key in serialized) {
       merged[key] = serialized[key];

@@ -55,6 +55,18 @@ describe("mergeExcalidrawSavedScene", () => {
     expect(out.customTop).toEqual({ x: 1 });
   });
 
+  it("剔除引擎提示键 scrollToContent（1.2 注入，不写盘）", () => {
+    const out = JSON.parse(
+      mergeExcalidrawSavedScene(
+        { ...ORIGINAL, scrollToContent: true },
+        serializedJson(),
+      ),
+    ) as Record<string, unknown>;
+    expect("scrollToContent" in out).toBe(false);
+    // 用户自定义未知字段仍保留。
+    expect(out.customTop).toEqual({ x: 1 });
+  });
+
   it("序列化的 elements / appState / files / type / version 胜出", () => {
     const out = JSON.parse(
       mergeExcalidrawSavedScene(ORIGINAL, serializedJson()),
