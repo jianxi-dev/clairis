@@ -1313,6 +1313,12 @@
   cursor: pointer;
 }
 
+/* 保存按钮在「保存」/「保存中…」两态间文案长度不同：固定最小宽度，
+   避免进入保存中时按钮盒宽变化、向左拉长回弹（1.8 / A-8.1）。 */
+.excalidraw-editor-save {
+  min-width: 5.5rem;
+}
+
 .excalidraw-editor-exit:hover,
 .excalidraw-editor-cancel:hover,
 .excalidraw-editor-save:hover {
