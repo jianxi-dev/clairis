@@ -1897,6 +1897,17 @@ html.warm .excalidraw {
   background: var(--app-accent-soft);
 }
 
+/* 缩略图多选（pptx-pages-view 1.3）：选中态描边与 sorter 项一致（D4）。 */
+.pptx-thumbnail.is-selected {
+  outline: 0.125rem solid var(--app-accent);
+  outline-offset: 0.125rem;
+}
+
+.pptx-thumbnail.is-selected .pptx-thumbnail-index {
+  color: var(--app-accent);
+  font-weight: 650;
+}
+
 .pptx-thumbnail-canvas {
   display: block;
   flex: 1 1 auto;

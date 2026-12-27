@@ -576,7 +576,215 @@ test.describe("pptx 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
       page.locator('[data-testid="pptx-sorter-item"].is-selected'),
     ).toHaveCount(0);
   });
+});
 
+// ── pptx-pages-view 1.3 缩略图多选（R-3 / A-3.1）────────────────────
+//
+// 缩略图 rail 与幻灯片浏览共用同一 selected / selAnchor 模型：单击=单选+切页
+// （保留既有 goToSlide 语义）；Ctrl/⌘ 跳选、Shift 连选只改选中集，不切页不滚动；
+// 空白拖拽圈选、点空白清除；选中描边与 sorter 项一致（--app-accent）。
+
+test.describe("pptx 缩略图多选（pptx-pages-view 1.3）", () => {
+  test("缩略图多选与共享选中集", async ({ page }) => {
+    fs.mkdirSync(".artifacts/3306", { recursive: true });
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    const thumbs = page.getByTestId("pptx-thumbnail");
+    await expect(thumbs).toHaveCount(6);
+    const activeIndex = () =>
+      page
+        .locator('[data-slide-active="true"]')
+        .getAttribute("data-slide-index");
+    const selectedIdx = () =>
+      page
+        .locator('[data-testid="pptx-thumbnail"].is-selected')
+        .evaluateAll((els) =>
+          els.map((el) => Number((el as HTMLElement).dataset.slideIndex)),
+        );
+    const scrollTop = () =>
+      page.evaluate(
+        () => (document.querySelector(".pptx-slides") as HTMLElement).scrollTop,
+      );
+
+    // 单击第 2 页 → 单选 + 切页。
+    await thumbs.nth(1).click();
+    await expect(
+      page.locator('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveCount(1);
+    expect(await activeIndex()).toBe("1");
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText(
+      "第 2 / 6 页",
+    );
+    // 单击走既有 goToSlide 平滑滚动，等它稳定后再取基线。
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: ".artifacts/3306/thumbs-single.png" });
+    console.log(
+      "PROBE_3306 thumbs-single " +
+        JSON.stringify({
+          selected: await selectedIdx(),
+          activeIndex: await activeIndex(),
+          slideIndexText: await page
+            .getByTestId("pptx-slide-index")
+            .innerText(),
+        }),
+    );
+    const before = await scrollTop();
+
+    // Ctrl 第 4 页 → 两项；当前页与滚动位置不变。
+    await thumbs.nth(3).click({ modifiers: ["ControlOrMeta"] });
+    await expect(
+      page.locator('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveCount(2);
+    expect(await activeIndex()).toBe("1");
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText(
+      "第 2 / 6 页",
+    );
+    expect(Math.abs((await scrollTop()) - before)).toBeLessThanOrEqual(1);
+
+    // Shift 第 6 页 → 2..6 共 5 项；当前页与滚动位置仍不变。
+    await thumbs.nth(5).click({ modifiers: ["Shift"] });
+    await expect(
+      page.locator('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveCount(5);
+    expect(await selectedIdx()).toEqual([1, 2, 3, 4, 5]);
+    expect(await activeIndex()).toBe("1");
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText(
+      "第 2 / 6 页",
+    );
+    expect(Math.abs((await scrollTop()) - before)).toBeLessThanOrEqual(1);
+
+    // 选中描边：0.125rem 实线 + --app-accent 色。
+    const style = await page
+      .locator(
+        '[data-testid="pptx-thumbnail"][data-slide-index="2"].is-selected',
+      )
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const probe = document.createElement("span");
+        probe.style.color = "var(--app-accent)";
+        document.body.appendChild(probe);
+        const accent = getComputedStyle(probe).color;
+        probe.remove();
+        return {
+          outlineStyle: cs.outlineStyle,
+          outlineWidth: cs.outlineWidth,
+          outlineColor: cs.outlineColor,
+          accent,
+        };
+      });
+    expect(style.outlineStyle).toBe("solid");
+    expect(style.outlineWidth).toBe("2px");
+    expect(style.outlineColor).toBe(style.accent);
+
+    // 切到幻灯片浏览：同一选中集（5 项，序号 1..5）。
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(5);
+    expect(
+      await page
+        .locator('[data-testid="pptx-sorter-item"].is-selected')
+        .evaluateAll((els) =>
+          els.map((el) => Number((el as HTMLElement).dataset.slideIndex)),
+        ),
+    ).toEqual([1, 2, 3, 4, 5]);
+    await page.screenshot({ path: ".artifacts/3306/thumbs-shared-sorter.png" });
+    console.log(
+      "PROBE_3306 thumbs-shared-sorter " +
+        JSON.stringify({
+          selected: await page
+            .locator('[data-testid="pptx-sorter-item"].is-selected')
+            .evaluateAll((els) =>
+              els.map((el) => Number((el as HTMLElement).dataset.slideIndex)),
+            ),
+        }),
+    );
+    // 切回缩略图：选中集仍在。
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(
+      page.locator('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveCount(5);
+
+    await page.screenshot({ path: ".artifacts/3306/thumbs-multiselect.png" });
+    console.log(
+      "PROBE_3306 thumbs-multiselect " +
+        JSON.stringify({ selected: await selectedIdx(), style }),
+    );
+  });
+
+  test("缩略图栏拖拽圈选 + 空白点击清除", async ({ page }) => {
+    fs.mkdirSync(".artifacts/3306", { recursive: true });
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    const thumbs = page.getByTestId("pptx-thumbnail");
+    await expect(thumbs).toHaveCount(6);
+    const activeIndex = () =>
+      page
+        .locator('[data-slide-active="true"]')
+        .getAttribute("data-slide-index");
+    const selectedIdx = () =>
+      page
+        .locator('[data-testid="pptx-thumbnail"].is-selected')
+        .evaluateAll((els) =>
+          els.map((el) => Number((el as HTMLElement).dataset.slideIndex)),
+        );
+    const scrollTop = () =>
+      page.evaluate(
+        () => (document.querySelector(".pptx-slides") as HTMLElement).scrollTop,
+      );
+    const before = await scrollTop();
+
+    // 从第 1、2 项之间的空白拖到第 4、5 项之间的空白 → 命中第 2、3、4 项。
+    const rects = await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('[data-testid="pptx-thumbnail"]'),
+      ).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      }),
+    );
+    const x = rects[0].left + 12;
+    const y1 = (rects[0].bottom + rects[1].top) / 2;
+    const y2 = (rects[3].bottom + rects[4].top) / 2;
+    await page.mouse.move(x, y1);
+    await page.mouse.down();
+    await page.mouse.move(x, (y1 + y2) / 2, { steps: 4 });
+    await expect(page.getByTestId("pptx-marquee")).toHaveCount(1);
+    await page.mouse.move(x, y2, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.getByTestId("pptx-marquee")).toHaveCount(0);
+
+    expect(await selectedIdx()).toEqual([1, 2, 3]);
+    expect(await activeIndex()).toBe("0");
+    expect(Math.abs((await scrollTop()) - before)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: ".artifacts/3306/thumbs-marquee.png" });
+    console.log(
+      "PROBE_3306 thumbs-marquee " +
+        JSON.stringify({
+          selected: await selectedIdx(),
+          activeIndex: await activeIndex(),
+        }),
+    );
+
+    // 点缩略图之间的空白 → 清除选中。
+    const gap = await page.evaluate(() => {
+      const els = Array.from(
+        document.querySelectorAll('[data-testid="pptx-thumbnail"]'),
+      ) as HTMLElement[];
+      const a = els[4].getBoundingClientRect();
+      const b = els[5].getBoundingClientRect();
+      return { x: a.left + a.width / 2, y: (a.bottom + b.top) / 2 };
+    });
+    await page.mouse.click(gap.x, gap.y);
+    await expect(
+      page.locator('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveCount(0);
+  });
+});
+
+test.describe("pptx 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
   test("双击页回到阅读视图定位", async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await bootSorter(page);

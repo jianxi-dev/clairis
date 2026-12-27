@@ -3134,3 +3134,133 @@ describe("PptxViewer 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
     expect(scrollIntoView).toHaveBeenCalled();
   });
 });
+
+describe("PptxViewer 缩略图多选（pptx-pages-view 1.3）", () => {
+  const THUMB_SLIDES: PptxSlide[] = Array.from({ length: 6 }, (_, i) => ({
+    title: `第${i + 1}页`,
+    blocks: [],
+    width: 12_192_000,
+    height: 6_858_000,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "shape",
+        x: 0,
+        y: 0,
+        w: 6_000_000,
+        h: 800_000,
+        paragraphs: [{ runs: [{ text: `第${i + 1}页`, size: 28 }] }],
+      },
+    ],
+  }));
+
+  const mockThumbs = () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve(THUMB_SLIDES);
+      if (cmd === "read_pptx_sections") return Promise.resolve([]);
+      return Promise.resolve(null);
+    });
+  };
+
+  it("缩略图单击=单选+切页；Ctrl/Shift 只改选中集，当前页不变", async () => {
+    mockThumbs();
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/thumbs-sel.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-thumbnail"]'),
+      ).toHaveLength(6);
+    });
+    const thumbs = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-thumbnail"]',
+        ),
+      );
+
+    // 单击第 2 页 → 单选 + 切页 + aria-pressed。
+    await act(async () => {
+      thumbs()[1].click();
+    });
+    expect(
+      container.querySelectorAll('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveLength(1);
+    expect(thumbs()[1].getAttribute("aria-pressed")).toBe("true");
+    expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 6 页");
+
+    // Ctrl 第 4 页 → 两项，当前页不变。
+    await act(async () => {
+      thumbs()[3].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      );
+    });
+    expect(
+      container.querySelectorAll('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveLength(2);
+    expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 6 页");
+
+    // Shift 第 6 页 → 2..6 共 5 项，当前页仍为第 2 页。
+    await act(async () => {
+      thumbs()[5].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, shiftKey: true }),
+      );
+    });
+    const selectedIdx = thumbs()
+      .filter((el) => el.classList.contains("is-selected"))
+      .map((el) => Number(el.dataset.slideIndex));
+    expect(selectedIdx).toEqual([1, 2, 3, 4, 5]);
+    expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 6 页");
+  });
+
+  it("缩略图与幻灯片浏览共享同一选中集", async () => {
+    mockThumbs();
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/thumbs-share.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-thumbnail"]'),
+      ).toHaveLength(6);
+    });
+    const thumbs = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-thumbnail"]',
+        ),
+      );
+    await act(async () => {
+      thumbs()[1].click();
+    });
+    await act(async () => {
+      thumbs()[3].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      );
+    });
+    expect(
+      container.querySelectorAll('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveLength(2);
+
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    const sorterSelected = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-sorter-item"].is-selected',
+        ),
+      ).map((el) => Number(el.dataset.slideIndex));
+    await waitFor(() => expect(sorterSelected()).toEqual([1, 3]));
+
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    const thumbSelected = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-thumbnail"].is-selected',
+        ),
+      ).map((el) => Number(el.dataset.slideIndex));
+    await waitFor(() => expect(thumbSelected()).toEqual([1, 3]));
+  });
+});
