@@ -1411,7 +1411,7 @@ html[data-pane-resizing] .preview-content :is(p, h1, h2, h3, h4, h5, h6),
 .preview-content .preview-embed-excalidraw-canvas {
   position: relative;
   width: 100%;
-  min-height: 70vh;
+  height: 70vh;
 }
 
 .preview-content .preview-embed-excalidraw-canvas .excalidraw {
