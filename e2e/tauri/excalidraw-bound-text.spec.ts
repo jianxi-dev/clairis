@@ -170,6 +170,45 @@ function toScreen(
   };
 }
 
+/**
+ * 读官方编辑器当前 appState（scrollX / scrollY / zoom / 画布尺寸）。
+ * 进入编辑时官方 `scrollToContent` 会按内容适配视口，文件自带的 scroll / zoom
+ * 被忽略，故坐标换算必须读实时 appState，不能用文件里的 appState。
+ */
+function readEditorAppState(page: Page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector(
+      ".excalidraw canvas.interactive",
+    ) as HTMLCanvasElement | null;
+    if (!canvas) return null;
+    const key = Object.keys(canvas).find(
+      (k) =>
+        k.startsWith("__reactFiber") || k.startsWith("__reactInternalInstance"),
+    );
+    if (!key) return null;
+    let fiber = (canvas as unknown as Record<string, unknown>)[key] as
+      | Record<string, unknown>
+      | undefined;
+    for (let i = 0; fiber && i < 80; i++) {
+      const stateNode = fiber.stateNode as
+        | Record<string, unknown>
+        | undefined;
+      const state = stateNode?.state as Record<string, unknown> | undefined;
+      if (state && typeof state.zoom === "object" && "scrollX" in state) {
+        return {
+          scrollX: state.scrollX as number,
+          scrollY: state.scrollY as number,
+          zoom: (state.zoom as { value: number }).value,
+          width: state.width as number,
+          height: state.height as number,
+        };
+      }
+      fiber = fiber.return as Record<string, unknown> | undefined;
+    }
+    return null;
+  });
+}
+
 test("真实 dazuka：双击椭圆 / 菱形后容器 100x50 不变、文字单行（A-4.1 A-4.2）", async ({
   page,
 }) => {
@@ -191,11 +230,7 @@ test("真实 dazuka：双击椭圆 / 菱形后容器 100x50 不变、文字单�
 
   const canvas = await enterEdit(page);
   const box = (await canvas.boundingBox())!;
-  const appState = sceneOf(disk).appState as {
-    scrollX: number;
-    scrollY: number;
-    zoom: { value: number };
-  };
+  const appState = (await readEditorAppState(page))!;
   const before = sceneOf((await diskText(page))!);
   const beforeEllipse = before.elements.find((e) => e.id === "hidden_start");
   const beforeDiamond = before.elements.find((e) => e.id === "hidden_decision");

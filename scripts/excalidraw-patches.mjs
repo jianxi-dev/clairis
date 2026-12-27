@@ -303,6 +303,71 @@ export function assertBoundTextReflow() {
   return { residual };
 }
 
+// ── 6.1 椭圆 / 菱形 bound-text 垂直居中（excalidraw-editor-4 1.6 / A-6.1 A-6.2）
+// 1.4 把 `Tt` / `Ar`（bound-text 最大宽高）改成矩形口径 `n - Se*2`，已放得下的
+// 文字保持单行、容器不再被撑大。但 bound text 的锚点 `Ra`（getContainerCoords）
+// 仍按椭圆 / 菱形内接矩形内缩：
+//   Ra = (e) => { let t=Se, n=Se;
+//     return e.type==="ellipse" && (t+=e.width/2*(1-Math.sqrt(2)/2),
+//                                   n+=e.height/2*(1-Math.sqrt(2)/2)),
+//            e.type==="diamond" && (t+=e.width/4, n+=e.height/4),
+//            {x:e.x+t, y:e.y+n} }
+// `R2`（computeBoundTextPosition）以 `r = Ra(e)` 为文字框左上角，再
+// `s = r.y + (o/2 - t.height/2)`（o = Ar = height-2*padding）。对 100x50 容器：
+//   椭圆锚点内缩 7.32px → 文字中心 y 比容器中心下移 7.32px；
+//   菱形锚点内缩 12.5px → 下移 12.5px。
+// 预览走存储的 text.x / text.y（居中），双击编辑触发 `R2` 重算 → 文字下移错位。
+// 修法：`Ra` 不再对椭圆 / 菱形内缩，统一用 `{x:e.x+Se, y:e.y+Se}`（与矩形一致），
+// 使文字中心 = 容器中心（偏移 0）。1.4 的 `Tt` / `Ar` 矩形口径保留：文字仍单行、
+// 容器 100x50 不变。幂等：命中即替换；`assertPatched` 校验残留 = 0。
+const BOUND_TEXT_ANCHOR_OLD =
+  "Ra=e=>{let t=Se,n=Se;return e.type===\"ellipse\"&&(t+=e.width/2*(1-Math.sqrt(2)/2),n+=e.height/2*(1-Math.sqrt(2)/2)),e.type===\"diamond\"&&(t+=e.width/4,n+=e.height/4),{x:e.x+t,y:e.y+n}}";
+const BOUND_TEXT_ANCHOR_NEW = "Ra=e=>{let t=Se,n=Se;return{x:e.x+t,y:e.y+n}}";
+// 旧锚点的特征串（用于严格断言残留 = 0）。
+const BOUND_TEXT_ANCHOR_RESIDUAL_RES = [
+  /t\+=e\.width\/2\*\(1-Math\.sqrt\(2\)\/2\),n\+=e\.height\/2\*\(1-Math\.sqrt\(2\)\/2\)/g,
+  /e\.type==="diamond"&&\(t\+=e\.width\/4,n\+=e\.height\/4\)/g,
+];
+
+/** 应用椭圆 / 菱形 bound-text 锚点补丁（幂等）。返回改写次数。 */
+export function patchBoundTextAnchor({ write = true } = {}) {
+  const exFiles = EX_DIRS.flatMap((dir) => listJsFiles(dir));
+  if (exFiles.length === 0) {
+    throw new Error(`未找到 Excalidraw 产物（dist/prod）：依赖未安装？`);
+  }
+  let rewrites = 0;
+  for (const p of exFiles) {
+    let code = readFileSync(p, "utf8");
+    if (!code.includes(BOUND_TEXT_ANCHOR_OLD)) continue;
+    code = code.replace(BOUND_TEXT_ANCHOR_OLD, BOUND_TEXT_ANCHOR_NEW);
+    rewrites += 1;
+    if (write) writeFileSync(p, code);
+  }
+  return { rewrites };
+}
+
+/** 严格断言 bound-text 锚点已改为矩形口径（残留旧内缩 = 0）。 */
+export function assertBoundTextAnchor() {
+  const exFiles = EX_DIRS.flatMap((dir) => listJsFiles(dir));
+  if (exFiles.length === 0) {
+    throw new Error(`未找到 Excalidraw 产物（dist/prod）：依赖未安装？`);
+  }
+  let residual = 0;
+  for (const p of exFiles) {
+    const code = readFileSync(p, "utf8");
+    for (const re of BOUND_TEXT_ANCHOR_RESIDUAL_RES) {
+      residual += (code.match(re) ?? []).length;
+      re.lastIndex = 0;
+    }
+  }
+  if (residual !== 0) {
+    throw new Error(
+      `椭圆 / 菱形 bound-text 锚点仍有 ${residual} 处旧内缩实现（应为 0）`,
+    );
+  }
+  return { residual };
+}
+
 // ── 6.5 字体族：系统本地字体可选（excalidraw-editor-3 1.9 / A-9.1 A-9.2）
 // 官方 0.18.1 把 Xiaolai（fontFamily=100）标 `fallback:!0`，字体选择器
 // （index.js 的 `Ry`）按 `!serverSide && !fallback` 过滤，故小赖字体不可选；
@@ -1250,6 +1315,7 @@ export function applyPatches({ write = true } = {}) {
     picaWorkerRewrites: 0,
     ibrWorkerRewrites: 0,
     boundTextReflowRewrites: 0,
+    boundTextAnchorRewrites: 0,
     zhLocalePatched: false,
     enFontCategoryPatched: false,
     fontFamilies: null,
@@ -1312,6 +1378,12 @@ export function applyPatches({ write = true } = {}) {
       code = code.replace(BOUND_TEXT_REFLOW_OLD, BOUND_TEXT_REFLOW_NEW);
       BOUND_TEXT_REFLOW_OLD.lastIndex = 0;
       report.boundTextReflowRewrites += 1;
+    }
+
+    // 椭圆 / 菱形 bound-text 锚点垂直居中（excalidraw-editor-4 1.6）。
+    if (code.includes(BOUND_TEXT_ANCHOR_OLD)) {
+      code = code.replace(BOUND_TEXT_ANCHOR_OLD, BOUND_TEXT_ANCHOR_NEW);
+      report.boundTextAnchorRewrites += 1;
     }
 
     if (write && code !== before) {
@@ -1441,6 +1513,9 @@ export function assertPatched() {
   // 椭圆 / 菱形 bound-text reflow 公式：旧实现残留 = 0（excalidraw-editor-3 1.4）。
   assertBoundTextReflow();
 
+  // 椭圆 / 菱形 bound-text 锚点：旧内缩残留 = 0（excalidraw-editor-4 1.6）。
+  assertBoundTextAnchor();
+
   // 字体族：小赖字体可选 + 本地字体桥（excalidraw-editor-3 1.9）。
   assertFontFamilies();
 
@@ -1482,6 +1557,7 @@ export function assertPatched() {
     xiaolaiMetaLocal,
     liberationMetaLocal,
     boundTextReflowResidual: 0,
+    boundTextAnchorResidual: 0,
     zhLocaleMissing: zhLocale.missing,
     fontCategoryResidual: zhLocale.fontCategoryResidual,
     enFontCategoryOk: zhLocale.enFontCategoryOk,
@@ -1500,7 +1576,9 @@ export function main(argv = process.argv.slice(2)) {
         `eval 残留 ${report.residualEvalFiles} / data-worker 残留 ${report.dataWorkerResidual} / ` +
         `blob-worker ${report.blobWorkerRefs} / Xiaolai metadata 官方 ${report.xiaolaiMetaOfficial} / ` +
         `Liberation local:!0 ${report.liberationMetaLocal} / ` +
-        `bound-text reflow 残留 ${report.boundTextReflowResidual} / zh-CN 缺失键 ${report.zhLocaleMissing} / ` +
+        `bound-text reflow 残留 ${report.boundTextReflowResidual} / ` +
+        `bound-text 锚点残留 ${report.boundTextAnchorResidual} / ` +
+        `zh-CN 缺失键 ${report.zhLocaleMissing} / ` +
         `字体分类按钮中文提示就绪（zh-CN 英文残留 ${report.fontCategoryResidual} + en 词典 ${report.enFontCategoryOk ? "就绪" : "未就绪"}） / ` +
       `本地字体桥就绪 + 选择器中文优先排序就绪 + 场景字族 CJK 分组就绪`,
     );
@@ -1514,6 +1592,7 @@ export function main(argv = process.argv.slice(2)) {
       `eval-free ${report.evalFreeApplied.length} / ` +
       `pica ${report.picaWorkerRewrites} / ibr ${report.ibrWorkerRewrites} / ` +
       `bound-text reflow ${report.boundTextReflowRewrites} / ` +
+      `bound-text 锚点 ${report.boundTextAnchorRewrites} / ` +
       `字体族 ${report.fontFamilies.xiaolaiMeta}/${report.fontFamilies.ea}/` +
       `${report.fontFamilies.bo}/${report.fontFamilies.b7}/${report.fontFamilies.localBridge}/` +
       `${report.fontFamilies.pickerItem}/${report.fontFamilies.pickerSort}/` +
