@@ -506,12 +506,14 @@ test.describe("pptx 正文页点击选中 / 缩略图联动", () => {
       };
     });
     expect(canvasStyle.boxShadow).not.toBe("none");
-    // 两层对称光晕：中性 9% 近景 + 主题 accent 26% 远景，两层 x/y 偏移均为 0。
+    // 两层对称光晕：中性 12% 近景（6px）+ 主题 accent 40% 远景（20px），两层 x/y 偏移均为 0。
     const layers = canvasStyle.boxShadow.split(/,(?![^(]*\))/);
     expect(layers).toHaveLength(2);
     expect(canvasStyle.boxShadow).toMatch(/color\(srgb/);
-    expect(canvasStyle.boxShadow).toContain("0.09");
-    expect(canvasStyle.boxShadow).toContain("0.26");
+    expect(canvasStyle.boxShadow).toContain("0.12");
+    expect(canvasStyle.boxShadow).toContain("0.4");
+    expect(canvasStyle.boxShadow).toContain("6px");
+    expect(canvasStyle.boxShadow).toContain("20px");
     for (const layer of layers) {
       expect(layer).toMatch(/0px 0px/);
     }
@@ -538,8 +540,8 @@ test.describe("pptx 正文页点击选中 / 缩略图联动", () => {
     expect(numberStyle.outlineStyle).toBe("none");
     expect(numberStyle.boxShadow).toBe("none");
 
-    // 暗色主题：同一 token 由 .dark 覆盖，光晕整体增强（内晕 22% / 外晕 58%），
-    // 黑底上仍两层零偏移、模糊半径 6px / 22px；未选中页基础阴影不受影响。
+    // 暗色主题：同一 token 由 .dark 覆盖，光晕整体增强（内晕 26% / 外晕 68%），
+    // 黑底上仍两层零偏移、模糊半径 6px / 24px；未选中页基础阴影不受影响。
     await page.evaluate(() => document.documentElement.classList.add("dark"));
     await page.waitForTimeout(250);
 
@@ -550,10 +552,10 @@ test.describe("pptx 正文页点击选中 / 缩略图联动", () => {
     expect(darkCanvasStyle.boxShadow).not.toBe(canvasStyle.boxShadow);
     const darkLayers = darkCanvasStyle.boxShadow.split(/,(?![^(]*\))/);
     expect(darkLayers).toHaveLength(2);
-    expect(darkCanvasStyle.boxShadow).toContain("0.22");
-    expect(darkCanvasStyle.boxShadow).toContain("0.58");
+    expect(darkCanvasStyle.boxShadow).toContain("0.26");
+    expect(darkCanvasStyle.boxShadow).toContain("0.68");
     expect(darkCanvasStyle.boxShadow).toContain("6px");
-    expect(darkCanvasStyle.boxShadow).toContain("22px");
+    expect(darkCanvasStyle.boxShadow).toContain("24px");
     for (const layer of darkLayers) {
       expect(layer).toMatch(/0px 0px/);
     }

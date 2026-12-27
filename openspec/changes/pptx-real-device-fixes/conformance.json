@@ -819,6 +819,19 @@
           "source": "实测:既有 ViewerZoom 单测/ e2e 通过；format-readonly 24 passed/4 基线；决策:D31"
         }
       ]
+    },
+    {
+      "id": "R-29",
+      "text": "pptx 选中光晕再明显一档（保持对称零偏移）",
+      "anchors": [
+        {
+          "id": "A-29.1",
+          "claim": "选中光晕加强档",
+          "kind": "exact",
+          "assert": "`:root --viewer-selected-shadow` SHALL 为 `0 0 0.375rem color-mix(in srgb, var(--app-text) 12%, transparent), 0 0 1.25rem color-mix(in srgb, var(--app-accent) 40%, transparent)`；`.dark` SHALL 为 `0 0 0.375rem color-mix(in srgb, var(--app-text) 26%, transparent), 0 0 1.5rem color-mix(in srgb, var(--app-accent) 68%, transparent)`；两层仍零偏移/无 translateY/12px 圆角；未选中页/页码/缩略图不变",
+          "source": "实测:亮色 computed `0px 0px 6px`(0.12)+`20px`(0.4)、暗色 `6px`(0.26)+`24px`(0.68)；截图 /tmp/shots13/light.png / dark.png 选中页光晕一圈可辨；PptxViewer 81 passed；e2e round4 8/8；决策:D32"
+        }
+      ]
     }
   ]
 }

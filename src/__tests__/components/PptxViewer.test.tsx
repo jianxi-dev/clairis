@@ -2895,7 +2895,7 @@ describe("PptxViewer 正文页点击选中 / 缩略图联动", () => {
     expect(sections()[1].classList.contains("pptx-slide-active")).toBe(true);
   });
 
-  it("选中视觉（Option A）：画布对称微光晕走主题 token（亮 9%/26%，暗 22%/58%）+ 12px 圆角，无位移，section 无 outline", () => {
+  it("选中视觉（Option A）：画布对称微光晕走主题 token（亮 12%/40%，暗 26%/68%）+ 12px 圆角，无位移，section 无 outline", () => {
     const css = fs.readFileSync(
       path.resolve(repoRoot, "src/styles/viewers.css"),
       "utf8",
@@ -2918,22 +2918,22 @@ describe("PptxViewer 正文页点击选中 / 缩略图联动", () => {
     expect(body).toContain("transition: box-shadow 160ms ease");
     expect(css).toMatch(/\.pptx-slide-active\s*\{\s*outline:\s*none;\s*\}/);
 
-    // :root 亮/暖值：中性近晕 9% + accent 远晕 26%。
+    // :root 亮/暖值：中性近晕 12% + accent 远晕 40%（6px / 20px）。
     const root = /:root\s*\{([\s\S]*?)\n\}/.exec(tokens)![1];
     expect(root).toContain("--viewer-selected-shadow");
     expect(root).toContain("0 0 0.375rem");
-    expect(root).toContain("0 0 1.125rem");
-    expect(root).toContain("9%");
-    expect(root).toContain("26%");
+    expect(root).toContain("0 0 1.25rem");
+    expect(root).toContain("12%");
+    expect(root).toContain("40%");
 
-    // .dark 覆盖：浅色内晕 22% + 更强 accent 外晕 58%，黑底上可见。
+    // .dark 覆盖：浅色内晕 26% + 更强 accent 外晕 68%（6px / 24px），黑底上可见。
     const dark = /\.dark,\s*\[data-media-theme="dark"\]\s*\{([\s\S]*?)\n\}/.exec(
       tokens,
     )![1];
     expect(dark).toContain("--viewer-selected-shadow");
     expect(dark).toContain("0 0 0.375rem");
-    expect(dark).toContain("0 0 1.375rem");
-    expect(dark).toContain("22%");
-    expect(dark).toContain("58%");
+    expect(dark).toContain("0 0 1.5rem");
+    expect(dark).toContain("26%");
+    expect(dark).toContain("68%");
   });
 });

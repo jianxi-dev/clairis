@@ -334,3 +334,12 @@
 - [x] 31.2 测试：PptxViewer 单测更新 zoom→inner width 110% + 50%/200%/重置（81 passed）；format-readonly pptx zoom 断言改 inner width（24 passed/4 基线）；新增 `e2e/tauri/pptx-zoom.spec.ts` 4/4（100% 基准、200% 等比不越界/不重叠/行数不变/可横滚、50%、重置）；全量 vitest 311 files / 4264 passed（A-28.2/A-28.3）
 - [x] 31.3 真实模型页 30/52 量测：画布 330/660/966/1415px（50/100/150/200%），22 段行数四档一致、无文本越界；截图 /tmp/shots12/kb-z1.5.png
 - [x] 31.4 文档：anchors R-28 / design D31 / requirements / tasks 31；conformance generate|lock|verify
+
+
+## 32. 2026-12-27 选中光晕再明显一档（D32）
+
+**视觉锚点**: ledger:pptx 正文页选中态（修订 6 · 光晕加强）
+
+- [x] 32.1 tokens.css：:root 12% 6px + accent 40% 20px；.dark 26% 6px + accent 68% 24px（viewers.css 不改，仍 var）
+- [x] 32.2 测试：PptxViewer 单测 token 值更新（81 passed）；e2e round4 亮/暗 computed 断言更新（0.12/0.4/20px、0.26/0.68/24px；8/8）；vitest 4264；tokens/css 机检 0
+- [x] 32.3 截图 light/dark 确认一圈光晕可辨不抢眼（/tmp/shots13/light.png、dark.png）；anchors R-29 / design D32 / decisions 修订 6 / requirements；conformance verify
