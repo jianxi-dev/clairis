@@ -616,7 +616,7 @@ async function hydratePreviewEmbeds(
         loading.className = "cm-embed-loading";
         loading.textContent = "正在加载白板…";
         host.replaceChildren(loading);
-        renderExcalidrawEmbedBody(host, loading, readPath);
+        renderExcalidrawEmbedBody(host, loading, readPath, undefined, "preview");
         continue;
       }
       host.innerHTML = renderMarkdown(res.content, {
@@ -667,7 +667,7 @@ async function hydratePreviewExcalidrawEmbeds(
     loading.className = "cm-embed-loading";
     loading.textContent = "正在加载白板…";
     host.replaceChildren(loading);
-    renderExcalidrawEmbedBody(host, loading, readPath);
+    renderExcalidrawEmbedBody(host, loading, readPath, undefined, "preview");
   }
 }
 

@@ -22,6 +22,14 @@ import type { ExcalidrawScene } from "./excalidrawTypes";
 export const EXCALIDRAW_EMBED_CLASS = "cm-embed-excalidraw";
 export const EXCALIDRAW_EMBED_CANVAS_CLASS = "cm-embed-excalidraw-canvas";
 export const EXCALIDRAW_EMBED_EDIT_CLASS = "cm-embed-excalidraw-edit";
+/**
+ * 预览态内部 canvas 的预览态类名（1.2 / A-2.1）。
+ *
+ * 外层 `.preview-embed-excalidraw` 与内部 `cm-embed-*` 是两套词汇；缺这个名字，
+ * reader.css 的画布高度规则命不中，官方根 `height:100%` 的父高为 0 → 画布 0 高。
+ */
+export const EXCALIDRAW_EMBED_PREVIEW_CANVAS_CLASS =
+  "preview-embed-excalidraw-canvas";
 export const EXCALIDRAW_EMBED_EDIT_TESTID = "embed-excalidraw-edit";
 export const EXCALIDRAW_EMBED_TESTID = "embed-excalidraw";
 
@@ -93,6 +101,7 @@ export function renderExcalidrawEmbedBody(
   loading: HTMLElement,
   filePath: string | null,
   onReady?: () => void,
+  variant: "edit" | "preview" = "edit",
 ): void {
   if (!filePath) {
     body.replaceChildren();
@@ -111,7 +120,10 @@ export function renderExcalidrawEmbedBody(
       host.className = EXCALIDRAW_EMBED_CLASS;
       host.dataset.testid = EXCALIDRAW_EMBED_TESTID;
       const canvas = document.createElement("div");
-      canvas.className = EXCALIDRAW_EMBED_CANVAS_CLASS;
+      canvas.className =
+        variant === "preview"
+          ? `${EXCALIDRAW_EMBED_CANVAS_CLASS} ${EXCALIDRAW_EMBED_PREVIEW_CANVAS_CLASS}`
+          : EXCALIDRAW_EMBED_CANVAS_CLASS;
       host.appendChild(canvas);
       const unmount = mountExcalidrawReadonly(canvas, scene, resolveTheme(), true);
       const entry = document.createElement("button");
