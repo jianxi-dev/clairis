@@ -285,7 +285,9 @@ test("pptx 第 3 轮真机修复：标点压缩 / 避头尾 / 斜体保留 / 正
 
   // ── D12：括号不孤行（中信银行（大信创）整段一行） ──
   const bankText = page
-    .locator('[data-testid="pptx-slide"][data-slide-index="0"] .pptx-shape-text')
+    .locator(
+      '[data-testid="pptx-slide"][data-slide-index="0"] .pptx-shape-text',
+    )
     .first();
   await expect(bankText).toContainText("中信银行（大信创）");
   const bankLines = await bankText.locator(".pptx-paragraph").count();
@@ -293,14 +295,15 @@ test("pptx 第 3 轮真机修复：标点压缩 / 避头尾 / 斜体保留 / 正
 
   // ── D13：相邻同字号同色 run，斜体不得被合并丢失；WKWebView 不合成中文伪斜体，
   //    故斜体用 skewX(-12deg) 兜底（fontStyle 为 normal）。 ──
-  const bankRuns = await bankText.locator(".pptx-paragraph > span").evaluateAll(
-    (els) =>
+  const bankRuns = await bankText
+    .locator(".pptx-paragraph > span")
+    .evaluateAll((els) =>
       els.map((el) => ({
         fontStyle: getComputedStyle(el).fontStyle,
         transform: getComputedStyle(el).transform,
         display: getComputedStyle(el).display,
       })),
-  );
+    );
   const italicRun = bankRuns.find((s) => s.transform !== "none");
   expect(italicRun).toBeTruthy();
   expect(italicRun!.fontStyle).toBe("normal");
@@ -316,14 +319,18 @@ test("pptx 第 3 轮真机修复：标点压缩 / 避头尾 / 斜体保留 / 正
   );
   const customer = boxes.find((t) => t.includes("非信创环境"));
   expect(customer).toBeTruthy();
-  expect(customer).toContain("已在司局范围内使用协同办公系统（公文、审批、文档等）。");
+  expect(customer).toContain(
+    "已在司局范围内使用协同办公系统（公文、审批、文档等）。",
+  );
 
   const paraLineTexts = await page
     .locator(
       '[data-testid="pptx-slide"][data-slide-index="0"] .pptx-shape-text',
     )
     .evaluateAll((els) => {
-      const box = els.find((el) => (el.textContent ?? "").includes("非信创环境"));
+      const box = els.find((el) =>
+        (el.textContent ?? "").includes("非信创环境"),
+      );
       return Array.from(box?.querySelectorAll(".pptx-paragraph") ?? []).map(
         (el) => el.textContent ?? "",
       );
@@ -384,7 +391,7 @@ async function countLineBoxes(page: Page, selector: string): Promise<number[]> {
   }, selector);
 }
 
-test("pptx 第 3 轮 DOM 实测：WPS 对齐无二次折行 / 无半角标点 / skewX / 选中环可见", async ({
+test("pptx 第 3 轮 DOM 实测：WPS 对齐无二次折行 / 无半角标点 / skewX / 选中光晕可见", async ({
   page,
 }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -411,9 +418,7 @@ test("pptx 第 3 轮 DOM 实测：WPS 对齐无二次折行 / 无半角标点 / 
   // ── 预折行行 white-space: pre（禁止浏览器二次折行）──
   const ws = await page
     .locator('[data-slide-index="0"] .pptx-paragraph')
-    .evaluateAll((els) =>
-      els.map((el) => getComputedStyle(el).whiteSpace),
-    );
+    .evaluateAll((els) => els.map((el) => getComputedStyle(el).whiteSpace));
   expect(ws.length).toBeGreaterThan(0);
   for (const w of ws) {
     expect(w).toBe("pre");
@@ -421,11 +426,11 @@ test("pptx 第 3 轮 DOM 实测：WPS 对齐无二次折行 / 无半角标点 / 
 
   // ── p42 客户需求框：3 + 3 行，逐行与 WPS 一致 ──
   const demandParas = await page
-    .locator(
-      '[data-slide-index="0"] .pptx-shape-text',
-    )
+    .locator('[data-slide-index="0"] .pptx-shape-text')
     .evaluateAll((els) => {
-      const box = els.find((el) => (el.textContent ?? "").includes("非信创环境"));
+      const box = els.find((el) =>
+        (el.textContent ?? "").includes("非信创环境"),
+      );
       return Array.from(box?.querySelectorAll(".pptx-paragraph") ?? []).map(
         (el) => el.textContent ?? "",
       );
@@ -474,33 +479,33 @@ test("pptx 第 3 轮 DOM 实测：WPS 对齐无二次折行 / 无半角标点 / 
   expect(italic!.fontStyle).toBe("normal");
   expect(italic!.display).toBe("inline-block");
   // computed transform 矩阵对应 skewX(-12deg)：matrix(1,0,c,1,0,0) 的 c = tan(-12°)。
-  const m = italic!.transform.match(
-    /matrix\(([^)]+)\)/,
-  )?.[1]
+  const m = italic!.transform
+    .match(/matrix\(([^)]+)\)/)?.[1]
     .split(",")
     .map(Number);
   expect(m).toBeTruthy();
   expect(m![2]).toBeCloseTo(-0.2126, 2);
 
-  // ── 选中环：accent 45% 混色，可见（alpha 明显高于旧的 10%）──
-  const ring = await page
-    .locator('[data-slide-active="true"]')
-    .evaluate((el) => {
-      const cs = getComputedStyle(el);
-      return {
-        outlineColor: cs.outlineColor,
-        outlineWidth: cs.outlineWidth,
-        outlineStyle: cs.outlineStyle,
-        boxShadow: cs.boxShadow,
-      };
-    });
-  expect(ring.outlineStyle).toBe("solid");
-  expect(parseFloat(ring.outlineWidth)).toBeGreaterThanOrEqual(2);
-  // color-mix 的计算值是 color(srgb ... / 0.45) 格式，取末尾 alpha。
-  const alpha = ring.outlineColor.match(/\/\s*([\d.]+)\s*\)$/)?.[1];
-  expect(alpha).toBeTruthy();
-  expect(Number(alpha)).toBeGreaterThan(0.3);
-  expect(ring.boxShadow).not.toBe("none");
+  // ── 选中光晕：选中画布对称 token 光晕可见；section 不再画旧 outline（D29/D30）──
+  const ring = await page.evaluate(() => {
+    const section = document.querySelector<HTMLElement>(
+      '[data-slide-active="true"]',
+    )!;
+    const canvas = section.querySelector<HTMLElement>(".pptx-slide-canvas")!;
+    const cs = getComputedStyle(section);
+    const ccs = getComputedStyle(canvas);
+    return {
+      outlineStyle: cs.outlineStyle,
+      boxShadow: cs.boxShadow,
+      canvasShadow: ccs.boxShadow,
+      canvasRadius: ccs.borderRadius,
+    };
+  });
+  expect(ring.outlineStyle).toBe("none");
+  expect(ring.boxShadow).toBe("none");
+  expect(ring.canvasShadow).not.toBe("none");
+  expect(ring.canvasShadow).toContain("0px 0px");
+  expect(ring.canvasRadius).toBe("12px");
 
   // ── 选中态在首尾页也可见（outline 不被 .pptx-slides 裁）──
   const clipOf = () =>
