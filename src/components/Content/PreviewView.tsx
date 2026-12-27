@@ -1571,11 +1571,16 @@ function ImageViewer({
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
   // #3248：切图交接层——swap 时把「当前显示的预览」冻结为 absolute 覆盖层，
   // 新预览 onLoad 前旧 <img> 已随 key 重挂消失，覆盖层顶住空档（修切图仍闪）。
+  // #3277：改为「整屏不透明覆盖层 + 旧内容矩形」——旧帧按切换瞬间的**视觉盒**
+  // （相对查看器根，含缩放/滚动/旋转）画在不透明底上，新内容永不从旁边/底下
+  // 透出（真机 epoch 10「两张图同框」根因：旧 outgoing 是透明绝对 img）。
   const [outgoingPreview, setOutgoingPreview] = useState<{
     src: string;
+    left: number;
+    top: number;
     width: number;
     height: number;
-    centered: boolean;
+    rotation: number;
   } | null>(null);
   const [previewReady, setPreviewReady] = useState(false);
   const [previewResolved, setPreviewResolved] = useState(() => !isTauriEnv());
@@ -1604,9 +1609,11 @@ function ImageViewer({
   const outgoingGraceRef = useRef<number | null>(null);
   const outgoingClearTargetRef = useRef<{
     src: string;
+    left: number;
+    top: number;
     width: number;
     height: number;
-    centered: boolean;
+    rotation: number;
   } | null>(null);
   // #3271：切图开始时判定「旧显示帧」用的状态镜像（延迟重置 #3244 下 state 仍
   // 描述旧图，但回调闭包会捕获旧值，故用 ref 镜像）。
@@ -1622,9 +1629,11 @@ function ImageViewer({
   const fullReadyRef = useRef(false);
   const outgoingPreviewRef = useRef<{
     src: string;
+    left: number;
+    top: number;
     width: number;
     height: number;
-    centered: boolean;
+    rotation: number;
   } | null>(null);
   // #3248：当前 outgoing 是哪个 epoch 设的（防同帧批处理被 epoch effect 秒清）。
   const outgoingEpochRef = useRef(-1);
@@ -1682,21 +1691,45 @@ function ImageViewer({
     [],
   );
 
+  // #3277：交接层的唯一设值口——ref 与 state 同步写入。此前 ref 只在 render 期间
+  // 镜像（`outgoingPreviewRef.current = outgoingPreview`），切图当帧的
+  // scheduleOutgoingClear（swap-fallback 与 switch 同 tick 调用）读到的还是旧值
+  // null → 直接 return，无人重排 → 只能等 3s safety 兜底（真机「卡 3 秒」）。
+  const armOutgoing = useCallback(
+    (next: {
+      src: string;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      rotation: number;
+    } | null): void => {
+      outgoingPreviewRef.current = next;
+      setOutgoingPreview(next);
+    },
+    [],
+  );
+
   // #3269：交接层撤下的唯一出口——把原先散落各处的 inline setOutgoingPreview(null)
   // 收敛到一个带 reason 的辅助函数，纯探针（不改变撤下时机/条件，只加一行日志）。
-  const clearOutgoing = useCallback((reason: string): void => {
-    if (outgoingTimerRef.current !== null) {
-      window.clearTimeout(outgoingTimerRef.current);
-      outgoingTimerRef.current = null;
-    }
-    if (outgoingPreviewRef.current === null) return;
-    setOutgoingPreview(null);
-    appendSwitchLog({
-      ev: "outgoing-clear",
-      ms: Math.round(performance.now() - switchStartRef.current),
-      reason,
-    });
-  }, []);
+  // #3277：与 armOutgoing 对称，ref 同步清空。
+  const clearOutgoing = useCallback(
+    (reason: string): void => {
+      if (outgoingTimerRef.current !== null) {
+        window.clearTimeout(outgoingTimerRef.current);
+        outgoingTimerRef.current = null;
+      }
+      if (outgoingPreviewRef.current === null) return;
+      outgoingPreviewRef.current = null;
+      setOutgoingPreview(null);
+      appendSwitchLog({
+        ev: "outgoing-clear",
+        ms: Math.round(performance.now() - switchStartRef.current),
+        reason,
+      });
+    },
+    [],
+  );
 
   /**
    * #3271：交接层撤下的唯一正常路径——新画面就绪后调用。等两帧（commit 绘制
@@ -1722,9 +1755,11 @@ function ImageViewer({
       if (
         !t ||
         outgoingPreviewRef.current?.src !== t.src ||
+        outgoingPreviewRef.current?.left !== t.left ||
+        outgoingPreviewRef.current?.top !== t.top ||
         outgoingPreviewRef.current?.width !== t.width ||
         outgoingPreviewRef.current?.height !== t.height ||
-        outgoingPreviewRef.current?.centered !== t.centered
+        outgoingPreviewRef.current?.rotation !== t.rotation
       ) {
         return;
       }
@@ -1879,11 +1914,27 @@ function ImageViewer({
         !!previewSrcRef.current &&
         !(needFull && fullReadyRef.current);
       const fullVisible = needFull && !!fullReadyRef.current;
-      const r = renderedRef.current;
-      const centered =
-        r.width > 0 &&
-        r.width <= contentWidthRef.current &&
-        r.height <= containerBoxRef.current.height;
+      // #3277：旧帧视觉盒按**切换瞬间**的 content 层矩形（含缩放/滚动/旋转的
+      // 呈现结果）换算到查看器根坐标——不再用 sizer 布局盒 + centered 猜测，
+      // 否则缩放/滚动态切图会把旧帧画错位置（真机「切图交接层露底」的另一半成因）。
+      const content = contentRef.current;
+      const root = viewerRef.current;
+      let outLeft = 0;
+      let outTop = 0;
+      let outW = 0;
+      let outH = 0;
+      if (content && root) {
+        const cr = content.getBoundingClientRect();
+        const vr = root.getBoundingClientRect();
+        outLeft = cr.left - vr.left;
+        outTop = cr.top - vr.top;
+        outW = cr.width;
+        outH = cr.height;
+      } else {
+        const r = renderedRef.current;
+        outW = r.width;
+        outH = r.height;
+      }
       let outSrc: string | null = null;
       if (previewVisible) {
         outSrc = previewSrcRef.current;
@@ -1892,12 +1943,14 @@ function ImageViewer({
       } else if (tinySrcRef.current) {
         outSrc = tinySrcRef.current;
       }
-      if (outSrc && r.width > 0 && r.height > 0) {
-        setOutgoingPreview({
+      if (outSrc && outW > 0 && outH > 0) {
+        armOutgoing({
           src: outSrc,
-          width: r.width,
-          height: r.height,
-          centered,
+          left: outLeft,
+          top: outTop,
+          width: outW,
+          height: outH,
+          rotation: rotationRef.current,
         });
         outgoingEpochRef.current = epoch;
         if (outgoingTimerRef.current !== null) {
@@ -1911,9 +1964,11 @@ function ImageViewer({
         appendSwitchLog({
           ev: "outgoing-set",
           ms: Math.round(performance.now() - switchStartRef.current),
-          w: r.width,
-          h: r.height,
-          centered,
+          left: Math.round(outLeft),
+          top: Math.round(outTop),
+          w: Math.round(outW),
+          h: Math.round(outH),
+          rotation: rotationRef.current,
           srcTail: urlTail(outSrc),
         });
       }
@@ -2209,6 +2264,7 @@ function ImageViewer({
     applyDisplaySwap,
     tinyForPath,
     tryFullFallbackSwap,
+    armOutgoing,
     clearOutgoing,
     scheduleOutgoingClear,
   ]);
@@ -2316,7 +2372,8 @@ function ImageViewer({
   previewReadyRef.current = previewReady;
   previewResolvedRef.current = previewResolved;
   fullReadyRef.current = fullReady;
-  outgoingPreviewRef.current = outgoingPreview;
+  // #3277：outgoingPreviewRef 不再在 render 期镜像——由 armOutgoing/clearOutgoing
+  // 同步写入（切图当帧即可读到，见 #3277 卡 3 秒根因）。
   loadedSrcRef.current = loadedSrc;
   tinySrcRef.current = tinySrc;
   contentOffsetRef.current = contentOffset;
@@ -2739,9 +2796,36 @@ function ImageViewer({
       cancelAnimationFrame(gestureRafRef.current);
       gestureRafRef.current = null;
     }
-    const target = gestureTargetRef.current;
     const nextScale = clampViewerScale(gesturePendingScaleRef.current);
     gesturePendingScaleRef.current = 1;
+    // #3277：gesturechange 可能在上一次 rAF 之后才到（rAF 已被上面的
+    // cancelAnimationFrame 取消，不会再算），此时 gestureTargetRef 仍是**旧倍率**
+    // 的目标，而 setScale 用更新的 nextScale → 提交布局与倍率错配，指针锚点跳位
+    // （真机 pinch-commit scale=2.0397 但滚动用的是 2.1623 的目标，X 漂 ~66px）。
+    // 有几何时按最终倍率重算，保证「提交倍率 ↔ 提交目标」同源于一次计算。
+    const geo = gestureGeoRef.current;
+    const target = geo
+      ? computePinchTarget(
+          nextScale,
+          geo.baseW,
+          geo.baseH,
+          geo.rotation,
+          geo.contentW,
+          geo.contentH,
+          geo.clientW,
+          geo.clientH,
+          geo.layoutLeft,
+          geo.layoutTop,
+          geo.scrollLeftAtStart,
+          geo.scrollTopAtStart,
+          geo.fx,
+          geo.fy,
+          geo.imgW,
+          geo.ax,
+          geo.ay,
+        )
+      : gestureTargetRef.current;
+    gestureTargetRef.current = target;
     gestureCommitTargetRef.current = target;
     commitSourceRef.current = "pinch";
     gestureGeoRef.current = null;
@@ -3836,36 +3920,6 @@ function ImageViewer({
             position: "relative",
           }}
         >
-          {/* #3271：切图交接层。切图开始即按旧显示层（预览/原图/微缩图）冻结为
-             absolute 覆盖层，覆盖 swap 前旧元素重挂与 swap 后新图首绘前的空档，
-             新画面绘制完成（2 rAF + grace）才撤。置于 sizer 之前，保持 sizer 为
-             内层 flex 容器的最后一个子（居中/滚动几何不变）。 */}
-          {outgoingPreview && (
-            <img
-              data-testid="image-preview-outgoing"
-              src={outgoingPreview.src}
-              alt=""
-              draggable={false}
-              aria-hidden="true"
-              style={{
-                position: "absolute",
-                objectFit: "contain",
-                width: outgoingPreview.width,
-                height: outgoingPreview.height,
-                pointerEvents: "none",
-                userSelect: "none",
-                WebkitUserSelect: "none",
-                zIndex: 3,
-                ...(outgoingPreview.centered
-                  ? {
-                      left: "50%",
-                      top: "50%",
-                      transform: "translate(-50%, -50%)",
-                    }
-                  : { left: 0, top: 0 }),
-              }}
-            />
-          )}
           {showPlaceholder && (
             <div
               data-testid="image-preview-placeholder"
@@ -4061,6 +4115,46 @@ function ImageViewer({
           </div>
         </div>
       </div>
+      {/* #3277：切图交接层——整屏不透明覆盖 + 旧内容视觉盒。旧帧按切换瞬间的
+        视觉矩形画在不透明底上，新内容在撤层前永不透出（修「两张图同框」）。
+        z3：controls（z5）/缩略图抽屉（z4）仍在其上。 */}
+      {outgoingPreview && (
+        <div
+          data-testid="image-preview-outgoing-layer"
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: fullscreen ? "var(--app-surface)" : "var(--app-bg)",
+            zIndex: 3,
+            overflow: "hidden",
+            pointerEvents: "none",
+          }}
+        >
+          <img
+            data-testid="image-preview-outgoing"
+            src={outgoingPreview.src}
+            alt=""
+            draggable={false}
+            aria-hidden="true"
+            style={{
+              position: "absolute",
+              left: outgoingPreview.left,
+              top: outgoingPreview.top,
+              width: outgoingPreview.width,
+              height: outgoingPreview.height,
+              objectFit: "contain",
+              transform:
+                outgoingPreview.rotation !== 0
+                  ? `rotate(${outgoingPreview.rotation}deg)`
+                  : undefined,
+              transformOrigin: "center",
+              pointerEvents: "none",
+              userSelect: "none",
+              WebkitUserSelect: "none",
+            }}
+          />
+        </div>
+      )}
       <div
         data-testid="image-viewer-controls"
         className="image-viewer-controls"

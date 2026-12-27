@@ -982,3 +982,202 @@ test("fits 时 ctrl+滚轮按指针锚定（内容点不漂移）#3271", async (
   expect(Math.abs(out2.dy)).toBeLessThan(2);
   await page.screenshot({ path: path.join(ART, "14-fits-wheel-anchor.png") });
 });
+
+// #3277：捏合提交时若最后一次 gesturechange 与 gestureend 在同一任务内到达
+// （中间没有 rAF，commitGesture 的 cancelAnimationFrame 使该次 change 的目标
+// 永不被计算），旧实现提交的 target 仍是上一次 rAF 的旧倍率几何，而 setScale
+// 用新倍率 → 指针锚点跳位（真机 X 漂 ~66px / Y ~35px）。
+// 判据：提交后「指针下的内容点」仍在指针视口位置（±2px）——与 computePinchTarget
+// 的锚点公式同式（溢出态 left=16，scroll = clamp(left + fx·newW − anchorX)）。
+test("捏合提交按最终倍率重算目标：末次 change 与 end 同任务不跳位（#3277）", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  // 先放大到溢出态（2.2×）：fits 态下旧 bug 的 target 错配被夹取掩盖。
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.getByTestId("image-view-zoom-in").click();
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => r(null))),
+  );
+  await expect
+    .poll(async () => (await imgState(page)).fullNatural, { timeout: 15000 })
+    .toBe(1200);
+  await page.waitForTimeout(150);
+
+  // 非中心锚点（25%, 30%）：中心锚点下漂移会被对称性掩盖。
+  // 先记录手势前该视口点对应图片布局盒的内容比例（pinch-start geo 同式）。
+  const mid = await page.evaluate(() => {
+    const stage = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const sizer = document.querySelector(
+      '[data-testid="image-preview-content"]',
+    )?.parentElement as HTMLElement;
+    const r = stage.getBoundingClientRect();
+    const mx = r.left + r.width * 0.25;
+    const my = r.top + r.height * 0.3;
+    return {
+      mx,
+      my,
+      fx0:
+        (stage.scrollLeft + (mx - r.left - 16) - sizer.offsetLeft) /
+        sizer.offsetWidth,
+      fy0:
+        (stage.scrollTop + (my - r.top - 16) - sizer.offsetTop) /
+        sizer.offsetHeight,
+    };
+  });
+
+  // 第一次 change(1.1) 后等 rAF 落地（预览与 target 同步到 1.1×）。
+  await page.evaluate(
+    ({ mx, my }) => {
+      const el = document.querySelector(
+        '[data-testid="image-preview-img"]',
+      ) as HTMLElement;
+      const fire = (type: string, scale: number): void => {
+        const e = new Event(type, { bubbles: false });
+        Object.assign(e, { clientX: mx, clientY: my, scale });
+        el.dispatchEvent(e);
+      };
+      fire("gesturestart", 1);
+      fire("gesturechange", 1.1);
+    },
+    { mx: mid.mx, my: mid.my },
+  );
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => r(null))),
+  );
+
+  // 第二次 change(0.9) 后等 rAF 落地：预览与 target 同步到 0.9×（旧实现会停留
+  // 在此 target）；随后末次 change(1.05) 与 end 同任务 → 提交倍率 1.05。
+  await page.evaluate(
+    ({ mx, my }) => {
+      const el = document.querySelector(
+        '[data-testid="image-preview-img"]',
+      ) as HTMLElement;
+      const e = new Event("gesturechange", { bubbles: false });
+      Object.assign(e, { clientX: mx, clientY: my, scale: 0.9 });
+      el.dispatchEvent(e);
+    },
+    { mx: mid.mx, my: mid.my },
+  );
+  await page.evaluate(
+    ([fx, fy]) => {
+      (
+        window as unknown as {
+          __pinch3277_fx__: number;
+          __pinch3277_fy__: number;
+        }
+      ).__pinch3277_fx__ = fx;
+      (
+        window as unknown as {
+          __pinch3277_fx__: number;
+          __pinch3277_fy__: number;
+        }
+      ).__pinch3277_fy__ = fy;
+    },
+    [mid.fx0, mid.fy0] as const,
+  );
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => r(null))),
+  );
+
+  await page.evaluate(
+    ({ mx, my }) => {
+      const el = document.querySelector(
+        '[data-testid="image-preview-img"]',
+      ) as HTMLElement;
+      const fire = (type: string, scale: number): void => {
+        const e = new Event(type, { bubbles: false });
+        Object.assign(e, { clientX: mx, clientY: my, scale });
+        el.dispatchEvent(e);
+      };
+      fire("gesturechange", 1.05);
+      fire("gestureend", 1.05);
+    },
+    { mx: mid.mx, my: mid.my },
+  );
+  await page.waitForTimeout(200);
+
+  // 锚点不变式：指针下的内容点仍在指针视口位置（±2px）。
+  // 用 computePinchTarget 同式：anchorX = clamp(ax + 16, 0, clientW)；
+  // 溢出态 left=16、scroll = clamp(left + fx·newW − anchorX, 0, newW + 32 − clientW)。
+  const res = await page.evaluate(
+    ({ mx, my }) => {
+      const stage = document.querySelector(
+        '[data-testid="image-preview-scroll"]',
+      ) as HTMLElement;
+      const box = document.querySelector(
+        '[data-testid="image-preview-content"]',
+      ) as HTMLElement;
+      const sizer = box.parentElement as HTMLElement;
+      const sr = stage.getBoundingClientRect();
+      const br = box.getBoundingClientRect();
+      const ax = mx - sr.left - 16;
+      const ay = my - sr.top - 16;
+      const fx0 = (
+        window as unknown as { __pinch3277_fx__: number }
+      ).__pinch3277_fx__;
+      const fy0 = (
+        window as unknown as { __pinch3277_fy__: number }
+      ).__pinch3277_fy__;
+      const contentW = stage.clientWidth - 32;
+      const contentH = stage.clientHeight - 32;
+      const clientW = stage.clientWidth;
+      const clientH = stage.clientHeight;
+      const newW = sizer.offsetWidth;
+      const newH = sizer.offsetHeight;
+      const fx = fx0;
+      const fy = fy0;
+      const anchorX = Math.min(Math.max(ax + 16, 0), clientW);
+      const anchorY = Math.min(Math.max(ay + 16, 0), clientH);
+      const maxLeft = Math.max(0, newW + 32 - clientW);
+      const maxTop = Math.max(0, newH + 32 - clientH);
+      const left = 16;
+      const top = 16;
+      const scrollLeft = Math.min(
+        Math.max(left + fx * newW - anchorX, 0),
+        maxLeft,
+      );
+      const scrollTop = Math.min(
+        Math.max(top + fy * newH - anchorY, 0),
+        maxTop,
+      );
+      // 内容点在视口中的位置 = 容器内容盒 + sizer offset + fx·newW − scroll。
+      const localX = 16 + sizer.offsetLeft + fx * newW - scrollLeft;
+      const localY = 16 + sizer.offsetTop + fy * newH - scrollTop;
+      return {
+        dX: localX - (mx - sr.left),
+        dY: localY - (my - sr.top),
+        scrollDriftX: stage.scrollLeft - scrollLeft,
+        scrollDriftY: stage.scrollTop - scrollTop,
+      };
+    },
+    { mx: mid.mx, my: mid.my },
+  );
+  expect(Math.abs(res.dX)).toBeLessThan(2);
+  expect(Math.abs(res.dY)).toBeLessThan(2);
+  // 提交滚动须等于按最终倍率算出的锚定滚动（旧实现用旧倍率 target → 漂移）。
+  expect(Math.abs(res.scrollDriftX)).toBeLessThan(1);
+  expect(Math.abs(res.scrollDriftY)).toBeLessThan(1);
+  await page.screenshot({ path: path.join(ART, "15-pinch-commit-final-scale.png") });
+});
