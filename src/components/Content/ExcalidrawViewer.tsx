@@ -8,6 +8,10 @@ import { isExcalidrawMarkdownContent } from "../../lib/excalidrawContent";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
 import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
 import ExcalidrawReadonlyView from "./ExcalidrawReadonlyView";
+import {
+  resolveAppTheme,
+  type ExcalidrawAppTheme,
+} from "../../lib/excalidrawTheme";
 import type {
   ExcalidrawElement,
   ExcalidrawFile,
@@ -20,7 +24,7 @@ import type {
  *
  * 预览挂官方引擎只读视图（`ExcalidrawReadonlyView`，`viewModeEnabled`）：
  * - 保真优先：压感 / 字体 / 填充等由官方引擎渲染，不再有「N 项不支持元素」；
- * - 背景只随应用亮/暗两色（覆盖 scene 的 viewBackgroundColor）；
+ * - 背景随应用主题（亮 / 暗 / 暖，覆盖 scene 的 viewBackgroundColor）；
  * - 全幅画布（无正文阅读栏列宽限制）；
  * - 无编辑工具条、无保存入口、不进编辑链路（保存 / ⌘S 只在编辑态）。
  *
@@ -67,7 +71,7 @@ export default function ExcalidrawViewer({
     typeof import("./ExcalidrawEditor") | null
   >(null);
   const [editorError, setEditorError] = useState<string | null>(null);
-  const [editorTheme, setEditorTheme] = useState<"light" | "dark">("light");
+  const [editorTheme, setEditorTheme] = useState<ExcalidrawAppTheme>("light");
   const [editSource, setEditSource] = useState<{
     initialData: unknown;
     baseSha256: string;
@@ -95,22 +99,20 @@ export default function ExcalidrawViewer({
     setReadonlyReason(null);
   }, [filePath]);
 
-  // 解析应用主题 → 官方编辑器 "light" / "dark"（system 跟随系统深色外观）。
-  // 解析应用主题 → 官方 "light" / "dark"（system 跟随系统深色外观）。只读预览
-  // 与编辑态共用同一解析：主题切换时重挂载只读视图以换背景色。
-  // 应用主题由 useConfig.applyTheme 落到 html 的 class（dark / warm）：记录整个
-  // class 串作为签名（亮→暖背景色也变，只看 dark 布尔会漏掉暖主题切换）。
+  // 解析应用主题 → 三态（亮 / 暗 / 暖）。只读预览与编辑态共用同一解析：主题
+  // 切换时重挂载只读视图以换背景色。应用主题由 useConfig.applyTheme 落到 html
+  // 的 class（dark / warm）：记录整个 class 串作为签名（亮→暖背景色也变，只看
+  // dark 布尔会漏掉暖主题切换）。
   const [themeSignature, setThemeSignature] = useState(
     () =>
       typeof document === "undefined"
         ? ""
         : document.documentElement.className,
   );
-  const resolvedTheme: "light" | "dark" = themeSignature
-    .split(/\s+/)
-    .includes("dark")
-    ? "dark"
-    : "light";
+  const resolvedTheme: ExcalidrawAppTheme =
+    typeof document === "undefined"
+      ? "light"
+      : resolveAppTheme(document.documentElement);
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const sync = () => setThemeSignature(document.documentElement.className);

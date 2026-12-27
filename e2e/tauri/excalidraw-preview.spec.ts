@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { precompensateForDarkCanvas } from "../../src/lib/excalidrawTheme";
 
 /**
  * excalidraw 预览官方只读渲染（excalidraw-editor-2 1.1）。
@@ -104,6 +105,8 @@ test("背景跟随应用主题色：亮/暗/暖各主题取 --app-bg，scene 红
 
   // 官方把 viewBackgroundColor 画进 canvas 像素（computed style 读不到），
   // 断言只读视图宿主声明的画布底色 = 当前应用主题 `--app-bg` 计算值。
+  // 暗色主题下宿主声明的是**预补偿**色（经官方 invert(93%) hue-rotate(180deg)
+  // 后落在 `--app-bg`），故暗色按「预补偿 ≈ --app-bg」断言而非直接相等。
   const hostBg = () =>
     page.evaluate(() => {
       const host = document.querySelector(
@@ -151,12 +154,12 @@ test("背景跟随应用主题色：亮/暗/暖各主题取 --app-bg，scene 红
   await setTheme("dark");
   expect(await themeOf()).toBe("dark");
   await expect
-    .poll(async () => (await hostBg()) === (await appBg()))
+    .poll(async () => (await hostBg()) === precompensateForDarkCanvas(await appBg()))
     .toBe(true);
   const darkBg = await hostBg();
 
   await setTheme("warm");
-  expect(await themeOf()).toBe("light");
+  expect(await themeOf()).toBe("warm");
   await expect
     .poll(async () => (await hostBg()) === (await appBg()))
     .toBe(true);

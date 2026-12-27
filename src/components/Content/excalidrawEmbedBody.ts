@@ -13,9 +13,9 @@ import { isExcalidrawMarkdownContent } from "../../lib/excalidrawContent";
 import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
 import {
   mountExcalidrawReadonly,
-  resolveExcalidrawTheme,
   type ExcalidrawReadonlyTheme,
 } from "./ExcalidrawReadonlyView";
+import { resolveAppTheme } from "../../lib/excalidrawTheme";
 import type { ExcalidrawScene } from "./excalidrawTypes";
 
 /** 内嵌白板宿主类名（编辑态 / 预览态 / 容器显示态共用同一套 CSS 词汇）。 */
@@ -35,11 +35,7 @@ export function openExcalidrawForEdit(filePath: string): void {
 }
 
 function resolveTheme(): ExcalidrawReadonlyTheme {
-  const themePref = useEditorStore.getState().config.theme ?? "system";
-  return resolveExcalidrawTheme(
-    themePref,
-    window.matchMedia("(prefers-color-scheme: dark)"),
-  );
+  return resolveAppTheme(document.documentElement);
 }
 
 function appendFallback(body: HTMLElement, message: string): void {

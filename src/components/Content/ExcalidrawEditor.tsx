@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { log } from "../../utils/log";
@@ -20,6 +20,12 @@ import {
   type ExcalidrawImageFormat,
 } from "./excalidrawExport";
 import { preferredExcalidrawLang } from "../../lib/excalidrawLocale";
+import {
+  applyViewBackgroundColor,
+  resolveCanvasBackgroundColor,
+  resolveEngineTheme,
+  type ExcalidrawAppTheme,
+} from "../../lib/excalidrawTheme";
 
 /** 字节 → base64（浏览器安全实现，避免依赖 Node Buffer）。 */
 function bytesToBase64(bytes: Uint8Array): string {
@@ -58,7 +64,7 @@ function excalidrawImageFormatOf(
   return null;
 }
 
-type ExcalidrawTheme = "light" | "dark";
+type ExcalidrawTheme = ExcalidrawAppTheme;
 
 interface ExcalidrawImperativeAPI {
   getSceneElements: () => readonly ExcalidrawElementData[];
@@ -132,6 +138,7 @@ export interface ExcalidrawEditorProps {
 function ExcalidrawCanvas({
   initialData,
   theme,
+  canvasBackground,
   onStatus,
   onApi,
   onDirty,
@@ -139,11 +146,16 @@ function ExcalidrawCanvas({
 }: {
   initialData: unknown;
   theme: ExcalidrawTheme;
+  canvasBackground: string;
   onStatus: (status: "loading" | "ready" | "error", message?: string) => void;
   onApi: (api: ExcalidrawImperativeAPI | null) => void;
   onDirty: () => void;
   onCleanBaseline: (fn: () => void) => void;
 }) {
+  const themedInitialData = useMemo(
+    () => applyViewBackgroundColor(initialData, canvasBackground),
+    [initialData, canvasBackground],
+  );
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<Root | null>(null);
   const onChangeRef = useRef(onDirty);
@@ -205,8 +217,8 @@ function ExcalidrawCanvas({
         rootRef.current = root;
         root.render(
           <Excalidraw
-            initialData={initialData as never}
-            theme={theme}
+            initialData={themedInitialData as never}
+            theme={resolveEngineTheme(theme)}
             langCode={preferredExcalidrawLang(useEditorStore.getState().config)}
             UIOptions={
               {
@@ -256,7 +268,7 @@ function ExcalidrawCanvas({
       apiRef.current = null;
       onApi(null);
     };
-  }, [initialData, theme, onStatus, onApi]);
+  }, [themedInitialData, theme, onStatus, onApi]);
 
   // 保存成功后把脏基线推进到当前元素：官方 onChange 在保存触发的重渲染里
   // 仍会比对「进编辑态时的快照」，不推进会把已保存的画布再次标脏（1.4 / D5）。
@@ -399,12 +411,16 @@ export default function ExcalidrawEditor({
     };
   }, [tabId, save]);
 
+  const canvasBackground = resolveCanvasBackgroundColor();
+
   return (
     <div
       className="excalidraw-editor-host"
       data-testid="excalidraw-editor-host"
       data-status={status}
       data-dirty={dirty ? "true" : "false"}
+      data-theme={theme}
+      data-canvas-bg={canvasBackground}
     >
       <div
         className="excalidraw-editor-toolbar"
@@ -460,6 +476,7 @@ export default function ExcalidrawEditor({
       <ExcalidrawCanvas
         initialData={initialData}
         theme={theme}
+        canvasBackground={canvasBackground}
         onStatus={handleStatus}
         onApi={handleApi}
         onDirty={handleDirty}
