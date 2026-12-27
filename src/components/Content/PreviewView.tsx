@@ -1139,9 +1139,14 @@ const IMAGE_VIEW_THUMB_KEY = "biaoyue:image-thumb-size";
 // #2129：真机 WKWebView 缩放跳动探针，仅 DEV + localStorage 显式开启。
 const ZOOM_PROBE_KEY = "biaoyue:zoom-probe";
 const ZOOM_PROBE_WINDOW_MS = 500;
-// #3248：切图 outgoing 交接层兜底撤下时限。新预览 onLoad 正常会撤；异常/慢加载
-// 时保证旧帧不永久停留（覆盖层挡新图）。
-const OUTGOING_PREVIEW_SAFETY_MS = 600;
+// #3271：切图 outgoing 交接层兜底撤下时限（从切图起算的硬上限）。新画面就绪
+// 后走 scheduleOutgoingClear（2 rAF + grace）撤下；异常/慢加载时保证旧帧不永久
+// 停留（覆盖层挡新图）。600 → 3000：交接层现在从切图开始就存在，需覆盖真机
+// 大图（34MP）解码 + 预取的数秒窗口。
+const OUTGOING_PREVIEW_SAFETY_MS = 3000;
+// #3271：交接层撤下前的绘制宽限——新画面 commit 后等两帧（绘制完成）+ 短 grace，
+// 避免 WKWebView 异步栅格化未完成时撤层露黑底（「先黑再亮」）。
+const OUTGOING_PAINT_GRACE_MS = 120;
 // #3211：真机缩放探针落盘（DEV-only）。滚轮/捏合/切图的几何与帧序列追加到
 // /tmp/biaoyue-zoom.log，供下一轮按真机数据标定 deltaY→factor 常数（0.00037 是
 // 盲标，WKWebView 与 Chromium 事件尺度不同）。
@@ -1321,10 +1326,6 @@ function computePinchTarget(
   );
   const newW = sized.width;
   const newH = sized.height;
-  const left = newW <= contentW ? 16 + (contentW - newW) / 2 : 16;
-  const top = newH <= contentH ? 16 + (contentH - newH) / 2 : 16;
-  const maxLeft = Math.max(0, newW + 32 - clientW);
-  const maxTop = Math.max(0, newH + 32 - clientH);
   // #3192：锚点缺省为视口中心（无捏合中点时保持旧行为）；有中点时用中点，
   // 并夹进视口内，出视口的中点退化为边缘锚点。
   // #3228：ax/ay 是「中点 − 容器 padding 16」的视口局部偏移（见手势/滚轮捕获处），
@@ -1338,6 +1339,28 @@ function computePinchTarget(
     ay === undefined ? clientH / 2 : ay + 16,
     clientH,
   );
+  // #3271（再落 #3268）：fits（图不溢出内容盒）时旧实现恒居中，忽略指针锚点——
+  // 宽窗格 100% 下图片本就居中，从 100% 放大绕视口中心生长，指针下的内容点会
+  // 左/右漂（真机 /tmp/biaoyue-zoom.log 实测 X −56..+5px、Y −115..+0.5px）。
+  // 有锚点时改为按指针锚定（clamp 进内容盒，图始终留在 padding 内）；无锚点
+  // （按钮/⌘± 缩放走 applyScale，不经此函数）保持居中。锚点在视口中心且图居中
+  // 时 fx=0.5 → 与居中完全等价，既有中心锚点用例不受影响。
+  const anchoredLeft = anchorX - fx * newW;
+  const left =
+    newW <= contentW
+      ? ax === undefined
+        ? 16 + (contentW - newW) / 2
+        : Math.min(16 + (contentW - newW), Math.max(16, anchoredLeft))
+      : 16;
+  const anchoredTop = anchorY - fy * newH;
+  const top =
+    newH <= contentH
+      ? ay === undefined
+        ? 16 + (contentH - newH) / 2
+        : Math.min(16 + (contentH - newH), Math.max(16, anchoredTop))
+      : 16;
+  const maxLeft = Math.max(0, newW + 32 - clientW);
+  const maxTop = Math.max(0, newH + 32 - clientH);
   const scrollLeft =
     newW <= contentW ? 0 : clampScroll(left + fx * newW - anchorX, maxLeft);
   const scrollTop =
@@ -1509,7 +1532,11 @@ function ImageViewer({
   const contentWidthRef = useRef(0);
   const containerBoxRef = useRef({ width: 0, height: 0 });
   const [scale, setScale] = useState(1);
+  const scaleRef = useRef(1);
   const [rotation, setRotation] = useState(0);
+  // #3271：content 层平移补偿——fits 锚定时 computePinchTarget 算出的 left/top
+  // 与 flex 居中布局（sizer offsetLeft）的差值，以 translate 承载（布局不变）。
+  const [contentOffset, setContentOffset] = useState({ x: 0, y: 0 });
   // 加载无空白（#2948 / R-6）：已解码的当前帧 src 与加载态。
   // previousSrc 让同查看器切图时保留上一帧；首次打开（无上一帧）用占位兜底，
   // 二者都避免整页空白。就绪直接替换，不淡入（img 恒 opacity 1、无 transition）。
@@ -1548,6 +1575,21 @@ function ImageViewer({
   // #3248：outgoing 交接层用的当前 rendered 尺寸镜像（避免回调闭包捕获旧值）。
   const renderedRef = useRef({ width: 0, height: 0 });
   const outgoingTimerRef = useRef<number | null>(null);
+  // #3271：交接层撤下的绘制宽限句柄（rAF×2 + grace timeout）与目标 outgoing。
+  const outgoingRafRef = useRef<number | null>(null);
+  const outgoingGraceRef = useRef<number | null>(null);
+  const outgoingClearTargetRef = useRef<{
+    src: string;
+    width: number;
+    height: number;
+    centered: boolean;
+  } | null>(null);
+  // #3271：切图开始时判定「旧显示帧」用的状态镜像（延迟重置 #3244 下 state 仍
+  // 描述旧图，但回调闭包会捕获旧值，故用 ref 镜像）。
+  const loadedSrcRef = useRef<string | null>(null);
+  const tinySrcRef = useRef<string | null>(null);
+  // #3271：content 层平移补偿镜像（几何读取用，避免闭包捕获旧值）。
+  const contentOffsetRef = useRef({ x: 0, y: 0 });
   // #3248：outgoing 捕获用的状态镜像（避免把 previewSrc/previewReady 加进
   // applyDisplaySwap 依赖，导致每次渲染重建该回调）。
   const previewSrcRef = useRef<string | null>(null);
@@ -1632,6 +1674,52 @@ function ImageViewer({
     });
   }, []);
 
+  /**
+   * #3271：交接层撤下的唯一正常路径——新画面就绪后调用。等两帧（commit 绘制
+   * 完成）+ 短 grace 再撤，避免 WKWebView 异步栅格化未完成时露黑底。幂等：
+   * 只撤调用时仍是当前 outgoing 的那一帧；新 swap/epoch/错误/卸载会取消句柄。
+   */
+  const scheduleOutgoingClear = useCallback((reason: string): void => {
+    const target = outgoingPreviewRef.current;
+    if (!target) return;
+    outgoingClearTargetRef.current = target;
+    if (outgoingGraceRef.current !== null) {
+      window.clearTimeout(outgoingGraceRef.current);
+      outgoingGraceRef.current = null;
+    }
+    if (outgoingRafRef.current !== null) {
+      cancelAnimationFrame(outgoingRafRef.current);
+      outgoingRafRef.current = null;
+    }
+    const clear = (): void => {
+      outgoingRafRef.current = null;
+      outgoingGraceRef.current = null;
+      const t = outgoingClearTargetRef.current;
+      if (
+        !t ||
+        outgoingPreviewRef.current?.src !== t.src ||
+        outgoingPreviewRef.current?.width !== t.width ||
+        outgoingPreviewRef.current?.height !== t.height ||
+        outgoingPreviewRef.current?.centered !== t.centered
+      ) {
+        return;
+      }
+      outgoingClearTargetRef.current = null;
+      clearOutgoing(reason);
+    };
+    const scheduleGrace = (): void => {
+      outgoingRafRef.current = null;
+      outgoingGraceRef.current = window.setTimeout(
+        clear,
+        OUTGOING_PAINT_GRACE_MS,
+      );
+    };
+    const secondFrame = (): void => {
+      outgoingRafRef.current = requestAnimationFrame(scheduleGrace);
+    };
+    outgoingRafRef.current = requestAnimationFrame(secondFrame);
+  }, [clearOutgoing]);
+
   // #3244：原子 swap 的唯一落点——一个 React 批次里换显示内容、尺寸、
   // 缩放/旋转、滚动复位。fullLoaded=false 用于预览 swap（原图重新等待 load）；
   // fullLoaded=true 用于「无预览」回退到原图（原图就是当前显示层）。
@@ -1643,47 +1731,9 @@ function ImageViewer({
       tiny: string | null;
       fullLoaded: boolean;
     }): void => {
-      // #3248：切图交接——把当前显示的预览冻结为覆盖层，顶住新 <img> 首绘前的
-      // 空档（旧元素随 key 重挂已消失）。仅当旧预览确实可见时才需要交接。
+      // #3271：交接层不再在 swap 时设——切图开始（[path] epoch effect）已按
+      // 「旧显示帧」设好，覆盖全场景（含原图层显示、无预览回退）。这里只换显示态。
       const prevSrc = previewSrcRef.current;
-      // 只有「旧预览层就绪且仍挂载」才需要交接（否则没有空档可遮）。
-      // #3248：延迟重置（#3244）下切图瞬间旧预览 img 仍在 DOM 显示，fullReady
-      // 为旧图残留值不能用来判不可见。
-      const wasVisible = !!(prevSrc && previewReadyRef.current);
-      // #3248：仅「预览 swap」才需交接层——原图回退 swap（previewSrc=null）时
-      // 原图元素已就绪可直接显示，不冻结旧预览。
-      if (wasVisible && opts.previewSrc !== null) {
-        const r = renderedRef.current;
-        setOutgoingPreview({
-          src: prevSrc,
-          width: r.width,
-          height: r.height,
-          // 旧帧是否居中（未溢出）：决定覆盖层用居中还是左上角定位。
-          centered:
-            r.width <= contentWidthRef.current &&
-            r.height <= containerBoxRef.current.height,
-        });
-        outgoingEpochRef.current = previewEpochRef.current;
-        if (outgoingTimerRef.current !== null) {
-          window.clearTimeout(outgoingTimerRef.current);
-        }
-        // #3269：交接层兜底撤下（600ms）。计时器回调统一走 clearOutgoing，
-        // 保证「何时撤下」的每个出口都留痕。
-        outgoingTimerRef.current = window.setTimeout(() => {
-          outgoingTimerRef.current = null;
-          clearOutgoing("safety");
-        }, OUTGOING_PREVIEW_SAFETY_MS);
-        appendSwitchLog({
-          ev: "outgoing-set",
-          ms: Math.round(performance.now() - switchStartRef.current),
-          w: r.width,
-          h: r.height,
-          centered:
-            r.width <= contentWidthRef.current &&
-            r.height <= containerBoxRef.current.height,
-          srcTail: urlTail(prevSrc),
-        });
-      }
       setPreviewSrc(opts.previewSrc);
       setPreviewReady(opts.previewReady);
       if (opts.dims) setNaturalSize(opts.dims);
@@ -1695,6 +1745,9 @@ function ImageViewer({
       setScale(1);
       setRotation(0);
       zoomAnchorRef.current = null;
+      // #3271：新图基准布局，平移补偿归零。
+      contentOffsetRef.current = { x: 0, y: 0 };
+      setContentOffset({ x: 0, y: 0 });
       swapScrollResetRef.current = true;
       setSwapTick((n) => n + 1);
       swappedPathRef.current = path;
@@ -1708,7 +1761,7 @@ function ImageViewer({
         fullLoaded: opts.fullLoaded,
       });
     },
-    [path, clearOutgoing],
+    [path],
   );
 
   // #3244：预览不可用（invoke 返回 null / 预解码失败 / 请求异常）时的回退——
@@ -1736,7 +1789,16 @@ function ImageViewer({
       tiny: tinyForPath(),
       fullLoaded: true,
     });
-  }, [path, isSwappedForCurrentEpoch, applyDisplaySwap, tinyForPath]);
+    // #3271：原图回退 swap 的原图在 swap 前已 complete（tryFullFallbackSwap 的
+    // 前提），swap 即新画面就绪 → 按绘制宽限撤下交接层。
+    scheduleOutgoingClear("swap-fallback");
+  }, [
+    path,
+    isSwappedForCurrentEpoch,
+    applyDisplaySwap,
+    tinyForPath,
+    scheduleOutgoingClear,
+  ]);
   useEffect(() => {
     previewEpochRef.current += 1;
     const epoch = previewEpochRef.current;
@@ -1751,24 +1813,86 @@ function ImageViewer({
     switchLastSnapRef.current = "";
     switchLastLogAtRef.current = 0;
     appendSwitchLog({ ev: "switch", from: switchPathRef.current, to: path, epoch });
+    // #3271：切图开始即冻结「旧显示帧」为交接层（不再等 swap）。延迟重置（#3244）
+    // 下此 effect 运行时 state/refs 仍描述旧图，故按旧态判定哪一层可见：
+    //   - 预览层可见：previewReady && previewSrc && !(needFull && fullReady)
+    //   - 否则原图层可见（needFull && fullReady）→ 用已加载 src 或新路径兜底
+    //   - 再否则 tiny 兜底层
+    // 覆盖 #3248 漏掉的场景：原图层显示（无预览，如 <700KB 图）切图时旧帧随 key
+    // 重挂即消失 → 新原图未解码完露黑；以及预览→预览热缓存时 complete-check 秒清。
+    const prevPath = switchPathRef.current;
     switchPathRef.current = path;
     // #3211：路径变更即停掉上一张的 switch-frame 采样链。
     if (switchFrameTimerRef.current !== null) {
       window.clearTimeout(switchFrameTimerRef.current);
       switchFrameTimerRef.current = null;
     }
-    // #3248：路径变更即撤下上一张的交接层（新 epoch 的旧帧不得停留）。
-    // 注意：本 effect 因 path 变化重跑时，swap 刚设的 outgoing 可能已在 state 里
-    // （同帧批处理）——只有「不是本 epoch 设的」才清，否则会把刚建的交接层秒清。
-    if (outgoingTimerRef.current !== null) {
-      window.clearTimeout(outgoingTimerRef.current);
-      outgoingTimerRef.current = null;
+    // #3271：新 epoch 先取消上一张未完成的绘制宽限句柄（旧帧不得停留）。
+    if (outgoingRafRef.current !== null) {
+      cancelAnimationFrame(outgoingRafRef.current);
+      outgoingRafRef.current = null;
     }
+    if (outgoingGraceRef.current !== null) {
+      window.clearTimeout(outgoingGraceRef.current);
+      outgoingGraceRef.current = null;
+    }
+    outgoingClearTargetRef.current = null;
     if (
       outgoingPreviewRef.current !== null &&
       outgoingEpochRef.current !== epoch
     ) {
       clearOutgoing("epoch");
+    }
+    // #3271：旧帧捕获（本 epoch 的 outgoing 在本 effect 内设置，不会被上面的
+    // epoch 清理误清——清理只针对 outgoingEpochRef !== epoch 的旧帧）。
+    {
+      const needFull =
+        !previewResolvedRef.current ||
+        scaleRef.current > 1.001 ||
+        !previewSrcRef.current;
+      const previewVisible =
+        !!previewReadyRef.current &&
+        !!previewSrcRef.current &&
+        !(needFull && fullReadyRef.current);
+      const fullVisible = needFull && !!fullReadyRef.current;
+      const r = renderedRef.current;
+      const centered =
+        r.width > 0 &&
+        r.width <= contentWidthRef.current &&
+        r.height <= containerBoxRef.current.height;
+      let outSrc: string | null = null;
+      if (previewVisible) {
+        outSrc = previewSrcRef.current;
+      } else if (fullVisible) {
+        outSrc = loadedSrcRef.current ?? (prevPath ? convertFileSrc(prevPath) : null);
+      } else if (tinySrcRef.current) {
+        outSrc = tinySrcRef.current;
+      }
+      if (outSrc && r.width > 0 && r.height > 0) {
+        setOutgoingPreview({
+          src: outSrc,
+          width: r.width,
+          height: r.height,
+          centered,
+        });
+        outgoingEpochRef.current = epoch;
+        if (outgoingTimerRef.current !== null) {
+          window.clearTimeout(outgoingTimerRef.current);
+        }
+        // #3271：硬上限兜底从切图起算（3s），慢加载不被截断也不永久停留。
+        outgoingTimerRef.current = window.setTimeout(() => {
+          outgoingTimerRef.current = null;
+          clearOutgoing("safety");
+        }, OUTGOING_PREVIEW_SAFETY_MS);
+        appendSwitchLog({
+          ev: "outgoing-set",
+          ms: Math.round(performance.now() - switchStartRef.current),
+          w: r.width,
+          h: r.height,
+          centered,
+          srcTail: urlTail(outSrc),
+        });
+      }
     }
     // #3244：延迟重置 —— 不在切图时清空显示态。旧预览 img 保持挂载（旧 src/
     // 旧 naturalSize），画面在切换瞬间毫无变化；新预览在后台预取/预解码完成后
@@ -2056,13 +2180,19 @@ function ImageViewer({
         });
         previewUnavailable();
       });
-  }, [path, applyDisplaySwap, tinyForPath, tryFullFallbackSwap, clearOutgoing]);
+  }, [
+    path,
+    applyDisplaySwap,
+    tinyForPath,
+    tryFullFallbackSwap,
+    clearOutgoing,
+    scheduleOutgoingClear,
+  ]);
   // 控制条显隐（#2112，参考 #1603 终版）：热区/条 hover 或 focus-within 时显示。
   // 只做视觉淡出，不关 pointer-events——淡出态仍可点（#1603 的 pointer-events
   // 教训）。inline 只写 hover 标记，opacity 由 CSS 类决定，避免 inline 压过
   // :hover。
   const [controlsHover, setControlsHover] = useState(false);
-  const scaleRef = useRef(1);
   const rotationRef = useRef(0);
   const gestureStartScaleRef = useRef(1);
   // 捏合预览态：手势期间只写合成层 transform（#2116），不 setState / 不改宽高。
@@ -2163,6 +2293,9 @@ function ImageViewer({
   previewResolvedRef.current = previewResolved;
   fullReadyRef.current = fullReady;
   outgoingPreviewRef.current = outgoingPreview;
+  loadedSrcRef.current = loadedSrc;
+  tinySrcRef.current = tinySrc;
+  contentOffsetRef.current = contentOffset;
 
   const closeCtxMenu = useCallback(() => setCtxMenu(null), []);
 
@@ -2233,10 +2366,16 @@ function ImageViewer({
       const stage = containerRef.current;
       const box = wrapperRef.current;
       if (!stage || !box) {
+        // #3271：按钮/⌘± 缩放走视口中心补偿，平移补偿归零。
+        contentOffsetRef.current = { x: 0, y: 0 };
+        setContentOffset({ x: 0, y: 0 });
         setScale(clamped);
         beginZoomProbe(clamped);
         return;
       }
+      // #3271：平移补偿归零（视口中心锚点与居中布局等价，无需 translate）。
+      contentOffsetRef.current = { x: 0, y: 0 };
+      setContentOffset({ x: 0, y: 0 });
       const imgW = box.offsetWidth;
       const imgH = box.offsetHeight;
       if (imgW > 0 && imgH > 0) {
@@ -2277,6 +2416,15 @@ function ImageViewer({
     if (commitTarget) {
       stage.scrollLeft = commitTarget.scrollLeft;
       stage.scrollTop = commitTarget.scrollTop;
+      // #3271：fits 锚定时目标 left/top 与 flex 居中布局（sizer offsetLeft/Top）
+      // 的差值以 content 层 translate 承载；溢出时 left=16、offsetLeft=0 → 0。
+      const ox = commitTarget.left - 16 - box.offsetLeft;
+      const oy = commitTarget.top - 16 - box.offsetTop;
+      contentOffsetRef.current = { x: ox, y: oy };
+      setContentOffset({ x: ox, y: oy });
+      if (content) {
+        content.style.transform = `translate(${ox}px, ${oy}px) scale(${scale})`;
+      }
       // #3215：滚动已应用后再记提交行（此前在 commit* 里记的是应用前值）。
       const source = commitSourceRef.current;
       commitSourceRef.current = null;
@@ -2286,6 +2434,7 @@ function ImageViewer({
         appendZoomLog({
           ev: `${source}-commit`,
           scale,
+          contentOffset: { x: Math.round(ox), y: Math.round(oy) },
           scrollLeft: stage.scrollLeft,
           scrollTop: stage.scrollTop,
           boxRect: box.getBoundingClientRect().toJSON(),
@@ -2307,6 +2456,8 @@ function ImageViewer({
               ev: `${source}-settle-frame`,
               phase,
               transform: c.style.transform,
+              ox: Math.round(contentOffsetRef.current.x),
+              oy: Math.round(contentOffsetRef.current.y),
               contentRect: c.getBoundingClientRect().toJSON(),
               scrollLeft: st.scrollLeft,
               scrollTop: st.scrollTop,
@@ -2362,12 +2513,20 @@ function ImageViewer({
     // 这里显式把 content 层复位到 scale(1)，清掉预览期残留的 translate/scale。
     const content = contentRef.current;
     if (content) content.style.transform = "scale(1)";
+    // #3271：新图基准布局，平移补偿归零。
+    contentOffsetRef.current = { x: 0, y: 0 };
+    setContentOffset({ x: 0, y: 0 });
   }, [swapTick]);
 
   const reset = useCallback(() => {
     setScale(1);
     setRotation(0);
     zoomAnchorRef.current = null;
+    // #3271：复位后 content 层只保留 scale，平移补偿归零。
+    contentOffsetRef.current = { x: 0, y: 0 };
+    setContentOffset({ x: 0, y: 0 });
+    const c = contentRef.current;
+    if (c) c.style.transform = "scale(1)";
     const stage = containerRef.current;
     if (stage) {
       stage.scrollLeft = 0;
@@ -2486,6 +2645,9 @@ function ImageViewer({
         content.style.transform = `scale(${scaleRef.current})`;
       }
       zoomAnchorRef.current = null;
+      // #3271：切图即换基准布局，平移补偿归零。
+      contentOffsetRef.current = { x: 0, y: 0 };
+      setContentOffset({ x: 0, y: 0 });
       // #3244：缩放/旋转/滚动/加载态的复位全部延迟到原子 swap（[path] epoch
       // effect 内），切换瞬间保持旧画面与旧尺寸不动；这里只取消在途手势/滚轮
       // 并清预览 transform。
@@ -2577,7 +2739,9 @@ function ImageViewer({
     if (!session.target || session.targetScale === scaleRef.current) {
       // 无变化：只清 content 层预览 transform，不 setScale（布局 effect 不跑）。
       const content = contentRef.current;
-      if (content) content.style.transform = `scale(${scaleRef.current})`;
+      if (content) {
+        content.style.transform = `translate(${contentOffsetRef.current.x}px, ${contentOffsetRef.current.y}px) scale(${scaleRef.current})`;
+      }
       return;
     }
     gestureCommitTargetRef.current = session.target;
@@ -2652,8 +2816,19 @@ function ImageViewer({
             layoutTop: box.offsetTop,
             scrollLeftAtStart: stage.scrollLeft,
             scrollTopAtStart: stage.scrollTop,
-            fx: (stage.scrollLeft + ax - box.offsetLeft) / box.offsetWidth,
-            fy: (stage.scrollTop + ay - box.offsetTop) / box.offsetHeight,
+            // #3271：扣掉 content 层平移补偿，否则第二段会话起点漂移。
+            fx:
+              (stage.scrollLeft +
+                ax -
+                box.offsetLeft -
+                contentOffsetRef.current.x) /
+              box.offsetWidth,
+            fy:
+              (stage.scrollTop +
+                ay -
+                box.offsetTop -
+                contentOffsetRef.current.y) /
+              box.offsetHeight,
             imgW: box.offsetWidth,
             imgH: box.offsetHeight,
             ax,
@@ -2697,7 +2872,13 @@ function ImageViewer({
             ay: session.geo.ay,
             fx: session.geo.fx,
             fy: session.geo.fy,
+            contentOffset: {
+              x: Math.round(contentOffsetRef.current.x),
+              y: Math.round(contentOffsetRef.current.y),
+            },
           },
+          ox: Math.round(contentOffsetRef.current.x),
+          oy: Math.round(contentOffsetRef.current.y),
         });
       }
       session.totalDelta += normalized;
@@ -2739,6 +2920,10 @@ function ImageViewer({
           s.target = target;
           // #3248：content 层 transform-origin 0 0，缩放用绝对 targetScale；
           // 平移只补 padding 16（content 在 sizer 内 (0,0)，sizer 内容坐标含 16）。
+          // #3271：预览 transform 以「目标视觉 left = left − scrollLeft」为基准
+          // （target.tx 已按 fits 锚定的 left 与当前 layoutLeft 折算）；会话的
+          // fx 已扣过当前 contentOffset，故这里不能再叠加 ox/oy（会双计 → 预览
+          // 偏移 2×ox、提交时再弹回）。
           const dx = target.tx - 16;
           const dy = target.ty - 16;
           if (content) {
@@ -2753,6 +2938,8 @@ function ImageViewer({
               r: target.r,
               tx: dx,
               ty: dy,
+              ox: Math.round(contentOffsetRef.current.x),
+              oy: Math.round(contentOffsetRef.current.y),
               transform: content?.style.transform ?? "",
               // #3269：提交前目标几何 + 强制布局读后的 content 实测矩形 + 时序。
               target: {
@@ -2818,8 +3005,19 @@ function ImageViewer({
           layoutTop: box.offsetTop,
           scrollLeftAtStart: stage.scrollLeft,
           scrollTopAtStart: stage.scrollTop,
-          fx: (stage.scrollLeft + ax - box.offsetLeft) / box.offsetWidth,
-          fy: (stage.scrollTop + ay - box.offsetTop) / box.offsetHeight,
+          // #3271：同滚轮会话——扣掉 content 层平移补偿。
+          fx:
+            (stage.scrollLeft +
+              ax -
+              box.offsetLeft -
+              contentOffsetRef.current.x) /
+            box.offsetWidth,
+          fy:
+            (stage.scrollTop +
+              ay -
+              box.offsetTop -
+              contentOffsetRef.current.y) /
+            box.offsetHeight,
           imgW: box.offsetWidth,
           imgH: box.offsetHeight,
           ax,
@@ -2844,8 +3042,14 @@ function ImageViewer({
               ay: gestureGeoRef.current.ay,
               fx: gestureGeoRef.current.fx,
               fy: gestureGeoRef.current.fy,
+              contentOffset: {
+                x: Math.round(contentOffsetRef.current.x),
+                y: Math.round(contentOffsetRef.current.y),
+              },
             }
           : null,
+        ox: Math.round(contentOffsetRef.current.x),
+        oy: Math.round(contentOffsetRef.current.y),
       });
     };
     const onGestureChange = (event: Event): void => {
@@ -2883,6 +3087,8 @@ function ImageViewer({
         );
         gestureTargetRef.current = target;
         // #3248：content 层 transform-origin 0 0，缩放用绝对倍率；平移只补 padding 16。
+        // #3271：同滚轮——预览基准已是目标视觉 left，不叠加 contentOffset
+        // （fx 已扣过偏移；再叠加会双计并在提交时弹回）。
         const dx = target.tx - 16;
         const dy = target.ty - 16;
         content.style.transform = `translate(${dx}px, ${dy}px) scale(${gesturePendingScaleRef.current})`;
@@ -2895,6 +3101,8 @@ function ImageViewer({
             r: target.r,
             tx: dx,
             ty: dy,
+            ox: Math.round(contentOffsetRef.current.x),
+            oy: Math.round(contentOffsetRef.current.y),
             transform: content.style.transform,
             // #3269：与 wheel-frame 对齐——目标几何 + 强制布局读 + 时序。
             target: {
@@ -3144,9 +3352,19 @@ function ImageViewer({
     // tryFullFallbackSwap 早退，不会提前撤下旧预览）。
     if (!isSwappedForCurrentEpoch(path)) {
       tryFullFallbackSwap();
+    } else if (!previewSrcRef.current) {
+      // #3271：原图层显示（无预览）切图后新原图已 load → 新画面就绪，按绘制宽限
+      // 撤下。预览层为目标时原图 load 不撤（新预览仍在加载，交接层需撑住）。
+      scheduleOutgoingClear("full-load");
     }
   },
-    [path, fullNonce, isSwappedForCurrentEpoch, tryFullFallbackSwap],
+    [
+      path,
+      fullNonce,
+      isSwappedForCurrentEpoch,
+      tryFullFallbackSwap,
+      scheduleOutgoingClear,
+    ],
   );
 
   const onImgLoad = useCallback(
@@ -3176,7 +3394,17 @@ function ImageViewer({
       ev: "full-error",
       ms: Math.round(performance.now() - switchStartRef.current),
     });
-    // #3248：终态失败 → 撤下交接层（避免旧帧永久停留挡错误块）。
+    // #3271：终态失败 → 立即撤下交接层（取消未完成的绘制宽限句柄，避免旧帧
+    // 永久停留挡错误块）。
+    if (outgoingRafRef.current !== null) {
+      cancelAnimationFrame(outgoingRafRef.current);
+      outgoingRafRef.current = null;
+    }
+    if (outgoingGraceRef.current !== null) {
+      window.clearTimeout(outgoingGraceRef.current);
+      outgoingGraceRef.current = null;
+    }
+    outgoingClearTargetRef.current = null;
     clearOutgoing("full-error");
     // #3244：预览不可用 + 原图终态失败 → 撤下保留的旧预览/旧尺寸，交回既有
     // 错误块（fullFailed && !previewVisible）；预览可见时维持既有行为。
@@ -3314,8 +3542,19 @@ function ImageViewer({
         window.clearTimeout(outgoingTimerRef.current);
         outgoingTimerRef.current = null;
       }
+      // #3271：卸载时清交接层绘制宽限句柄。
+      if (outgoingRafRef.current !== null) {
+        cancelAnimationFrame(outgoingRafRef.current);
+        outgoingRafRef.current = null;
+      }
+      if (outgoingGraceRef.current !== null) {
+        window.clearTimeout(outgoingGraceRef.current);
+        outgoingGraceRef.current = null;
+      }
+      outgoingClearTargetRef.current = null;
+      clearOutgoing("unmount");
     },
-    [],
+    [clearOutgoing],
   );
   // #3196：DEV-only 空白异常探针。活动页签每 1s 检查一次：若图片层既无可见
   // 内容（原图/预览/微缩图）、也无占位、也无错误块，或视口中心被层外元素遮盖
@@ -3439,15 +3678,28 @@ function ImageViewer({
       markFullLoaded(img);
     }
   }, [active, fullReady, fullNonce, path, markFullLoaded]);
-  // #3248：交接层撤下的缓存命中兜底——新预览 <img> 可能已 complete（load 早于
-  // React 挂 handler，见 #3192），此时 onLoad 不再来，需在这里撤层。
+  // #3271：交接层撤下的缓存命中兜底——新预览 <img> 可能已 complete（load 早于
+  // React 挂 handler，见 #3192），此时 onLoad 不再来，需在这里按绘制宽限撤层。
   useLayoutEffect(() => {
     if (!outgoingPreview) return;
     const img = previewImgRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
-      clearOutgoing("complete-check");
+    // #3271：只在本次切图的 swap 完成后撤——交接层现在从切图开始就存在，
+    // 旧预览 img 仍 complete，若无门控会在切图瞬间被误撤。
+    if (
+      img &&
+      img.complete &&
+      img.naturalWidth > 0 &&
+      isSwappedForCurrentEpoch(path)
+    ) {
+      scheduleOutgoingClear("complete-check");
     }
-  }, [outgoingPreview, previewSrc, clearOutgoing]);
+  }, [
+    outgoingPreview,
+    previewSrc,
+    path,
+    isSwappedForCurrentEpoch,
+    scheduleOutgoingClear,
+  ]);
   useLayoutEffect(() => {
     const img = previewImgRef.current;
     // #3213：缓存命中时 load 可能先于 effect，元素已 complete —— 补检查必须
@@ -3461,15 +3713,21 @@ function ImageViewer({
       !previewReady &&
       isSwappedForCurrentEpoch(path)
     ) {
-      // #3248：缓存命中路径（load 早于 handler）同样要撤下交接层。
-      clearOutgoing("cache-hit");
+      // #3271：缓存命中路径（load 早于 handler）同样按绘制宽限撤下交接层。
+      scheduleOutgoingClear("complete-check");
       setNaturalSize({
         width: img.naturalWidth,
         height: img.naturalHeight,
       });
       setPreviewReady(true);
     }
-  }, [previewReady, previewSrc, path, isSwappedForCurrentEpoch, clearOutgoing]);
+  }, [
+    previewReady,
+    previewSrc,
+    path,
+    isSwappedForCurrentEpoch,
+    scheduleOutgoingClear,
+  ]);
 
   if (!isTauriEnv()) {
     return (
@@ -3554,9 +3812,10 @@ function ImageViewer({
             position: "relative",
           }}
         >
-          {/* #3248：切图交接层。swap 时冻结旧预览为 absolute 覆盖层，顶住新 <img>
-             首绘前的空档（旧元素随 key 重挂已消失 → 会闪）。置于 sizer 之前，
-             保持 sizer 为内层 flex 容器的最后一个子（居中/滚动几何不变）。 */}
+          {/* #3271：切图交接层。切图开始即按旧显示层（预览/原图/微缩图）冻结为
+             absolute 覆盖层，覆盖 swap 前旧元素重挂与 swap 后新图首绘前的空档，
+             新画面绘制完成（2 rAF + grace）才撤。置于 sizer 之前，保持 sizer 为
+             内层 flex 容器的最后一个子（居中/滚动几何不变）。 */}
           {outgoingPreview && (
             <img
               data-testid="image-preview-outgoing"
@@ -3663,7 +3922,8 @@ function ImageViewer({
                 width: contentSize.width > 0 ? contentSize.width : baseWidth,
                 height: contentSize.height > 0 ? contentSize.height : baseHeight,
                 transformOrigin: "0 0",
-                transform: `scale(${scale})`,
+                // #3271：translate 承载 fits 锚定与 flex 居中布局的差值。
+                transform: `translate(${contentOffset.x}px, ${contentOffset.y}px) scale(${scale})`,
                 willChange: "transform",
               }}
             >
@@ -3740,8 +4000,9 @@ function ImageViewer({
                         nw: el.naturalWidth,
                         nh: el.naturalHeight,
                       });
-                      // #3248：新预览就绪 → 撤下交接层（旧帧已被新帧取代）。
-                      clearOutgoing("prev-onload");
+                      // #3271：新预览就绪 → 按绘制宽限撤下交接层（不即时撤，避免
+                      // WKWebView 异步栅格化未完成时露黑底）。
+                      scheduleOutgoingClear("onload");
                       if (el.naturalWidth > 0 && el.naturalHeight > 0) {
                         setNaturalSize({
                           width: el.naturalWidth,

@@ -589,10 +589,14 @@ test("#3248 切图交接层：swap 后旧帧覆盖层存在，新预览 onLoad �
     .poll(async () => (await readImgState(page)).previewSrc, { timeout: 8000 })
     .toContain("pic-1");
 
-  await page.getByTestId("image-view-next").click();
-
-  // swap 后（旧预览 img 已随 key 重挂消失）交接层应存在并带旧 src。
   const outgoing = page.getByTestId("image-preview-outgoing");
+  // #3271：交接层从切图开始即存在（不再等 swap）——点击下一张的下一帧即应
+  // 带旧 src（pic-1），覆盖「切图瞬间旧帧 → 新帧」的整个窗口。
+  await page.getByTestId("image-view-next").click();
+  await expect(outgoing).toHaveCount(1, { timeout: 3000 });
+  expect(await outgoing.getAttribute("src")).toContain("pic-1");
+
+  // swap 后（旧预览 img 已随 key 重挂消失）交接层仍在，直到新预览 onLoad。
   await expect
     .poll(async () => (await readImgState(page)).previewSrc, {
       timeout: 8000,
@@ -604,6 +608,139 @@ test("#3248 切图交接层：swap 后旧帧覆盖层存在，新预览 onLoad �
 
   // 新预览 <img> onLoad 后交接层撤下。
   await expect(outgoing).toHaveCount(0, { timeout: 5000 });
+});
+
+// #3271：原图层显示（无预览，mock 按路径返回 null）切图时，交接层必须从切图
+// 开始就存在并带旧图 src——旧实现只在「预览 swap」时设交接层，原图层显示时
+// 旧帧随 key 重挂即消失，新原图未解码完露黑（真机「先黑再亮」根因之一）。
+test("#3271 原图层显示切图：交接层从切图开始覆盖整个加载窗口", async ({
+  page,
+}) => {
+  await boot(page);
+  // pic-1 无预览（走原图层显示）；pic-2 有预览但延迟 1.5s。
+  // boot 已 goto，故用 evaluate 注入（addInitScript 只对下次导航生效）。
+  await page.evaluate(() => {
+    (
+      window as unknown as Record<string, unknown>
+    ).__biaoyue_image_preview_null_for__ = ["/Users/test/pic-1.png"];
+  });
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview.png")) {
+      if (url.includes("pic-2")) {
+        await new Promise((r) => setTimeout(r, 1500));
+        await route.fulfill({
+          status: 200,
+          contentType: "image/png",
+          body: pngBody(PNG_B),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_A),
+      });
+      return;
+    }
+    if (url.includes("pic-2")) {
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_B),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_A),
+    });
+  });
+
+  await openImage(page, "pic-1.png");
+  // pic-1 走原图层：预览层不得存在，原图层可见（swap 完成后）。
+  await expect(page.getByTestId("image-preview-img")).toBeVisible({
+    timeout: 8000,
+  });
+  await expect
+    .poll(async () => (await readImgState(page)).previewSrc, { timeout: 8000 })
+    .toBe("");
+
+  const outgoing = page.getByTestId("image-preview-outgoing");
+  await page.getByTestId("image-view-next").click();
+  // 切图开始即存在，带旧图（pic-1 原图）src。
+  await expect(outgoing).toHaveCount(1, { timeout: 3000 });
+  expect(await outgoing.getAttribute("src")).toContain("pic-1");
+
+  // 加载窗口内（新预览延迟 1.5s）交接层持续存在，不露空白帧。
+  await page.waitForTimeout(800);
+  await expect(outgoing).toHaveCount(1);
+  expect(await outgoing.getAttribute("src")).toContain("pic-1");
+
+  // 新预览就绪后撤下。
+  await expect
+    .poll(async () => (await readImgState(page)).previewSrc, { timeout: 8000 })
+    .toContain("pic-2");
+  await expect(outgoing).toHaveCount(0, { timeout: 5000 });
+});
+
+// #3271：反向——预览层显示切到「无预览」图（回退原图层）：交接层覆盖到新原图
+// load 完成，不再因 wasVisible=false 而缺失。
+test("#3271 预览切到无预览图：交接层覆盖到新原图 load", async ({ page }) => {
+  await boot(page);
+  // pic-2 无预览（回退原图层，延迟 1.5s 才 load 完）。
+  // boot 已 goto，故用 evaluate 注入（addInitScript 只对下次导航生效）。
+  await page.evaluate(() => {
+    (
+      window as unknown as Record<string, unknown>
+    ).__biaoyue_image_preview_null_for__ = ["/Users/test/pic-2.png"];
+  });
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_A),
+      });
+      return;
+    }
+    if (url.includes("pic-2")) {
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_B),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_A),
+    });
+  });
+
+  await openImage(page, "pic-1.png");
+  await expect
+    .poll(async () => (await readImgState(page)).previewSrc, { timeout: 8000 })
+    .toContain("pic-1");
+
+  const outgoing = page.getByTestId("image-preview-outgoing");
+  await page.getByTestId("image-view-next").click();
+  // 切图开始即存在，带旧预览（pic-1）src。
+  await expect(outgoing).toHaveCount(1, { timeout: 3000 });
+  expect(await outgoing.getAttribute("src")).toContain("pic-1");
+
+  // 新原图 load 完成（1.5s）前交接层持续存在。
+  await page.waitForTimeout(800);
+  await expect(outgoing).toHaveCount(1);
+
+  // 新原图 load 后撤下。
+  await expect(outgoing).toHaveCount(0, { timeout: 5000 });
+  await expect(page.getByTestId("image-preview-img")).toBeVisible();
 });
 
 test("加载失败走既有回退：不残留占位/旧帧假象", async ({ page }) => {

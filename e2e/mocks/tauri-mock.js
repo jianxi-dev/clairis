@@ -6821,6 +6821,11 @@ async function mockInvoke(cmd, args) {
     // #3244：__biaoyue_image_preview_by_path__ 时按请求路径返回带标记的预览 URL，
     // 使预览层 src 能区分不同图片（切图测试断言旧帧 src 含上一张文件名）。
     var pv = window.__biaoyue_image_preview__;
+    // #3271：按路径强制无预览（返回 null）——测「原图层显示」切图交接层。
+    var nullFor = window.__biaoyue_image_preview_null_for__;
+    if (Array.isArray(nullFor) && args && args.path && nullFor.indexOf(args.path) >= 0) {
+      return Promise.resolve(null);
+    }
     if (typeof pv === "string") {
       if (window.__biaoyue_image_preview_by_path__ && args && args.path) {
         var tag = encodeURIComponent(args.path.split("/").pop() || args.path);
