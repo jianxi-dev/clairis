@@ -113,7 +113,7 @@ export function renderExcalidrawEmbedBody(
       const canvas = document.createElement("div");
       canvas.className = EXCALIDRAW_EMBED_CANVAS_CLASS;
       host.appendChild(canvas);
-      const unmount = mountExcalidrawReadonly(canvas, scene, resolveTheme());
+      const unmount = mountExcalidrawReadonly(canvas, scene, resolveTheme(), true);
       const entry = document.createElement("button");
       entry.type = "button";
       entry.className = EXCALIDRAW_EMBED_EDIT_CLASS;
