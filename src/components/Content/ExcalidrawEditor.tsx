@@ -26,6 +26,12 @@ import {
   resolveEngineTheme,
   type ExcalidrawAppTheme,
 } from "../../lib/excalidrawTheme";
+import {
+  nextExcalidrawZoom,
+  readExcalidrawZoom,
+  readPreviewScaleDetail,
+  previewScaleMatchesPane,
+} from "./excalidrawZoom";
 
 /** 字节 → base64（浏览器安全实现，避免依赖 Node Buffer）。 */
 function bytesToBase64(bytes: Uint8Array): string {
@@ -74,6 +80,7 @@ interface ExcalidrawImperativeAPI {
     target: readonly unknown[],
     opts?: { fitToContent?: boolean; animate?: boolean },
   ) => void;
+  updateScene: (scene: { appState?: Record<string, unknown> }) => void;
 }
 
 const IS_DARWIN =
@@ -214,6 +221,20 @@ function ExcalidrawCanvas({
     };
     host.addEventListener("click", onLibraryBrowse, true);
 
+    // ⌘+ / ⌘- / ⌘0：App 层 preview-scale 事件 → 官方引擎 zoom（1.10 / D10）。
+    // 分屏隔离：带 paneId 时只由该窗格的编辑器消费。
+    const onScale = (event: Event) => {
+      if (!previewScaleMatchesPane(event, hostRef.current)) return;
+      const { delta } = readPreviewScaleDetail(event);
+      const api = apiRef.current;
+      if (delta === undefined || !Number.isFinite(delta) || !api) return;
+      const current = readExcalidrawZoom(api.getAppState());
+      api.updateScene({
+        appState: { zoom: { value: nextExcalidrawZoom(current, delta) } },
+      });
+    };
+    window.addEventListener("preview-scale", onScale);
+
     loadExcalidraw()
       .then(({ Excalidraw }) => {
         if (cancelled) return;
@@ -236,7 +257,7 @@ function ExcalidrawCanvas({
               } as never
             }
             excalidrawAPI={(api) => {
-              if (cancelled) return;
+              if (rootRef.current !== root) return;
               const imperative = api as ExcalidrawImperativeAPI;
               apiRef.current = imperative;
               onApi(imperative);
@@ -281,6 +302,7 @@ function ExcalidrawCanvas({
       window.removeEventListener("pointerdown", onInteract, true);
       window.removeEventListener("keydown", onInteract, true);
       window.removeEventListener("keydown", onCtrlHistory, true);
+      window.removeEventListener("preview-scale", onScale);
       host.removeEventListener("click", onLibraryBrowse, true);
       apiRef.current = null;
       onApi(null);

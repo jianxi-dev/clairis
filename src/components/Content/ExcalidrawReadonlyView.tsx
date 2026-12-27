@@ -9,9 +9,26 @@ import {
   type ExcalidrawAppTheme,
 } from "../../lib/excalidrawTheme";
 import { useEditorStore } from "../../stores/editorStore";
+import {
+  nextExcalidrawZoom,
+  normalizeExcalidrawZoom,
+  readExcalidrawZoom,
+  readPreviewScaleDetail,
+  previewScaleMatchesPane,
+} from "./excalidrawZoom";
 import type { ExcalidrawScene } from "./ExcalidrawViewer";
 
 export type ExcalidrawReadonlyTheme = ExcalidrawAppTheme;
+
+/** 官方只读视图暴露的缩放面（宿主用它注册 zoom 控制器）。 */
+export interface ExcalidrawReadonlyZoom {
+  /** 当前官方 zoom 值（1 = 100%）。 */
+  getZoom: () => number;
+  /** 按 delta 调整：0 复位 1，正负对应 ±步长。 */
+  zoomBy: (delta: number) => void;
+  /** 直接设置 zoom 值（捏合手势用，调用方负责归一化）。 */
+  zoomTo: (value: number) => void;
+}
 
 interface ExcalidrawReadonlyViewProps {
   scene: ExcalidrawScene | null;
@@ -22,6 +39,8 @@ interface ExcalidrawReadonlyViewProps {
   loadingText?: string;
   errorText?: string;
   className?: string;
+  /** 官方 API 就绪回调（宿主据此注册缩放控制器）。 */
+  onApi?: (api: ExcalidrawReadonlyZoom | null) => void;
 }
 
 /**
@@ -39,6 +58,7 @@ export default function ExcalidrawReadonlyView({
   loadingText = "正在加载白板…",
   errorText = "无法加载白板",
   className,
+  onApi,
 }: ExcalidrawReadonlyViewProps) {
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading",
@@ -46,6 +66,9 @@ export default function ExcalidrawReadonlyView({
   const [initialData, setInitialData] = useState<unknown>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<Root | null>(null);
+  const apiRef = useRef<ExcalidrawReadonlyZoom | null>(null);
+  const onApiRef = useRef(onApi);
+  onApiRef.current = onApi;
 
   useEffect(() => {
     let cancelled = false;
@@ -83,6 +106,34 @@ export default function ExcalidrawReadonlyView({
             theme={resolveEngineTheme(theme)}
             langCode={preferredExcalidrawLang(useEditorStore.getState().config)}
             viewModeEnabled
+            excalidrawAPI={(api) => {
+              if (rootRef.current !== root) return;
+              const imperative = api as unknown as {
+                updateScene: (scene: {
+                  appState?: Record<string, unknown>;
+                }) => void;
+                getAppState: () => Record<string, unknown>;
+              };
+              apiRef.current = {
+                getZoom: () => readExcalidrawZoom(imperative.getAppState()),
+                zoomBy: (delta) => {
+                  const current = readExcalidrawZoom(
+                    imperative.getAppState(),
+                  );
+                  imperative.updateScene({
+                    appState: {
+                      zoom: { value: nextExcalidrawZoom(current, delta) },
+                    },
+                  });
+                },
+                zoomTo: (value) => {
+                  imperative.updateScene({
+                    appState: { zoom: { value: normalizeExcalidrawZoom(value) } },
+                  });
+                },
+              };
+              onApiRef.current?.(apiRef.current);
+            }}
             UIOptions={
               {
                 canvasActions: {
@@ -106,6 +157,23 @@ export default function ExcalidrawReadonlyView({
       cancelled = true;
     };
   }, [initialData, status, theme]);
+
+  // ⌘+ / ⌘- / ⌘0：App 层 preview-scale 事件 → 官方引擎 zoom（1.10 / D10）。
+  // 分屏隔离：带 paneId 时只由该窗格的查看器消费。
+  useEffect(() => {
+    const onScale = (event: Event) => {
+      if (!previewScaleMatchesPane(event, hostRef.current)) return;
+      const { delta } = readPreviewScaleDetail(event);
+      if (delta === undefined || !Number.isFinite(delta)) return;
+      apiRef.current?.zoomBy(delta);
+    };
+    window.addEventListener("preview-scale", onScale);
+    return () => {
+      window.removeEventListener("preview-scale", onScale);
+      apiRef.current = null;
+      onApiRef.current?.(null);
+    };
+  }, []);
 
   useEffect(() => {
     return () => {

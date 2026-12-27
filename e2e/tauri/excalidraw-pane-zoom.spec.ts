@@ -1,10 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 
 /**
- * 分屏捏合缩放隔离（excalidraw-editor-2 1.8 / D8）。
+ * 分屏缩放隔离（excalidraw-editor-2 1.8 / D8；1.10 起读官方缩放百分比）。
  *
  * 断言（功能语言）：
- * - 左右窗格各开一个 excalidraw，在左格捏合缩放：左格缩放条变化、右格保持 100%；
+ * - 左右窗格各开一个 excalidraw，在左格捏合缩放：左格官方缩放百分比变化、右格保持 100%；
  * - 在右格捏合缩放：右格变化、左格保持；
  * - 左格滚轮（Ctrl+滚轮）缩放：右格不变；
  * - ⌘+/- 只缩放聚焦窗格，另一格不变；
@@ -29,10 +29,36 @@ async function openFile(page: Page, filePath: string) {
   await page.waitForTimeout(300);
 }
 
-function zoomOf(page: Page, paneId: string) {
-  return page
-    .locator(`[data-pane-id="${paneId}"] [data-testid="viewer-zoom-value"]`)
-    .first();
+/** 读指定窗格官方只读视图的当前 zoom 值（React fiber 读 appState.zoom）。 */
+async function zoomOf(page: Page, paneId: string): Promise<number> {
+  const value = await page.evaluate((pid) => {
+    const pane = document.querySelector(`[data-pane-id="${pid}"]`);
+    const canvas = pane?.querySelector(
+      ".excalidraw-readonly-canvas canvas.interactive",
+    ) as HTMLCanvasElement | null;
+    if (!canvas) return null;
+    const key = Object.keys(canvas).find(
+      (k) =>
+        k.startsWith("__reactFiber") || k.startsWith("__reactInternalInstance"),
+    );
+    if (!key) return null;
+    let fiber = (canvas as unknown as Record<string, unknown>)[key] as
+      | Record<string, unknown>
+      | undefined;
+    for (let i = 0; fiber && i < 80; i++) {
+      const stateNode = fiber.stateNode as
+        | Record<string, unknown>
+        | undefined;
+      const state = stateNode?.state as Record<string, unknown> | undefined;
+      if (state && typeof state.zoom === "object" && "scrollX" in state) {
+        return (state.zoom as { value: number }).value;
+      }
+      fiber = fiber.return as Record<string, unknown> | undefined;
+    }
+    return null;
+  }, paneId);
+  if (value == null) throw new Error(`窗格 ${paneId} 官方 zoom 读不到`);
+  return value;
 }
 
 async function paneIds(page: Page): Promise<string[]> {
@@ -43,7 +69,7 @@ async function paneIds(page: Page): Promise<string[]> {
   );
 }
 
-/** 在指定窗格的查看器容器上派发 WebKit 捏合手势（gesturestart + gesturechange）。 */
+/** 在指定窗格的舞台容器上派发 WebKit 捏合手势（gesturestart + gesturechange）。 */
 async function pinch(
   page: Page,
   paneId: string,
@@ -91,19 +117,19 @@ test("分屏捏合缩放隔离：左格捏合只改左格，右格保持 100%（
   expect(ids.length).toBe(2);
   const [leftPane, rightPane] = ids;
 
-  await expect(zoomOf(page, leftPane)).toHaveText("100%");
-  await expect(zoomOf(page, rightPane)).toHaveText("100%");
+  expect(await zoomOf(page, leftPane)).toBeCloseTo(1, 5);
+  expect(await zoomOf(page, rightPane)).toBeCloseTo(1, 5);
 
   // 左格捏合放大：只有左格变。
   await pinch(page, leftPane, 1.5);
-  await expect(zoomOf(page, leftPane)).not.toHaveText("100%");
-  await expect(zoomOf(page, rightPane)).toHaveText("100%");
+  expect(await zoomOf(page, leftPane)).not.toBeCloseTo(1, 5);
+  expect(await zoomOf(page, rightPane)).toBeCloseTo(1, 5);
 
   // 右格捏合放大：右格变，左格保持上一值。
-  const leftAfterPinch = await zoomOf(page, leftPane).textContent();
+  const leftAfterPinch = await zoomOf(page, leftPane);
   await pinch(page, rightPane, 1.5);
-  await expect(zoomOf(page, rightPane)).not.toHaveText("100%");
-  expect(await zoomOf(page, leftPane).textContent()).toBe(leftAfterPinch);
+  expect(await zoomOf(page, rightPane)).not.toBeCloseTo(1, 5);
+  expect(await zoomOf(page, leftPane)).toBeCloseTo(leftAfterPinch, 5);
 });
 
 test("分屏滚轮缩放隔离：左格 Ctrl+滚轮只改左格，右格不变", async ({
@@ -133,8 +159,8 @@ test("分屏滚轮缩放隔离：左格 Ctrl+滚轮只改左格，右格不变",
   await page.keyboard.up("Control");
   await page.waitForTimeout(150);
 
-  await expect(zoomOf(page, leftPane)).not.toHaveText("100%");
-  await expect(zoomOf(page, rightPane)).toHaveText("100%");
+  expect(await zoomOf(page, leftPane)).not.toBeCloseTo(1, 5);
+  expect(await zoomOf(page, rightPane)).toBeCloseTo(1, 5);
 });
 
 test("分屏 ⌘+/- 只缩放聚焦窗格，另一格不变", async ({ page }) => {
@@ -158,19 +184,19 @@ test("分屏 ⌘+/- 只缩放聚焦窗格，另一格不变", async ({ page }) =
   }, leftPane);
   await page.waitForTimeout(100);
   await page.keyboard.press("Meta+=");
-  await page.waitForTimeout(150);
-  await expect(zoomOf(page, leftPane)).toHaveText("110%");
-  await expect(zoomOf(page, rightPane)).toHaveText("100%");
+  await page.waitForTimeout(200);
+  expect(await zoomOf(page, leftPane)).toBeCloseTo(1.1, 5);
+  expect(await zoomOf(page, rightPane)).toBeCloseTo(1, 5);
 
-  // 聚焦右格后按 ⌘+：只有右格变，左格保持 110%。
+  // 聚焦右格后按 ⌘+：只有右格变，左格保持 1.1。
   await page.evaluate((pid) => {
     window.__biaoyue_store__.getState().focusPane(pid);
   }, rightPane);
   await page.waitForTimeout(100);
   await page.keyboard.press("Meta+=");
-  await page.waitForTimeout(150);
-  await expect(zoomOf(page, rightPane)).toHaveText("110%");
-  await expect(zoomOf(page, leftPane)).toHaveText("110%");
+  await page.waitForTimeout(200);
+  expect(await zoomOf(page, rightPane)).toBeCloseTo(1.1, 5);
+  expect(await zoomOf(page, leftPane)).toBeCloseTo(1.1, 5);
 });
 
 test("缩放记忆按页签独立：左格缩放后切到右格页签不串", async ({ page }) => {
@@ -189,13 +215,13 @@ test("缩放记忆按页签独立：左格缩放后切到右格页签不串", as
   const [leftPane, rightPane] = ids;
 
   await pinch(page, leftPane, 1.5);
-  const leftZoom = await zoomOf(page, leftPane).textContent();
-  expect(leftZoom).not.toBe("100%");
-  await expect(zoomOf(page, rightPane)).toHaveText("100%");
+  const leftZoom = await zoomOf(page, leftPane);
+  expect(leftZoom).not.toBeCloseTo(1, 5);
+  expect(await zoomOf(page, rightPane)).toBeCloseTo(1, 5);
 
   // 在右格捏合：右格变，左格保持。
   await pinch(page, rightPane, 1.5);
-  const rightZoom = await zoomOf(page, rightPane).textContent();
-  expect(rightZoom).not.toBe("100%");
-  expect(await zoomOf(page, leftPane).textContent()).toBe(leftZoom);
+  const rightZoom = await zoomOf(page, rightPane);
+  expect(rightZoom).not.toBeCloseTo(1, 5);
+  expect(await zoomOf(page, leftPane)).toBeCloseTo(leftZoom, 5);
 });

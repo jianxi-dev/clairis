@@ -6,9 +6,14 @@ import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores/index";
 import { isExcalidrawMarkdownContent } from "../../lib/excalidrawContent";
 import { ignoreStoredViewport } from "./excalidrawInitialData";
-import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
 import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
-import ExcalidrawReadonlyView from "./ExcalidrawReadonlyView";
+import ExcalidrawReadonlyView, {
+  type ExcalidrawReadonlyZoom,
+} from "./ExcalidrawReadonlyView";
+import {
+  eventTargetInside,
+  normalizeExcalidrawZoom,
+} from "./excalidrawZoom";
 import {
   resolveAppTheme,
   type ExcalidrawAppTheme,
@@ -86,8 +91,6 @@ export default function ExcalidrawViewer({
   // 图片查看 + 可读提示，无编辑入口（2.2 / D4）。
   const [plainImage, setPlainImage] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
-  const { zoom, zoomIn, zoomOut, reset, attachContainer } =
-    useViewerZoom(sessionKey);
   const tabContent = useStore((s) => {
     if (!filePath) return null;
     const tab = Object.values(s.tabs).find((t) => t.path === filePath);
@@ -194,14 +197,43 @@ export default function ExcalidrawViewer({
     };
   }, [filePath, tabContent]);
 
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const bindViewport = useCallback(
-    (node: HTMLDivElement | null) => {
-      viewportRef.current = node;
-      attachContainer(node);
-    },
-    [attachContainer],
-  );
+  // 捏合手势（WebKit gesture*）：官方引擎在 document 级监听，同页多个实例会
+  // 同时响应 → 在舞台容器层拦截并自行缩放，阻止冒泡（1.8 容器级隔离的等价回归）。
+  // 绑在稳定的 `.excalidraw-readonly-stage`（不随官方引擎重挂），避免闭包 host 过期。
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const readonlyZoomRef = useRef<ExcalidrawReadonlyZoom | null>(null);
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    let baseZoom = 1;
+    const onStart = (event: Event) => {
+      if (!eventTargetInside(event, stage)) return;
+      baseZoom = readonlyZoomRef.current?.getZoom() ?? 1;
+      event.stopPropagation();
+    };
+    const onChange = (event: Event) => {
+      if (!eventTargetInside(event, stage)) return;
+      const scale = (event as Event & { scale?: number }).scale;
+      if (typeof scale === "number" && Number.isFinite(scale) && scale > 0) {
+        readonlyZoomRef.current?.zoomTo(
+          normalizeExcalidrawZoom(baseZoom * scale),
+        );
+      }
+      event.stopPropagation();
+    };
+    const onEnd = (event: Event) => {
+      if (!eventTargetInside(event, stage)) return;
+      event.stopPropagation();
+    };
+    stage.addEventListener("gesturestart", onStart);
+    stage.addEventListener("gesturechange", onChange);
+    stage.addEventListener("gestureend", onEnd);
+    return () => {
+      stage.removeEventListener("gesturestart", onStart);
+      stage.removeEventListener("gesturechange", onChange);
+      stage.removeEventListener("gestureend", onEnd);
+    };
+  }, []);
 
   // 1.7：只读预览 ready 后预加载编辑宿主 chunk（idle / 微任务），让首次点击
   // 编辑时模块已在手，消掉冷 import 的等待。失败静默——真点击时再走可读错误。
@@ -438,56 +470,48 @@ export default function ExcalidrawViewer({
         className="viewer-scope excalidraw-readonly"
         data-testid="excalidraw-viewer-content"
       >
-        <ViewerZoomBar
-          zoom={zoom}
-          onZoomIn={zoomIn}
-          onZoomOut={zoomOut}
-          onReset={reset}
-          leading={
-            <div className="excalidraw-readonly-leading">
-              {readonlyReason ? (
-                <span
-                  data-testid="excalidraw-readonly-reason"
-                  style={{ color: "var(--viewer-ink-3)", fontSize: "var(--fs-12)" }}
-                >
-                  {readonlyReason}
-                </span>
-              ) : editStarting ? (
-                <span
-                  data-testid="excalidraw-edit-starting"
-                  role="status"
-                  style={{ color: "var(--viewer-ink-3)", fontSize: "var(--fs-12)" }}
-                >
-                  正在加载编辑引擎…
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="excalidraw-edit-entry"
-                  data-testid="excalidraw-edit-entry"
-                  onClick={startEditing}
-                >
-                  编辑
-                </button>
-              )}
-              {editorError ? (
-                <span
-                  data-testid="excalidraw-edit-error"
-                  role="alert"
-                  style={{
-                    color: "var(--app-danger)",
-                    fontSize: "var(--fs-12)",
-                  }}
-                >
-                  {editorError}
-                </span>
-              ) : null}
-            </div>
-          }
-        />
+        <div className="excalidraw-readonly-leading">
+          {readonlyReason ? (
+            <span
+              data-testid="excalidraw-readonly-reason"
+              style={{ color: "var(--viewer-ink-3)", fontSize: "var(--fs-12)" }}
+            >
+              {readonlyReason}
+            </span>
+          ) : editStarting ? (
+            <span
+              data-testid="excalidraw-edit-starting"
+              role="status"
+              style={{ color: "var(--viewer-ink-3)", fontSize: "var(--fs-12)" }}
+            >
+              正在加载编辑引擎…
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="excalidraw-edit-entry"
+              data-testid="excalidraw-edit-entry"
+              onClick={startEditing}
+            >
+              编辑
+            </button>
+          )}
+          {editorError ? (
+            <span
+              data-testid="excalidraw-edit-error"
+              role="alert"
+              style={{
+                color: "var(--app-danger)",
+                fontSize: "var(--fs-12)",
+              }}
+            >
+              {editorError}
+            </span>
+          ) : null}
+        </div>
         <div
+          ref={stageRef}
           className="excalidraw-readonly-stage"
-          ref={bindViewport}
           data-testid="excalidraw-readonly-stage"
         >
           {scene && scene.elements.length > 0 ? (
@@ -496,6 +520,9 @@ export default function ExcalidrawViewer({
               scene={scene}
               theme={resolvedTheme}
               className="excalidraw-readonly-fill"
+              onApi={(api) => {
+                readonlyZoomRef.current = api;
+              }}
             />
           ) : (
             <p style={{ color: "var(--viewer-ink-3)" }}>（空白画布）</p>
