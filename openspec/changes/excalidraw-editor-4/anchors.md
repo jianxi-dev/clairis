@@ -16,7 +16,7 @@
 
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
-| A-2.1 | exact | 字体选择器中文名优先排序 | 字体选择器中中文名字体（小赖 / 本地中文字体如苹方-简、宋体-简）条目排在英文字体（Excalifont / Nunito / Cascadia 等）之前 | 输入对账 #2;decision D2 |
+| A-2.1 | exact | 字体选择器中文名优先排序 | 字体选择器条目中中文名 / 本地化名字体（小赖、本地中文字体如苹方-简、宋体-简）排在任何英文字族（Excalifont / Nunito / Cascadia）之前：中文条目索引 < 英文条目索引，中文在英文前顺序差 ≥1 | 输入对账 #2;decision D2 |
 | A-2.2 | state-machine | 本地中文字体真实渲染并回显 | 选中本地中文字体后画布中文文本 computed / canvas `font-family` 包含对应中文字族名（非回退字体）；保存重开回显同一字族；远程字体请求 = 0 | 输入对账 #2;decision D2 |
 
 ## R-3 手绘字体与合并
@@ -59,7 +59,7 @@
 
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
-| A-7.1 | state-machine | 编辑态跨页签保持 | 编辑态点浏览素材库打开应用内浏览器页签后切回白板：仍处于编辑态（编辑工具条在，非预览只读） | 输入对账 #7a;decision D7 |
+| A-7.1 | exact | 打开素材库页签后仍保持编辑态 | 编辑态点「浏览素材库」打开应用内浏览器页签后切回白板：编辑工具条数量严格等于 1，仍处于编辑态（非只读预览） | 输入对账 #7;decision D7 |
 | A-7.2 | state-machine | addLibrary 深链拦截导入 | 素材库页「Add to Excalidraw」/ `#addLibrary=` 深链被拦截并导入本应用当前编辑器（素材库条目可用）；不加载本应用副本页 | 输入对账 #7b;decision D7 |
 | A-7.3 | state-machine | 「...」菜单本地文件选择导入 | 点浏览素材库右侧「...」菜单的打开 / 导入：弹出系统本地文件选择窗口，选择 `.excalidrawlib` 后导入成功（库条目数 +≥1）；无「错误 / 无法加载素材库」 | 输入对账 #7c;decision D7 |
 
