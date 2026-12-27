@@ -1,0 +1,144 @@
+{
+  "change": "excalidraw-editor-4",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "预览态菜单",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "预览态菜单无「保存到...」",
+          "kind": "exact",
+          "assert": "只读预览态打开官方菜单：「保存到...」项数量 = 0；「导出图片」项仍可用；编辑态菜单不回归（同为 0）",
+          "source": "输入对账 #1;decision D1"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "字体排序与本地中文字体",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "字体选择器中文名优先排序",
+          "kind": "exact",
+          "assert": "字体选择器条目中中文名 / 本地化名字体（小赖、本地中文字体如苹方-简、宋体-简）排在任何英文字族（Excalifont / Nunito / Cascadia）之前：中文条目索引 < 英文条目索引，中文在英文前顺序差 ≥1",
+          "source": "输入对账 #2;decision D2"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "本地中文字体真实渲染并回显",
+          "kind": "state-machine",
+          "assert": "选中本地中文字体后画布中文文本 computed / canvas `font-family` 包含对应中文字族名（非回退字体）；保存重开回显同一字族；远程字体请求 = 0",
+          "source": "输入对账 #2;decision D2"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "手绘字体与合并",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "手绘字体生效",
+          "kind": "state-machine",
+          "assert": "选文字点「手绘」按钮后中文字形由系统无衬线切为手绘（Xiaolai / 小赖）笔迹；12.67MB 本地字体资源加载成功（远程字体请求 = 0）；与正常 / 代码字体渲染不同",
+          "source": "输入对账 #3;decision D3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "独立「小赖字体」项移除",
+          "kind": "exact",
+          "assert": "字体选择器中独立「小赖字体 / Xiaolai」项数量 = 0（不出现独立项）；手绘字体本身可用",
+          "source": "输入对账 #3;decision D3"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "字体分类中文提示",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "字体分类按钮中文提示",
+          "kind": "exact",
+          "assert": "文字属性面板字体分类按钮（手绘 / 正常 / 代码）的提示 / 标签为中文；英文残留（Hand-drawn / Normal / Code）= 0；按钮数量不变",
+          "source": "输入对账 #4;decision D4"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "保存按钮",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "保存按钮不加宽不抖动",
+          "kind": "exact",
+          "assert": "保存按钮宽度 = 1.8 加宽前原宽（不含 `min-width: 5.5rem` 撑宽）；点击保存前后宽度变化 ≤1px；文案保持「保存」；保存中指示（spinner / disabled / aria-busy）存在",
+          "source": "输入对账 #5;decision D5"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "椭圆 / 菱形文字居中",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "双击后文字垂直居中",
+          "kind": "state-machine",
+          "assert": "双击椭圆 / 菱形后文字中心 y ≈ 容器中心 y（偏移 ≤2px，与预览位置一致，不下移）；文字仍单行；容器 width=100 height=50 不变",
+          "source": "输入对账 #6;decision D6"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "保存往返位置保持",
+          "kind": "state-machine",
+          "assert": "保存重开后文字中心偏移 ≤2px；容器 width=100 height=50 保持",
+          "source": "输入对账 #6;decision D6"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "素材库链路",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "打开素材库页签后仍保持编辑态",
+          "kind": "exact",
+          "assert": "编辑态点「浏览素材库」打开应用内浏览器页签后切回白板：编辑工具条数量严格等于 1，仍处于编辑态（非只读预览）",
+          "source": "输入对账 #7;decision D7"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "addLibrary 深链拦截导入",
+          "kind": "state-machine",
+          "assert": "素材库页「Add to Excalidraw」/ `#addLibrary=` 深链被拦截并导入本应用当前编辑器（素材库条目可用）；不加载本应用副本页",
+          "source": "输入对账 #7b;decision D7"
+        },
+        {
+          "id": "A-7.3",
+          "claim": "「...」菜单本地文件选择导入",
+          "kind": "state-machine",
+          "assert": "点浏览素材库右侧「...」菜单的打开 / 导入：弹出系统本地文件选择窗口，选择 `.excalidrawlib` 后导入成功（库条目数 +≥1）；无「错误 / 无法加载素材库」",
+          "source": "输入对账 #7c;decision D7"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "汇验与真机清单",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "汇验与真机清单",
+          "kind": "exact",
+          "assert": "e2e 全绿；QG-6 checkpoint 记录含 `QG-6`；真机清单 `.artifacts/excalidraw-editor-4/real-device-checklist.md` 存在、非空且含「需真机确认」",
+          "source": "输入对账 #1–#7;decision D1"
+        }
+      ]
+    }
+  ]
+}
