@@ -2122,6 +2122,167 @@ function usePptxImageMap(
   return map;
 }
 
+/**
+ * 空白拖拽圈选（pptx-pages-view 1.2 / 1.3 共用）：在 root 空白处按下起拖，
+ * 位移 >3px 显示 .pptx-marquee 矩形；松手时把与矩形相交的项交给 onCommit
+ * （无修饰键替换、Ctrl/⌘ 并入），anchor 取命中项最小序号。空白点击（未拖）
+ * 走 onBlank 清除。suppressClick 抑制拖拽后的那次 click，避免误清/误选。
+ * itemRects 由调用方按当前 surface 提供（sorter / 缩略图 rail 各自的几何）。
+ */
+function useMarqueeSelection({
+  enabled,
+  rootRef,
+  itemRects,
+  onCommit,
+  onBlank,
+}: {
+  enabled: boolean;
+  rootRef: React.RefObject<HTMLElement | null>;
+  itemRects: () => {
+    index: number;
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+  }[];
+  onCommit: (hits: Set<number>, union: boolean) => void;
+  onBlank: () => void;
+}) {
+  const [marquee, setMarquee] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const marqueeRef = useRef<{
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    active: boolean;
+    suppressClick: boolean;
+  } | null>(null);
+  // ref 存最新回调，监听器只绑一次，避免闭包捕获旧 state。
+  const cbRef = useRef({ itemRects, onCommit, onBlank });
+
+  useEffect(() => {
+    cbRef.current = { itemRects, onCommit, onBlank };
+  }, [itemRects, onCommit, onBlank]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const root = rootRef.current;
+    if (!root) return;
+
+    const onMove = (e: PointerEvent) => {
+      const m = marqueeRef.current;
+      if (!m || !m.active) return;
+      const x = e.clientX;
+      const y = e.clientY;
+      m.x = x;
+      m.y = y;
+      if (Math.hypot(x - m.startX, y - m.startY) <= 3) return;
+      m.suppressClick = true;
+      setMarquee({
+        left: Math.min(m.startX, x),
+        top: Math.min(m.startY, y),
+        width: Math.abs(x - m.startX),
+        height: Math.abs(y - m.startY),
+      });
+    };
+
+    const onUp = (e: PointerEvent) => {
+      const m = marqueeRef.current;
+      if (!m || !m.active) return;
+      m.active = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setMarquee(null);
+      if (!m.suppressClick) return;
+      const rect = {
+        left: Math.min(m.startX, m.x),
+        top: Math.min(m.startY, m.y),
+        right: Math.max(m.startX, m.x),
+        bottom: Math.max(m.startY, m.y),
+      };
+      const hits = marqueeHits(cbRef.current.itemRects(), rect);
+      cbRef.current.onCommit(hits, Boolean(e.metaKey || e.ctrlKey));
+    };
+
+    const onCancel = () => {
+      const m = marqueeRef.current;
+      if (!m) return;
+      m.active = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setMarquee(null);
+    };
+
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-marquee-item]")) return;
+      marqueeRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        x: e.clientX,
+        y: e.clientY,
+        active: true,
+        suppressClick: false,
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+    };
+
+    const onBlankClick = (e: MouseEvent) => {
+      const m = marqueeRef.current;
+      if (m?.suppressClick) {
+        m.suppressClick = false;
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-marquee-item]")) return;
+      cbRef.current.onBlank();
+    };
+
+    root.addEventListener("pointerdown", onDown);
+    root.addEventListener("click", onBlankClick);
+    return () => {
+      root.removeEventListener("pointerdown", onDown);
+      root.removeEventListener("click", onBlankClick);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      marqueeRef.current = null;
+      setMarquee(null);
+    };
+  }, [enabled, rootRef]);
+
+  return marquee;
+}
+
+/** 选中集点击四态（sorter / 缩略图共用）：无修饰单选+anchor+onPlain；Ctrl/⌘ 跳选；Shift 连选。 */
+function applySelectionClick(
+  e: React.MouseEvent,
+  index: number,
+  selected: ReadonlySet<number>,
+  selAnchor: number | null,
+  activeIndex: number,
+  onPlain: () => void,
+): { selected: Set<number>; anchor: number | null } {
+  if (e.metaKey || e.ctrlKey) {
+    return { selected: toggleSelection(selected, index), anchor: selAnchor };
+  }
+  if (e.shiftKey) {
+    return { selected: rangeSelection(selAnchor ?? activeIndex, index), anchor: selAnchor };
+  }
+  onPlain();
+  return { selected: singleSelection(index), anchor: index };
+}
+
 function SlideCanvas({
   slide,
   thumbnail,
@@ -2528,26 +2689,17 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
   const thumbRailRef = useRef<HTMLElement | null>(null);
   const thumbRefs = useRef<Map<number, HTMLElement>>(new Map());
   const sorterRef = useRef<HTMLDivElement | null>(null);
-  const marqueeRef = useRef<{
-    startX: number;
-    startY: number;
-    x: number;
-    y: number;
-    active: boolean;
-    suppressClick: boolean;
-  } | null>(null);
-  const [marquee, setMarquee] = useState<{
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-  } | null>(null);
   const fullscreenGuardRef = useRef<ReturnType<
     typeof createWindowFullscreenGuard
   > | null>(null);
   const enteredFullscreenRef = useRef(false);
   const { zoom, zoomIn, zoomOut, reset, attachContainer } =
     useViewerZoom(sessionKey);
+
+  const structuredCount = useMemo(
+    () => slides.filter(hasStructuredSlide).length,
+    [slides],
+  );
 
   useEffect(() => {
     if (!filePath) {
@@ -2713,20 +2865,31 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
 
   const onSorterItemClick = useCallback(
     (index: number, e: React.MouseEvent) => {
-      if (e.metaKey || e.ctrlKey) {
-        setSelected((prev) => toggleSelection(prev, index));
-        return;
-      }
-      if (e.shiftKey) {
-        const anchor = selAnchor ?? activeIndex;
-        setSelected(rangeSelection(anchor, index));
-        return;
-      }
-      setSelected(singleSelection(index));
-      setSelAnchor(index);
-      selectSlide(index);
+      const next = applySelectionClick(
+        e,
+        index,
+        selected,
+        selAnchor,
+        activeIndex,
+        () => selectSlide(index),
+      );
+      setSelected(next.selected);
+      setSelAnchor(next.anchor);
     },
-    [activeIndex, selAnchor, selectSlide],
+    [activeIndex, selAnchor, selected, selectSlide],
+  );
+
+  // 缩略图点击与 sorter 共用选中模型：无修饰键才切页 + 滚动（goToSlide），
+  // Ctrl/Shift 只改选中集，当前页与滚动位置不变。
+  const onThumbnailClick = useCallback(
+    (index: number, e: React.MouseEvent) => {
+      const next = applySelectionClick(e, index, selected, selAnchor, activeIndex, () =>
+        goToSlide(index),
+      );
+      setSelected(next.selected);
+      setSelAnchor(next.anchor);
+    },
+    [activeIndex, goToSlide, selAnchor, selected],
   );
 
   const onSorterItemDoubleClick = useCallback(
@@ -2739,18 +2902,13 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     [goToSlide],
   );
 
-  // 空白拖拽圈选：pointerdown 在空白处起拖，>3px 显示矩形；pointerup 计算
-  // 相交页。用 ref 存监听回调，避免闭包捕获旧 state。
-  useEffect(() => {
-    if (!sorter) return;
-    const root = sorterRef.current;
-    if (!root) return;
-
-    const itemsWithRect = () =>
+  // 圈选几何：按当前 surface 的项选择器取矩形（sorter 与缩略图 rail 各自一份）。
+  const sorterItemRects = useCallback(
+    () =>
       Array.from(
-        root.querySelectorAll<HTMLElement>(
+        sorterRef.current?.querySelectorAll<HTMLElement>(
           '[data-testid="pptx-sorter-item"]',
-        ),
+        ) ?? [],
       ).map((el) => {
         const r = el.getBoundingClientRect();
         return {
@@ -2760,99 +2918,58 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
           right: r.right,
           bottom: r.bottom,
         };
-      });
+      }),
+    [],
+  );
 
-    const onMove = (e: PointerEvent) => {
-      const m = marqueeRef.current;
-      if (!m || !m.active) return;
-      const x = e.clientX;
-      const y = e.clientY;
-      m.x = x;
-      m.y = y;
-      if (Math.hypot(x - m.startX, y - m.startY) <= 3) return;
-      m.suppressClick = true;
-      setMarquee({
-        left: Math.min(m.startX, x),
-        top: Math.min(m.startY, y),
-        width: Math.abs(x - m.startX),
-        height: Math.abs(y - m.startY),
-      });
-    };
-
-    const onUp = (e: PointerEvent) => {
-      const m = marqueeRef.current;
-      if (!m || !m.active) return;
-      m.active = false;
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      setMarquee(null);
-      if (!m.suppressClick) return;
-      const rect = {
-        left: Math.min(m.startX, m.x),
-        top: Math.min(m.startY, m.y),
-        right: Math.max(m.startX, m.x),
-        bottom: Math.max(m.startY, m.y),
+  // rail 是 overflow:auto 容器，圈选矩形需裁到 rail 视口内，否则框选视口外的
+  // 缩略图会命中不可见项。
+  const thumbItemRects = useCallback(() => {
+    const rail = thumbRailRef.current;
+    if (!rail) return [];
+    const railRect = rail.getBoundingClientRect();
+    return Array.from(
+      rail.querySelectorAll<HTMLElement>('[data-testid="pptx-thumbnail"]'),
+    ).map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        index: Number(el.dataset.slideIndex),
+        left: Math.max(r.left, railRect.left),
+        top: Math.max(r.top, railRect.top),
+        right: Math.min(r.right, railRect.right),
+        bottom: Math.min(r.bottom, railRect.bottom),
       };
-      const hits = marqueeHits(itemsWithRect(), rect);
-      setSelected((prev) =>
-        e.metaKey || e.ctrlKey ? new Set([...prev, ...hits]) : hits,
-      );
-      const smallest = hits.size > 0 ? Math.min(...hits) : null;
-      setSelAnchor(smallest);
-    };
+    });
+  }, []);
 
-    const onCancel = () => {
-      const m = marqueeRef.current;
-      if (!m) return;
-      m.active = false;
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      setMarquee(null);
-    };
+  const commitMarquee = useCallback(
+    (hits: Set<number>, union: boolean) => {
+      setSelected((prev) => (union ? new Set([...prev, ...hits]) : hits));
+      setSelAnchor(hits.size > 0 ? Math.min(...hits) : null);
+    },
+    [],
+  );
 
-    const onDown = (e: PointerEvent) => {
-      if (e.button !== 0) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-testid="pptx-sorter-item"]')) return;
-      marqueeRef.current = {
-        startX: e.clientX,
-        startY: e.clientY,
-        x: e.clientX,
-        y: e.clientY,
-        active: true,
-        suppressClick: false,
-      };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onCancel);
-    };
+  const clearSelection = useCallback(() => {
+    setSelected(new Set());
+    setSelAnchor(null);
+  }, []);
 
-    const onBlankClick = (e: MouseEvent) => {
-      const m = marqueeRef.current;
-      if (m?.suppressClick) {
-        m.suppressClick = false;
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-testid="pptx-sorter-item"]')) return;
-      setSelected(new Set());
-      setSelAnchor(null);
-    };
+  const sorterMarquee = useMarqueeSelection({
+    enabled: sorter,
+    rootRef: sorterRef,
+    itemRects: sorterItemRects,
+    onCommit: commitMarquee,
+    onBlank: clearSelection,
+  });
 
-    root.addEventListener("pointerdown", onDown);
-    root.addEventListener("click", onBlankClick);
-    return () => {
-      root.removeEventListener("pointerdown", onDown);
-      root.removeEventListener("click", onBlankClick);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      marqueeRef.current = null;
-      setMarquee(null);
-    };
-  }, [sorter]);
+  const thumbMarquee = useMarqueeSelection({
+    enabled: !sorter && showThumbs && structuredCount > 0,
+    rootRef: thumbRailRef,
+    itemRects: thumbItemRects,
+    onCommit: commitMarquee,
+    onBlank: clearSelection,
+  });
 
   // 缩略图 rail 自动滚动：activeIndex / showThumbs 变化时，把当前选中的缩略图
   // 滚进 rail 可见区（nearest 语义，已可见则不动）。只改 rail 自身 scrollTop，
@@ -3113,11 +3230,6 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     );
   }, [presentIndex, slides.length]);
 
-  const structuredCount = useMemo(
-    () => slides.filter(hasStructuredSlide).length,
-    [slides],
-  );
-
   const activeDiagnostics = useMemo(
     () => slides[activeIndex]?.diagnostics ?? [],
     [slides, activeIndex],
@@ -3322,6 +3434,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
             className="pptx-sorter"
             data-testid="pptx-sorter"
             ref={sorterRef}
+            data-marquee-root
           >
             {sorterGroups.map((group, gi) => (
               <section className="pptx-sorter-group" key={gi}>
@@ -3342,6 +3455,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                         type="button"
                         className={`pptx-sorter-item${i === activeIndex ? " is-active" : ""}${selected.has(i) ? " is-selected" : ""}`}
                         data-testid="pptx-sorter-item"
+                        data-marquee-item
                         data-slide-index={i}
                         aria-label={`第 ${i + 1} 页`}
                         aria-pressed={selected.has(i)}
@@ -3368,16 +3482,16 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                 </div>
               </section>
             ))}
-            {marquee ? (
+            {sorterMarquee ? (
               <div
                 className="pptx-marquee"
                 data-testid="pptx-marquee"
                 style={{
                   position: "fixed",
-                  left: marquee.left,
-                  top: marquee.top,
-                  width: marquee.width,
-                  height: marquee.height,
+                  left: sorterMarquee.left,
+                  top: sorterMarquee.top,
+                  width: sorterMarquee.width,
+                  height: sorterMarquee.height,
                 }}
               />
             ) : null}
@@ -3392,16 +3506,20 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                 data-testid="pptx-thumbnails"
                 aria-label="幻灯片缩略图"
                 ref={thumbRailRef}
+                data-marquee-root
               >
                 {slides.map((s, i) => (
                   <button
                     key={i}
                     type="button"
-                    className={`pptx-thumbnail${i === activeIndex ? " is-active" : ""}`}
+                    className={`pptx-thumbnail${i === activeIndex ? " is-active" : ""}${selected.has(i) ? " is-selected" : ""}`}
                     data-testid="pptx-thumbnail"
+                    data-marquee-item
+                    data-slide-index={i}
                     aria-label={`第 ${i + 1} 页`}
                     aria-current={i === activeIndex ? "true" : undefined}
-                    onClick={() => goToSlide(i)}
+                    aria-pressed={selected.has(i)}
+                    onClick={(e) => onThumbnailClick(i, e)}
                     ref={(node) => {
                       if (node) thumbRefs.current.set(i, node);
                       else thumbRefs.current.delete(i);
@@ -3423,6 +3541,19 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                     </span>
                   </button>
                 ))}
+                {thumbMarquee ? (
+                  <div
+                    className="pptx-marquee"
+                    data-testid="pptx-marquee"
+                    style={{
+                      position: "fixed",
+                      left: thumbMarquee.left,
+                      top: thumbMarquee.top,
+                      width: thumbMarquee.width,
+                      height: thumbMarquee.height,
+                    }}
+                  />
+                ) : null}
               </aside>
             ) : null}
             <div className="pptx-slides" ref={attachContainer}>
