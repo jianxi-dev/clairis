@@ -9,7 +9,7 @@
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-1.1 | state-machine | 编辑态内嵌初始 fit-to-width | 编辑态内嵌白板（真实 `dazuka-m3-risk-process.excalidraw`，41 元素）：所有图形 bounds 在容器内，右边界不超过容器右缘；横向全部图形可见（无越界裁切）；内容水平居中于容器 | 输入对账 #1;decision D1 |
-| A-1.2 | state-machine | resize 重新适配 | 编辑态内嵌白板容器宽度变化（如拖宽 / 分屏）后重新按新容器宽度适配，右边界不越界；用户手动缩放（官方 zoom 变化）后不再被强制覆盖 | 输入对账 #1;decision D1 |
+| A-1.2 | state-machine | resize 后重新适配且不强制手动缩放 | 容器宽度从 1200px 缩到 700px（变化 ≥1px）后图形重新按容器宽度适配（右边界不越界）；用户手动缩放后缩放值保留（强制覆盖次数 = 0） | 输入对账 #1;decision D1 |
 
 ## R-2 预览态内嵌显示图形
 
