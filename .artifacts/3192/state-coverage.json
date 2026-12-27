@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "wheel-aspect",
+      "screenshot": ".artifacts/3192/01-wheel-aspect.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T09:52:16Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "rezoom-no-redecode",
+      "screenshot": ".artifacts/3192/02-rezoom-no-redecode.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T09:52:16Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "pinch-preview-commit",
+      "screenshot": ".artifacts/3192/04-pinch-commit.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T09:52:16Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "path-change-aspect",
+      "screenshot": ".artifacts/3192/05-path-change-aspect.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T09:52:16Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "error-retry",
+      "screenshot": ".artifacts/3192/06-error-retry.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T09:52:16Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

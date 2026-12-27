@@ -91,17 +91,17 @@ describe("ContentArea 查看器页签 keep-alive（#3115）", () => {
     expect(container.querySelectorAll("[data-keep-alive-tab]").length).toBe(0);
   });
 
-  it("LRU 上限：只保留最近访问的 4 个查看器页签", () => {
+  it("LRU 上限：只保留最近访问的 6 个查看器页签（#3203）", () => {
     useStore.getState().openFile("/path/ka-0.md", "# 0");
     const { container } = render(<ContentArea panelId="main" />);
-    for (let i = 1; i <= 4; i += 1) {
+    for (let i = 1; i <= 6; i += 1) {
       act(() => {
         useStore.getState().openFile(`/path/ka-${i}.md`, `# ${i}`);
       });
     }
-    const ids = [0, 1, 2, 3, 4].map((i) => tabIdOf(`/path/ka-${i}.md`));
-    expect(container.querySelectorAll("[data-keep-alive-tab]").length).toBe(4);
-    // 最旧的 0 被淘汰，最近 4 个保留。
+    const ids = [0, 1, 2, 3, 4, 5, 6].map((i) => tabIdOf(`/path/ka-${i}.md`));
+    expect(container.querySelectorAll("[data-keep-alive-tab]").length).toBe(6);
+    // 最旧的 0 被淘汰，最近 6 个保留。
     expect(wrapper(container, ids[0])).toBeNull();
     for (const id of ids.slice(1)) {
       expect(wrapper(container, id)).toBeTruthy();

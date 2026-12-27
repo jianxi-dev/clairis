@@ -121,6 +121,7 @@ impl Extracted {
 ///
 /// HTML 走独立 `Html` 分支（dom_query 规范解析），不再混入 `Markdown`；
 /// `.html.bak` / `.htm.bak` 为复合后缀，须整体匹配（`Path::extension` 只给 `.bak`）。
+/// 裸 `.md` 另做内容嗅探：命中 Obsidian Excalidraw 白板按 `Excalidraw`（1.3 / D4）。
 pub fn detect_kind(path: &Path) -> Option<ExtractKind> {
     let name = path
         .file_name()
@@ -130,10 +131,25 @@ pub fn detect_kind(path: &Path) -> Option<ExtractKind> {
     if name.ends_with(".html.bak") || name.ends_with(".htm.bak") {
         return Some(ExtractKind::Html);
     }
+    // `.excalidraw.md` / `.excalidraw.svg` / `.excalidraw.png` 复合扩展名：末段
+    // 会落进 Markdown / 图片分支，先整体匹配（excalidraw-editor 2.1 / 2.2 / D4）。
+    if name.ends_with(".excalidraw.md")
+        || name.ends_with(".excalidraw.svg")
+        || name.ends_with(".excalidraw.png")
+    {
+        return Some(ExtractKind::Excalidraw);
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())?;
+    // 裸 `.md`：读小前缀做内容嗅探（1.3 / D4）。读失败 / 非 UTF-8 一律回落
+    // Markdown——索引侧不因嗅探失败丢文档。
+    if ext == "md" || ext == "markdown" {
+        if let Some(kind) = sniff_bare_markdown_kind(path) {
+            return Some(kind);
+        }
+    }
     match ext.as_str() {
         "md" | "markdown" | "mdown" | "mdwn" | "txt" | "log" | "csv" | "json"
         | "jsonc" | "yaml" | "yml" | "css" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "py"
@@ -156,6 +172,28 @@ pub fn detect_kind(path: &Path) -> Option<ExtractKind> {
         | "gif" => Some(ExtractKind::Image),
         _ => None,
     }
+}
+
+/// 裸 `.md` 内容嗅探：命中 Obsidian Excalidraw 白板返回 `Excalidraw`，否则 `None`。
+///
+/// 只读前 64 KiB（frontmatter + `## Drawing` 必在文件头，Obsidian 不把 Drawing
+/// 段写到末尾之外）；读失败 / 非 UTF-8 / 缺结构都返回 `None`，交回 Markdown 分支。
+fn sniff_bare_markdown_kind(path: &Path) -> Option<ExtractKind> {
+    const SNIFF_BYTES: u64 = 64 * 1024;
+    let mut file = File::open(path).ok()?;
+    let mut buf = String::new();
+    (&mut file).take(SNIFF_BYTES).read_to_string(&mut buf).ok()?;
+    if crate::excalidraw_markdown::is_excalidraw_markdown_content(&buf) {
+        Some(ExtractKind::Excalidraw)
+    } else {
+        None
+    }
+}
+
+/// 条目名是否为裸 `.md` / `.markdown`（用于 ZIP / MDPKG 内的内容重判）。
+fn is_bare_markdown_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".md") || lower.ends_with(".markdown")
 }
 
 /// 提取入口：按类型分发；返回 `Err` 表示 corrupt / unreadable。
@@ -1070,6 +1108,13 @@ fn extract_zip_entry(
     total_chars: &mut i64,
 ) -> Result<(), ExtractError> {
     let path = spill_entry(dir, &entry.name, &entry.bytes)?;
+    // 裸 `.md` 白板在 ZIP / MDPKG 内没有真实路径，`detect_kind_name` 只能按名字
+    // 判成 Markdown；这里按内容重判（1.3 / D4），命中即走 Excalidraw 分支。
+    let kind = if matches!(kind, ExtractKind::Markdown) && is_bare_markdown_name(&entry.name) {
+        sniff_bare_markdown_kind(&path).unwrap_or(kind)
+    } else {
+        kind
+    };
     let doc = match kind {
         ExtractKind::Markdown => extract_text(&path)?,
         ExtractKind::Html => extract_html(&path)?,
@@ -1532,6 +1577,93 @@ mod tests {
         let joined: String = out.chunks.iter().map(|c| c.text.as_str()).collect();
         assert!(joined.contains("隐患"));
         assert!(joined.contains("排查治理"));
+    }
+
+    #[test]
+    fn excalidraw_markdown_detects_and_extracts() {
+        // `.excalidraw.md` 复合扩展名走 Excalidraw 分支（不被末段 md 判成 Markdown）。
+        assert_eq!(
+            detect_kind(Path::new("board.excalidraw.md")),
+            Some(ExtractKind::Excalidraw)
+        );
+        let dir = tempfile::Builder::new()
+            .prefix("biaoyue_extract_excalidraw_md_")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().join("board.excalidraw.md");
+        let scene = r#"{"type":"excalidraw","version":2,"elements":[
+            {"type":"text","id":"t1","x":0,"y":0,"width":10,"height":10,"text":"白板正文"}
+        ]}"#;
+        let compact = crate::excalidraw_markdown::lz_base64(scene);
+        let md = format!(
+            "---\nexcalidraw-plugin: parsed\n---\n\n# Excalidraw Data\n\n## Drawing\n```compressed-json\n{compact}\n```\n"
+        );
+        std::fs::write(&path, md).unwrap();
+        let out = extract(&path).unwrap();
+        assert_eq!(out.kind, ExtractKind::Excalidraw);
+        let joined: String = out.chunks.iter().map(|c| c.text.as_str()).collect();
+        assert!(joined.contains("白板正文"));
+    }
+
+    #[test]
+    fn bare_markdown_whiteboard_sniffed_as_excalidraw() {
+        // 裸 `.md`：内容命中 → Excalidraw；普通 `.md` 仍 Markdown（1.3 / D4）。
+        let dir = tempfile::Builder::new()
+            .prefix("biaoyue_extract_bare_md_")
+            .tempdir()
+            .unwrap();
+        let scene = r#"{"type":"excalidraw","version":2,"elements":[
+            {"type":"text","id":"t1","x":0,"y":0,"width":10,"height":10,"text":"裸 md 白板"}
+        ]}"#;
+        let compact = crate::excalidraw_markdown::lz_base64(scene);
+        let board = dir.path().join("思考致富.md");
+        std::fs::write(
+            &board,
+            format!(
+                "---\nexcalidraw-plugin: parsed\n---\n\n## Drawing\n```compressed-json\n{compact}\n```\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(detect_kind(&board), Some(ExtractKind::Excalidraw));
+        let out = extract(&board).unwrap();
+        assert_eq!(out.kind, ExtractKind::Excalidraw);
+        let joined: String = out.chunks.iter().map(|c| c.text.as_str()).collect();
+        assert!(joined.contains("裸 md 白板"));
+
+        let plain = dir.path().join("普通笔记.md");
+        std::fs::write(&plain, "# 标题\n\n正文\n").unwrap();
+        assert_eq!(detect_kind(&plain), Some(ExtractKind::Markdown));
+    }
+
+    #[test]
+    fn zip_entry_bare_markdown_whiteboard_uses_excalidraw_branch() {
+        // ZIP 内的裸 `.md` 白板：条目名判定只能给 Markdown，spill 后按内容重判。
+        let dir = tempfile::Builder::new()
+            .prefix("biaoyue_extract_zip_bare_md_")
+            .tempdir()
+            .unwrap();
+        let scene = r#"{"type":"excalidraw","version":2,"elements":[
+            {"type":"text","id":"t1","x":0,"y":0,"width":10,"height":10,"text":"包内白板"}
+        ]}"#;
+        let compact = crate::excalidraw_markdown::lz_base64(scene);
+        let md = format!(
+            "---\nexcalidraw-plugin: parsed\n---\n\n## Drawing\n```compressed-json\n{compact}\n```\n"
+        );
+        let zip_path = dir.path().join("pack.zip");
+        {
+            use std::io::Write as _;
+            let file = File::create(&zip_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            writer
+                .start_file("画布.md", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(md.as_bytes()).unwrap();
+            writer.finish().unwrap();
+        }
+        let out = extract(&zip_path).unwrap();
+        assert_eq!(out.kind, ExtractKind::Zip);
+        let joined: String = out.chunks.iter().map(|c| c.text.as_str()).collect();
+        assert!(joined.contains("包内白板"), "ZIP 内裸 md 白板应走 Excalidraw 分支");
     }
 
     #[test]

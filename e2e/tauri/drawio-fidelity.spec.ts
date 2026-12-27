@@ -582,3 +582,31 @@ test("只读：无 contenteditable / 无编辑入口 / 无 CM6 内容", async ({
   expect(dom.editable).toBe(0);
   expect(dom.paneMode).toBe(0);
 });
+
+test("drawio 只读预览全幅：内容容器 max-width 为 none 且宽度等于窗格内容宽度", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await frameWithText(page, "Database");
+
+  const metrics = await page.evaluate(() => {
+    const scope = document.querySelector(
+      '[data-testid="drawio-viewer-content"]',
+    ) as HTMLElement | null;
+    if (!scope) return null;
+    const cs = getComputedStyle(scope);
+    const r = scope.getBoundingClientRect();
+    const parent = scope.parentElement as HTMLElement | null;
+    const pr = parent?.getBoundingClientRect() ?? null;
+    return {
+      maxWidth: cs.maxWidth,
+      width: Math.round(r.width),
+      parentWidth: pr ? Math.round(pr.width) : null,
+    };
+  });
+  expect(metrics).not.toBeNull();
+  expect(metrics!.maxWidth).toBe("none");
+  expect(metrics!.width).toBeGreaterThan(0);
+  expect(Math.abs(metrics!.width - (metrics!.parentWidth ?? 0))).toBeLessThanOrEqual(2);
+});

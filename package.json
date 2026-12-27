@@ -13,7 +13,10 @@
     "docs:check": "node scripts/docs-governance-check.mjs --gate",
     "acl:check": "node scripts/check-app-acl.mjs --check",
     "acl:fix": "node scripts/check-app-acl.mjs --fix",
-    "prepare": "husky"
+    "prepare": "husky",
+    "predev": "node scripts/excalidraw-patches.mjs",
+    "prebuild": "node scripts/excalidraw-patches.mjs",
+    "postinstall": "node scripts/excalidraw-patches.mjs"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",
@@ -26,6 +29,7 @@
     "@codemirror/view": "^6.35.3",
     "@embedpdf/engines": "^2.15.0",
     "@embedpdf/react-pdf-viewer": "^2.15.0",
+    "@excalidraw/excalidraw": "0.18.1",
     "@lezer/highlight": "^1.2.3",
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.2.0",

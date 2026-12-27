@@ -115,7 +115,7 @@ test("33MB docx 滚动后渲染完整内容（DOM 增长到全量）", async ({ 
     { timeout: 30000 },
   );
 
-  const scrollRoot = page.locator(".content-scroll").first();
+  const scrollRoot = page.locator(".docx-keepalive-layer").first();
   await scrollRoot.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });

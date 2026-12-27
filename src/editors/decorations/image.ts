@@ -47,6 +47,7 @@ import {
   type FileEmbedResolver,
 } from "./fileEmbed";
 import { isImageCropActiveHost } from "./imageCrop";
+import { inlineCodeRanges } from "./code";
 
 // --- 类型 --------------------------------------------------------------------
 
@@ -1490,6 +1491,7 @@ export function collectMaximizeImages(
 ): MaximizeImageItem[] {
   const items: MaximizeImageItem[] = [];
   const fencedRanges = findFencedRanges(docText, true);
+  const inlineRanges = inlineCodeRanges(docText);
   let pos = 0;
   while (pos < docText.length) {
     const idx = docText.indexOf("![", pos);
@@ -1501,6 +1503,7 @@ export function collectMaximizeImages(
     }
     pos = ref.attrEnd ?? ref.end;
     if (isInsideRange(idx, fencedRanges)) continue;
+    if (isInsideRange(idx, inlineRanges)) continue;
     if (classifyFileEmbed(ref.path)) continue;
     if (classifyMedia(ref.path) !== "image") continue;
     const attrs =
@@ -2051,6 +2054,10 @@ export function createImageDecorations(
   const callbacksFn = callbacks ?? {};
 
   const fencedRanges = findFencedRanges(docText, true);
+  // 行内代码 span 同样不是媒体引用：`![alt](x.excalidraw)` 出现在反引号里时
+  // 编辑态应渲染成代码文本，不生成内嵌 widget（#3255）。与 `createCodeDecorations`
+  // 共用同一条正则与围栏排除，判定一致。
+  const inlineRanges = inlineCodeRanges(docText);
 
   let pos = 0;
   while (pos < docText.length) {
@@ -2063,6 +2070,7 @@ export function createImageDecorations(
     }
     pos = ref.attrEnd ?? ref.end;
     if (isInsideRange(idx, fencedRanges)) continue;
+    if (isInsideRange(idx, inlineRanges)) continue;
 
     const alt = ref.alt;
     const path = ref.path;

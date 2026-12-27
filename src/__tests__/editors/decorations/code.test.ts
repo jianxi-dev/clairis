@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   inlineCodeRegex,
+  inlineCodeRanges,
   INLINE_CODE_CLASS,
   createCodeDecorations,
   FENCED_CODE_CLASS,
@@ -33,6 +34,24 @@ describe("code decoration", () => {
       const text = "`a` and `b` and `c`";
       const matches = [...text.matchAll(inlineCodeRegex)];
       expect(matches).toHaveLength(3);
+    });
+  });
+
+  describe("inlineCodeRanges", () => {
+    it("覆盖反引号与内容（供媒体扫描跳过）", () => {
+      expect(inlineCodeRanges("text `code` here")).toEqual([[5, 11]]);
+    });
+
+    it("跳过围栏代码块内的反引号", () => {
+      const text = "```\n`![a](b.excalidraw)`\n```";
+      expect(inlineCodeRanges(text)).toEqual([]);
+    });
+
+    it("多个行内代码各自成区间", () => {
+      expect(inlineCodeRanges("`a` and `b`")).toEqual([
+        [0, 3],
+        [8, 11],
+      ]);
     });
   });
 

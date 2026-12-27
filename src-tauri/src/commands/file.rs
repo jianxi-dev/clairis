@@ -357,6 +357,7 @@ pub async fn open_file(app: AppHandle) -> Result<FileResult, AppError> {
     let file = app
         .dialog()
         .file()
+        // `.excalidraw.md` 的末段扩展名是 `md`，已含在 DOC_EXTENSIONS 中。
         .add_filter("文档", DOC_EXTENSIONS)
         .add_filter("图片", IMAGE_EXTENSIONS)
         .add_filter("视频", VIDEO_EXTENSIONS)
@@ -790,6 +791,16 @@ mod tests {
         }
         assert!(!is_binary_extension(Path::new("file.excalidraw")));
         assert!(!is_binary_extension(Path::new("file.drawio")));
+    }
+
+    #[test]
+    fn excalidraw_markdown_is_supported_text_document() {
+        // `.excalidraw.md` 复合扩展名：末段 `md` 已被「文档」过滤与文本读取覆盖，
+        // 不得被误判为二进制（拖入路径走 open_file_direct 的 read_to_string）。
+        let p = Path::new("Drawing 2026-12-07 19.10.44.excalidraw.md");
+        assert!(is_supported_document(p));
+        assert!(!is_binary_extension(p));
+        assert!(is_supported_document(Path::new("A.EXCALIDRAW.MD")));
     }
 
     #[cfg(target_os = "macos")]

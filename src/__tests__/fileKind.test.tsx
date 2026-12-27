@@ -67,6 +67,51 @@ describe("detectFileKind（经 openFile 验证）", () => {
     expect(kindOf("/a.DRAWIO")).toBe("drawio");
   });
 
+  it("复合扩展名 .excalidraw.md 归 excalidraw（不被末段 md 误判）", () => {
+    expect(kindOf("/a.excalidraw.md")).toBe("excalidraw");
+    expect(kindOf("/a.EXCALIDRAW.MD")).toBe("excalidraw");
+    expect(kindOf("/库/Drawing 2026-12-07 19.10.44.excalidraw.md")).toBe(
+      "excalidraw",
+    );
+    // 普通 markdown 不受影响。
+    expect(kindOf("/a.md")).toBe("markdown");
+  });
+
+  it("复合扩展名 .excalidraw.svg / .png 归 excalidraw（不被末段图片误判）", () => {
+    expect(kindOf("/a.excalidraw.svg")).toBe("excalidraw");
+    expect(kindOf("/a.excalidraw.png")).toBe("excalidraw");
+    expect(kindOf("/a.EXCALIDRAW.SVG")).toBe("excalidraw");
+    expect(kindOf("/a.EXCALIDRAW.PNG")).toBe("excalidraw");
+    // 普通图片不受影响。
+    expect(kindOf("/a.svg")).toBe("image");
+    expect(kindOf("/a.png")).toBe("image");
+  });
+
+  it("裸 .md 白板按内容升级为 excalidraw（1.3 / D4）", () => {
+    const board = [
+      "---",
+      "excalidraw-plugin: parsed",
+      "---",
+      "",
+      "## Drawing",
+      "```compressed-json",
+      "abc",
+      "```",
+    ].join("\n");
+    const kindWithContent = (path: string, content: string): string => {
+      useStore.getState().openFile(path, content);
+      const { tabs, activeTabId } = useStore.getState();
+      return activeTabId ? tabs[activeTabId].fileKind : "";
+    };
+    expect(kindWithContent("/库/思考致富.md", board)).toBe("excalidraw");
+    // 普通 md 同路径不升级。
+    expect(kindWithContent("/库/思考致富.md", "# 标题\n\n正文\n")).toBe(
+      "markdown",
+    );
+    // 无内容（骨架）不升级。
+    expect(kindOf("/库/思考致富.md")).toBe("markdown");
+  });
+
   it("未知与无扩展名归 text", () => {
     expect(kindOf("/a.txt")).toBe("text");
     expect(kindOf("/a.unknown")).toBe("text");

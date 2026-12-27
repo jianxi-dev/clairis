@@ -1857,6 +1857,46 @@ html[data-pane-resizing] .cm-content * {
   text-align: center;
 }
 
+/* 内嵌官方只读白板（excalidraw-editor-2 1.1）：全幅 + 块内「编辑白板」入口。
+ * 视觉数值取 design-system token，见 decisions.md 台账「Markdown 内嵌白板」。 */
+.cm-embed-excalidraw {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: var(--space-8);
+}
+
+.cm-embed-excalidraw-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 70vh;
+}
+
+.cm-embed-excalidraw-canvas .excalidraw {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.cm-embed-excalidraw-edit {
+  margin-top: var(--space-8);
+  height: var(--sf-ctrl-height);
+  padding: 0 var(--space-8);
+  border: 0.0625rem solid var(--app-border);
+  border-radius: var(--radius-8);
+  background: var(--app-surface);
+  color: var(--app-text-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.cm-embed-excalidraw-edit:hover {
+  background: var(--app-sunken);
+  color: var(--app-text);
+}
+
 /* 三态：
    - card（文本视图）：行内文件名，无卡片外框、无正文；
    - preview（卡片视图）：只显文件卡头，不显示预览正文；
@@ -1959,6 +1999,16 @@ html[data-pane-resizing] .cm-content * {
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 无显式 {width=} 的白板内嵌默认全宽（#3255）：白板此前是 inline-block 收缩到
+ * 内容宽被压成窄条；这里仅对白板 kind 撑满纸面（与 .cm-line 的 --type-measure
+ * 同宽），显式宽度仍由 toDOM 的内联 style 覆盖。PDF/HTML 等 iframe 内嵌保持
+ * 原宽度（全宽会让 iframe 覆盖左缘块手柄召唤区，附件手柄回归）。
+ * md 走 [data-md-auto] 分支：高度随内容、上限 600px，与本规则不冲突。 */
+.cm-embed-widget[data-embed-kind="excalidraw"]:not([data-embed-state="card"]) {
+  width: min(100%, var(--type-measure, 1080px));
+  margin-inline: 0;
 }
 
 /* md 附件默认展开：宽度与正文文本块同宽（同一 --type-measure），高度随内容、
@@ -6460,11 +6510,6 @@ body.cm-table-bar-dragging * {
   opacity: 1;
 }
 
-/* #2129：合成层提示只在捏合期间开启（常驻 will-change 会在尺寸变化时留旧纹理帧）。 */
-.image-preview-img.is-pinching {
-  will-change: transform;
-}
-
 /* #2158/#2162/#2167/#2171：缩略图尺寸条（图标 + 滑块 + 数值）整体默认半透明
    （0.2），hover 尺寸条提亮到 1。透明度挂在条上，三者一致；不写裸色值，
    悬停高亮用语义 token。 */
@@ -6529,8 +6574,8 @@ body.cm-table-bar-dragging * {
   position: absolute;
   left: 50%;
   bottom: -4px;
-  width: 8px;
-  height: 8px;
+  width: 0.5rem;
+  height: 0.5rem;
   background: var(--app-sunken);
   transform: translateX(-50%) rotate(45deg);
 }

@@ -6,6 +6,7 @@
  */
 
 import type { IconName } from "../ui/icons";
+import { isExcalidrawMarkdownContent } from "./excalidrawContent";
 
 export type FileTypeKind =
   | "markdown"
@@ -92,8 +93,32 @@ const EXT: Record<string, FileTypeKind> = {
 export function fileTypeOf(path: string | null | undefined): FileTypeKind {
   if (!path) return "text";
   const name = path.split("/").pop() ?? path;
+  const lower = name.toLowerCase();
+  // 复合扩展名（`.excalidraw.md` / `.excalidraw.svg` / `.excalidraw.png`）须先于
+  // 末段扩展名匹配，否则会被误判为 markdown / 图片。
+  if (
+    lower.endsWith(".excalidraw.md") ||
+    lower.endsWith(".excalidraw.svg") ||
+    lower.endsWith(".excalidraw.png")
+  ) {
+    return "excalidraw";
+  }
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   return EXT[ext] ?? "text";
+}
+
+/**
+ * 取文件类型（带内容嗅探）：裸 `.md` 的 Obsidian Excalidraw 白板按 excalidraw
+ * 归类（excalidraw-editor-2 1.3 / D4）。`fileTypeOf` 是纯路径版本，供图标 / 颜色
+ * 等无内容的展示位；打开流程用本函数。
+ */
+export function fileTypeOfContent(
+  path: string | null | undefined,
+  content: string | null | undefined,
+): FileTypeKind {
+  const byPath = fileTypeOf(path);
+  if (byPath !== "markdown" || !content) return byPath;
+  return isExcalidrawMarkdownContent(content) ? "excalidraw" : byPath;
 }
 
 /** 类型 → 图标名（与类型一一对应，避免每个调用点自己挑图标） */

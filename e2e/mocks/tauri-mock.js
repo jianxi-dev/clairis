@@ -1,4 +1,9 @@
 // Tauri API Mock + Store bridge — injected before app loads
+// lz-string 1.5.0（WTFPL，pieroxy；取自 node_modules/lz-string/libs/lz-string.min.js）
+// 内联：`.excalidraw.md` 的 compressed-json 块编解码用，与 Rust `lz-str` 语义一致。
+// 仅注入 window.LZString，不污染全局命名空间。
+window.LZString = function(){var r=String.fromCharCode,o="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=",n="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-$",e={};function t(r,o){if(!e[r]){e[r]={};for(var n=0;n<r.length;n++)e[r][r.charAt(n)]=n}return e[r][o]}var i={compressToBase64:function(r){if(null==r)return"";var n=i._compress(r,6,function(r){return o.charAt(r)});switch(n.length%4){default:case 0:return n;case 1:return n+"===";case 2:return n+"==";case 3:return n+"="}},decompressFromBase64:function(r){return null==r?"":""==r?null:i._decompress(r.length,32,function(n){return t(o,r.charAt(n))})},compressToUTF16:function(o){return null==o?"":i._compress(o,15,function(o){return r(o+32)})+" "},decompressFromUTF16:function(r){return null==r?"":""==r?null:i._decompress(r.length,16384,function(o){return r.charCodeAt(o)-32})},compressToUint8Array:function(r){for(var o=i.compress(r),n=new Uint8Array(2*o.length),e=0,t=o.length;e<t;e++){var s=o.charCodeAt(e);n[2*e]=s>>>8,n[2*e+1]=s%256}return n},decompressFromUint8Array:function(o){if(null==o)return i.decompress(o);for(var n=new Array(o.length/2),e=0,t=n.length;e<t;e++)n[e]=256*o[2*e]+o[2*e+1];var s=[];return n.forEach(function(o){s.push(r(o))}),i.decompress(s.join(""))},compressToEncodedURIComponent:function(r){return null==r?"":i._compress(r,6,function(r){return n.charAt(r)})},decompressFromEncodedURIComponent:function(r){return null==r?"":""==r?null:(r=r.replace(/ /g,"+"),i._decompress(r.length,32,function(o){return t(n,r.charAt(o))}))},compress:function(o){return i._compress(o,16,function(o){return r(o)})},_compress:function(r,o,n){if(null==r)return"";var e,t,i,s={},u={},a="",p="",c="",l=2,f=3,h=2,d=[],m=0,v=0;for(i=0;i<r.length;i+=1)if(a=r.charAt(i),Object.prototype.hasOwnProperty.call(s,a)||(s[a]=f++,u[a]=!0),p=c+a,Object.prototype.hasOwnProperty.call(s,p))c=p;else{if(Object.prototype.hasOwnProperty.call(u,c)){if(c.charCodeAt(0)<256){for(e=0;e<h;e++)m<<=1,v==o-1?(v=0,d.push(n(m)),m=0):v++;for(t=c.charCodeAt(0),e=0;e<8;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1}else{for(t=1,e=0;e<h;e++)m=m<<1|t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t=0;for(t=c.charCodeAt(0),e=0;e<16;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1}0==--l&&(l=Math.pow(2,h),h++),delete u[c]}else for(t=s[c],e=0;e<h;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1;0==--l&&(l=Math.pow(2,h),h++),s[p]=f++,c=String(a)}if(""!==c){if(Object.prototype.hasOwnProperty.call(u,c)){if(c.charCodeAt(0)<256){for(e=0;e<h;e++)m<<=1,v==o-1?(v=0,d.push(n(m)),m=0):v++;for(t=c.charCodeAt(0),e=0;e<8;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1}else{for(t=1,e=0;e<h;e++)m=m<<1|t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t=0;for(t=c.charCodeAt(0),e=0;e<16;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1}0==--l&&(l=Math.pow(2,h),h++),delete u[c]}else for(t=s[c],e=0;e<h;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1;0==--l&&(l=Math.pow(2,h),h++)}for(t=2,e=0;e<h;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1;for(;;){if(m<<=1,v==o-1){d.push(n(m));break}v++}return d.join("")},decompress:function(r){return null==r?"":""==r?null:i._decompress(r.length,32768,function(o){return r.charCodeAt(o)})},_decompress:function(o,n,e){var t,i,s,u,a,p,c,l=[],f=4,h=4,d=3,m="",v=[],g={val:e(0),position:n,index:1};for(t=0;t<3;t+=1)l[t]=t;for(s=0,a=Math.pow(2,2),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;switch(s){case 0:for(s=0,a=Math.pow(2,8),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;c=r(s);break;case 1:for(s=0,a=Math.pow(2,16),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;c=r(s);break;case 2:return""}for(l[3]=c,i=c,v.push(c);;){if(g.index>o)return"";for(s=0,a=Math.pow(2,d),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;switch(c=s){case 0:for(s=0,a=Math.pow(2,8),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;l[h++]=r(s),c=h-1,f--;break;case 1:for(s=0,a=Math.pow(2,16),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;l[h++]=r(s),c=h-1,f--;break;case 2:return v.join("")}if(0==f&&(f=Math.pow(2,d),d++),l[c])m=l[c];else{if(c!==h)return null;m=i+i.charAt(0)}v.push(m),l[h++]=i+m.charAt(0),i=m,0==--f&&(f=Math.pow(2,d),d++)}}};return i}();"function"==typeof define&&define.amd?define(function(){return LZString}):"undefined"!=typeof module&&null!=module?module.exports=LZString:"undefined"!=typeof angular&&null!=angular&&angular.module("LZString",[]).factory("LZString",function(){return LZString});
+
 window.__TAURI_INTERNALS__ = {
   metadata: {},
   invoke: mockInvoke,
@@ -4062,6 +4067,606 @@ function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+// excalidraw 编辑态默认原始场景（与 read_excalidraw_document 默认受控场景同元素：
+// 矩形 / 椭圆 / 文本 / 箭头），供 1.1 只读 e2e 与 1.2 编辑 e2e 共用。
+function defaultExcalidrawSourceScene() {
+  return {
+    type: "excalidraw",
+    version: 2,
+    source: "biaoyue",
+    elements: [
+      {
+        id: "rect-1",
+        type: "rectangle",
+        x: 20,
+        y: 20,
+        width: 120,
+        height: 60,
+        angle: 0,
+        strokeColor: "#1e1e1e",
+        backgroundColor: "transparent",
+        fillStyle: "solid",
+        strokeWidth: 2,
+        strokeStyle: "solid",
+        roughness: 1,
+        opacity: 100,
+        seed: 1,
+        roundness: null,
+        isDeleted: false,
+        boundElements: null,
+        updated: 1,
+        link: null,
+        locked: false,
+        groupIds: [],
+        frameId: null,
+        index: null,
+        version: 1,
+        versionNonce: 1,
+        customData: undefined,
+      },
+      {
+        id: "ellipse-1",
+        type: "ellipse",
+        x: 200,
+        y: 30,
+        width: 80,
+        height: 80,
+        angle: 0,
+        strokeColor: "#1e1e1e",
+        backgroundColor: "transparent",
+        fillStyle: "solid",
+        strokeWidth: 2,
+        strokeStyle: "solid",
+        roughness: 1,
+        opacity: 100,
+        seed: 2,
+        roundness: null,
+        isDeleted: false,
+        boundElements: null,
+        updated: 1,
+        link: null,
+        locked: false,
+        groupIds: [],
+        frameId: null,
+        index: null,
+        version: 1,
+        versionNonce: 2,
+        customData: undefined,
+      },
+      {
+        id: "text-1",
+        type: "text",
+        x: 20,
+        y: 110,
+        width: 120,
+        height: 24,
+        angle: 0,
+        strokeColor: "#1e1e1e",
+        backgroundColor: "transparent",
+        fillStyle: "solid",
+        strokeWidth: 2,
+        strokeStyle: "solid",
+        roughness: 1,
+        opacity: 100,
+        seed: 3,
+        roundness: null,
+        isDeleted: false,
+        boundElements: null,
+        updated: 1,
+        link: null,
+        locked: false,
+        groupIds: [],
+        frameId: null,
+        index: null,
+        version: 1,
+        versionNonce: 3,
+        fontSize: 20,
+        fontFamily: 5,
+        text: "你好，标月",
+        textAlign: "left",
+        verticalAlign: "top",
+        containerId: null,
+        originalText: "你好，标月",
+        autoResize: true,
+        lineHeight: 1.25,
+        customData: undefined,
+      },
+      {
+        id: "arrow-1",
+        type: "arrow",
+        x: 60,
+        y: 60,
+        width: 100,
+        height: 0,
+        angle: 0,
+        strokeColor: "#1e1e1e",
+        backgroundColor: "transparent",
+        fillStyle: "solid",
+        strokeWidth: 2,
+        strokeStyle: "solid",
+        roughness: 1,
+        opacity: 100,
+        seed: 4,
+        roundness: null,
+        isDeleted: false,
+        boundElements: null,
+        updated: 1,
+        link: null,
+        locked: false,
+        groupIds: [],
+        frameId: null,
+        index: null,
+        version: 1,
+        versionNonce: 4,
+        points: [
+          [0, 0],
+          [100, 0],
+        ],
+        lastCommittedPoint: null,
+        startBinding: null,
+        endBinding: null,
+        startArrowhead: null,
+        endArrowhead: "arrow",
+        elbowed: false,
+        customData: undefined,
+      },
+    ],
+    appState: {
+      viewBackgroundColor: "white",
+      gridSize: null,
+      gridStep: null,
+      gridModeEnabled: false,
+    },
+    files: {},
+  };
+}
+
+// `.excalidraw.md` / 裸 `.md` 白板的 `## Drawing` 围栏定位：返回 { bodyStart,
+// bodyEnd, encoding, locked }（字节偏移按 UTF-16 码元，与 JS 字符串索引一致）。
+// 与 Rust `excalidraw_markdown::find_drawing_fence` 同口径。
+function excalidrawMdFence(text) {
+  var lines = text.split("\n");
+  var inDrawing = false;
+  var offset = 0;
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].replace(/\r$/, "");
+    var hashes = 0;
+    while (line.charAt(hashes) === "#") hashes++;
+    var isHeading = hashes > 0 && hashes <= 6 &&
+      (hashes === line.length || line.charAt(hashes) === " ");
+    if (isHeading && hashes <= 2) {
+      if (inDrawing) return null;
+      if (line.slice(hashes).trim().toLowerCase() === "drawing") inDrawing = true;
+    } else if (inDrawing && line.slice(0, 3) === "```") {
+      var lang = line.slice(3).trim().toLowerCase();
+      var encoding = lang === "json"
+        ? "json"
+        : lang === "compressed-json" ? "compressed-json" : null;
+      if (!encoding) {
+        offset += lines[i].length + 1;
+        continue;
+      }
+      var bodyStart = offset + lines[i].length + 1;
+      var cursor = bodyStart;
+      for (var j = i + 1; j < lines.length; j++) {
+        var close = lines[j].replace(/\r$/, "").trim();
+        if (close === "```") {
+          return {
+            bodyStart: bodyStart,
+            bodyEnd: cursor,
+            encoding: encoding,
+            locked: excalidrawMdLocked(text),
+          };
+        }
+        cursor += lines[j].length + 1;
+      }
+      return null;
+    }
+    offset += lines[i].length + 1;
+  }
+  return null;
+}
+
+function excalidrawMdLocked(text) {
+  var match = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) return false;
+  return /^excalidraw-plugin:\s*locked\s*$/im.test(match[1]);
+}
+
+// 内容嗅探：裸 `.md` 的 Obsidian Excalidraw 白板（1.3 / D4）。与 Rust
+// `excalidraw_markdown::is_excalidraw_markdown_content` 同口径。
+function excalidrawMarkdownSniff(text) {
+  if (!text) return false;
+  var fm = text.match(/^(?:[ \t]*\r?\n)*[ \t]*---[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*---/);
+  if (!fm || !/^excalidraw-plugin\s*:/im.test(fm[1])) return false;
+  return /^#{2}[ \t]+drawing[ \t]*$/im.test(text);
+}
+
+// 路径 + 磁盘内容是否走 Obsidian md 容器（复合扩展名或裸 `.md` 嗅探命中）。
+function excalidrawMdContainer(path, diskText) {
+  if (/\.excalidraw\.md$/i.test(path || "")) return true;
+  return (
+    /\.md$/i.test(path || "") &&
+    typeof diskText === "string" &&
+    excalidrawMarkdownSniff(diskText)
+  );
+}
+
+// 解码 `.excalidraw.md` 的 Drawing 块 → { sceneJson, encoding, locked }；
+// 缺块 / 解码失败返回 null（mock 侧据此拒为可读错误）。
+function excalidrawMdDecode(text) {
+  var fence = excalidrawMdFence(text);
+  if (!fence) return null;
+  var body = text.slice(fence.bodyStart, fence.bodyEnd);
+  if (fence.encoding === "json") {
+    var trimmed = body.trim();
+    if (!trimmed) return null;
+    return { sceneJson: trimmed, encoding: "json", locked: fence.locked };
+  }
+  var compact = body.replace(/\s+/g, "");
+  if (!compact) return null;
+  var json = window.LZString.decompressFromBase64(compact);
+  if (!json) return null;
+  return { sceneJson: json, encoding: "compressed-json", locked: fence.locked };
+}
+
+// 把场景 JSON 按原编码原位回写进 `.excalidraw.md`；缺块返回 null。
+function excalidrawMdEncode(text, sceneJson) {
+  var fence = excalidrawMdFence(text);
+  if (!fence) return null;
+  var body;
+  if (fence.encoding === "json") {
+    body = sceneJson + "\n";
+  } else {
+    var compact = window.LZString.compressToBase64(sceneJson);
+    var parts = [];
+    for (var i = 0; i < compact.length; i += 256) {
+      parts.push(compact.slice(i, i + 256));
+    }
+    body = parts.join("\n\n") + "\n";
+  }
+  return text.slice(0, fence.bodyStart) + body + text.slice(fence.bodyEnd);
+}
+
+// `.excalidraw.svg` / `.excalidraw.png` 内嵌 scene 编解码（2.2 / D4）。
+// 与 Rust `excalidraw_image.rs` 同口径：载荷 `{version:"1",encoding:"bstring",
+// compressed:true,encoded}`，encoded 是 deflate 后的字节串（Latin-1）。
+// 样本生成用未压缩分支（`compressed:false`，官方 `decode` 直接 UTF-8 解码，
+// Rust 兼容）；解码器额外支持 `compressed:true` 的 deflate 字节串——官方导出
+// （2.3 编辑态导出 SVG/PNG）产出的正是这一形态，e2e 需按真实字节解回场景。
+function excalidrawImagePayload(sceneJson) {
+  var payload = {
+    version: "1",
+    encoding: "bstring",
+    compressed: false,
+    encoded: sceneJson,
+  };
+  return JSON.stringify(payload);
+}
+
+async function excalidrawDeflateText(text) {
+  try {
+    var bytes = new TextEncoder().encode(text);
+    var stream = new Blob([bytes])
+      .stream()
+      .pipeThrough(new CompressionStream("deflate"));
+    var buf = new Uint8Array(await new Response(stream).arrayBuffer());
+    var out = "";
+    for (var i = 0; i < buf.length; i++) out += String.fromCharCode(buf[i]);
+    return out;
+  } catch (_e) {
+    return null;
+  }
+}
+
+function excalidrawSvgSample(sceneJson) {
+  var payload = excalidrawImagePayload(sceneJson);
+  var b64 = btoa(unescape(encodeURIComponent(payload)));
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10">' +
+    "<!-- svg-source:excalidraw --><metadata>" +
+    "<!-- payload-type:application/vnd.excalidraw+json -->" +
+    "<!-- payload-version:2 -->" +
+    "<!-- payload-start -->" + b64 + "<!-- payload-end -->" +
+    "</metadata><defs></defs></svg>"
+  );
+}
+
+function crc32Bytes(bytes) {
+  var table = [];
+  for (var n = 0; n < 256; n++) {
+    var c = n;
+    for (var k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  var crc = 0xffffffff;
+  for (var i = 0; i < bytes.length; i++) {
+    crc = table[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(name, data) {
+  var out = [];
+  var len = data.length;
+  out.push((len >>> 24) & 255, (len >>> 16) & 255, (len >>> 8) & 255, len & 255);
+  for (var i = 0; i < 4; i++) out.push(name.charCodeAt(i));
+  for (var j = 0; j < data.length; j++) out.push(data[j]);
+  var crc = crc32Bytes(out.slice(4));
+  out.push((crc >>> 24) & 255, (crc >>> 16) & 255, (crc >>> 8) & 255, crc & 255);
+  return out;
+}
+
+function bytesFromString(text) {
+  var out = [];
+  for (var i = 0; i < text.length; i++) out.push(text.charCodeAt(i) & 255);
+  return out;
+}
+
+function utf8FromBytes(bytes) {
+  return decodeURIComponent(escape(String.fromCharCode.apply(null, bytes)));
+}
+
+function excalidrawPngSample(sceneJson) {
+  var signature = [137, 80, 78, 71, 13, 10, 26, 10];
+  var ihdr = [0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0];
+  var idat = [120, 156, 0, 0, 0, 0, 0];
+  var text = bytesFromString(
+    "application/vnd.excalidraw+json\0" + excalidrawImagePayload(sceneJson),
+  );
+  var out = signature.slice();
+  var chunks = [pngChunk("IHDR", ihdr), pngChunk("tEXt", text), pngChunk("IDAT", idat), pngChunk("IEND", [])];
+  for (var i = 0; i < chunks.length; i++) {
+    for (var j = 0; j < chunks[i].length; j++) out.push(chunks[i][j]);
+  }
+  return out;
+}
+
+function excalidrawPngToBase64(bytes) {
+  var binary = "";
+  for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function excalidrawPngFromBase64(b64) {
+  var binary = atob(b64);
+  var out = [];
+  for (var i = 0; i < binary.length; i++) out.push(binary.charCodeAt(i) & 255);
+  return out;
+}
+
+// 从 PNG 字节读第一个 keyword 命中的 tEXt 文本（Latin-1）。
+function excalidrawPngReadScene(bytes) {
+  var at = 8;
+  while (at + 12 <= bytes.length) {
+    var len =
+      (bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3];
+    var name = String.fromCharCode(bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]);
+    if (name === "tEXt") {
+      var data = bytes.slice(at + 8, at + 8 + len);
+      var sep = data.indexOf(0);
+      var keyword = "";
+      for (var i = 0; i < sep; i++) keyword += String.fromCharCode(data[i]);
+      if (keyword === "application/vnd.excalidraw+json") {
+        var text = "";
+        for (var j = sep + 1; j < data.length; j++) text += String.fromCharCode(data[j]);
+        return text;
+      }
+    }
+    if (name === "IEND") break;
+    at = at + 12 + len;
+  }
+  return null;
+}
+
+// e2e 页面上下文桥：供测试构造样本 / 读回内嵌 scene（与上面的实现同口径）。
+window.__biaoyue_excalidraw_svg_sample__ = excalidrawSvgSample;
+window.__biaoyue_excalidraw_png_sample__ = function (sceneJson) {
+  return excalidrawPngToBase64(excalidrawPngSample(sceneJson));
+};
+window.__biaoyue_excalidraw_image_scene__ = excalidrawImageDecode;
+
+// 解码图片容器内嵌 scene（SVG 文本 / PNG base64）→ 场景 JSON 或 null。
+// 载荷 JSON → 场景 JSON。官方 `compressed:true` 时 `encoded` 是 deflate 字节串，
+// 用浏览器 DecompressionStream（zlib）解压；`compressed:false` 直接 UTF-8 解码。
+async function excalidrawPayloadDecode(payload) {
+  if (!payload.encoded) return null;
+  if (payload.compressed === false) {
+    return decodeURIComponent(escape(payload.encoded));
+  }
+  const bytes = [];
+  for (let i = 0; i < payload.encoded.length; i++) {
+    bytes.push(payload.encoded.charCodeAt(i) & 255);
+  }
+  try {
+    const stream = new Blob([new Uint8Array(bytes)])
+      .stream()
+      .pipeThrough(new DecompressionStream("deflate"));
+    return await new Response(stream).text();
+  } catch (e) {
+    console.warn("[TauriMock] excalidraw payload inflate 失败", e);
+    return null;
+  }
+}
+
+async function excalidrawImageDecode(path, disk) {
+  if (/\.excalidraw\.svg$/i.test(path || "")) {
+    var m = disk.match(/<!-- payload-start -->\s*([\s\S]*?)\s*<!-- payload-end -->/);
+    if (!m) return null;
+    // 官方 base64 是字节串（Latin-1），不能按 UTF-8 解：逐字节取 charCode。
+    var binary = atob(m[1]);
+    var json = "";
+    for (var i = 0; i < binary.length; i++) json += String.fromCharCode(binary.charCodeAt(i));
+    return await excalidrawPayloadDecode(JSON.parse(json));
+  }
+  if (/\.excalidraw\.png$/i.test(path || "")) {
+    var text = excalidrawPngReadScene(excalidrawPngFromBase64(disk));
+    if (!text) return null;
+    return await excalidrawPayloadDecode(JSON.parse(text));
+  }
+  return null;
+}
+
+// 构造一份最小 `.excalidraw.md`（compressed-json 折行），供 e2e 注入磁盘。
+function excalidrawMdSample(scene, plugin) {
+  var compact = window.LZString.compressToBase64(JSON.stringify(scene));
+  var parts = [];
+  for (var i = 0; i < compact.length; i += 256) {
+    parts.push(compact.slice(i, i + 256));
+  }
+  var body = parts.join("\n\n") + "\n";
+  return "---\nexcalidraw-plugin: " + (plugin || "parsed") +
+    "\ntags: [excalidraw]\n---\n\n# Excalidraw Data\n\n## Text Elements\n\n%%\n## Drawing\n```compressed-json\n" +
+    body + "```\n%%\n";
+}
+
+// 把磁盘原始 `.excalidraw` 场景 JSON 映射为只读查看器消费的受控静态节点
+// （`read_excalidraw_document` 的返回形状），供保存后只读预览刷新断言。
+function excalidrawSceneFromSource(text) {
+  try {
+    var parsed = JSON.parse(text);
+    if (!parsed || !Array.isArray(parsed.elements)) return null;
+    return {
+      elements: parsed.elements
+        .filter(function (el) {
+          return el && typeof el === "object" && !el.isDeleted;
+        })
+        .map(function (el) {
+          return {
+            id: typeof el.id === "string" ? el.id : undefined,
+            kind: typeof el.type === "string" ? el.type : "rectangle",
+            x: Number(el.x) || 0,
+            y: Number(el.y) || 0,
+            width: Number(el.width) || 0,
+            height: Number(el.height) || 0,
+            angle: Number(el.angle) || 0,
+            strokeColor:
+              typeof el.strokeColor === "string" ? el.strokeColor : "",
+            backgroundColor:
+              typeof el.backgroundColor === "string" ? el.backgroundColor : "",
+            text: typeof el.text === "string" ? el.text : null,
+            fontSize: typeof el.fontSize === "number" ? el.fontSize : null,
+            points: Array.isArray(el.points) ? el.points : [],
+            containerId: el.containerId ?? null,
+            textAlign: el.textAlign ?? null,
+            verticalAlign: el.verticalAlign ?? null,
+            strokeWidth: el.strokeWidth ?? null,
+            roughness: el.roughness ?? null,
+            seed: el.seed ?? null,
+            opacity: el.opacity ?? null,
+            rounded: el.roundness != null,
+            strokeStyle: el.strokeStyle ?? null,
+            arrowheadStart: el.startArrowhead ?? null,
+            arrowheadEnd: el.endArrowhead ?? null,
+            fillStyle: el.fillStyle ?? null,
+            fontFamily: el.fontFamily != null ? String(el.fontFamily) : null,
+            imageId: el.fileId ?? null,
+            pressures: null,
+          };
+        }),
+      files: [],
+      diagnostics: [],
+    };
+  } catch (_e) {
+    return null;
+  }
+}
+
+// 浏览器端 sha256（e2e mock 用）：优先 SubtleCrypto，异步不可用时回落纯 JS
+// 实现。mock invoke 是同步返回，这里用同步纯 JS 版本保证确定性。
+function sha256Hex(text) {
+  var ascii = unescape(encodeURIComponent(text));
+  var bytes = [];
+  for (var i = 0; i < ascii.length; i++) bytes.push(ascii.charCodeAt(i));
+  return sha256Bytes(bytes);
+}
+
+function sha256Bytes(bytes) {
+  var K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+    0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+    0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  var H = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
+    0x1f83d9ab, 0x5be0cd19,
+  ];
+  var bitLen = bytes.length * 8;
+  var padded = bytes.slice();
+  padded.push(0x80);
+  while (padded.length % 64 !== 56) padded.push(0);
+  var hi = Math.floor(bitLen / 0x100000000);
+  var lo = bitLen >>> 0;
+  padded.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255);
+  padded.push((lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+  var w = new Array(64);
+  for (var offset = 0; offset < padded.length; offset += 64) {
+    for (var t = 0; t < 16; t++) {
+      var j = offset + t * 4;
+      w[t] =
+        ((padded[j] << 24) |
+          (padded[j + 1] << 16) |
+          (padded[j + 2] << 8) |
+          padded[j + 3]) >>>
+        0;
+    }
+    for (t = 16; t < 64; t++) {
+      var s0 = rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >>> 3);
+      var s1 = rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >>> 10);
+      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
+    }
+    var a = H[0],
+      b = H[1],
+      c = H[2],
+      d = H[3];
+    var e = H[4],
+      f = H[5],
+      g = H[6],
+      h = H[7];
+    for (t = 0; t < 64; t++) {
+      var S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      var ch = (e & f) ^ (~e & g);
+      var temp1 = (h + S1 + ch + K[t] + w[t]) >>> 0;
+      var S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      var maj = (a & b) ^ (a & c) ^ (b & c);
+      var temp2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0;
+    H[1] = (H[1] + b) >>> 0;
+    H[2] = (H[2] + c) >>> 0;
+    H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0;
+    H[5] = (H[5] + f) >>> 0;
+    H[6] = (H[6] + g) >>> 0;
+    H[7] = (H[7] + h) >>> 0;
+  }
+  var out = "";
+  for (var k = 0; k < 8; k++) {
+    out += ("00000000" + H[k].toString(16)).slice(-8);
+  }
+  return out;
+}
+
+function rotr(x, n) {
+  return ((x >>> n) | (x << (32 - n))) >>> 0;
+}
+
 function mockDeepMerge(base, patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch))
     return cloneJson(patch);
@@ -6022,7 +6627,7 @@ var DEFAULT_SYSTEM_FONTS = [
   { family: "SimHei", localized: "黑体" },
 ];
 
-function mockInvoke(cmd, args) {
+async function mockInvoke(cmd, args) {
   if (cmd === "plugin:event|emit" || cmd === "plugin:event|emit_to") {
     window.__biaoyue_emits__ = window.__biaoyue_emits__ || [];
     window.__biaoyue_emits__.push({
@@ -6210,6 +6815,25 @@ function mockInvoke(cmd, args) {
       return cloneJson(window.FIDELITY_DOCX_STRUCTURE);
     }
     return [];
+  }
+  if (cmd === "read_image_preview") {
+    // #3179：默认无预览（回退原图）；测试可用 __biaoyue_image_preview__ 注入预览路径。
+    // #3244：__biaoyue_image_preview_by_path__ 时按请求路径返回带标记的预览 URL，
+    // 使预览层 src 能区分不同图片（切图测试断言旧帧 src 含上一张文件名）。
+    var pv = window.__biaoyue_image_preview__;
+    // #3271：按路径强制无预览（返回 null）——测「原图层显示」切图交接层。
+    var nullFor = window.__biaoyue_image_preview_null_for__;
+    if (Array.isArray(nullFor) && args && args.path && nullFor.indexOf(args.path) >= 0) {
+      return Promise.resolve(null);
+    }
+    if (typeof pv === "string") {
+      if (window.__biaoyue_image_preview_by_path__ && args && args.path) {
+        var tag = encodeURIComponent(args.path.split("/").pop() || args.path);
+        return Promise.resolve(pv + (pv.indexOf("?") >= 0 ? "&" : "?") + "p=" + tag);
+      }
+      return Promise.resolve(pv);
+    }
+    return Promise.resolve(null);
   }
   if (cmd === "docx_stream_manifest" && args && args.path) {
     var failDocxStream = window.__biaoyue_docx_stream_fail__;
@@ -6516,6 +7140,9 @@ function mockInvoke(cmd, args) {
     // excalidraw 只读查看 mock：正常返回固定受控静态场景（矩形 / 椭圆 / 文本 /
     // 箭头 / 线 / 自由笔最小集）；损坏路径（__biaoyue_excalidraw_fail__）拒绝为
     // 可读错误。节点形状与 Rust ExcalidrawScene camelCase 对齐。
+    var wDoc = typeof window !== "undefined" ? window : globalThis;
+    wDoc.__biaoyue_excalidraw_read_calls__ =
+      (wDoc.__biaoyue_excalidraw_read_calls__ || 0) + 1;
     var failExcalidraw = window.__biaoyue_excalidraw_fail__;
     if (
       Array.isArray(failExcalidraw) &&
@@ -6525,9 +7152,94 @@ function mockInvoke(cmd, args) {
         '不是有效的 Excalidraw 画布（缺少 type "excalidraw" 或 elements 数组）',
       );
     }
+    // 超限错误注入（excalidraw-editor 1.3 / A-3.1）：字符串 → 只读读取按该文案拒绝，
+    // 让查看器渲染可读超限错误态（无白屏、无编辑入口）。
+    var docError = window.__biaoyue_excalidraw_document_error__;
+    if (typeof docError === "string" && docError) {
+      return Promise.reject(docError);
+    }
     var overrideExcalidraw = window.__biaoyue_excalidraw_scene__;
     if (overrideExcalidraw && typeof overrideExcalidraw === "object") {
       return cloneJson(overrideExcalidraw);
+    }
+    // 按路径注入磁盘（excalidraw-editor 2.4）：Markdown 内嵌引用的白板文件各自
+    // 有内容时用它，缺省回落全局 __biaoyue_excalidraw_disk__。
+    // 只有显式登记过该路径（diskMap 命中，或 __biaoyue_excalidraw_fail__ 命中）
+    // 才视为「已知文件」；未登记路径按文件不存在拒（与真实 Rust 同口径），
+    // 否则「引用不存在的白板」会被默认场景静默伪装成一张白板。
+    var diskMap = wDoc.__biaoyue_excalidraw_disk_map__;
+    var diskText;
+    var hasDiskEntry = false;
+    var diskFromMap = false;
+    if (
+      diskMap &&
+      Object.prototype.hasOwnProperty.call(diskMap, args.path) &&
+      typeof diskMap[args.path] === "string"
+    ) {
+      diskText = diskMap[args.path];
+      hasDiskEntry = true;
+      diskFromMap = true;
+    } else if (
+      typeof wDoc.__biaoyue_excalidraw_disk__ === "string" &&
+      !diskMap
+    ) {
+      diskText = wDoc.__biaoyue_excalidraw_disk__;
+      hasDiskEntry = true;
+    }
+    // 按路径注入过磁盘却读不出有效场景：与真实 Rust 同口径拒为可读错误，
+    // 不再回落默认场景（否则「文件不存在 / 损坏」被静默伪装成一张白板）。
+    if (hasDiskEntry && typeof diskText === "string") {
+      // `.excalidraw.md`：先解码 Drawing 块再映射为受控节点；缺块 / 损坏一律拒为
+      // 可读错误（不回退默认场景，避免白屏掩盖错误态），并区分缺块与解码失败。
+      if (excalidrawMdContainer(args.path, diskText)) {
+        if (!excalidrawMdFence(diskText)) {
+          return Promise.reject(
+            "不是有效的 Obsidian Excalidraw 文档（缺少 ## Drawing 段的 json / compressed-json 块）",
+          );
+        }
+        var decoded = excalidrawMdDecode(diskText);
+        if (!decoded) {
+          return Promise.reject(
+            "Excalidraw Drawing 块解码失败（compressed-json 损坏或不是 LZString base64）",
+          );
+        }
+        var mdScene = excalidrawSceneFromSource(decoded.sceneJson);
+        if (mdScene) return mdScene;
+        return Promise.reject(
+          "不是有效的 Obsidian Excalidraw 文档（Drawing 块不是有效的 Excalidraw 场景）",
+        );
+      }
+      // `.excalidraw.svg` / `.excalidraw.png`：解码内嵌 scene；无 scene 时按
+      // 「没有内嵌」拒（前端据此降级为普通图片，2.2 / D4）。
+      if (/\.excalidraw\.(svg|png)$/i.test(args.path || "")) {
+        var imageScene = await excalidrawImageDecode(args.path, diskText);
+        if (imageScene) {
+          var mappedImage = excalidrawSceneFromSource(imageScene);
+          if (mappedImage) return mappedImage;
+        }
+        return Promise.reject(
+          "该 " +
+            (/\.excalidraw\.png$/i.test(args.path) ? "PNG" : "SVG") +
+            " 没有内嵌 Excalidraw 场景（请在 Excalidraw 中开启「Embed scene」后导出）",
+        );
+      }
+      var mappedScene = excalidrawSceneFromSource(diskText);
+      if (mappedScene) return mappedScene;
+      // 磁盘内容不是有效 excalidraw 场景：按路径注入的（diskMap）拒为可读错误
+      // （与 Rust 同口径，避免「文件不存在 / 损坏」被静默伪装成一张白板）；
+      // 全局 __biaoyue_excalidraw_disk__ 是页签查看器的默认夹具，保持回落默认
+      // 场景（既有 e2e 依赖）。
+      if (diskFromMap) {
+        return Promise.reject(
+          "不是有效的 Excalidraw 画布（缺少 type \"excalidraw\" 或 elements 数组）",
+        );
+      }
+    } else if (diskMap && typeof diskMap === "object") {
+      // 已按路径注入磁盘（内嵌引用场景）但该路径未登记：与真实 Rust 的
+      // 「文件不存在」同口径拒为可读错误，不再回落默认场景。
+      return Promise.reject(
+        "无法读取 Excalidraw 画布：文件不存在或无法访问（" + args.path + "）",
+      );
     }
     return {
       elements: [
@@ -6588,6 +7300,125 @@ function mockInvoke(cmd, args) {
         },
       ],
     };
+  }
+  if (cmd === "read_excalidraw_source" && args && args.path) {
+    // excalidraw 编辑态源码读取 mock（excalidraw-editor 1.2 / A-2.1）：返回磁盘
+    // 原始字节（__biaoyue_excalidraw_source__ 可注入）+ 读取时 sha256。
+    // 磁盘字节由 __biaoyue_excalidraw_disk__ 维护（默认与 source 同步），
+    // 供 save_excalidraw_document 做 base_sha256 冲突校验。
+    // 2.1：`.excalidraw.md` 按 Obsidian 容器处理——磁盘是整份 Markdown，
+    // content 返回解码后的场景 JSON，format=excalidraw-md，locked 时 editable=false。
+    var w = typeof window !== "undefined" ? window : globalThis;
+    var srcText = w.__biaoyue_excalidraw_source__;
+    if (typeof srcText !== "string") {
+      srcText = JSON.stringify(defaultExcalidrawSourceScene());
+    }
+    if (typeof w.__biaoyue_excalidraw_disk__ !== "string") {
+      w.__biaoyue_excalidraw_disk__ = srcText;
+    }
+    w.__biaoyue_excalidraw_disk_sha__ = sha256Hex(
+      w.__biaoyue_excalidraw_disk__,
+    );
+    var isMd = excalidrawMdContainer(
+      args.path,
+      w.__biaoyue_excalidraw_disk__,
+    );
+    if (isMd) {
+      if (!excalidrawMdFence(w.__biaoyue_excalidraw_disk__)) {
+        return Promise.reject(
+          "不是有效的 Obsidian Excalidraw 文档（缺少 ## Drawing 段的 json / compressed-json 块）",
+        );
+      }
+      var decoded = excalidrawMdDecode(w.__biaoyue_excalidraw_disk__);
+      if (!decoded) {
+        return Promise.reject(
+          "Excalidraw Drawing 块解码失败（compressed-json 损坏或不是 LZString base64）",
+        );
+      }
+      return {
+        format: "excalidraw-md",
+        content: decoded.sceneJson,
+        baseSha256: w.__biaoyue_excalidraw_disk_sha__,
+        editable: !decoded.locked,
+      };
+    }
+    // `.excalidraw.svg` / `.excalidraw.png`：磁盘是图片（SVG 文本 / PNG base64），
+    // content 返回解码出的场景 JSON（2.2 / D4）。
+    if (/\.excalidraw\.(svg|png)$/i.test(args.path || "")) {
+      var imageScene = await excalidrawImageDecode(args.path, w.__biaoyue_excalidraw_disk__);
+      if (!imageScene) {
+        return Promise.reject(
+          "该 " +
+            (/\.excalidraw\.png$/i.test(args.path) ? "PNG" : "SVG") +
+            " 没有内嵌 Excalidraw 场景（请在 Excalidraw 中开启「Embed scene」后导出）",
+        );
+      }
+      return {
+        format: /\.excalidraw\.png$/i.test(args.path)
+          ? "excalidraw-png"
+          : "excalidraw-svg",
+        content: imageScene,
+        baseSha256: w.__biaoyue_excalidraw_disk_sha__,
+        editable: true,
+      };
+    }
+    return {
+      format: "excalidraw",
+      content: w.__biaoyue_excalidraw_disk__,
+      baseSha256: w.__biaoyue_excalidraw_disk_sha__,
+      editable: true,
+    };
+  }
+  if (cmd === "save_excalidraw_document" && args) {
+    var w = typeof window !== "undefined" ? window : globalThis;
+    w.__biaoyue_excalidraw_save_calls__ =
+      w.__biaoyue_excalidraw_save_calls__ || [];
+    w.__biaoyue_excalidraw_save_calls__.push({
+      path: args.path,
+      at: Date.now(),
+      content: args.content,
+      baseSha256: args.baseSha256,
+    });
+    var disk =
+      typeof w.__biaoyue_excalidraw_disk__ === "string"
+        ? w.__biaoyue_excalidraw_disk__
+        : null;
+    var base = typeof args.baseSha256 === "string" ? args.baseSha256 : "";
+    if (disk !== null && base !== sha256Hex(disk)) {
+      return Promise.reject(
+        "文件已被外部修改，未覆盖磁盘内容；请取消后重新进入编辑再保存",
+      );
+    }
+    var isMd = excalidrawMdContainer(args.path, disk);
+    if (isMd && disk !== null) {
+      // `.excalidraw.md`：把场景 JSON 按原编码原位回写进 Drawing 块。
+      var rewritten = excalidrawMdEncode(disk, args.content);
+      if (rewritten === null) {
+        return Promise.reject(
+          "不是有效的 Obsidian Excalidraw 文档（缺少 ## Drawing 段的 json / compressed-json 块）",
+        );
+      }
+      w.__biaoyue_excalidraw_disk__ = rewritten;
+      w.__biaoyue_excalidraw_disk_sha__ = sha256Hex(rewritten);
+      var mdBytes = unescape(encodeURIComponent(rewritten)).length;
+      return { sha256: w.__biaoyue_excalidraw_disk_sha__, bytes: mdBytes };
+    }
+    // `.excalidraw.svg` / `.excalidraw.png`：content 是完整图片字节的 base64
+    // （官方导出重绘 + 内嵌 scene），直接解码写盘（2.2 / D4）。
+    if (/\.excalidraw\.(svg|png)$/i.test(args.path || "")) {
+      var imageBytes = excalidrawPngFromBase64(args.content);
+      var nextImage = /\.excalidraw\.svg$/i.test(args.path)
+        ? utf8FromBytes(imageBytes)
+        : excalidrawPngToBase64(imageBytes);
+      w.__biaoyue_excalidraw_disk__ = nextImage;
+      w.__biaoyue_excalidraw_disk_sha__ = sha256Hex(nextImage);
+      return { sha256: w.__biaoyue_excalidraw_disk_sha__, bytes: imageBytes.length };
+    }
+    var next = typeof args.content === "string" ? args.content : "";
+    w.__biaoyue_excalidraw_disk__ = next;
+    w.__biaoyue_excalidraw_disk_sha__ = sha256Hex(next);
+    var bytes = unescape(encodeURIComponent(next)).length;
+    return { sha256: w.__biaoyue_excalidraw_disk_sha__, bytes: bytes };
   }
   if (cmd === "read_drawio_document" && args && args.path) {
     // drawio 只读查看 mock：正常返回固定受控图（两节点 + 一连线）；损坏路径
@@ -6748,6 +7579,22 @@ function mockInvoke(cmd, args) {
       return Promise.reject(
         new Error("mock open_file_direct 失败: " + args.path),
       );
+    }
+    // 内嵌白板嗅探（1.7 / D9）：裸 `.md` 引用先读内容判断是否 Obsidian 白板。
+    // 按路径注入的 excalidraw 磁盘映射优先于通用占位内容，否则普通 md 占位
+    // （「文件内容。」）会让白板嗅探永远落空。
+    var excalidrawDiskMap = window.__biaoyue_excalidraw_disk_map__;
+    if (
+      excalidrawDiskMap &&
+      Object.prototype.hasOwnProperty.call(excalidrawDiskMap, args.path) &&
+      typeof excalidrawDiskMap[args.path] === "string"
+    ) {
+      var boardText = excalidrawDiskMap[args.path];
+      return {
+        content: boardText,
+        path: args.path,
+        file_size: boardText.length,
+      };
     }
     // 「重新加载」用例按路径注入磁盘内容（__biaoyue_disk_contents__）；
     // 测试可在打开页签后改写该映射，模拟「磁盘内容已被外部修改」。
@@ -7015,11 +7862,30 @@ function mockInvoke(cmd, args) {
   if (cmd === "suggestion_stale" && args && args.turnId)
     return mockSuggestionStale(args.turnId, args.hunkId, args.reason);
   if (cmd === "save_binary_as_file" && args) {
+    // 宿主保存对话框 mock（excalidraw-editor 2.3）：__biaoyue_save_dialog__ =
+    // { mode: "confirm" | "cancel", path? }。confirm 落盘并返回路径；cancel 返回
+    // null（与真实 dialog.save 取消一致，不产生文件）。未注入时默认 confirm。
+    var dlg = window.__biaoyue_save_dialog__ || { mode: "confirm" };
+    var exportCalls = (window.__biaoyue_export_calls__ =
+      window.__biaoyue_export_calls__ || []);
+    exportCalls.push({
+      base64: args.base64,
+      defaultName: args.defaultName,
+      at: Date.now(),
+    });
+    if (dlg.mode === "cancel") {
+      window.__biaoyue_saved_binaries__.push({
+        base64: args.base64,
+        defaultName: args.defaultName,
+        cancelled: true,
+      });
+      return null;
+    }
     window.__biaoyue_saved_binaries__.push({
       base64: args.base64,
       defaultName: args.defaultName,
     });
-    return "/Users/test/" + (args.defaultName || "导出.png");
+    return dlg.path || "/Users/test/" + (args.defaultName || "导出.png");
   }
   if (cmd === "save_surface_override" && args) {
     // 票 1.4：键位面写边界。仅支持 keybindings（本票范围），其余面原样忽略。

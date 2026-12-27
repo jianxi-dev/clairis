@@ -8,11 +8,14 @@ mod drawio_viewer;
 mod emf;
 mod errors;
 mod evidence;
+mod excalidraw_image;
+mod excalidraw_markdown;
 mod excalidraw_viewer;
 mod extension_packages;
 mod extensions;
 mod festival;
 mod fonts;
+mod image_preview;
 mod index;
 mod lamp;
 mod media_protocol;
@@ -655,6 +658,7 @@ pub fn run() {
             get_file_info,
             flatten_files,
             list_media_in_dir,
+            image_preview::read_image_preview,
             load_config,
             save_config,
             list_config_snapshots,
@@ -768,6 +772,8 @@ pub fn run() {
             pptx_hifi::convert_pptx_hifi,
             xmind_viewer::read_xmind_document,
             excalidraw_viewer::read_excalidraw_document,
+            excalidraw_viewer::read_excalidraw_source,
+            excalidraw_viewer::save_excalidraw_document,
             drawio_viewer::read_drawio_document,
             drawio_viewer::read_drawio_pages,
             festival::festival_riddle_next,

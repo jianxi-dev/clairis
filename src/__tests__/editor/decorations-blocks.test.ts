@@ -35,6 +35,7 @@ import {
 } from "../../editors/decorations/image";
 import { IMAGE_RESIZE_HANDLES } from "../../editors/decorations/imageToolbar";
 import {
+  classifyFileEmbed,
   embedDescriptionOf,
   migrateLegacyEmbedState,
 } from "../../editors/decorations/fileEmbed";
@@ -526,6 +527,17 @@ describe("block decorations", () => {
       }
     });
 
+    it("行内代码里的图片 / 内嵌语法不生成 widget（#3255）", () => {
+      const doc = "- [ ] `![alt](x.excalidraw)` 内嵌块\n";
+      expect(createImageDecorations(doc)).toHaveLength(0);
+      const inline = "前缀 `![图](photo.png)` 后缀";
+      expect(createImageDecorations(inline, stubResolver)).toHaveLength(0);
+      // 独占段的真实引用仍生成 widget（不误伤）。
+      expect(createImageDecorations("![白板](demo.excalidraw)\n")).toHaveLength(
+        1,
+      );
+    });
+
     it("无扩展名的远程引用不再当网页 iframe，退化为图片 widget（#2543）", () => {
       const url = "https://cdn.feishu.cn/x?code=abc";
       const dom = widgetOf(
@@ -579,6 +591,21 @@ describe("block decorations", () => {
       expect(classifyMedia("x.png")).toBe("image");
       expect(classifyMedia("photo.JPEG")).toBe("image");
       expect(classifyMedia("no-extension")).toBe("image");
+    });
+
+    it("内嵌白板引用分类为 excalidraw（含 .excalidraw.md / .svg / .png 容器）", () => {
+      expect(classifyFileEmbed("demo.excalidraw")).toBe("excalidraw");
+      expect(classifyFileEmbed("demo.excalidraw.md")).toBe("excalidraw");
+      expect(classifyFileEmbed("assets/demo.excalidraw")).toBe("excalidraw");
+      expect(classifyFileEmbed("demo.EXCALIDRAW")).toBe("excalidraw");
+      expect(classifyFileEmbed("demo.excalidraw.svg")).toBe("excalidraw");
+      expect(classifyFileEmbed("demo.excalidraw.png")).toBe("excalidraw");
+      expect(classifyFileEmbed("demo.md")).toBe("md");
+    });
+
+    it("白板内嵌 widget 头部描述取 alt / 类型描述", () => {
+      expect(embedDescriptionOf("excalidraw", "示意图", null)).toBe("示意图");
+      expect(embedDescriptionOf("excalidraw", "", null)).toBe("白板");
     });
 
     it("reads a persisted `<!--w=N-->` width after the image", () => {

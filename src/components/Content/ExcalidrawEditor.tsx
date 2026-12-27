@@ -1,0 +1,528 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
+import { log } from "../../utils/log";
+import {
+  excalidrawErrorMessage,
+  registerExcalidrawSave,
+  unregisterExcalidrawSave,
+} from "./excalidrawSaveBridge";
+import { mergeExcalidrawSavedScene } from "./excalidrawMerge";
+import {
+  loadExcalidraw,
+  type ExcalidrawElementData,
+  type ExcalidrawModule,
+} from "./excalidrawInitialData";
+import { useStore } from "../../stores/index";
+import { useEditorStore } from "../../stores/editorStore";
+import {
+  exportExcalidrawImage,
+  type ExcalidrawImageFormat,
+} from "./excalidrawExport";
+import { preferredExcalidrawLang } from "../../lib/excalidrawLocale";
+import {
+  applyViewBackgroundColor,
+  resolveCanvasBackgroundColor,
+  resolveEngineTheme,
+  type ExcalidrawAppTheme,
+} from "../../lib/excalidrawTheme";
+import {
+  nextExcalidrawZoom,
+  readExcalidrawZoom,
+  readPreviewScaleDetail,
+  previewScaleMatchesPane,
+} from "./excalidrawZoom";
+
+/** 字节 → base64（浏览器安全实现，避免依赖 Node Buffer）。 */
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/** 素材库「浏览素材库」允许打开的官方域名（1.6 / D6）。 */
+const LIBRARY_BROWSE_HOSTS = new Set([
+  "plus.excalidraw.com",
+  "excalidraw.com",
+  "libraries.excalidraw.com",
+]);
+
+/** 校验素材库浏览链接：仅 https 且 host 在允许名单内。 */
+function isAllowedLibraryBrowseUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && LIBRARY_BROWSE_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** 路径是否为图片容器（`.excalidraw.svg` / `.excalidraw.png`），返回格式或 null。 */
+function excalidrawImageFormatOf(
+  filePath: string,
+): ExcalidrawImageFormat | null {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".excalidraw.svg")) return "svg";
+  if (lower.endsWith(".excalidraw.png")) return "png";
+  return null;
+}
+
+type ExcalidrawTheme = ExcalidrawAppTheme;
+
+interface ExcalidrawImperativeAPI {
+  getSceneElements: () => readonly ExcalidrawElementData[];
+  getAppState: () => Record<string, unknown>;
+  getFiles: () => Record<string, unknown>;
+  scrollToContent: (
+    target: readonly unknown[],
+    opts?: { fitToContent?: boolean; animate?: boolean },
+  ) => void;
+  updateScene: (scene: { appState?: Record<string, unknown> }) => void;
+}
+
+const IS_DARWIN =
+  typeof navigator !== "undefined" &&
+  /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+
+/** 官方 `CTRL_OR_CMD` 在 mac 上是 `metaKey`，mac 下 Ctrl+Z / Ctrl+Shift+Z 不触发。
+ *  把 Ctrl 变体合成为官方认识的 meta 变体派发到画布容器，复用官方 keyTest。 */
+function forwardCtrlHistoryAsMeta(
+  container: HTMLElement,
+  event: KeyboardEvent,
+) {
+  container.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: event.key,
+      code: event.code,
+      ctrlKey: false,
+      metaKey: true,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
+function isCtrlHistoryKey(event: KeyboardEvent): boolean {
+  return (
+    IS_DARWIN &&
+    event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    event.key.toLowerCase() === "z"
+  );
+}
+
+/** 深拷贝纯 JSON 值（官方 restore 会就地改写 initialData，merge 底必须是快照）。 */
+function clonePlain<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** 场景元素指纹：选中 / 平移等 appState 变化不改变元素，不记脏。 */
+function sceneFingerprint(elements: unknown): string {
+  if (!Array.isArray(elements)) return "";
+  return elements
+    .map((raw) => {
+      const el = (raw ?? {}) as Record<string, unknown>;
+      return `${String(el.id ?? "")}:${String(el.version ?? "")}:${String(el.versionNonce ?? "")}:${el.isDeleted ? "1" : "0"}`;
+    })
+    .join("|");
+}
+
+type EditorModule = ExcalidrawModule;
+
+export interface ExcalidrawEditorProps {
+  tabId: string;
+  filePath: string;
+  initialData: unknown;
+  theme: ExcalidrawTheme;
+  baseSha256: string;
+  onExit: () => void;
+  onSaved: (sha256: string) => void;
+}
+
+function ExcalidrawCanvas({
+  initialData,
+  theme,
+  canvasBackground,
+  onStatus,
+  onApi,
+  onDirty,
+  onCleanBaseline,
+}: {
+  initialData: unknown;
+  theme: ExcalidrawTheme;
+  canvasBackground: string;
+  onStatus: (status: "loading" | "ready" | "error", message?: string) => void;
+  onApi: (api: ExcalidrawImperativeAPI | null) => void;
+  onDirty: () => void;
+  onCleanBaseline: (fn: () => void) => void;
+}) {
+  const themedInitialData = useMemo(
+    () => applyViewBackgroundColor(initialData, canvasBackground),
+    [initialData, canvasBackground],
+  );
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<Root | null>(null);
+  const onChangeRef = useRef(onDirty);
+  onChangeRef.current = onDirty;
+  const baselineRef = useRef<string | null>(null);
+  const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
+  // 只记录用户真实交互之后的元素变化：Excalidraw 挂载/restore 会规范化元素并触发
+  // 若干次 onChange，不能用它们把刚进编辑态误标 dirty（否则未改即脏）。
+  const interactedRef = useRef(false);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    let cancelled = false;
+    onStatus("loading");
+    const onInteract = (ev: Event) => {
+      const target = ev.target as Node | null;
+      if (target && host.contains(target)) interactedRef.current = true;
+    };
+    window.addEventListener("pointerdown", onInteract, true);
+    window.addEventListener("keydown", onInteract, true);
+
+    // macOS 补 Ctrl 变体：官方引擎只认 metaKey，Ctrl+Z 落不到官方 keyTest。
+    // 在捕获阶段把 Ctrl 变体合成为 meta 变体派发给画布容器，让官方按既有
+    // 撤销/重做动作处理；非 mac（官方 CTRL_OR_CMD 即 ctrlKey）不转发。
+    const onCtrlHistory = (event: KeyboardEvent) => {
+      if (!IS_DARWIN) return;
+      if (!isCtrlHistoryKey(event)) return;
+      const container = host.querySelector<HTMLElement>(
+        ".excalidraw.excalidraw-container",
+      );
+      if (!container) return;
+      event.preventDefault();
+      forwardCtrlHistoryAsMeta(container, event);
+    };
+    window.addEventListener("keydown", onCtrlHistory, true);
+
+    // 素材库「浏览素材库」：官方 `<a target="_excalidraw_libraries">` 在 WKWebView
+    // 无命名窗口处理器 → 点击无响应。捕获阶段拦下，校验 https + 官方域名后经
+    // 既有 newBrowserTab 在应用内浏览器页签打开（1.6 / D6）。非白名单链接不拦截。
+    const onLibraryBrowse = (event: Event) => {
+      const anchor = (event.target as Element | null)?.closest?.(
+        ".library-menu-browse-button",
+      );
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      // 一律阻止默认 target=_excalidraw_libraries 新窗口行为；仅白名单 https 链接转应用内浏览器页签。
+      event.preventDefault();
+      event.stopPropagation();
+      const raw = anchor.href;
+      if (!isAllowedLibraryBrowseUrl(raw)) return;
+      useStore.getState().newBrowserTab(raw);
+    };
+    host.addEventListener("click", onLibraryBrowse, true);
+
+    // ⌘+ / ⌘- / ⌘0：App 层 preview-scale 事件 → 官方引擎 zoom（1.10 / D10）。
+    // 分屏隔离：带 paneId 时只由该窗格的编辑器消费。
+    const onScale = (event: Event) => {
+      if (!previewScaleMatchesPane(event, hostRef.current)) return;
+      const { delta } = readPreviewScaleDetail(event);
+      const api = apiRef.current;
+      if (delta === undefined || !Number.isFinite(delta) || !api) return;
+      const current = readExcalidrawZoom(api.getAppState());
+      api.updateScene({
+        appState: { zoom: { value: nextExcalidrawZoom(current, delta) } },
+      });
+    };
+    window.addEventListener("preview-scale", onScale);
+
+    loadExcalidraw()
+      .then(({ Excalidraw }) => {
+        if (cancelled) return;
+        const root = createRoot(host);
+        rootRef.current = root;
+        root.render(
+          <Excalidraw
+            initialData={themedInitialData as never}
+            theme={resolveEngineTheme(theme)}
+            langCode={preferredExcalidrawLang(useEditorStore.getState().config)}
+            UIOptions={
+              {
+                canvasActions: {
+                  loadScene: false,
+                  saveToActiveFile: false,
+                  // `false` 隐藏官方「保存到...」菜单项：应用自带保存 / ⌘S，
+                  // 官方 save-to-disk 与主机文件模型冲突（1.6 / D6）。
+                  export: false,
+                },
+              } as never
+            }
+            excalidrawAPI={(api) => {
+              if (rootRef.current !== root) return;
+              const imperative = api as ExcalidrawImperativeAPI;
+              apiRef.current = imperative;
+              onApi(imperative);
+              baselineRef.current = sceneFingerprint(
+                imperative.getSceneElements(),
+              );
+              // 1.2 / D2：restore 只覆盖 scroll 不重算 zoom，故就绪后再按内容适配。
+              // 回调在构造期触发，推迟到挂载后避免对未挂载组件 setState。
+              const fit = () =>
+                imperative.scrollToContent(imperative.getSceneElements(), {
+                  fitToContent: true,
+                  animate: false,
+                });
+              if (typeof requestAnimationFrame === "function") {
+                requestAnimationFrame(fit);
+              } else {
+                queueMicrotask(fit);
+              }
+            }}
+            onChange={(elements) => {
+              const next = sceneFingerprint(elements);
+              if (baselineRef.current === null) {
+                baselineRef.current = next;
+                return;
+              }
+              if (interactedRef.current && next !== baselineRef.current) {
+                onChangeRef.current();
+              }
+            }}
+          />,
+        );
+        onStatus("ready");
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        log.warn("ExcalidrawEditor", "加载编辑引擎失败", e);
+        onStatus("error", excalidrawErrorMessage(e, "无法加载编辑引擎"));
+      });
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("pointerdown", onInteract, true);
+      window.removeEventListener("keydown", onInteract, true);
+      window.removeEventListener("keydown", onCtrlHistory, true);
+      window.removeEventListener("preview-scale", onScale);
+      host.removeEventListener("click", onLibraryBrowse, true);
+      apiRef.current = null;
+      onApi(null);
+    };
+  }, [themedInitialData, theme, onStatus, onApi]);
+
+  // 保存成功后把脏基线推进到当前元素：官方 onChange 在保存触发的重渲染里
+  // 仍会比对「进编辑态时的快照」，不推进会把已保存的画布再次标脏（1.4 / D5）。
+  useEffect(() => {
+    onCleanBaseline(() => {
+      const api = apiRef.current;
+      if (!api) return;
+      baselineRef.current = sceneFingerprint(api.getSceneElements());
+    });
+  }, [onCleanBaseline]);
+
+  useEffect(() => {
+    return () => {
+      // 父组件卸载时同步 unmount 会落进 React 正在渲染的窗口（并发/重入警告）；
+      // 推迟到微任务再卸，保证离开编辑态回只读预览时无警告、无残留节点。
+      const root = rootRef.current;
+      rootRef.current = null;
+      if (root) queueMicrotask(() => root.unmount());
+    };
+  }, []);
+
+  return (
+    <div
+      className="excalidraw-editor-canvas"
+      data-testid="excalidraw-editor-canvas"
+      ref={hostRef}
+    />
+  );
+}
+
+export default function ExcalidrawEditor({
+  tabId,
+  filePath,
+  initialData,
+  theme,
+  baseSha256,
+  onExit,
+  onSaved,
+}: ExcalidrawEditorProps) {
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [alert, setAlert] = useState<string | null>(null);
+  const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
+  const savingRef = useRef(false);
+  // 保存成功后 Rust 返回的新磁盘 sha256：作为下一次保存的冲突校验基线（1.4 / D5）。
+  const baseShaRef = useRef(baseSha256);
+  // 保存 merge 的原始场景底（深拷贝快照，官方 restore 不改到它）。惰性只克隆一次，
+  // 避免编辑态每次重渲染都对大画布重复 JSON.parse/stringify。
+  const [originalScene] = useState<unknown>(() => clonePlain(initialData));
+
+  const [handleStatus] = useState(
+    () => (next: "loading" | "ready" | "error", message?: string) => {
+      setStatus(next);
+      setError(message ?? null);
+    },
+  );
+
+  const [handleApi] = useState(() => (api: ExcalidrawImperativeAPI | null) => {
+    apiRef.current = api;
+  });
+
+  const [handleDirty] = useState(() => () => {
+    setDirty(true);
+    useStore.getState().setTabDirty?.(tabId, true);
+  });
+
+  const cleanBaselineRef = useRef<() => void>(() => {});
+  const [handleCleanBaseline] = useState(() => () => {
+    cleanBaselineRef.current();
+  });
+
+  const save = useCallback(async () => {
+    const api = apiRef.current;
+    if (!api || savingRef.current) return;
+    const mod = await loadExcalidraw();
+    const elements = api.getSceneElements();
+    const appState = api.getAppState();
+    const files = api.getFiles();
+    const serialized = mod.serializeAsJSON(elements, appState, files, "local");
+    // 原始 JSON 合并：保留原 source / 未知顶层字段，序列化的 elements / appState /
+    // files / type / version 胜出（excalidraw-editor 1.3 / A-3.1）。
+    const content = mergeExcalidrawSavedScene(originalScene, serialized);
+    // 图片容器（`.excalidraw.svg` / `.excalidraw.png`）：走官方导出重绘整图并内嵌
+    // scene（2.2 / D4）；原生 / Markdown 容器仍传场景 JSON 由 Rust 重嵌。
+    const imageFormat = excalidrawImageFormatOf(filePath);
+    const isImage = imageFormat !== null;
+    const payload = isImage
+      ? bytesToBase64(
+          await exportExcalidrawImage(imageFormat, {
+            elements,
+            appState,
+            files,
+          }),
+        )
+      : content;
+    savingRef.current = true;
+    setSaving(true);
+    setAlert(null);
+    try {
+      const result = await invoke<{ sha256: string; bytes: number }>(
+        "save_excalidraw_document",
+        {
+          path: filePath,
+          content: payload,
+          baseSha256: baseShaRef.current,
+          format: isImage ? imageFormat : undefined,
+        },
+      );
+      baseShaRef.current = result.sha256;
+      handleCleanBaseline();
+      setDirty(false);
+      useStore.getState().setTabDirty?.(tabId, false);
+      onSaved(result.sha256);
+    } catch (e: unknown) {
+      log.warn("ExcalidrawEditor", "保存 excalidraw 失败", e);
+      setAlert(excalidrawErrorMessage(e, "保存失败，请重试"));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [filePath, onSaved, tabId, originalScene, handleCleanBaseline]);
+
+  // 进入编辑态即把页签带回干净基线（restore 规范化不算改动）；卸载时清干净，
+  // 避免取消 / 退出 / 强制关闭后残留脏标志。
+  useEffect(() => {
+    useStore.getState().setTabDirty?.(tabId, false);
+    return () => {
+      useStore.getState().setTabDirty?.(tabId, false);
+    };
+  }, [tabId]);
+
+  useEffect(() => {
+    registerExcalidrawSave(tabId, save);
+    return () => {
+      unregisterExcalidrawSave(tabId);
+    };
+  }, [tabId, save]);
+
+  const canvasBackground = resolveCanvasBackgroundColor();
+
+  return (
+    <div
+      className="excalidraw-editor-host"
+      data-testid="excalidraw-editor-host"
+      data-status={status}
+      data-dirty={dirty ? "true" : "false"}
+      data-theme={theme}
+      data-canvas-bg={canvasBackground}
+    >
+      <div
+        className="excalidraw-editor-toolbar"
+        data-testid="excalidraw-editor-toolbar"
+        role="toolbar"
+        aria-label="Excalidraw 编辑工具"
+      >
+        <span className="excalidraw-editor-title">编辑画布</span>
+        <div className="excalidraw-editor-actions">
+          <button
+            type="button"
+            className="excalidraw-editor-cancel"
+            data-testid="excalidraw-cancel-edit"
+            onClick={onExit}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="excalidraw-editor-save"
+            data-testid="excalidraw-save"
+            disabled={saving}
+            onClick={() => void save()}
+          >
+            {saving ? "保存中…" : "保存"}
+          </button>
+          <button
+            type="button"
+            className="excalidraw-editor-exit"
+            data-testid="excalidraw-exit-edit"
+            onClick={onExit}
+          >
+            退出编辑
+          </button>
+        </div>
+      </div>
+      {alert ? (
+        <div
+          className="excalidraw-editor-alert"
+          data-testid="excalidraw-editor-alert"
+          role="alert"
+        >
+          {alert}
+        </div>
+      ) : null}
+      {status === "loading" || status === "error" ? (
+        <div className="excalidraw-editor-status" role="alert">
+          {status === "loading"
+            ? "正在加载编辑引擎…"
+            : (error ?? "无法加载编辑引擎")}
+        </div>
+      ) : null}
+      <ExcalidrawCanvas
+        initialData={initialData}
+        theme={theme}
+        canvasBackground={canvasBackground}
+        onStatus={handleStatus}
+        onApi={handleApi}
+        onDirty={handleDirty}
+        onCleanBaseline={(fn) => {
+          cleanBaselineRef.current = fn;
+        }}
+      />
+    </div>
+  );
+}

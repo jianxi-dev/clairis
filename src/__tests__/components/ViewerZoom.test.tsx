@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import {
   ViewerZoomBar,
   clampViewerZoom,
@@ -112,5 +112,42 @@ describe("ViewerZoom 查看器缩放通道", () => {
     clearViewerSessionMemory("tab-zoom-a");
     const reopened = render(<Harness sessionKey="tab-zoom-a" />);
     expect(reopened.getByTestId("viewer-zoom-value").textContent).toBe("100%");
+  });
+
+  it("preview-scale 带 paneId 时只由该窗格的查看器消费（分屏隔离）", () => {
+    const paneA = render(
+      <div data-pane-id="pane-a">
+        <Harness sessionKey="tab-a" />
+      </div>,
+    );
+    const paneB = render(
+      <div data-pane-id="pane-b">
+        <Harness sessionKey="tab-b" />
+      </div>,
+    );
+    const zoomA = within(paneA.container).getByTestId("viewer-zoom-value");
+    const zoomB = within(paneB.container).getByTestId("viewer-zoom-value");
+    expect(zoomA.textContent).toBe("100%");
+    expect(zoomB.textContent).toBe("100%");
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("preview-scale", {
+          detail: { delta: 1, paneId: "pane-a" },
+        }),
+      );
+    });
+    expect(zoomA.textContent).toBe("110%");
+    expect(zoomB.textContent).toBe("100%");
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("preview-scale", {
+          detail: { delta: 1, paneId: "pane-b" },
+        }),
+      );
+    });
+    expect(zoomA.textContent).toBe("110%");
+    expect(zoomB.textContent).toBe("110%");
   });
 });

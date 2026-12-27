@@ -289,6 +289,30 @@ export function createCodeDecorations(
 }
 
 /**
+ * 行内代码 span 占用的全文区间（含两侧反引号）。
+ *
+ * 与 `fencedCodeRanges` 同用途：其它装饰扫描全文时必须跳过这些区间，否则代码
+ * 里的 `![alt](x.excalidraw)` 会被当成真正的媒体引用渲染成 widget（#3255）。
+ * 与 `createCodeDecorations` 共用同一条 `inlineCodeRegex` 与同一套围栏排除，
+ * 保证「行内代码」的判定两边完全一致。
+ */
+export function inlineCodeRanges(text: string): [number, number][] {
+  const ranges: [number, number][] = [];
+  const fenced = fencedCodeRanges(text);
+  const inFenced = (from: number, to: number): boolean =>
+    fenced.some((range) => from < range.to && to > range.from);
+  inlineCodeRegex.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = inlineCodeRegex.exec(text)) !== null) {
+    const from = match.index;
+    const to = from + match[0].length;
+    if (inFenced(from, to)) continue;
+    ranges.push([from, to]);
+  }
+  return ranges;
+}
+
+/**
  * 围栏代码块占用的全文区间（含未闭合围栏到文末）。
  *
  * 其它装饰扫描全文时必须跳过这些区间，否则代码里的 `# 标题`、`- 项`、`> 引用`

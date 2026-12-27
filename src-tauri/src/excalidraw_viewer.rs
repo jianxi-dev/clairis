@@ -19,9 +19,167 @@ use tauri::AppHandle;
 
 use crate::errors::AppError;
 
-/// excalidraw 单文件大小上限（2MB，与 `SOURCE_READ_ONLY_LIMIT` 同量级）。
+/// 原子写：同目录临时文件 + rename（与 `commands/file.rs::save_file` 同型）。
+/// 临时文件落在目标同目录，rename 在同一文件系统内才是原子的。
+fn write_text_atomic(target: &Path, content: &str) -> Result<(), AppError> {
+    let dir = target.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| AppError::Io {
+        context: "create temp file".into(),
+        source: e,
+    })?;
+    std::fs::write(tmp.path(), content.as_bytes()).map_err(|e| AppError::Io {
+        context: "write temp file".into(),
+        source: e,
+    })?;
+    tmp.persist(target).map_err(|e| AppError::Io {
+        context: "persist temp file".into(),
+        source: e.error,
+    })?;
+    Ok(())
+}
+
+/// 原子写字节（与 `write_text_atomic` 同型，供 `.excalidraw.md` 回写）。
+fn write_bytes_atomic(target: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    let dir = target.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| AppError::Io {
+        context: "create temp file".into(),
+        source: e,
+    })?;
+    std::fs::write(tmp.path(), bytes).map_err(|e| AppError::Io {
+        context: "write temp file".into(),
+        source: e,
+    })?;
+    tmp.persist(target).map_err(|e| AppError::Io {
+        context: "persist temp file".into(),
+        source: e.error,
+    })?;
+    Ok(())
+}
+
+/// 计算文件 sha256（64 位十六进制）；复用索引扫描的同一实现。
+fn sha256_of_file(path: &Path) -> Result<String, AppError> {
+    crate::index::scan::sha256_file(path).map_err(|e| AppError::Io {
+        context: format!("计算 {} 的 sha256", path.display()),
+        source: e,
+    })
+}
+
+/// 计算字节串的 sha256（64 位十六进制）。读取源码时对同一批已读字节求哈希，
+/// 避免「读内容」与「再读文件求哈希」之间磁盘变化导致基线错位。
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// 校验路径是 excalidraw 容器：`.excalidraw` / `.excalidraw.md` /
+/// `.excalidraw.svg` / `.excalidraw.png`（大小写不敏感），以及**裸 `.md`**——
+/// 内容命中 Obsidian Excalidraw 白板（frontmatter `excalidraw-plugin:` +
+/// `## Drawing`）时按 md 容器处理（1.3 / D4）。
+/// 读 / 存命令按此分流；扩展名不符且内容不命中给可读错误。
+fn ensure_excalidraw_container(path: &Path) -> Result<ExcalidrawContainer, AppError> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.to_ascii_lowercase())
+        .unwrap_or_default();
+    if name.ends_with(".excalidraw.md") {
+        return Ok(ExcalidrawContainer::Markdown);
+    }
+    if let Some(format) = crate::excalidraw_image::image_format_of(path) {
+        return Ok(match format {
+            crate::excalidraw_image::ExcalidrawImageFormat::Svg => ExcalidrawContainer::ImageSvg,
+            crate::excalidraw_image::ExcalidrawImageFormat::Png => ExcalidrawContainer::ImagePng,
+        });
+    }
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("excalidraw"))
+        .unwrap_or(false)
+    {
+        return Ok(ExcalidrawContainer::Native);
+    }
+    // 裸 `.md`：读文本做内容嗅探（读失败按错误处理，不静默降级）。
+    let is_bare_markdown = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("md"))
+        .unwrap_or(false);
+    if is_bare_markdown && crate::excalidraw_markdown::is_excalidraw_markdown_content(&read_text_limited(path)?)
+    {
+        return Ok(ExcalidrawContainer::Markdown);
+    }
+    Err(validation(
+        "excalidraw",
+        "不是有效的 Excalidraw 画布（扩展名须为 .excalidraw / .excalidraw.md / .excalidraw.svg / .excalidraw.png，或内容为 Obsidian Excalidraw 的 .md）",
+    ))
+}
+
+/// excalidraw 容器格式（原生 JSON / Obsidian Markdown / SVG / PNG）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExcalidrawContainer {
+    Native,
+    Markdown,
+    ImageSvg,
+    ImagePng,
+}
+
+impl ExcalidrawContainer {
+    fn format_label(self) -> &'static str {
+        match self {
+            Self::Native => "excalidraw",
+            Self::Markdown => "excalidraw-md",
+            Self::ImageSvg => "excalidraw-svg",
+            Self::ImagePng => "excalidraw-png",
+        }
+    }
+}
+
+/// 校验文本是合法 excalidraw 场景 JSON（`type:"excalidraw"` + `elements` 数组）。
+fn ensure_scene_json(text: &str) -> Result<(), AppError> {
+    let value: serde_json::Value = serde_json::from_str(text)
+        .map_err(|e| validation("excalidraw", format!("不是有效的 Excalidraw 画布：{e}")))?;
+    let type_ok = value
+        .get("type")
+        .and_then(|v| v.as_str())
+        .map(|t| t.eq_ignore_ascii_case("excalidraw"))
+        .unwrap_or(false);
+    let elements_ok = value.get("elements").map(|v| v.is_array()).unwrap_or(false);
+    if !type_ok || !elements_ok {
+        return Err(validation(
+            "excalidraw",
+            "不是有效的 Excalidraw 画布（缺少 type \"excalidraw\" 或 elements 数组）",
+        ));
+    }
+    Ok(())
+}
+
+/// 原始源码读取结果：未改写的磁盘字节 + 读取时的 sha256（保存冲突校验基线）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcalidrawSource {
+    pub format: String,
+    /// 原始 UTF-8 文本（逐字节等于磁盘内容）。
+    pub content: String,
+    /// 读取时磁盘字节的 sha256（64 位十六进制）。
+    pub base_sha256: String,
+    pub editable: bool,
+}
+
+/// 保存结果：新磁盘字节的 sha256 + 字节数。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcalidrawSaveResult {
+    pub sha256: String,
+    pub bytes: usize,
+}
+
+/// excalidraw 单文件大小上限（32MB，excalidraw-editor 1.3 / A-3.1）。
 /// 超限整体失败并聚合告警，不产生半开页签。
-pub(crate) const MAX_DIAGRAM_TEXT_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_DIAGRAM_TEXT_BYTES: u64 = 32 * 1024 * 1024;
 
 // ── 错误辅助 ─────────────────────────────────────────────────
 
@@ -337,20 +495,25 @@ fn parse_points(value: Option<&serde_json::Value>) -> Vec<(f64, f64)> {
 /// 扩展名命中但内容不符 → 可读错误（不 panic）；扩展名与内容冲突时以内容为准
 /// （防改名伪装）。超限整体失败并聚合告警。
 pub fn detect_excalidraw(path: &Path) -> Result<(), AppError> {
-    let ext_ok = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("excalidraw"))
-        .unwrap_or(false);
-    if !ext_ok {
-        return Err(validation(
-            "excalidraw",
-            "不是有效的 Excalidraw 画布（扩展名须为 .excalidraw）",
-        ));
-    }
-
-    let text = read_text_limited(path)?;
-    let value: serde_json::Value = serde_json::from_str(&text)
+    let container = ensure_excalidraw_container(path)?;
+    let scene_text = match container {
+        ExcalidrawContainer::Native => read_text_limited(path)?,
+        ExcalidrawContainer::Markdown => {
+            let text = read_text_limited(path)?;
+            crate::excalidraw_markdown::decode_drawing_markdown(&text)?.scene_json
+        }
+        ExcalidrawContainer::ImageSvg => {
+            let bytes = read_bytes_limited(path)?;
+            let text = String::from_utf8(bytes)
+                .map_err(|_| validation("excalidraw", "不是有效的 SVG 图片（非 UTF-8）"))?;
+            crate::excalidraw_image::decode_svg_scene(&text)?
+        }
+        ExcalidrawContainer::ImagePng => {
+            let bytes = read_bytes_limited(path)?;
+            crate::excalidraw_image::decode_png_scene(&bytes)?
+        }
+    };
+    let value: serde_json::Value = serde_json::from_str(&scene_text)
         .map_err(|e| validation("excalidraw", format!("不是有效的 Excalidraw 画布：{e}")))?;
 
     let type_ok = value
@@ -372,6 +535,8 @@ pub fn detect_excalidraw(path: &Path) -> Result<(), AppError> {
 fn read_text_limited(path: &Path) -> Result<String, AppError> {
     let mut file =
         std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
+    // 真实文件大小（读到的只有上限 + 1 字节；报错要报文件本身的大小）。
+    let file_len = file.metadata().map(|m| m.len()).ok();
     let mut buf = String::new();
     // 按上限 + 1 读取，超出即拒（防超大文本）。
     file.by_ref()
@@ -379,11 +544,11 @@ fn read_text_limited(path: &Path) -> Result<String, AppError> {
         .read_to_string(&mut buf)
         .map_err(|e| io(&format!("读取 {}", path.display()), e))?;
     if buf.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
+        let reported = file_len.unwrap_or(buf.len() as u64);
         return Err(validation(
             "excalidraw",
             format!(
-                "Excalidraw 画布文本 {} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}",
-                buf.len()
+                "Excalidraw 画布文本 {reported} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}"
             ),
         ));
     }
@@ -411,7 +576,11 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
     let mut state = ExcalidrawParseState::default();
     let mut parsed = Vec::new();
     for (index, raw) in elements.iter().enumerate() {
-        if raw.get("isDeleted").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if raw
+            .get("isDeleted")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
             continue;
         }
         let raw_type = raw.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -514,10 +683,7 @@ pub fn parse_excalidraw_scene(text: &str) -> Result<ExcalidrawScene, AppError> {
                     state.warn_element(
                         "unsupported-pressures",
                         el.id.clone().into(),
-                        format!(
-                            "元素 {} 的压感笔迹宽度暂不支持，按均匀描边渲染",
-                            el.id
-                        ),
+                        format!("元素 {} 的压感笔迹宽度暂不支持，按均匀描边渲染", el.id),
                     );
                 }
             }
@@ -602,10 +768,49 @@ fn parse_files(
     files
 }
 
-/// 组合 task3：从 excalidraw 路径受限读文本并解析为受控静态场景节点。
+/// 受限读字节：单文件大小上限内整体读取，超限整体失败（不产生部分结果）。
+fn read_bytes_limited(path: &Path) -> Result<Vec<u8>, AppError> {
+    let mut file =
+        std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
+    let file_len = file.metadata().map(|m| m.len()).ok();
+    let mut buf = Vec::new();
+    file.by_ref()
+        .take(MAX_DIAGRAM_TEXT_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| io(&format!("读取 {}", path.display()), e))?;
+    if buf.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
+        let reported = file_len.unwrap_or(buf.len() as u64);
+        return Err(validation(
+            "excalidraw",
+            format!(
+                "Excalidraw 画布文本 {reported} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}"
+            ),
+        ));
+    }
+    Ok(buf)
+}
+
+/// 组合 task3：从 excalidraw 路径受限读字节并解析为受控静态场景节点。
 pub fn parse_excalidraw_document(path: &Path) -> Result<ExcalidrawScene, AppError> {
-    let text = read_text_limited(path)?;
-    parse_excalidraw_scene(&text)
+    let container = ensure_excalidraw_container(path)?;
+    let scene_text = match container {
+        ExcalidrawContainer::Native => read_text_limited(path)?,
+        ExcalidrawContainer::Markdown => {
+            let text = read_text_limited(path)?;
+            crate::excalidraw_markdown::decode_drawing_markdown(&text)?.scene_json
+        }
+        ExcalidrawContainer::ImageSvg => {
+            let bytes = read_bytes_limited(path)?;
+            let text = String::from_utf8(bytes)
+                .map_err(|_| validation("excalidraw", "不是有效的 SVG 图片（非 UTF-8）"))?;
+            crate::excalidraw_image::decode_svg_scene(&text)?
+        }
+        ExcalidrawContainer::ImagePng => {
+            let bytes = read_bytes_limited(path)?;
+            crate::excalidraw_image::decode_png_scene(&bytes)?
+        }
+    };
+    parse_excalidraw_scene(&scene_text)
 }
 
 /// 只读查看入口（format-readonly-diagrams task3）：从 excalidraw 路径受限读文本
@@ -626,6 +831,178 @@ pub async fn read_excalidraw_document(
             context: "excalidraw".into(),
             message: format!("excalidraw 解析任务失败：{e}"),
         })?
+}
+
+/// 编辑态原始源码读取（excalidraw-editor 1.2 / A-2.1）：返回磁盘原始字节 +
+/// 读取时 sha256，供编辑态 `initialData` 与保存冲突校验。
+#[tauri::command]
+pub async fn read_excalidraw_source(
+    app: AppHandle,
+    path: String,
+) -> Result<ExcalidrawSource, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || read_excalidraw_source_sync(&target))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "excalidraw".into(),
+            message: format!("excalidraw 源码读取任务失败：{e}"),
+        })?
+}
+
+fn read_excalidraw_source_sync(path: &Path) -> Result<ExcalidrawSource, AppError> {
+    let container = ensure_excalidraw_container(path)?;
+    let raw = read_bytes_limited(path)?;
+    let (scene_json, editable) = match container {
+        ExcalidrawContainer::Native => {
+            let content = String::from_utf8(raw.clone())
+                .map_err(|_| validation("excalidraw", "不是有效的 Excalidraw 画布（非 UTF-8）"))?;
+            ensure_scene_json(&content)?;
+            (content, true)
+        }
+        ExcalidrawContainer::Markdown => {
+            let content = String::from_utf8(raw.clone())
+                .map_err(|_| validation("excalidraw", "不是有效的 Obsidian Excalidraw 文档（非 UTF-8）"))?;
+            let decoded = crate::excalidraw_markdown::decode_drawing_markdown(&content)?;
+            ensure_scene_json(&decoded.scene_json)?;
+            // locked 文档只读：返回场景 JSON 供预览，但 editable=false 让前端不出编辑入口。
+            (decoded.scene_json, !decoded.locked)
+        }
+        ExcalidrawContainer::ImageSvg => {
+            let text = String::from_utf8(raw.clone())
+                .map_err(|_| validation("excalidraw", "不是有效的 SVG 图片（非 UTF-8）"))?;
+            let scene = crate::excalidraw_image::decode_svg_scene(&text)?;
+            ensure_scene_json(&scene)?;
+            (scene, true)
+        }
+        ExcalidrawContainer::ImagePng => {
+            let scene = crate::excalidraw_image::decode_png_scene(&raw)?;
+            ensure_scene_json(&scene)?;
+            (scene, true)
+        }
+    };
+    let base_sha256 = sha256_hex(&raw);
+    Ok(ExcalidrawSource {
+        format: container.format_label().into(),
+        content: scene_json,
+        base_sha256,
+        editable,
+    })
+}
+
+/// 编辑态手动保存（excalidraw-editor 1.2 / A-2.2）：先校验磁盘未被外部改写
+/// （sha256 != base_sha256 → 拒绝、不写盘），再校验场景 JSON 与大小上限，
+/// 最后原子写回原路径。
+#[tauri::command]
+pub async fn save_excalidraw_document(
+    app: AppHandle,
+    path: String,
+    content: String,
+    base_sha256: String,
+    format: Option<String>,
+) -> Result<ExcalidrawSaveResult, AppError> {
+    let target = PathBuf::from(&path);
+    // 与 `save_file` 一致：允许资源协议访问该文件 / 目录（保存后预览可读）。
+    crate::commands::file::allow_asset_scope_for_path(&app, &target);
+    tokio::task::spawn_blocking(move || {
+        save_excalidraw_sync(&target, &content, &base_sha256, format.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::Validation {
+        context: "excalidraw".into(),
+        message: format!("excalidraw 保存任务失败：{e}"),
+    })?
+}
+
+fn save_excalidraw_sync(
+    path: &Path,
+    content: &str,
+    base_sha256: &str,
+    format: Option<&str>,
+) -> Result<ExcalidrawSaveResult, AppError> {
+    let container = ensure_excalidraw_container(path)?;
+    // 图片容器：content 是完整图片字节的 base64（官方导出重绘 + 内嵌 scene），
+    // 直接解码写盘；场景 JSON 由官方导出内嵌，Rust 不再重嵌。
+    if let Some(image_format) = crate::excalidraw_image::image_format_of(path) {
+        let expected = image_format.label();
+        if let Some(provided) = format {
+            if provided != expected {
+                return Err(validation(
+                    "excalidraw",
+                    format!("保存格式与扩展名不符（期望 {expected}，收到 {provided}）"),
+                ));
+            }
+        }
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(content.trim())
+            .map_err(|e| validation("excalidraw", format!("图片字节解码失败：{e}")))?;
+        if bytes.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
+            return Err(validation(
+                "excalidraw",
+                format!(
+                    "Excalidraw 画布文本 {} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}",
+                    bytes.len()
+                ),
+            ));
+        }
+        let current = sha256_of_file(path)?;
+        if current != base_sha256 {
+            return Err(validation(
+                "excalidraw",
+                "文件已被外部修改，未覆盖磁盘内容；请取消后重新进入编辑再保存",
+            ));
+        }
+        write_bytes_atomic(path, &bytes)?;
+        let sha256 = sha256_hex(&bytes);
+        return Ok(ExcalidrawSaveResult {
+            sha256,
+            bytes: bytes.len(),
+        });
+    }
+    ensure_scene_json(content)?;
+    if content.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
+        return Err(validation(
+            "excalidraw",
+            format!(
+                "Excalidraw 画布文本 {} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}",
+                content.len()
+            ),
+        ));
+    }
+    let current = sha256_of_file(path)?;
+    if current != base_sha256 {
+        return Err(validation(
+            "excalidraw",
+            "文件已被外部修改，未覆盖磁盘内容；请取消后重新进入编辑再保存",
+        ));
+    }
+    let disk_bytes = match container {
+        ExcalidrawContainer::Native => content.as_bytes().to_vec(),
+        ExcalidrawContainer::Markdown => {
+            let original = std::fs::read_to_string(path)?;
+            crate::excalidraw_markdown::encode_drawing_markdown(&original, content)?.into_bytes()
+        }
+        // 图片容器走官方导出字节，已在前面的分支写盘返回。
+        ExcalidrawContainer::ImageSvg | ExcalidrawContainer::ImagePng => {
+            unreachable!("图片容器已在前面分流")
+        }
+    };
+    if disk_bytes.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
+        return Err(validation(
+            "excalidraw",
+            format!(
+                "Excalidraw 画布文本 {} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}",
+                disk_bytes.len()
+            ),
+        ));
+    }
+    write_bytes_atomic(path, &disk_bytes)?;
+    let sha256 = sha256_hex(&disk_bytes);
+    Ok(ExcalidrawSaveResult {
+        sha256,
+        bytes: disk_bytes.len(),
+    })
 }
 
 #[cfg(test)]
@@ -1043,7 +1420,11 @@ mod tests {
         let v: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
         let top: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
-        assert_eq!(top, vec!["elements".to_string()], "无锚点时不下发空 anchors");
+        assert_eq!(
+            top,
+            vec!["elements".to_string()],
+            "无锚点时不下发空 anchors"
+        );
         for key in top.iter() {
             assert!(
                 !key.contains("path") && !key.contains("file"),
@@ -1067,11 +1448,7 @@ mod tests {
     // ── 3.2 支持矩阵诊断：填充 / 字体 / 压感 / 画框 / files / 去重 ──────────
 
     fn diag_kinds(scene: &ExcalidrawScene) -> Vec<&str> {
-        scene
-            .diagnostics
-            .iter()
-            .map(|d| d.kind.as_str())
-            .collect()
+        scene.diagnostics.iter().map(|d| d.kind.as_str()).collect()
     }
 
     #[test]
@@ -1216,5 +1593,509 @@ mod tests {
             v.get("diagnostics").is_none(),
             "无诊断页不下发 diagnostics 字段"
         );
+    }
+
+    // ── 1.2 编辑态源码读取 / 手动保存 ─────────────────────────────
+
+    fn write_bytes(tag: &str, content: &str) -> std::path::PathBuf {
+        let dir = temp_dir(tag);
+        let path = dir.path().join("board.excalidraw");
+        std::fs::write(&path, content).unwrap();
+        std::mem::forget(dir);
+        path
+    }
+
+    #[test]
+    fn source_returns_raw_content_and_sha() {
+        let path = write_bytes("source-ok", SCENE_JSON);
+        let src = read_excalidraw_source_sync(&path).expect("应读取源码");
+        assert_eq!(src.format, "excalidraw");
+        assert!(src.editable);
+        assert_eq!(src.content, SCENE_JSON, "原始字节逐字返回");
+        let expected = crate::index::scan::sha256_file(&path).unwrap();
+        assert_eq!(src.base_sha256, expected);
+        assert_eq!(src.base_sha256.len(), 64);
+    }
+
+    #[test]
+    fn source_rejects_wrong_extension() {
+        let dir = temp_dir("source-ext");
+        let path = dir.path().join("board.json");
+        std::fs::write(&path, SCENE_JSON).unwrap();
+        let err = read_excalidraw_source_sync(&path).expect_err("扩展名不符应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("excalidraw"), "got {err}");
+    }
+
+    #[test]
+    fn source_rejects_invalid_scene_json() {
+        let path = write_bytes("source-bad", r#"{"hello":"world"}"#);
+        let err = read_excalidraw_source_sync(&path).expect_err("缺结构应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("Excalidraw"), "got {err}");
+    }
+
+    #[test]
+    fn save_updates_content_and_returns_new_sha() {
+        let path = write_bytes("save-ok", SCENE_JSON);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let next = format!("{SCENE_JSON}\n");
+        let out = save_excalidraw_sync(&path, &next, &base, None).expect("应保存");
+        assert_eq!(out.bytes, next.len());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), next);
+        assert_eq!(
+            out.sha256,
+            crate::index::scan::sha256_file(&path).unwrap(),
+            "返回新磁盘 sha"
+        );
+        assert_ne!(out.sha256, base);
+    }
+
+    #[test]
+    fn save_conflict_rejects_and_leaves_disk_unchanged() {
+        let path = write_bytes("save-conflict", SCENE_JSON);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        // 模拟外部改写磁盘（读取之后）。
+        let external = r#"{"type":"excalidraw","elements":[]}"#;
+        std::fs::write(&path, external).unwrap();
+        let err = save_excalidraw_sync(&path, SCENE_JSON, &base, None).expect_err("冲突应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        let msg = err.to_string();
+        assert!(msg.contains("外部修改"), "got {msg}");
+        assert!(msg.contains("未覆盖"), "got {msg}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            external,
+            "磁盘字节严格等于外部写入版本"
+        );
+    }
+
+    #[test]
+    fn save_rejects_invalid_scene_json() {
+        let path = write_bytes("save-badjson", SCENE_JSON);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let err = save_excalidraw_sync(&path, "{ not json", &base, None).expect_err("病态 JSON 应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SCENE_JSON);
+    }
+
+    #[test]
+    fn save_rejects_wrong_extension() {
+        let dir = temp_dir("save-ext");
+        let path = dir.path().join("board.json");
+        std::fs::write(&path, SCENE_JSON).unwrap();
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let err = save_excalidraw_sync(&path, SCENE_JSON, &base, None).expect_err("扩展名不符应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn save_rejects_oversize_content() {
+        let path = write_bytes("save-big", SCENE_JSON);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let pad = "x".repeat(MAX_DIAGRAM_TEXT_BYTES as usize);
+        let content =
+            format!(r#"{{"type":"excalidraw","elements":[{{"type":"text","text":"{pad}"}}]}}"#);
+        let err = save_excalidraw_sync(&path, &content, &base, None).expect_err("超限应拒");
+        assert!(err.to_string().contains("超过上限"), "got {err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SCENE_JSON);
+    }
+
+    // ── 1.3 上限边界（32MB）：5MB 读写通过、>32MB 拒绝 ──────────────
+
+    /// 构造一个总字节数略大于 `target_bytes` 的合法场景（单个大文本元素）。
+    fn scene_of_size(tag: &str, target_bytes: usize) -> std::path::PathBuf {
+        let dir = temp_dir(tag);
+        let path = dir.path().join("board.excalidraw");
+        // 先写占位再按目标长度回填文本，保证总字节数落在上限附近。
+        let prefix = r#"{"type":"excalidraw","elements":[{"type":"text","text":""#;
+        let suffix = r#""}]}"#;
+        let pad = "x".repeat(target_bytes);
+        let content = format!("{prefix}{pad}{suffix}");
+        std::fs::write(&path, &content).unwrap();
+        std::mem::forget(dir);
+        path
+    }
+
+    #[test]
+    fn source_accepts_5mb_board() {
+        let path = scene_of_size("source-5mb", 5 * 1024 * 1024);
+        let src = read_excalidraw_source_sync(&path).expect("5MB 应读取");
+        assert!(src.content.len() > 5 * 1024 * 1024);
+        assert!(src.editable);
+    }
+
+    #[test]
+    fn save_accepts_5mb_board() {
+        let path = scene_of_size("save-5mb", 5 * 1024 * 1024);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        let out = save_excalidraw_sync(&path, &content, &base, None).expect("5MB 应保存");
+        assert!(out.bytes > 5 * 1024 * 1024);
+    }
+
+    #[test]
+    fn source_rejects_33mb_board_with_readable_message() {
+        let path = scene_of_size("source-33mb", 33 * 1024 * 1024);
+        let err = read_excalidraw_source_sync(&path).expect_err("33MB 应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        let msg = err.to_string();
+        assert!(msg.contains("超过上限"), "got {msg}");
+        assert!(
+            msg.contains(&MAX_DIAGRAM_TEXT_BYTES.to_string()),
+            "got {msg}"
+        );
+        // 报错报真实文件大小（33MB），不是只读到的上限 + 1。
+        let file_len = std::fs::metadata(&path).unwrap().len();
+        assert!(msg.contains(&file_len.to_string()), "got {msg}");
+    }
+
+    #[test]
+    fn save_rejects_33mb_board_with_readable_message() {
+        let path = write_bytes("save-33mb", SCENE_JSON);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let pad = "x".repeat(33 * 1024 * 1024);
+        let content =
+            format!(r#"{{"type":"excalidraw","elements":[{{"type":"text","text":"{pad}"}}]}}"#);
+        let err = save_excalidraw_sync(&path, &content, &base, None).expect_err("33MB 应拒");
+        let msg = err.to_string();
+        assert!(msg.contains("超过上限"), "got {msg}");
+        assert!(
+            msg.contains(&MAX_DIAGRAM_TEXT_BYTES.to_string()),
+            "got {msg}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SCENE_JSON);
+    }
+
+    // ── 2.1 Obsidian `.excalidraw.md`：读→写→读往返 + 块外字节不变 ──────────
+
+    /// 最小 `.excalidraw.md`（compressed-json 折行），frontmatter + 正文 + Drawing 块。
+    fn md_sample(compressed: &str, plugin: &str) -> String {
+        format!(
+            "---\nexcalidraw-plugin: {plugin}\ntags: [excalidraw]\n---\n\n# Excalidraw Data\n\n## Text Elements\n你好 ^abc\n\n%%\n## Drawing\n```compressed-json\n{compressed}\n```\n%%\n"
+        )
+    }
+
+    fn write_md(tag: &str, name: &str, content: &str) -> std::path::PathBuf {
+        let dir = temp_dir(tag);
+        let path = dir.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        std::mem::forget(dir);
+        path
+    }
+
+    fn write_image(tag: &str, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let dir = temp_dir(tag);
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        std::mem::forget(dir);
+        path
+    }
+
+    fn svg_sample(scene: &str) -> String {
+        let payload = crate::excalidraw_image::encode_svg_scene(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata></metadata></svg>",
+            scene,
+        )
+        .unwrap();
+        payload
+    }
+
+    fn png_sample(scene: &str) -> Vec<u8> {
+        // 最小合法 PNG（复用 image 模块测试口径：IHDR + IDAT + IEND）。
+        let mut png = Vec::new();
+        png.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&1u32.to_be_bytes());
+        ihdr.extend_from_slice(&1u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        crate::excalidraw_image::encode_png_scene(
+            &{
+                // 先拼一个最小 PNG 字节（chunk 写入用本地辅助）。
+                let mut out = Vec::new();
+                out.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+                fn chunk(out: &mut Vec<u8>, name: &[u8], data: &[u8]) {
+                    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                    let start = out.len();
+                    out.extend_from_slice(name);
+                    out.extend_from_slice(data);
+                    let mut crc = 0xffff_ffffu32;
+                    for b in &out[start..] {
+                        crc ^= *b as u32;
+                        for _ in 0..8 {
+                            crc = if crc & 1 != 0 {
+                                (crc >> 1) ^ 0xedb8_8320
+                            } else {
+                                crc >> 1
+                            };
+                        }
+                    }
+                    out.extend_from_slice(&(!crc).to_be_bytes());
+                }
+                chunk(&mut out, b"IHDR", &ihdr);
+                chunk(&mut out, b"IDAT", &[0x78, 0x01, 0x00, 0x00, 0x00]);
+                chunk(&mut out, b"IEND", &[]);
+                out
+            },
+            scene,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn svg_source_and_save_roundtrip() {
+        let path = write_image("svg-roundtrip", "board.excalidraw.svg", svg_sample(SCENE_JSON).as_bytes());
+        let src = read_excalidraw_source_sync(&path).expect("应读取 SVG 源码");
+        assert_eq!(src.format, "excalidraw-svg");
+        assert!(src.editable);
+        assert_eq!(src.content, SCENE_JSON);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        // 图片容器保存传完整图片字节的 base64（官方导出重绘 + 内嵌 scene）。
+        let mutated = SCENE_JSON.replace("\"width\": 100", "\"width\": 300");
+        let next_image = svg_sample(&mutated);
+        use base64::Engine as _;
+        let payload = base64::engine::general_purpose::STANDARD.encode(next_image.as_bytes());
+        save_excalidraw_sync(&path, &payload, &base, Some("excalidraw-svg")).expect("应保存");
+        let src = read_excalidraw_source_sync(&path).expect("应重读");
+        assert!(src.content.contains("\"width\": 300"));
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(disk.contains("<svg"));
+        assert!(disk.contains("payload-start"));
+    }
+
+    #[test]
+    fn png_source_and_save_roundtrip() {
+        let path = write_image("png-roundtrip", "board.excalidraw.png", &png_sample(SCENE_JSON));
+        let src = read_excalidraw_source_sync(&path).expect("应读取 PNG 源码");
+        assert_eq!(src.format, "excalidraw-png");
+        assert!(src.editable);
+        assert_eq!(src.content, SCENE_JSON);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let mutated = SCENE_JSON.replace("\"width\": 100", "\"width\": 7");
+        let next_image = png_sample(&mutated);
+        use base64::Engine as _;
+        let payload = base64::engine::general_purpose::STANDARD.encode(&next_image);
+        save_excalidraw_sync(&path, &payload, &base, Some("excalidraw-png")).expect("应保存");
+        let src = read_excalidraw_source_sync(&path).expect("应重读");
+        assert!(src.content.contains("\"width\": 7"));
+        let disk = std::fs::read(&path).unwrap();
+        assert_eq!(&disk[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    }
+
+    #[test]
+    fn image_without_scene_is_readable_error() {
+        let dir = temp_dir("img-noscene");
+        let svg_path = dir.path().join("plain.excalidraw.svg");
+        std::fs::write(&svg_path, "<svg xmlns=\"http://www.w3.org/2000/svg\"><metadata></metadata></svg>")
+            .unwrap();
+        let err = read_excalidraw_source_sync(&svg_path).expect_err("无 scene 应拒");
+        assert!(err.to_string().contains("没有内嵌"), "got {err}");
+        let png_path = dir.path().join("plain.excalidraw.png");
+        std::fs::write(&png_path, png_sample(SCENE_JSON)).unwrap();
+        // 有 scene 的 PNG 应可读（对照）。
+        assert!(read_excalidraw_source_sync(&png_path).is_ok());
+    }
+
+    #[test]
+    fn markdown_source_decodes_compressed_and_marks_unlocked_editable() {
+        let compact = crate::excalidraw_markdown::lz_base64(SCENE_JSON);
+        let mut wrapped = String::new();
+        let mut offset = 0usize;
+        while offset < compact.len() {
+            let end = (offset + 256).min(compact.len());
+            wrapped.push_str(&compact[offset..end]);
+            wrapped.push('\n');
+            if end < compact.len() {
+                wrapped.push('\n');
+            }
+            offset = end;
+        }
+        let path = write_md(
+            "md-source",
+            "board.excalidraw.md",
+            &md_sample(&wrapped, "parsed"),
+        );
+        let src = read_excalidraw_source_sync(&path).expect("应读取 .md 源码");
+        assert_eq!(src.format, "excalidraw-md");
+        assert!(src.editable, "parsed 文档可编辑");
+        assert_eq!(src.content, SCENE_JSON, "解码出场景 JSON");
+        assert_eq!(
+            src.base_sha256,
+            crate::index::scan::sha256_file(&path).unwrap()
+        );
+    }
+
+    #[test]
+    fn markdown_source_marks_locked_not_editable() {
+        let path = write_md(
+            "md-locked",
+            "board.excalidraw.md",
+            &md_sample(&crate::excalidraw_markdown::lz_base64(SCENE_JSON), "locked"),
+        );
+        let src = read_excalidraw_source_sync(&path).expect("应读取 .md 源码");
+        assert!(!src.editable, "locked 文档不可编辑");
+    }
+
+    // ── 裸 `.md` 内容嗅探（1.3 / D4）─────────────────────────
+
+    #[test]
+    fn bare_markdown_whiteboard_is_accepted_as_markdown_container() {
+        // 扩展名是 `.md`，但 frontmatter + `## Drawing` 命中 → 按 md 容器读写。
+        let path = write_md(
+            "bare-md-ok",
+            "思考致富.md",
+            &md_sample(&crate::excalidraw_markdown::lz_base64(SCENE_JSON), "parsed"),
+        );
+        let src = read_excalidraw_source_sync(&path).expect("裸 .md 白板应读取");
+        assert_eq!(src.format, "excalidraw-md");
+        assert!(src.editable);
+        assert_eq!(src.content, SCENE_JSON);
+        let doc = parse_excalidraw_document(&path).expect("裸 .md 白板应解析");
+        assert!(!doc.elements.is_empty());
+    }
+
+    #[test]
+    fn bare_markdown_without_plugin_frontmatter_is_rejected() {
+        // 普通 `.md`：无 `excalidraw-plugin:` frontmatter → 不是白板。
+        let path = write_md(
+            "bare-md-plain",
+            "普通笔记.md",
+            "---\ntags: [笔记]\n---\n\n## Drawing\n\n正文\n",
+        );
+        let err = read_excalidraw_source_sync(&path).expect_err("普通 .md 应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn bare_markdown_without_drawing_section_is_rejected() {
+        // 有插件 frontmatter 但缺 `## Drawing` → 不是白板。
+        let path = write_md(
+            "bare-md-nodrawing",
+            "缺块.md",
+            "---\nexcalidraw-plugin: parsed\n---\n\n# Excalidraw Data\n\n无 Drawing 段\n",
+        );
+        let err = read_excalidraw_source_sync(&path).expect_err("缺 Drawing 段应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn bare_markdown_save_roundtrips_in_original_encoding() {
+        let wrapped = {
+            let compact = crate::excalidraw_markdown::lz_base64(SCENE_JSON);
+            let mut out = String::new();
+            let mut offset = 0usize;
+            while offset < compact.len() {
+                let end = (offset + 256).min(compact.len());
+                out.push_str(&compact[offset..end]);
+                out.push('\n');
+                if end < compact.len() {
+                    out.push('\n');
+                }
+                offset = end;
+            }
+            out
+        };
+        let path = write_md(
+            "bare-md-save",
+            "白板.md",
+            &md_sample(&wrapped, "parsed"),
+        );
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let next = format!("{SCENE_JSON}\n");
+        save_excalidraw_sync(&path, &next, &base, None).expect("裸 .md 白板应保存");
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert!(disk.contains("```compressed-json"), "原编码保持");
+        assert!(disk.contains("你好 ^abc"), "块外字节保持");
+        let src = read_excalidraw_source_sync(&path).expect("保存后应重读");
+        assert_eq!(src.content, next);
+    }
+
+    #[test]
+    fn markdown_source_rejects_missing_drawing_block() {
+        let path = write_md(
+            "md-noblock",
+            "board.excalidraw.md",
+            "---\nexcalidraw-plugin: parsed\n---\n# Excalidraw Data\n\n无 Drawing 段\n",
+        );
+        let err = read_excalidraw_source_sync(&path).expect_err("缺块应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("Drawing"), "got {err}");
+    }
+
+    #[test]
+    fn markdown_source_rejects_corrupt_compressed_block() {
+        let path = write_md(
+            "md-corrupt",
+            "board.excalidraw.md",
+            &md_sample("!!!不是-base64!!!", "parsed"),
+        );
+        let err = read_excalidraw_source_sync(&path).expect_err("损坏压缩块应拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("解码失败"), "got {err}");
+    }
+
+    #[test]
+    fn markdown_save_roundtrip_preserves_bytes_outside_drawing() {
+        let compact = crate::excalidraw_markdown::lz_base64(SCENE_JSON);
+        let mut wrapped = String::new();
+        let mut offset = 0usize;
+        while offset < compact.len() {
+            let end = (offset + 256).min(compact.len());
+            wrapped.push_str(&compact[offset..end]);
+            wrapped.push('\n');
+            if end < compact.len() {
+                wrapped.push('\n');
+            }
+            offset = end;
+        }
+        let original = md_sample(&wrapped, "parsed");
+        let path = write_md("md-roundtrip", "board.excalidraw.md", &original);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        // 编辑后场景：改一个元素尺寸。
+        let mutated = SCENE_JSON.replace("\"width\": 100", "\"width\": 300");
+        let out = save_excalidraw_sync(&path, &mutated, &base, None).expect("应保存");
+        let disk = std::fs::read_to_string(&path).unwrap();
+        // 块外字节逐字节不变：frontmatter / 正文 / 围栏行 / 结尾。
+        let marker = "```compressed-json\n";
+        let body_start = original.find(marker).unwrap() + marker.len();
+        let body_end = original[body_start..].find("\n```").unwrap() + body_start;
+        assert_eq!(&disk[..body_start], &original[..body_start], "块前字节不变");
+        let new_body_len = out.bytes - (original.len() - (body_end - body_start));
+        assert_eq!(
+            &disk[body_start + new_body_len..],
+            &original[body_end..],
+            "块后字节不变"
+        );
+        // 重开解析出新增尺寸。
+        let src = read_excalidraw_source_sync(&path).expect("应重读");
+        assert!(src.content.contains("\"width\": 300"), "重开解析出编辑结果");
+        assert_eq!(src.format, "excalidraw-md");
+    }
+
+    #[test]
+    fn markdown_save_rejects_locked_document() {
+        let path = write_md(
+            "md-save-locked",
+            "board.excalidraw.md",
+            &md_sample(&crate::excalidraw_markdown::lz_base64(SCENE_JSON), "locked"),
+        );
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let err = save_excalidraw_sync(&path, SCENE_JSON, &base, None).expect_err("locked 应拒写");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("锁定"), "got {err}");
+    }
+
+    #[test]
+    fn markdown_json_block_roundtrip() {
+        let original = format!(
+            "---\nexcalidraw-plugin: parsed\n---\n# Excalidraw Data\n\n## Drawing\n```json\n{SCENE_JSON}\n```\n%%\n"
+        );
+        let path = write_md("md-json", "board.excalidraw.md", &original);
+        let base = crate::index::scan::sha256_file(&path).unwrap();
+        let mutated = SCENE_JSON.replace("\"width\": 100", "\"width\": 7");
+        save_excalidraw_sync(&path, &mutated, &base, None).expect("应保存");
+        let src = read_excalidraw_source_sync(&path).expect("应重读");
+        assert_eq!(src.content, mutated, "明文 json 块往返");
+        assert!(src.editable);
     }
 }

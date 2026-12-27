@@ -41,6 +41,10 @@ import { isTauriEnv } from "../../utils/tauri";
 import { resolveScrollTarget } from "../../utils/scrollPosition";
 import { useStore } from "../../stores/index";
 import {
+  renderBareMarkdownEmbed,
+  renderExcalidrawEmbedBody,
+} from "../../components/Content/excalidrawEmbedBody";
+import {
   PREVIEW_DEFAULT_H,
   PREVIEW_DEFAULT_W,
   PREVIEW_LEAVE_CLOSE_MS,
@@ -50,8 +54,8 @@ import {
   type Box,
 } from "../../lib/previewAnchor";
 
-/** 可内嵌的文件类型；`web` 是外部链接页面。 */
-export type FileEmbedKind = "pdf" | "md" | "html" | "web";
+/** 可内嵌的文件类型；`web` 是外部链接页面；`excalidraw` 是内嵌只读白板。 */
+export type FileEmbedKind = "pdf" | "md" | "html" | "web" | "excalidraw";
 
 /** preview 态内容高度上限（px）；embed 态不设上限（走属性高度 / 默认一屏）。 */
 export const PREVIEW_HEIGHT = 320;
@@ -73,12 +77,24 @@ export type FileEmbedResolver = (path: string) => FileEmbedResolution | null;
 
 // --- 分类 --------------------------------------------------------------------
 
-/** 去掉 query/hash 后的小写扩展名；没有扩展名时返回空串。 */
+/**
+ * 去掉 query/hash 后的小写扩展名；没有扩展名时返回空串。
+ * `.excalidraw.md` 这类复合扩展名取末段（`md`），由 `isExcalidrawPath` 单独识别。
+ */
 function extensionOf(path: string): string {
   const clean = path.split(/[?#]/)[0];
   const dot = clean.lastIndexOf(".");
   return dot >= 0 ? clean.slice(dot + 1).toLowerCase() : "";
 }
+
+/** 路径是否为 excalidraw 白板容器（含 `.excalidraw.svg` / `.excalidraw.png` 图片容器）。 */
+function isExcalidrawPath(path: string): boolean {
+  const clean = stripAngleWrappers(path).split(/[?#]/)[0].toLowerCase();
+  return EXCALIDRAW_PATH_RE.test(clean);
+}
+
+/** 复合扩展名整体匹配：`.excalidraw` / `.excalidraw.md` / `.excalidraw.svg` / `.excalidraw.png`。 */
+const EXCALIDRAW_PATH_RE = /\.excalidraw(\.(md|svg|png))?$/;
 
 const HTTP_URL = /^https?:\/\//i;
 const MARKDOWN_EXT = new Set(["md", "markdown", "mdx"]);
@@ -92,6 +108,9 @@ const HTML_EXT = new Set(["html", "htm"]);
  *   CDN 的图片 URL 常带 query 且无扩展名，当 iframe 会被放大裁切（#2543）。
  *   这类引用交回图片渲染，加载失败再出可点开的回退卡。
  * - 本地 pdf / md / html：内嵌。
+ * - 本地 excalidraw（`.excalidraw` / `.excalidraw.md` / `.excalidraw.svg` /
+ *   `.excalidraw.png`）：内嵌只读白板。
+ * - 裸 `.md`：交回 `md`，由调用方按内容嗅探决定是否升级白板（1.7 / D9）。
  * - 其余（含 zip 等）：返回 null，保持既有文件链接卡片。
  */
 export function classifyFileEmbed(path: string): FileEmbedKind | null {
@@ -105,6 +124,7 @@ export function classifyFileEmbed(path: string): FileEmbedKind | null {
   }
   // 非 http(s) 的外部链接（data: / ftp: / #anchor）不劫持，保持既有行为。
   if (isExternalHref(clean)) return null;
+  if (isExcalidrawPath(clean)) return "excalidraw";
   const ext = extensionOf(clean);
   if (ext === "pdf") return "pdf";
   if (MARKDOWN_EXT.has(ext)) return "md";
@@ -179,6 +199,7 @@ export function embedDescriptionOf(
   if (kind === "pdf") return "PDF 文档";
   if (kind === "md") return "Markdown 文档";
   if (kind === "html") return "HTML 页面";
+  if (kind === "excalidraw") return "白板";
   return "网页";
 }
 
@@ -724,21 +745,28 @@ function renderPdfBody(
   });
 }
 
-/** md：读文件内容 → 复用预览渲染管线 → 排版 HTML。 */
-function renderMarkdownBody(
+/** 引用是否为裸 `.md`（非 `.excalidraw.md` 复合扩展名）——可能按内容嗅探为白板。 */
+function isBareMarkdownRef(path: string): boolean {
+  const clean = stripAngleWrappers(path).split(/[?#]/)[0].toLowerCase();
+  return clean.endsWith(".md") && !clean.endsWith(".excalidraw.md");
+}
+
+/**
+ * md 内嵌（复用已有 loading 节点）：裸 `.md` 嗅探失败后按普通文档渲染，
+ * 不再新建 loading（避免同一条引用读盘两次、loading 闪烁）。
+ */
+function renderMarkdownBodyAfterLoading(
   body: HTMLElement,
+  loading: HTMLElement,
   filePath: string | null,
   onReady?: () => void,
 ): void {
   if (!filePath) {
+    body.replaceChildren();
     appendFallback(body, "无法读取内嵌 Markdown：文档未保存或路径无法解析");
     return;
   }
-  const loading = document.createElement("div");
-  loading.className = "cm-embed-loading";
   loading.textContent = "正在加载内嵌 Markdown…";
-  body.appendChild(loading);
-
   if (!isTauriEnv()) {
     loading.className = "cm-embed-fallback";
     loading.textContent = "无法读取内嵌 Markdown：需在 Tauri 桌面环境中运行";
@@ -749,9 +777,6 @@ function renderMarkdownBody(
       if (!body.isConnected) return;
       const host = document.createElement("div");
       host.className = "cm-embed-md";
-      // 复用阅读排版（reader.css 的 .preview-content 规则）。正文另套一层中性
-      // 容器，避开 `.preview-content > *` / `.preview-prose > *` 的块级段距，
-      // 使行距 / 段距 / 标题与预览态 `.preview-embed-md` 的嵌入文档同源。
       host.classList.add("preview-content");
       const inner = document.createElement("div");
       inner.className = "cm-embed-md-inner";
@@ -767,6 +792,40 @@ function renderMarkdownBody(
       loading.className = "cm-embed-fallback";
       loading.textContent = "无法读取内嵌 Markdown";
     });
+}
+
+/** md：读文件内容 → 复用预览渲染管线 → 排版 HTML。 */
+function renderMarkdownBody(
+  body: HTMLElement,
+  filePath: string | null,
+  onReady?: () => void,
+): void {
+  if (!filePath) {
+    appendFallback(body, "无法读取内嵌 Markdown：文档未保存或路径无法解析");
+    return;
+  }
+  const loading = document.createElement("div");
+  loading.className = "cm-embed-loading";
+  loading.textContent = "正在加载内嵌 Markdown…";
+  body.appendChild(loading);
+  renderMarkdownBodyAfterLoading(body, loading, filePath, onReady);
+}
+
+/**
+ * excalidraw：读受控静态场景 → 内嵌官方只读视图（`viewModeEnabled`，与页签预览
+ * 同一组件）。读失败出可读回退，不留空白白板块。
+ */
+function renderExcalidrawBody(
+  body: HTMLElement,
+  filePath: string | null,
+  onReady?: () => void,
+): void {
+  const loading = document.createElement("div");
+  loading.className = "cm-embed-loading";
+  loading.textContent = "正在加载白板…";
+  body.appendChild(loading);
+  // 滚动定格等就绪回调在内容挂载后触发（与 pdf / md 同口径）。
+  renderExcalidrawEmbedBody(body, loading, filePath, onReady);
 }
 
 /** html / web：iframe 直载。 */
@@ -1001,7 +1060,25 @@ export class FileEmbedWidget extends WidgetType {
       return;
     }
     if (this._kind === "md") {
-      renderMarkdownBody(body, this._resolution?.filePath ?? null, onReady);
+      const filePath = this._resolution?.filePath ?? null;
+      // 裸 `.md` 可能是 Obsidian 白板（1.3 / D4）：先嗅探内容，命中则按内嵌白板
+      // 渲染；普通 md 仍按内嵌 Markdown 文档渲染（不重复读盘）。
+      if (isBareMarkdownRef(this._path)) {
+        const loading = document.createElement("div");
+        loading.className = "cm-embed-loading";
+        loading.textContent = "正在加载白板…";
+        body.appendChild(loading);
+        void renderBareMarkdownEmbed(body, loading, filePath).then((handled) => {
+          if (handled) onReady?.();
+          else renderMarkdownBodyAfterLoading(body, loading, filePath, onReady);
+        });
+        return;
+      }
+      renderMarkdownBody(body, filePath, onReady);
+      return;
+    }
+    if (this._kind === "excalidraw") {
+      renderExcalidrawBody(body, this._resolution?.filePath ?? null, onReady);
       return;
     }
     if (this._kind === "html") {

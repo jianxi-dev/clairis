@@ -53,6 +53,12 @@ sha2 = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 # excludeGlobs 匹配（已是传递依赖，锁文件内 0.3.3，提为直接依赖不引入新版本）。
 glob = "0.3"
+# Obsidian Excalidraw `.excalidraw.md` 的 compressed-json 编码：lz-string 的 Rust
+# 移植（excalidraw-editor 2.1 / D4）。选它的理由：API 与 JS `compressToBase64` /
+# `decompressFromBase64` 一一对应，零 unsafe、无默认 feature 依赖（可选 rustc-hash
+# 未开启），且与 JS lz-string 双向往返一致（node 脚本实测：Rust 压缩 → JS 解压、
+# JS 压缩 → Rust 解压均逐字节相等）。
+lz-str = "0.2.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }

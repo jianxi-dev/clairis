@@ -26,6 +26,8 @@ import TemplatePicker from "./components/TemplatePicker";
 import SettingsView from "./components/SettingsView";
 import PaneTreeView from "./components/Content/PaneTreeView";
 import { togglePdfToolbarPin } from "./components/Content/pdfToolbarPin";
+import { getExcalidrawSave } from "./components/Content/excalidrawSaveBridge";
+import ExcalidrawUnsavedCloseDialog from "./components/Content/ExcalidrawUnsavedCloseDialog";
 import ReadingRail from "./components/Rail/ReadingRail";
 import { FloatingPreviewList } from "./components/Preview/FloatingPreview";
 import PortalView from "./components/PortalView";
@@ -456,6 +458,13 @@ function App() {
 
   const handleSaveFile = useCallback(async () => {
     if (!isTauri || !activeTab) return;
+    // excalidraw 编辑态：⌘S 转调编辑画布的保存桥（模块级注册表，按 tabId）。
+    // 只读预览态无注册函数，直接跳过。
+    if (activeTab.fileKind === "excalidraw") {
+      const save = getExcalidrawSave(activeTab.id);
+      if (save) await save();
+      return;
+    }
     if (
       isReadonlyPreviewKind(activeTab.fileKind) ||
       isBrowserKind(activeTab.fileKind)
@@ -707,16 +716,30 @@ function App() {
 
   // 隐藏态悬停浮层（rail-hover-overlay / 1.1）：浮层内打开文件经 window 事件
   // 进入 App 的 handleOpenPath（PaneTreeView 不持有 App 回调，同上「演示」）。
+  // 内嵌白板的「编辑白板」（excalidraw-editor 2.4）走同一入口，附带 edit 标记：
+  // 打开页签后请求进入编辑态（由 ExcalidrawViewer 挂载时消费）。
   useEffect(() => {
     const onOpen = (e: Event) => {
-      const path = (e as CustomEvent<string>).detail;
-      if (typeof path === "string") void handleOpenPath(path);
+      const detail = (e as CustomEvent<string | { path: string; edit?: boolean }>)
+        .detail;
+      if (typeof detail === "string") {
+        void handleOpenPath(detail);
+        return;
+      }
+      if (detail && typeof detail.path === "string") {
+        void handleOpenPath(detail.path);
+        if (detail.edit) {
+          useStore.getState().requestExcalidrawEdit(detail.path);
+        }
+      }
     };
     window.addEventListener("rail-overlay-open-file", onOpen);
     window.addEventListener("open-document-path", onOpen);
+    window.addEventListener("open-excalidraw-edit", onOpen);
     return () => {
       window.removeEventListener("rail-overlay-open-file", onOpen);
       window.removeEventListener("open-document-path", onOpen);
+      window.removeEventListener("open-excalidraw-edit", onOpen);
     };
   }, [handleOpenPath]);
 
@@ -747,7 +770,9 @@ function App() {
         (tab.fileKind === "image" || tab.fileKind === "html");
       if (viewerScaleKind || viewportPreview) {
         window.dispatchEvent(
-          new CustomEvent("preview-scale", { detail: delta }),
+          new CustomEvent("preview-scale", {
+            detail: { delta, paneId: useStore.getState().focusedPaneId },
+          }),
         );
         return;
       }
@@ -1066,12 +1091,18 @@ function App() {
           store.splitPane("row");
           return;
         }
-        // Cmd+Z / Cmd+Shift+Z：焦点不在编辑器时把撤销/重做转给活动编辑器
+        // Cmd+Z / Cmd+Shift+Z：焦点不在编辑器时把撤销/重做转给活动编辑器。
+        // excalidraw 编辑态例外（1.6 / D7）：官方引擎自己处理撤销/重做，
+        // 这里拦截会 preventDefault + 把焦点抢回 CM 编辑器，画布快捷键失效。
         if (meta && !e.altKey && e.key.toLowerCase() === "z") {
           const inEditor =
             e.target instanceof Element && e.target.closest(".cm-editor");
+          const inExcalidrawEditor =
+            e.target instanceof Element &&
+            e.target.closest('[data-testid="excalidraw-editor-host"]');
           if (
             !inEditor &&
+            !inExcalidrawEditor &&
             !isEditableTarget(e.target) &&
             activeTab?.editorMode !== "preview"
           ) {
@@ -1729,6 +1760,7 @@ function App() {
         />
       )}
       <CaptureOverlay />
+      <ExcalidrawUnsavedCloseDialog />
       <LampPet
         state={deriveLampState({
           aiOpen,

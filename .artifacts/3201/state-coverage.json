@@ -1,0 +1,18 @@
+{
+  "states": [
+    {
+      "state": "image-lru-pin",
+      "screenshot": ".artifacts/3201/01-image-lru-pin.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T16:35:40Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "docx-lru-pin",
+      "screenshot": ".artifacts/3201/02-docx-lru-pin.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T16:35:40Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

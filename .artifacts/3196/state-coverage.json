@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "wheel-rate",
+      "screenshot": ".artifacts/3196/07-trackpad-small-steps.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T12:44:22Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "dblclick-reset",
+      "screenshot": ".artifacts/3196/08-dblclick-reset.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T12:44:22Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "error-state",
+      "screenshot": ".artifacts/3196/09-error-state.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T12:44:22Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "error-retry-ok",
+      "screenshot": ".artifacts/3196/10-error-retry.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T12:44:22Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "rezoom-no-redecode",
+      "screenshot": ".artifacts/3196/02-rezoom-no-redecode.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-24T12:44:22Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

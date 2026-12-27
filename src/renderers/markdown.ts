@@ -205,10 +205,13 @@ marked.use({
       const kind = mediaKindOf(href);
       const embed = classifyFileEmbed(href);
       const unresolved =
-        resolved === null && !isExternalHref(href) && embed !== "md";
+        resolved === null &&
+        !isExternalHref(href) &&
+        embed !== "md" &&
+        embed !== "excalidraw";
       const src = escapeHtml(resolved ?? href);
-      // md 内嵌由调用方（PreviewView）读文件后填充，不依赖 resolveMedia 的协议
-      // 解析；外部链接本就不经本地解析。两者都不因解析失败出占位。
+      // md / excalidraw 内嵌由调用方（PreviewView）读文件后填充，不依赖 resolveMedia
+      // 的协议解析；外部链接本就不经本地解析。都不因解析失败出占位。
       if (unresolved) {
         return `<figure class="wide"><div class="preview-media-unresolved preview-media-unresolved-${kind}">[${mediaKindLabel(kind)}: ${escapeHtml(href)}]</div>${caption}</figure>`;
       }
@@ -227,6 +230,10 @@ marked.use({
       if (embed === "md") {
         // 内容由调用方（PreviewView）读文件后填充，这里先出可见容器。
         return `<figure class="wide"><div class="preview-embed-md" data-embed-kind="md" data-embed-path="${escapeHtml(href)}" data-embed-name="${alt}"></div>${caption ? `<figcaption>${escapeHtml(title ?? "")}</figcaption>` : ""}</figure>`;
+      }
+      if (embed === "excalidraw") {
+        // 内嵌只读白板：内容由 PreviewView 读场景后填充静态 SVG，编辑入口在块内。
+        return `<figure class="wide"><div class="preview-embed-excalidraw" data-embed-kind="excalidraw" data-embed-path="${escapeHtml(href)}" data-embed-name="${alt}"></div>${caption ? `<figcaption>${escapeHtml(title ?? "")}</figcaption>` : ""}</figure>`;
       }
       if (embed === "pdf" || embed === "html" || embed === "web") {
         // iframe 不进 DOMPurify 白名单（「禁止 iframe」既有安全契约），
@@ -1035,10 +1042,10 @@ function applyImageAttributes(doc: Document): void {
         // 块，text-align 无副作用。
         const card =
           node?.querySelector?.(
-            ".preview-embed-md, .preview-embed-iframe, .preview-embed-attachment",
+            ".preview-embed-md, .preview-embed-iframe, .preview-embed-attachment, .preview-embed-excalidraw",
           ) ??
           (node?.matches?.(
-            ".preview-embed-md, .preview-embed-iframe, .preview-embed-attachment",
+            ".preview-embed-md, .preview-embed-iframe, .preview-embed-attachment, .preview-embed-excalidraw",
           )
             ? node
             : null);

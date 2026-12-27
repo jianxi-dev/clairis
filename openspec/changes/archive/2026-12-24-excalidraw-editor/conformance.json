@@ -1,0 +1,160 @@
+{
+  "change": "excalidraw-editor",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "默认只读 + 编辑引擎加载 + 构建补丁",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "默认只读 → 点「编辑」进入编辑态",
+          "kind": "state-machine",
+          "assert": "打开 `.excalidraw` 后编辑引擎 chunk 请求数 = 0（读路径不变）；点「编辑」后编辑 chunk 加载且 API ready ≤ 200ms（spike 实测 149–160ms）",
+          "source": "决策 D1;spike-report"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "官方库 pin 与许可",
+          "kind": "exact",
+          "assert": "`package.json` 含 `@excalidraw/excalidraw` = `0.18.1`；许可证 = MIT",
+          "source": "决策 D2;审计 §2.6"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "构建补丁 pattern 齐全",
+          "kind": "exact",
+          "assert": "产物中 CDN 字体回退 `ASSETS_FALLBACK_URL` 出现次数 = 0；eval-free 改写 3 处齐全；pica 1 + image-blob-reduce 2 处 worker 为 `blob:`；`browser-fs-access` 引用数 = 0；pattern 缺失构建失败",
+          "source": "决策 D2;spike-report"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "本地字体与跳过项",
+          "kind": "exact",
+          "assert": "本地拉丁字族 7 个、字体文件合计 368,908 字节；Xiaolai 引用数 = 0；Liberation 引用数 = 0",
+          "source": "决策 D2;审计 §2.6"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "编辑会话 / 保存 / 冲突 / 保真",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "手动保存原子写",
+          "kind": "state-machine",
+          "assert": "编辑态按 ⌘S 后保存调用数 = 1；文件字节变化 1 次（temp + rename 原子写，无半写）；只读预览刷新 1 次",
+          "source": "决策 D5;决策 D1"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "`base_sha256` 冲突拒收",
+          "kind": "state-machine",
+          "assert": "外部改文件后保存 → 拒收 1 次；磁盘 sha256 与保存前一致（未覆盖）；编辑仍脏（脏标记 true）",
+          "source": "决策 D5"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "merge 保真",
+          "kind": "exact",
+          "assert": "含 `source` 与未知顶层键（1 个）的夹具保存后：原 `source` 值保留（非 `window.location.origin`）；未知顶层键数 = 1；`appState` / `files` / 元素 id 更新",
+          "source": "决策 D6;spike-report"
+        },
+        {
+          "id": "A-2.4",
+          "claim": "32MB 上限整体失败",
+          "kind": "exact",
+          "assert": "源 > 32MB 时打开 / 进入编辑整体失败并聚合告警 1 条；无部分结果",
+          "source": "决策 D5;决策 D1"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "多格式容器兼容",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "`.excalidraw.md` 双编码读写往返",
+          "kind": "state-machine",
+          "assert": "`compressed-json` 与 `json` 两种样本各往返 1 次：重开场景元素数与编辑后一致；`## Drawing` 块编码与改前相同；frontmatter 字节不变",
+          "source": "决策 D4"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "`.excalidraw.md` 锁定 / 缺块错误",
+          "kind": "state-machine",
+          "assert": "`excalidraw-plugin: locked` 与缺 `## Drawing` 块各打开 1 次：均可读错误态，均不按普通 Markdown 渲染",
+          "source": "决策 D4"
+        },
+        {
+          "id": "A-3.3",
+          "claim": "SVG / PNG 内嵌 scene 往返",
+          "kind": "state-machine",
+          "assert": "`.excalidraw.svg` 与 `.excalidraw.png` 各打开 → 编辑 → 保存 → 重开：场景元素数一致；新图片含内嵌 scene（可再编辑）",
+          "source": "决策 D4"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "导出与 Markdown 内嵌",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "导出 SVG / PNG 不改原文件",
+          "kind": "state-machine",
+          "assert": "导出后原文件 sha256 不变；导出副本含内嵌 scene 且重开可再编辑",
+          "source": "决策 D8"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "Markdown 内嵌只读白板 + 编辑入口",
+          "kind": "state-machine",
+          "assert": "`![alt](x.excalidraw)` 与 `![alt](x.excalidraw.md)` 各渲染 1 个内嵌只读白板（编辑引擎 chunk 请求数 = 0）；块上「编辑白板」入口存在；缺失目标出可读回退；移除后残留节点数 = 0",
+          "source": "决策 D7"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "离线 / 安全边界",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "零远程与零违规",
+          "kind": "exact",
+          "assert": "打开 + 编辑全程远程请求数 = 0；CSP 违规数 = 0；`script-src` 不含 `unsafe-eval`",
+          "source": "决策 D3;spike-report"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "场景内远程资源拒止 / 脚本不执行",
+          "kind": "state-machine",
+          "assert": "含远程图片 / embeddable / 外链的场景打开后远程请求数 = 0 且聚合告警 ≥ 1 条；含脚本 / AI / OCR 标记的场景执行次数 = 0；无 `eval` / `new Function` 调用",
+          "source": "决策 D3"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "汇验与审计",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "汇验证据制品",
+          "kind": "exact",
+          "assert": "每张 ui 票 `.artifacts/<票号>/state-coverage.json` 状态数 ≥ 4；`.artifacts/excalidraw-editor/real-device-checklist.md` 存在、非空并标「需真机确认」；集成 checkpoint 记录含 `QG-6`",
+          "source": "决策 D9;任务 3.1"
+        },
+        {
+          "id": "A-6.2",
+          "claim": "审计与台账落档",
+          "kind": "exact",
+          "assert": "`docs/delivery/format-viewers-dependency-audit.md` §2.6 结论更新为「采纳 `@excalidraw/excalidraw@0.18.1` + 补丁条件」；`docs/design/system/decisions.md` 含三行 `excalidraw-editor` 台账（编辑入口 / 编辑工具栏 / Markdown 内嵌白板）",
+          "source": "决策 D9;任务 2.5"
+        }
+      ]
+    }
+  ]
+}
