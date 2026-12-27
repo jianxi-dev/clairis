@@ -1125,6 +1125,14 @@ const WHEEL_DELTA_TO_FACTOR = 0.0007;
  * 改 wrapper 宽高触发 WKWebView 对 35MP 长图重排/重栅格化（频闪→突跳→变虚）。
  */
 const WHEEL_SETTLE_MS = 140;
+/**
+ * #3287：手势去重窗口（同 imageLightbox #2085）——WKWebView 捏合会同时派发
+ * `gesture*` 与 `ctrlKey wheel` 两条事件流。gesture 活跃期及结束后 200ms 内的
+ * ctrl/meta wheel 只拦默认行为、不缩放；否则尾部 wheel 会另起滚轮会话（鼠标位
+ * 锚点 + 再乘一档倍率，且 scale 可能是提交前旧值），真机表现为捏合「左右小晃、
+ * 位置位移」。
+ */
+const GESTURE_WHEEL_DEDUP_MS = 200;
 /** 键盘平移步长（design D1）：水平/垂直各 48px。 */
 const IMAGE_VIEW_PAN_STEP = 48;
 /** 拖动阈值（design D2）：位移 ≤4px 视为点击，不启动拖动（保住双击复位）。 */
@@ -1257,6 +1265,47 @@ function appendSwitchLog(line: Record<string, unknown>): void {
           .slice(-SWITCH_LOG_KEEP_LINES);
         await invoke("save_file", {
           path: SWITCH_LOG_PATH,
+          content: `${kept.join("\n")}\n`,
+        });
+      } catch {
+        /* 落盘失败静默：探针绝不影响主流程 */
+      }
+    })();
+  }, 0);
+}
+
+// #3287：拖拽平移探针（DEV-only）。真机反馈「拖拽移动画面、鼠标移出窗口后画面
+// 开始哆嗦（鼠标本身不抖）」——记录每个 pointer 事件的 clientX/Y、buttons 与
+// scroll 落位，供下一轮读 /tmp/biaoyue-drag.log 判断是坐标抖动还是滚定抖动。
+const DRAG_LOG_PATH = "/tmp/biaoyue-drag.log";
+const DRAG_LOG_KEEP_LINES = 600;
+const dragLogState = {
+  buf: [] as string[],
+  timer: null as ReturnType<typeof setTimeout> | null,
+};
+
+function appendDragLog(line: Record<string, unknown>): void {
+  if (!import.meta.env.DEV) return;
+  dragLogState.buf.push(JSON.stringify({ t: Date.now(), ...line }));
+  if (dragLogState.timer !== null) return;
+  dragLogState.timer = setTimeout(() => {
+    dragLogState.timer = null;
+    const chunk = dragLogState.buf.join("\n");
+    dragLogState.buf = [];
+    void (async () => {
+      try {
+        const existing = await invoke<{ content?: string }>(
+          "open_file_direct",
+          { path: DRAG_LOG_PATH },
+        ).catch(() => null);
+        const prev = existing?.content ?? "";
+        const combined = `${prev}${chunk}\n`;
+        const kept = combined
+          .split("\n")
+          .filter(Boolean)
+          .slice(-DRAG_LOG_KEEP_LINES);
+        await invoke("save_file", {
+          path: DRAG_LOG_PATH,
           content: `${kept.join("\n")}\n`,
         });
       } catch {
@@ -2293,6 +2342,8 @@ function ImageViewer({
   const gestureRafRef = useRef<number | null>(null);
   const gesturePendingScaleRef = useRef(1);
   const gestureActiveRef = useRef(false);
+  // #3287：gesture 活跃期 + 结束后去重窗口（见 GESTURE_WHEEL_DEDUP_MS）。
+  const gestureWheelDedupUntilRef = useRef(0);
   const gestureCleanupRef = useRef(false);
   // #3269：捏合手势起点（performance.now），供 pinch-frame / pinch-commit 记 tRel。
   const gestureStartPerfRef = useRef(0);
@@ -2888,7 +2939,13 @@ function ImageViewer({
       event.preventDefault();
       // #3248：阻断冒泡——避免 ctrl+滚轮缩放到 document/其他部件（如 excalidraw）。
       event.stopPropagation();
-      if (gestureActiveRef.current) return;
+      // #3287：捏合双派发去重（见 GESTURE_WHEEL_DEDUP_MS）。
+      if (
+        gestureActiveRef.current ||
+        performance.now() < gestureWheelDedupUntilRef.current
+      ) {
+        return;
+      }
       // deltaMode 归一：1=行（×16）、2=页（×400）、0=像素。符号保留，
       // deltaY<0 为放大。累积到同帧一次性映射，避免逐事件连乘 runaway。
       const raw = event.deltaY;
@@ -3053,6 +3110,12 @@ function ImageViewer({
               ev: "wheel-frame",
               targetScale: s.targetScale,
               r: target.r,
+              fx: geo.fx,
+              fy: geo.fy,
+              ax: geo.ax,
+              ay: geo.ay,
+              baseW: geo.baseW,
+              baseH: geo.baseH,
               tx: dx,
               ty: dy,
               ox: Math.round(contentOffsetRef.current.x),
@@ -3090,8 +3153,28 @@ function ImageViewer({
       // #3248：阻断冒泡——Excalidraw 在 document 冒泡阶段监听 gesture* 且不检查
       // target，不 stopPropagation 会让捏合左图时连带缩放右 excalidraw 画布。
       event.stopPropagation();
-      // 滚轮会话未提交完就进捏合：先落盘，避免缩放量丢失。
-      commitWheel();
+      gestureWheelDedupUntilRef.current =
+        performance.now() + GESTURE_WHEEL_DEDUP_MS;
+      // #3287：进入捏合时若还有未提交的滚轮会话，它多半就是本次捏合同步派发的
+      // ctrl+wheel（#2085）——丢弃（清预览 transform 回已提交态），不再 commitWheel：
+      // ① 同一次捏合会被 wheel 再缩一档；② commitWheel 是 setState 异步落地，此处
+      // 捕获的 scale/scroll 仍是提交前旧值 → 捏合目标与提交倍率错配。
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
+      }
+      if (wheelRafRef.current !== null) {
+        cancelAnimationFrame(wheelRafRef.current);
+        wheelRafRef.current = null;
+      }
+      wheelPendingDeltaRef.current = 0;
+      if (wheelSessionRef.current) {
+        wheelSessionRef.current = null;
+        const c = contentRef.current;
+        if (c) {
+          c.style.transform = `translate(${contentOffsetRef.current.x}px, ${contentOffsetRef.current.y}px) scale(${scaleRef.current})`;
+        }
+      }
       const stage = containerRef.current;
       const box = wrapperRef.current;
       gestureStartScaleRef.current = scaleRef.current;
@@ -3167,6 +3250,8 @@ function ImageViewer({
       if (!isInside(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
+      gestureWheelDedupUntilRef.current =
+        performance.now() + GESTURE_WHEEL_DEDUP_MS;
       const s = (event as unknown as { scale?: number }).scale;
       if (!s) return;
       const next = clampViewerScale(gestureStartScaleRef.current * s);
@@ -3210,6 +3295,12 @@ function ImageViewer({
             ev: "pinch-frame",
             targetScale: gesturePendingScaleRef.current,
             r: target.r,
+            fx: geo.fx,
+            fy: geo.fy,
+            ax: geo.ax,
+            ay: geo.ay,
+            baseW: geo.baseW,
+            baseH: geo.baseH,
             tx: dx,
             ty: dy,
             ox: Math.round(contentOffsetRef.current.x),
@@ -3232,6 +3323,8 @@ function ImageViewer({
       if (!isInside(event.target)) return;
       event.preventDefault();
       event.stopPropagation();
+      gestureWheelDedupUntilRef.current =
+        performance.now() + GESTURE_WHEEL_DEDUP_MS;
       commitGesture();
     };
     el.addEventListener("wheel", onWheel, { passive: false });
@@ -3396,6 +3489,19 @@ function ImageViewer({
       startTop: el.scrollTop,
       active: false,
     };
+    appendDragLog({
+      ev: "drag-down",
+      cx: e.clientX,
+      cy: e.clientY,
+      pid: e.pointerId,
+      ptype: e.pointerType,
+      buttons: e.buttons,
+      scroll: [Math.round(el.scrollLeft), Math.round(el.scrollTop)],
+      max: [
+        Math.max(0, el.scrollWidth - el.clientWidth),
+        Math.max(0, el.scrollHeight - el.clientHeight),
+      ],
+    });
   }, []);
 
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -3419,6 +3525,15 @@ function ImageViewer({
     const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
     el.scrollLeft = clampScroll(drag.startLeft - dx, maxLeft);
     el.scrollTop = clampScroll(drag.startTop - dy, maxTop);
+    appendDragLog({
+      ev: "drag-move",
+      cx: e.clientX,
+      cy: e.clientY,
+      pid: e.pointerId,
+      buttons: e.buttons,
+      scroll: [el.scrollLeft, el.scrollTop],
+      max: [maxLeft, maxTop],
+    });
   }, []);
 
   const endDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -3426,6 +3541,16 @@ function ImageViewer({
     if (!drag || e.pointerId !== drag.pointerId) return;
     dragRef.current = null;
     const el = containerRef.current;
+    appendDragLog({
+      ev: "drag-end",
+      cx: e.clientX,
+      cy: e.clientY,
+      pid: e.pointerId,
+      active: drag.active,
+      scroll: el
+        ? [Math.round(el.scrollLeft), Math.round(el.scrollTop)]
+        : null,
+    });
     if (el && drag.active && el.hasPointerCapture(e.pointerId)) {
       el.releasePointerCapture(e.pointerId);
     }
@@ -3903,6 +4028,22 @@ function ImageViewer({
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
+        onGotPointerCapture={(e) =>
+          appendDragLog({
+            ev: "got-capture",
+            cx: e.clientX,
+            cy: e.clientY,
+            pid: e.pointerId,
+          })
+        }
+        onLostPointerCapture={(e) =>
+          appendDragLog({
+            ev: "lost-capture",
+            cx: e.clientX,
+            cy: e.clientY,
+            pid: e.pointerId,
+          })
+        }
         onDoubleClick={reset}
         onContextMenu={(e) => {
           e.preventDefault();
