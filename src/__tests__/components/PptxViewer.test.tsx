@@ -3264,3 +3264,261 @@ describe("PptxViewer 缩略图多选（pptx-pages-view 1.3）", () => {
     await waitFor(() => expect(thumbSelected()).toEqual([1, 3]));
   });
 });
+
+describe("PptxViewer 复制所选页内容（pptx-pages-view 1.4）", () => {
+  const COPY_SLIDES: PptxSlide[] = [
+    {
+      title: "第一页标题",
+      blocks: ["第一页正文"],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 4_000_000,
+          h: 1_000_000,
+          paragraphs: [{ runs: [{ text: "第一页形状", size: 14 }] }],
+        },
+      ],
+    },
+    {
+      title: "第二页标题",
+      blocks: ["第二页正文"],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 4_000_000,
+          h: 1_000_000,
+          paragraphs: [{ runs: [{ text: "第二页形状", size: 14 }] }],
+        },
+      ],
+    },
+    {
+      title: null,
+      blocks: [],
+      width: 12_192_000,
+      height: 6_858_000,
+      shapes: [
+        {
+          kind: "image",
+          x: 0,
+          y: 0,
+          w: 1_000_000,
+          h: 1_000_000,
+          imageEntry: "ppt/media/only.png",
+        },
+      ],
+    },
+  ];
+
+  const mockCopy = () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve(COPY_SLIDES);
+      if (cmd === "read_pptx_sections") return Promise.resolve([]);
+      return Promise.resolve(null);
+    });
+  };
+
+  const stubClipboard = () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    return writeText;
+  };
+
+  beforeEach(() => {
+    useStore.setState({ tabs: {}, activeTabId: null });
+  });
+
+  it("无选中：复制按钮禁用，⌘C 不劫持且不写剪贴板", async () => {
+    mockCopy();
+    const writeText = stubClipboard();
+    const { getByTestId } = render(
+      <PptxViewer filePath="/tmp/copy-none.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-testid="pptx-thumbnail"]'),
+      ).not.toBeNull();
+    });
+    const btn = getByTestId("pptx-copy-selected");
+    expect(btn.hasAttribute("disabled")).toBe(true);
+    expect(
+      document.querySelector('[data-testid="pptx-selected-count"]'),
+    ).toBeNull();
+
+    const ev = new KeyboardEvent("keydown", {
+      key: "c",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(ev);
+    await Promise.resolve();
+    expect(ev.defaultPrevented).toBe(false);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("选中页点击复制：剪贴板收到所选页全部内容（含页头）", async () => {
+    mockCopy();
+    const writeText = stubClipboard();
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/copy-sel.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-thumbnail"]'),
+      ).toHaveLength(3);
+    });
+    const thumbs = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-thumbnail"]',
+        ),
+      );
+    await act(async () => {
+      thumbs()[1].click();
+    });
+    await act(async () => {
+      thumbs()[0].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      );
+    });
+    expect(
+      container.querySelectorAll('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveLength(2);
+    expect(getByTestId("pptx-selected-count").textContent).toBe("已选 2 页");
+
+    await act(async () => {
+      getByTestId("pptx-copy-selected").click();
+    });
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const text = writeText.mock.calls[0][0] as string;
+    expect(text).toContain("第 1 页");
+    expect(text).toContain("第 2 页");
+    expect(text.indexOf("第 1 页")).toBeLessThan(text.indexOf("第 2 页"));
+    expect(text).toContain("第一页标题");
+    expect(text).toContain("第一页正文");
+    expect(text).toContain("第一页形状");
+    expect(text).toContain("第二页标题");
+    expect(text).toContain("第二页正文");
+    expect(text).toContain("第二页形状");
+    expect(text).not.toContain("纯图片页");
+    // 成功反馈：按钮短暂显示「已复制」。
+    await waitFor(() =>
+      expect(getByTestId("pptx-copy-selected").textContent).toBe("已复制"),
+    );
+  });
+
+  it("单页选中：无页头，直接输出该页文本", async () => {
+    mockCopy();
+    const writeText = stubClipboard();
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/copy-one.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-thumbnail"]'),
+      ).toHaveLength(3);
+    });
+    const thumbs = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-thumbnail"]',
+        ),
+      );
+    await act(async () => {
+      thumbs()[1].click();
+    });
+    await act(async () => {
+      getByTestId("pptx-copy-selected").click();
+    });
+    const text = writeText.mock.calls[0][0] as string;
+    expect(text).not.toContain("第 ");
+    expect(text).toContain("第二页标题");
+    expect(text).toContain("第二页正文");
+    expect(text).toContain("第二页形状");
+  });
+
+  it("所选页无文本：提示且不写剪贴板", async () => {
+    mockCopy();
+    const writeText = stubClipboard();
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/copy-empty.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-thumbnail"]'),
+      ).toHaveLength(3);
+    });
+    const thumbs = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-thumbnail"]',
+        ),
+      );
+    await act(async () => {
+      thumbs()[2].click();
+    });
+    await act(async () => {
+      getByTestId("pptx-copy-selected").click();
+    });
+    expect(writeText).not.toHaveBeenCalled();
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe("所选页没有可复制的文本");
+  });
+
+  it("⌘C 复制：选中后快捷键触发写入；有原生选区时让位", async () => {
+    mockCopy();
+    const writeText = stubClipboard();
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/copy-kb.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-thumbnail"]'),
+      ).toHaveLength(3);
+    });
+    const thumbs = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-thumbnail"]',
+        ),
+      );
+    await act(async () => {
+      thumbs()[1].click();
+    });
+    const ev = new KeyboardEvent("keydown", {
+      key: "c",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(ev);
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(ev.defaultPrevented).toBe(true);
+
+    // 有原生文本选区 → 不劫持。
+    const prev = writeText.mock.calls.length;
+    window.getSelection()?.selectAllChildren(thumbs()[0]);
+    const ev2 = new KeyboardEvent("keydown", {
+      key: "c",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(ev2);
+    await Promise.resolve();
+    expect(ev2.defaultPrevented).toBe(false);
+    expect(writeText.mock.calls.length).toBe(prev);
+    window.getSelection()?.removeAllRanges();
+  });
+});

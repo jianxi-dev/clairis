@@ -26,6 +26,10 @@ import {
   singleSelection,
   toggleSelection,
 } from "../../lib/pptxSelection";
+import {
+  selectionPageText,
+  uncoveredSlideText,
+} from "../../lib/pptxPageText";
 
 /**
  * pptx 只读查看（format-readonly-xlsx-pptx task4）。
@@ -1960,72 +1964,6 @@ function hasStructuredSlide(slide: PptxSlide): boolean {
   return Array.isArray(slide.shapes) && slide.shapes.length > 0;
 }
 
-/** 折叠空白串（含换行 / 制表）为单个空格并 trim，用于标题 / 文本块去重比较。 */
-function collapseText(s: string): string {
-  return s.replace(/\s+/g, " ").trim();
-}
-
-/**
- * 一组段落的文本：整段全文（各段 run 拼接）+ 每段折叠文本（跳过空段）。
- * 标题 / 文本块只要与其中任一相等即视为「已被形状覆盖」，不再重复渲染。
- */
-function paragraphTexts(paragraphs: PptxParagraph[] | undefined): string[] {
-  const list = paragraphs ?? [];
-  const full = list
-    .map((p) => (p.runs ?? []).map((r) => r.text ?? "").join(""))
-    .join(" ");
-  const texts = [collapseText(full)];
-  for (const p of list) {
-    const t = collapseText((p.runs ?? []).map((r) => r.text ?? "").join(""));
-    if (t) texts.push(t);
-  }
-  return texts;
-}
-
-/**
- * 形状的全部文本：形状自身段落 + 表格每个单元格的段落（含 hidden 单元格，
- * 其文本可能仍存在——漏掉会把表格文字当作未覆盖块重复倾倒到画布下方）。
- */
-function shapeTexts(shape: PptxShape): string[] {
-  const texts = paragraphTexts(shape.paragraphs);
-  const table = shape.table;
-  if (table) {
-    for (const row of table.rows ?? []) {
-      for (const cell of row.cells ?? []) {
-        texts.push(...paragraphTexts(cell.paragraphs));
-      }
-    }
-  }
-  return texts;
-}
-
-/**
- * 结构化页中未被形状覆盖的标题 / 文本块（#3012）：
- * - title：slide.title 有值且不等于任何形状全文 / 段文本时才返回；
- * - blocks：过滤掉被形状覆盖的、以及与新 title 相同的条目。
- */
-function uncoveredSlideText(slide: PptxSlide): {
-  title: string | null;
-  blocks: string[];
-} {
-  const covered = new Set<string>();
-  for (const shape of slide.shapes ?? []) {
-    for (const t of shapeTexts(shape)) {
-      if (t) covered.add(t);
-    }
-  }
-  const title = slide.title ? collapseText(slide.title) : "";
-  const uncoveredTitle = title && !covered.has(title) ? slide.title : null;
-  const blocks = (slide.blocks ?? []).filter((b) => {
-    const t = collapseText(b);
-    if (!t) return false;
-    if (covered.has(t)) return false;
-    if (uncoveredTitle && t === collapseText(uncoveredTitle)) return false;
-    return true;
-  });
-  return { title: uncoveredTitle, blocks };
-}
-
 // ── 演示入场动画播放器（#2945）──────────────────────────────
 //
 // 只作用于演示覆盖层（编辑态 / 缩略图渲染最终状态）。分组规则：onClick 步骤
@@ -2683,6 +2621,8 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
   const [sections, setSections] = useState<PptxSection[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [selAnchor, setSelAnchor] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const pendingScrollRef = useRef<number | null>(null);
   const locateTimerRef = useRef<number | null>(null);
   const slideRefs = useRef<Map<number, HTMLElement>>(new Map());
@@ -2711,6 +2651,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
       setSections([]);
       setSelected(new Set());
       setSelAnchor(null);
+      setCopied(false);
       return;
     }
     if (!isTauriEnv()) {
@@ -2726,6 +2667,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     setSections([]);
     setSelected(new Set());
     setSelAnchor(null);
+    setCopied(false);
     slideRefs.current.clear();
     const cached = pptxSlideCache.get(filePath);
     if (cached) {
@@ -3060,6 +3002,16 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     return () => window.clearTimeout(timer);
   }, [mediaNotice]);
 
+  // 「已复制」反馈 timer：卸载时清理，避免 setState on unmounted。
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current != null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
+
   const openMedia = useCallback(
     async (shape: PptxShape) => {
       if (!filePath) return;
@@ -3177,6 +3129,65 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
       setMediaNotice(message);
     }
   }, [filePath]);
+
+  // 复制所选页内容（#3307）：把选中页全部可读文本写入剪贴板；空文本走
+  // mediaNotice 提示且不写剪贴板；成功后按钮短暂显示「已复制」。
+  const copySelected = useCallback(async () => {
+    if (selected.size === 0) return;
+    const text = selectionPageText(slides, [...selected]);
+    if (!text.trim()) {
+      setMediaNotice("所选页没有可复制的文本");
+      return;
+    }
+    if (!navigator.clipboard?.writeText) {
+      setMediaNotice("复制失败：剪贴板不可用");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setMediaNotice(null);
+      setCopied(true);
+      if (copyTimerRef.current != null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1500);
+    } catch {
+      setMediaNotice("复制失败：剪贴板不可用");
+    }
+  }, [selected, slides]);
+
+  // ⌘C / Ctrl+C 复制所选页：无选中、有原生文本选区、输入控件聚焦、活动
+  // 页签不是本文档时不劫持。capture 阶段先于应用内其他 ⌘C 处理。
+  useEffect(() => {
+    if (presenting || slides.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== "c" || !(e.metaKey || e.ctrlKey)) return;
+      if (selected.size === 0) return;
+      if (window.getSelection()?.toString()) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        typeof target.closest === "function" &&
+        target.closest(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .cm-editor, [role="textbox"]',
+        )
+      ) {
+        return;
+      }
+      const st = useStore.getState();
+      const active = st.activeTabId ? st.tabs[st.activeTabId] : null;
+      if (active && active.path !== filePath) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void copySelected();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [presenting, slides.length, filePath, selected.size, copySelected]);
 
   // 非演示模式：方向键 / PageUp·PageDown / Home·End 翻页（夹紧不循环）。
   useEffect(() => {
@@ -3371,6 +3382,21 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                   onClick={() => setSorter((v) => !v)}
                 >
                   幻灯片浏览
+                </button>
+                {selected.size > 0 ? (
+                  <span data-testid="pptx-selected-count">
+                    已选 {selected.size} 页
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  className="viewer-toolbar-button"
+                  data-testid="pptx-copy-selected"
+                  disabled={selected.size === 0}
+                  aria-label="复制所选页内容"
+                  onClick={() => void copySelected()}
+                >
+                  {copied ? "已复制" : "复制"}
                 </button>
                 {structuredCount > 0 ? (
                   <>
