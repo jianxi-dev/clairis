@@ -31,6 +31,23 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** 素材库「浏览素材库」允许打开的官方域名（1.6 / D6）。 */
+const LIBRARY_BROWSE_HOSTS = new Set([
+  "plus.excalidraw.com",
+  "excalidraw.com",
+  "libraries.excalidraw.com",
+]);
+
+/** 校验素材库浏览链接：仅 https 且 host 在允许名单内。 */
+function isAllowedLibraryBrowseUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && LIBRARY_BROWSE_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** 路径是否为图片容器（`.excalidraw.svg` / `.excalidraw.png`），返回格式或 null。 */
 function excalidrawImageFormatOf(
   filePath: string,
@@ -164,6 +181,23 @@ function ExcalidrawCanvas({
     };
     window.addEventListener("keydown", onCtrlHistory, true);
 
+    // 素材库「浏览素材库」：官方 `<a target="_excalidraw_libraries">` 在 WKWebView
+    // 无命名窗口处理器 → 点击无响应。捕获阶段拦下，校验 https + 官方域名后经
+    // 既有 newBrowserTab 在应用内浏览器页签打开（1.6 / D6）。非白名单链接不拦截。
+    const onLibraryBrowse = (event: Event) => {
+      const anchor = (event.target as Element | null)?.closest?.(
+        ".library-menu-browse-button",
+      );
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      // 一律阻止默认 target=_excalidraw_libraries 新窗口行为；仅白名单 https 链接转应用内浏览器页签。
+      event.preventDefault();
+      event.stopPropagation();
+      const raw = anchor.href;
+      if (!isAllowedLibraryBrowseUrl(raw)) return;
+      useStore.getState().newBrowserTab(raw);
+    };
+    host.addEventListener("click", onLibraryBrowse, true);
+
     loadExcalidraw()
       .then(({ Excalidraw }) => {
         if (cancelled) return;
@@ -179,7 +213,9 @@ function ExcalidrawCanvas({
                 canvasActions: {
                   loadScene: false,
                   saveToActiveFile: false,
-                  export: { saveFileToDisk: false },
+                  // `false` 隐藏官方「保存到...」菜单项：应用自带保存 / ⌘S，
+                  // 官方 save-to-disk 与主机文件模型冲突（1.6 / D6）。
+                  export: false,
                 },
               } as never
             }
@@ -216,6 +252,7 @@ function ExcalidrawCanvas({
       window.removeEventListener("pointerdown", onInteract, true);
       window.removeEventListener("keydown", onInteract, true);
       window.removeEventListener("keydown", onCtrlHistory, true);
+      host.removeEventListener("click", onLibraryBrowse, true);
       apiRef.current = null;
       onApi(null);
     };
