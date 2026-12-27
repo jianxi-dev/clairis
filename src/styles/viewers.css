@@ -722,12 +722,17 @@
 /* ── 3c. pptx ───────────────────────────────────────────
  * 结构化幻灯片：白底画布按原始 sldSz 比例自适应；形状 / 文字用 EMU → 百分比
  * 定位，字号用容器宽度查询单位（cqw），随画布与查看缩放等比缩放。
- * 文本回退视图（旧夹具）沿用 .pptx-title / .pptx-block 排版。 */
-.pptx-slides {
+ * 文本回退视图（旧夹具）沿用 .pptx-title / .pptx-block 排版。
+ * 缩放走布局宽度（.pptx-slides-inner 的 width），不用 CSS zoom：zoom 会等比
+ * 放大画布内固定 px/rem（标题 / 页码 / 光晕），宽度缩放则让画布内 % 定位 +
+ * cqw 字号等比跟随，JS 预折行（EMU）不变。 */
+.pptx-slides-inner {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
-  transition: zoom 120ms ease;
+  width: 100%;
+  min-width: 0;
+  transition: width 120ms ease;
 }
 
 .pptx-slide {
@@ -798,6 +803,8 @@
   border: 0.0625rem solid var(--viewer-line);
   border-radius: var(--viewer-radius);
   container-type: inline-size;
+  /* 画布基准字号 ≈16px@860px：em 系后代（图表/占位/图例/SmartArt/OLE）随宽度缩放。 */
+  font-size: 1.8605cqw;
   /* 中文/空格优先苹方（接近微软雅黑度量，保留源文前导空格缩进；西文链接
    * 在 run 级单独切 Arial，见 PptxViewer 的 URL run 样式）。 */
   font-family:

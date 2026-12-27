@@ -3109,44 +3109,50 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                 ))}
               </aside>
             ) : null}
-            <div
-              className="pptx-slides"
-              ref={attachContainer}
-              style={{ zoom: zoom !== 1 ? zoom : undefined }}
-            >
-              {slides.map((slide, i) =>
-                hasStructuredSlide(slide) ? (
-                  <StructuredSlide
-                    key={i}
-                    slide={slide}
-                    index={i}
-                    active={i === activeIndex}
-                    onSelect={selectSlide}
-                    onOpenMedia={openMedia}
-                    onOpenOle={openOle}
-                    imageSrcMap={imageSrcMap}
-                    slideRef={(node) => {
-                      if (node) slideRefs.current.set(i, node);
-                      else slideRefs.current.delete(i);
-                    }}
-                  />
-                ) : (
-                  <section
-                    className={`pptx-slide pptx-slide-text${i === activeIndex ? " pptx-slide-active" : ""}`}
-                    key={i}
-                    data-testid="pptx-slide"
-                    data-slide-index={i}
-                    data-slide-active={i === activeIndex ? "true" : undefined}
-                    onClick={() => selectSlide(i)}
-                    ref={(node) => {
-                      if (node) slideRefs.current.set(i, node);
-                      else slideRefs.current.delete(i);
-                    }}
-                  >
-                    <TextSlideFallback slide={slide} />
-                  </section>
-                ),
-              )}
+            <div className="pptx-slides" ref={attachContainer}>
+              {/* 缩放走布局宽度（inner 宽度 = zoom×100%），不用 CSS zoom：
+               * zoom 会等比放大画布内所有 px/rem（含标题、页码、工具条），
+               * 而 inner 只改列宽，画布内形状 % 定位 + cqw 字号随宽度等比缩放，
+               * JS 预折行（EMU）不变 → 不二次折行、不溢出。 */}
+              <div
+                className="pptx-slides-inner"
+                data-testid="pptx-slides-inner"
+                style={{ width: `${zoom * 100}%` }}
+              >
+                {slides.map((slide, i) =>
+                  hasStructuredSlide(slide) ? (
+                    <StructuredSlide
+                      key={i}
+                      slide={slide}
+                      index={i}
+                      active={i === activeIndex}
+                      onSelect={selectSlide}
+                      onOpenMedia={openMedia}
+                      onOpenOle={openOle}
+                      imageSrcMap={imageSrcMap}
+                      slideRef={(node) => {
+                        if (node) slideRefs.current.set(i, node);
+                        else slideRefs.current.delete(i);
+                      }}
+                    />
+                  ) : (
+                    <section
+                      className={`pptx-slide pptx-slide-text${i === activeIndex ? " pptx-slide-active" : ""}`}
+                      key={i}
+                      data-testid="pptx-slide"
+                      data-slide-index={i}
+                      data-slide-active={i === activeIndex ? "true" : undefined}
+                      onClick={() => selectSlide(i)}
+                      ref={(node) => {
+                        if (node) slideRefs.current.set(i, node);
+                        else slideRefs.current.delete(i);
+                      }}
+                    >
+                      <TextSlideFallback slide={slide} />
+                    </section>
+                  ),
+                )}
+              </div>
             </div>
           </div>
         )}

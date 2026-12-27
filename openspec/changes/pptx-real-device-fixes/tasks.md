@@ -326,3 +326,11 @@
 - [x] 30.1 tokens.css：`:root --viewer-selected-shadow`（亮/暖 9%6px+26%18px）；`.dark` 覆盖 22%6px+58%22px；viewers.css 改用 var；圆角/过渡/无位移不变
 - [x] 30.2 测试：PptxViewer 单测读取 tokens.css 断言 root 与 .dark 两套值（79 passed）；e2e round4 亮色断言不变 + 暗色段（加 .dark 断言 0.22/0.58、6px/22px、0 偏移；8/8）
 - [x] 30.3 验证/文档：暗色截图 /tmp/shots11/dark.png 光晕可见；anchors R-27 / design D30 / decisions 修订 5 / requirements；conformance verify；vitest 4262 passed
+
+
+## 31. 2026-12-27 放大改为布局宽度缩放（替代 CSS zoom，D31）
+
+- [x] 31.1 `PptxViewer.tsx`：`.pptx-slides` 去 inline `zoom`，保留 `attachContainer`；新增 `.pptx-slides-inner`（`width: ${zoom*100}%`）包裹 slides；viewers.css：`.pptx-slides-inner` flex column/gap/宽度过渡，`.pptx-slides` 仅滚动容器+四边留白；`.pptx-slide-canvas` 基础 `font-size: 1.8605cqw`（A-28.1）
+- [x] 31.2 测试：PptxViewer 单测更新 zoom→inner width 110% + 50%/200%/重置（81 passed）；format-readonly pptx zoom 断言改 inner width（24 passed/4 基线）；新增 `e2e/tauri/pptx-zoom.spec.ts` 4/4（100% 基准、200% 等比不越界/不重叠/行数不变/可横滚、50%、重置）；全量 vitest 311 files / 4264 passed（A-28.2/A-28.3）
+- [x] 31.3 真实模型页 30/52 量测：画布 330/660/966/1415px（50/100/150/200%），22 段行数四档一致、无文本越界；截图 /tmp/shots12/kb-z1.5.png
+- [x] 31.4 文档：anchors R-28 / design D31 / requirements / tasks 31；conformance generate|lock|verify

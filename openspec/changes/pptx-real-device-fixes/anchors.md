@@ -1,7 +1,7 @@
 # 验收锚点 — pptx-real-device-fixes
 
 > 本 change 由用户 2026-12-24 / 2026-12-25（含第二轮、第三轮复测）真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的源码事实（2026-12-24 / 2026-12-25）、用户真机反馈与显式设计决策（design.md D1–D19）。断言含具体期望值与来源。
-> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）；R-22 对应 2026-12-26 第五轮复测修正（连接符原始 adj / marker / dash、EMF POLYPOLYGON16、duotone 线性 shade）；R-23 对应 2026-12-26 正文页点击选中态需求对账后实施；R-24 对应 2026-12-27 三角 adj 方向与缩略图页码居左；R-25 对应 2026-12-27 选中视觉方案 A（强浮起三层影+上浮）；R-26 对应 2026-12-27 选中光晕精修（对称环绕+圆角+留白，替代 A 的偏移/上浮）；R-27 对应 2026-12-27 选中光晕随主题变化（暗色可见）。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
+> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）；R-22 对应 2026-12-26 第五轮复测修正（连接符原始 adj / marker / dash、EMF POLYPOLYGON16、duotone 线性 shade）；R-23 对应 2026-12-26 正文页点击选中态需求对账后实施；R-24 对应 2026-12-27 三角 adj 方向与缩略图页码居左；R-25 对应 2026-12-27 选中视觉方案 A（强浮起三层影+上浮）；R-26 对应 2026-12-27 选中光晕精修（对称环绕+圆角+留白，替代 A 的偏移/上浮）；R-27 对应 2026-12-27 选中光晕随主题变化（暗色可见）；R-28 对应 2026-12-27 放大改为布局宽度缩放（替代 CSS zoom，防文字越界/重叠）。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
 
 ## R-1 pptx 内嵌图片在桌面端可见（对应 spec：pptx 内嵌图片在桌面端可见）
 
@@ -290,3 +290,14 @@
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-27.1 | exact | 选中光晕 token 化+暗色覆盖 | `:root` SHALL 定义 `--viewer-selected-shadow: 0 0 0.375rem color-mix(in srgb, var(--app-text) 9%, transparent), 0 0 1.125rem color-mix(in srgb, var(--app-accent) 26%, transparent)`；`.dark, [data-media-theme="dark"]` SHALL 覆盖为 `0 0 0.375rem ... var(--app-text) 22% ... , 0 0 1.375rem ... var(--app-accent) 58%`；`.pptx-slide-active .pptx-slide-canvas` SHALL `box-shadow: var(--viewer-selected-shadow)`（圆角/过渡/无位移不变）；`.warm` 沿用 :root 变量解析 | 实测:亮色 computed `0px 0px 6px`(0.09)+`18px`(0.26)；暗色 computed `0.22 0px 0px 6px` + `0.58 0px 0px 22px`（浅色内晕 #d8dade 22% + accent #818cf8 58%）；暗色截图 /tmp/shots11/dark.png 选中页光晕清晰；PptxViewer 79 passed；e2e round4 8/8（含暗色）；决策:D30 |
+
+
+## R-28 pptx 缩放改为布局宽度缩放（替代 CSS zoom）
+
+缩放倍率不再用 CSS `zoom`；改为 `.pptx-slides-inner` 宽度 `zoom*100%`（`.pptx-slides` 保持滚动容器）。画布内 `%` 定位 + `cqw` 字号随宽度等比，JS 预折行 EMU 不随缩放变化 → 行数不变、文字与框同比例缩放、无越界无重叠、文字清晰；`.pptx-slide-canvas` 基准字号 `1.8605cqw` 使图表等 em 子元素同步；缩略图/演示不受影响。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-28.1 | exact | 布局宽度缩放结构 | `.pptx-slides` SHALL NOT 设 CSS `zoom`（计算 zoom=1），保留 `ref={attachContainer}` 与 scroll/padding；新增 `.pptx-slides-inner`（flex column + gap 1.25rem + width 100% + transition width 120ms）内联 `width: ${zoom*100}%` 包裹 slides；`.pptx-slide-canvas` 基准 `font-size: 1.8605cqw` | 实测:DOM（110% → inner style width 110%；50%/200%/重置）；PptxViewer 81 passed；e2e zoom 4/4；决策:D31 |
+| A-28.2 | exact | 缩放等比且不越界 | 50%/100%/150%/200%/300% 时画布宽度与字号 SHALL 与倍率等比（比值恒定）；段落行数 SHALL 与 100% 完全一致（无二次折行）；每段 right/bottom SHALL ≤ 形状框/画布；段落间 SHALL NOT 重叠；≥150% 时 `.pptx-slides` 可横向滚动；≤50% 仍内含于形状；重置 100% 还原 | 实测:真实模型页 30/52：画布 330/660/966/1415px（50/100/150/200%），22 段行数四档一致、无文本越界；e2e `pptx-zoom.spec.ts` 4/4；截图 /tmp/shots12/kb-z1.5.png（等比清晰可横滚）；决策:D31 |
+| A-28.3 | state-machine | 缩放记忆/快捷键不变 | 工具栏 ±/点击 100%/⌘±/Ctrl-wheeling/pinch/缩放记忆 SHALL 保持既有行为与档位（0.5–3×，步进 1.1）；演示浮层与缩略图 SHALL NOT 受宽度缩放影响 | 实测:既有 ViewerZoom 单测/ e2e 通过；format-readonly 24 passed/4 基线；决策:D31 |

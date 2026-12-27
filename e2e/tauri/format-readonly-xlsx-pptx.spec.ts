@@ -266,11 +266,16 @@ test("结构化 pptx 幻灯片：形状文本 / 表格 / 图片、翻页与缩�
     window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
   });
   await expect(page.getByTestId("viewer-zoom-value")).toHaveText("110%");
+  // 缩放走布局宽度：inner 宽度 110%，滚动容器不再挂 CSS zoom。
+  await expect(page.getByTestId("pptx-slides-inner")).toHaveAttribute(
+    "style",
+    /width:\s*110%/,
+  );
   expect(
     await page
       .locator(".pptx-slides")
       .evaluate((el) => getComputedStyle(el).zoom),
-  ).toBe("1.1");
+  ).toBe("1");
 });
 
 test("pptx 全屏演示首尾循环翻页（末页→回第 1 页 / 第 1 页←跳末页 / 点击舞台 / Home·End 直达）", async ({

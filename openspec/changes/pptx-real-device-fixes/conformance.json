@@ -792,6 +792,33 @@
           "source": "实测:亮色 computed `0px 0px 6px`(0.09)+`18px`(0.26)；暗色 computed `0.22 0px 0px 6px` + `0.58 0px 0px 22px`（浅色内晕 #d8dade 22% + accent #818cf8 58%）；暗色截图 /tmp/shots11/dark.png 选中页光晕清晰；PptxViewer 79 passed；e2e round4 8/8（含暗色）；决策:D30"
         }
       ]
+    },
+    {
+      "id": "R-28",
+      "text": "pptx 缩放改为布局宽度缩放（替代 CSS zoom）",
+      "anchors": [
+        {
+          "id": "A-28.1",
+          "claim": "布局宽度缩放结构",
+          "kind": "exact",
+          "assert": "`.pptx-slides` SHALL NOT 设 CSS `zoom`（计算 zoom=1），保留 `ref={attachContainer}` 与 scroll/padding；新增 `.pptx-slides-inner`（flex column + gap 1.25rem + width 100% + transition width 120ms）内联 `width: ${zoom*100}%` 包裹 slides；`.pptx-slide-canvas` 基准 `font-size: 1.8605cqw`",
+          "source": "实测:DOM（110% → inner style width 110%；50%/200%/重置）；PptxViewer 81 passed；e2e zoom 4/4；决策:D31"
+        },
+        {
+          "id": "A-28.2",
+          "claim": "缩放等比且不越界",
+          "kind": "exact",
+          "assert": "50%/100%/150%/200%/300% 时画布宽度与字号 SHALL 与倍率等比（比值恒定）；段落行数 SHALL 与 100% 完全一致（无二次折行）；每段 right/bottom SHALL ≤ 形状框/画布；段落间 SHALL NOT 重叠；≥150% 时 `.pptx-slides` 可横向滚动；≤50% 仍内含于形状；重置 100% 还原",
+          "source": "实测:真实模型页 30/52：画布 330/660/966/1415px（50/100/150/200%），22 段行数四档一致、无文本越界；e2e `pptx-zoom.spec.ts` 4/4；截图 /tmp/shots12/kb-z1.5.png（等比清晰可横滚）；决策:D31"
+        },
+        {
+          "id": "A-28.3",
+          "claim": "缩放记忆/快捷键不变",
+          "kind": "state-machine",
+          "assert": "工具栏 ±/点击 100%/⌘±/Ctrl-wheeling/pinch/缩放记忆 SHALL 保持既有行为与档位（0.5–3×，步进 1.1）；演示浮层与缩略图 SHALL NOT 受宽度缩放影响",
+          "source": "实测:既有 ViewerZoom 单测/ e2e 通过；format-readonly 24 passed/4 基线；决策:D31"
+        }
+      ]
     }
   ]
 }

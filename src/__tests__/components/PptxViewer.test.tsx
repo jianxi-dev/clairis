@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import PptxViewer, {
   __clearPptxSlideCacheForTests,
   type PptxShape,
@@ -377,20 +377,77 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
     ).toHaveLength(1);
   });
 
-  it("preview-scale 放大 .pptx-slides，工具条缩放值同步更新", async () => {
+  it("preview-scale 放大幻灯片列宽（inner 110%），工具条缩放值同步更新", async () => {
     invokeMock.mockResolvedValue(STRUCTURED);
     const { container } = render(<PptxViewer filePath="/tmp/real.pptx" />);
     await waitFor(() => {
       expect(container.querySelector(".pptx-slides")).not.toBeNull();
     });
+    const inner = () =>
+      container.querySelector(
+        '[data-testid="pptx-slides-inner"]',
+      ) as HTMLElement;
+    const innerWidth = () => parseFloat(inner().style.width);
+    expect(innerWidth()).toBeCloseTo(100, 3);
     window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
     await waitFor(() => {
-      const slides = container.querySelector(".pptx-slides") as HTMLElement;
-      expect(parseFloat(slides.style.zoom)).toBeCloseTo(1.1, 2);
+      expect(innerWidth()).toBeCloseTo(110, 3);
     });
+    expect(
+      (container.querySelector(".pptx-slides") as HTMLElement).style.zoom,
+    ).toBe("");
     expect(
       container.querySelector('[data-testid="viewer-zoom-value"]')?.textContent,
     ).toBe("110%");
+  });
+
+  it("缩放只改 .pptx-slides-inner 宽度：50% / 200% 与复位", async () => {
+    invokeMock.mockResolvedValue(STRUCTURED);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/zoom.pptx" />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector(".pptx-slides-inner")).not.toBeNull();
+    });
+    const inner = () =>
+      container.querySelector(
+        '[data-testid="pptx-slides-inner"]',
+      ) as HTMLElement;
+    const innerWidth = () => parseFloat(inner().style.width);
+    const slides = () =>
+      container.querySelector(".pptx-slides") as HTMLElement;
+    const scale = (delta: number) =>
+      act(() => {
+        window.dispatchEvent(new CustomEvent("preview-scale", { detail: delta }));
+      });
+
+    scale(-1);
+    await waitFor(() => expect(innerWidth()).toBeCloseTo(100 / 1.1, 3));
+    scale(-1);
+    await waitFor(() => expect(innerWidth()).toBeCloseTo(100 / 1.21, 3));
+    // 连续放大越过 200%（1.1^8 ≈ 2.1436，未触顶 VIEWER_ZOOM_MAX=3）。
+    for (let i = 0; i < 12; i += 1) scale(1);
+    await waitFor(() => expect(innerWidth()).toBeGreaterThan(200));
+    scale(0);
+    await waitFor(() => expect(innerWidth()).toBeCloseTo(100, 3));
+    // 缩小到下限 50%（VIEWER_ZOOM_MIN）。
+    for (let i = 0; i < 20; i += 1) scale(-1);
+    await waitFor(() => expect(innerWidth()).toBeCloseTo(50, 3));
+    expect(slides().style.zoom).toBe("");
+    expect(getByTestId("viewer-zoom-value").textContent).toBe("50%");
+  });
+
+  it("缩放结构：inner 为 .pptx-slides 唯一列容器，滚动容器无 zoom 内联样式", () => {
+    const css = fs.readFileSync(
+      path.resolve(repoRoot, "src/styles/viewers.css"),
+      "utf8",
+    );
+    expect(css).toMatch(/\.pptx-slides-inner\s*\{[^}]*width:\s*100%/);
+    expect(css).toMatch(
+      /\.pptx-slides-inner\s*\{[^}]*transition:\s*width 120ms ease/,
+    );
+    const slidesRule = /\.pptx-slides\s*\{([^}]*)\}/.exec(css)![1];
+    expect(slidesRule).not.toContain("transition: zoom");
   });
 });
 
