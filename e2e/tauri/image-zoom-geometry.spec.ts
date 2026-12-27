@@ -425,24 +425,20 @@ test("捏合锚点在非中心时提交后内容点仍在视口原位（#3228-a�
       '[data-testid="image-preview-scroll"]',
     ) as HTMLElement;
     const r = stage.getBoundingClientRect();
-    // #3248：几何读 sizer（offsetLeft/offsetWidth 是布局盒，与手势 geo 同源）。
-    const sizer = document.querySelector(
-      '[data-testid="image-preview-content"]',
-    )?.parentElement as HTMLElement;
     const midX = r.left + r.width * 0.25;
     const midY = r.top + r.height * 0.3;
+    // #3278：手势 geo 与滚轮同源——取内容层视觉矩形（含 transform）的比例。
+    const content = document.querySelector(
+      '[data-testid="image-preview-content"]',
+    ) as HTMLElement;
+    const cr = content.getBoundingClientRect();
     return {
       stageLeft: r.left,
       stageTop: r.top,
       midX,
       midY,
-      // 手势前该视口点对应图片布局盒上的内容比例。
-      fx:
-        (stage.scrollLeft + (midX - r.left - 16) - sizer.offsetLeft) /
-        sizer.offsetWidth,
-      fy:
-        (stage.scrollTop + (midY - r.top - 16) - sizer.offsetTop) /
-        sizer.offsetHeight,
+      fx: (midX - cr.left) / cr.width,
+      fy: (midY - cr.top) / cr.height,
     };
   });
 
@@ -1029,21 +1025,19 @@ test("捏合提交按最终倍率重算目标：末次 change 与 end 同任务�
     const stage = document.querySelector(
       '[data-testid="image-preview-scroll"]',
     ) as HTMLElement;
-    const sizer = document.querySelector(
-      '[data-testid="image-preview-content"]',
-    )?.parentElement as HTMLElement;
     const r = stage.getBoundingClientRect();
     const mx = r.left + r.width * 0.25;
     const my = r.top + r.height * 0.3;
+    // #3278：与手势/滚轮 geo 同源——取内容层视觉矩形比例。
+    const content = document.querySelector(
+      '[data-testid="image-preview-content"]',
+    ) as HTMLElement;
+    const cr = content.getBoundingClientRect();
     return {
       mx,
       my,
-      fx0:
-        (stage.scrollLeft + (mx - r.left - 16) - sizer.offsetLeft) /
-        sizer.offsetWidth,
-      fy0:
-        (stage.scrollTop + (my - r.top - 16) - sizer.offsetTop) /
-        sizer.offsetHeight,
+      fx0: (mx - cr.left) / cr.width,
+      fy0: (my - cr.top) / cr.height,
     };
   });
 
@@ -1180,4 +1174,97 @@ test("捏合提交按最终倍率重算目标：末次 change 与 end 同任务�
   expect(Math.abs(res.scrollDriftX)).toBeLessThan(1);
   expect(Math.abs(res.scrollDriftY)).toBeLessThan(1);
   await page.screenshot({ path: path.join(ART, "15-pinch-commit-final-scale.png") });
+});
+
+// #3278：fx/fy 改用「内容层视觉矩形」比例——旧式用 round(base×scale) 的 sizer
+// 宽算比例，与真实视觉宽 base×scale 有 ≤0.5px 误差，放大到 4× 会变成提交瞬间
+// 数 px 的锚点漂移（真机「小漂移」）。判据：从缩小态滚轮放大到 400% 后，指针下
+// 的内容点仍在指针视口位置（±1.5px）。
+test("滚轮放大到 400% 后指针内容点不漂移（fx/fy 视觉矩形比例）#3278", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  await expect(page.getByTestId("image-view-scale")).toBeVisible();
+  await page.getByTestId("image-preview-lowres").waitFor({ state: "visible" });
+  await page.waitForTimeout(200);
+
+  const stageBox = (await page
+    .getByTestId("image-preview-scroll")
+    .boundingBox())!;
+  // 取整：MouseEvent.clientX 是 long——带小数的 P 会让事件的 clientX 截断，
+  // 锚点差半 px 放大到 4× 就成数 px 假漂移。
+  const P = {
+    x: Math.round(stageBox.x + stageBox.width * 0.38),
+    y: Math.round(stageBox.y + stageBox.height * 0.42),
+  };
+
+  // 每帧派发一次带真实光标的 ctrl+wheel（同帧合并、跨帧累积），整段是一个会话。
+  const wheelSession = async (
+    deltaPerFrame: number,
+    frames: number,
+  ): Promise<void> => {
+    await page.evaluate(
+      async ({ x, y, d, n }) => {
+        const el = document.querySelector(
+          '[data-testid="image-preview-scroll"]',
+        ) as HTMLElement;
+        for (let i = 0; i < n; i += 1) {
+          el.dispatchEvent(
+            new WheelEvent("wheel", {
+              ctrlKey: true,
+              deltaY: d,
+              clientX: x,
+              clientY: y,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+          await new Promise<void>((r) =>
+            requestAnimationFrame(() => r()),
+          );
+        }
+      },
+      { x: P.x, y: P.y, d: deltaPerFrame, n: frames },
+    );
+    await page.waitForTimeout(400);
+  };
+
+  // 先滚轮缩小到 ~0.5×（fits 小倍率）。
+  await wheelSession(360, 4);
+  expect(await scalePercent(page)).toBeLessThan(70);
+
+  // 会话起点（提交态）的视觉矩形 → 指针下的内容点比例（与生产会话同源）。
+  const before = await contentVisualRect(page);
+  const fx = (P.x - before.x) / before.w;
+  const fy = (P.y - before.y) / before.h;
+
+  // 一把放大到上限 400%：同一会话多帧累积（中间不提交，rAF 连续预览）。
+  await wheelSession(-480, 16);
+  expect(await scalePercent(page)).toBeCloseTo(400, 0);
+
+  const after = await contentVisualRect(page);
+  const dX = after.x + fx * after.w - P.x;
+  const dY = after.y + fy * after.h - P.y;
+  expect(Math.abs(dX)).toBeLessThan(1.5);
+  expect(Math.abs(dY)).toBeLessThan(1.5);
+  await page.screenshot({ path: path.join(ART, "16-wheel-4x-anchor.png") });
 });

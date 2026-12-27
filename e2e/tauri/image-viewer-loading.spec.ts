@@ -870,3 +870,93 @@ test("#3277 交接层为不透明整屏覆盖且旧帧矩形与旧内容视觉�
 
   await expect(img).toHaveCount(0, { timeout: 8000 });
 });
+
+// #3278：切图预效应帧——path 变化后 DOM commit 先把新原图 <img> 挂进旧尺寸盒、
+// 旧原图随 key 重挂卸载；「旧帧冻结为交接层」若在被动 useEffect（绘制后）才做，
+// 首帧会露出「新图塞进旧框」/空白（长海报卡在旧宽盒里就是一条竖窄条，解码快慢
+// 决定闪不闪 = 真机「时闪时不闪、竖窄条/横条」）。判据：从新原图挂载的首帧起，
+// 交接层必须已在位且 src 是旧图；同时图片滚动容器关掉原生滚动锚定（#3278：
+// WKWebView 锚定把缩放提交后的滚动拉回旧值 → 跳左上角）。
+test("#3278 切图首帧交接层即在位（无预效应帧露新图塞旧盒）", async ({
+  page,
+}) => {
+  await boot(page, { preview: false });
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("pic-2")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_B),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_A),
+    });
+  });
+
+  await openImage(page, "pic-1.png");
+  await expect(page.getByTestId("image-preview-img")).toBeVisible({
+    timeout: 8000,
+  });
+  await expect
+    .poll(async () => (await readImgState(page)).naturalWidth, { timeout: 8000 })
+    .toBeGreaterThan(0);
+  await page.waitForTimeout(100);
+
+  const frames = await page.evaluate(async () => {
+    const out: Array<{ out: boolean; outSrc: string | null; fullSrc: string }> =
+      [];
+    const shot = (): void => {
+      const outLayer = document.querySelector(
+        '[data-testid="image-preview-outgoing-layer"]',
+      );
+      const outImg = document.querySelector(
+        '[data-testid="image-preview-outgoing"]',
+      ) as HTMLImageElement | null;
+      const full = document.querySelector(
+        '[data-testid="image-preview-img"]',
+      ) as HTMLImageElement | null;
+      out.push({
+        out: !!outLayer,
+        outSrc: outImg?.getAttribute("src") ?? null,
+        fullSrc: full?.getAttribute("src") ?? "",
+      });
+    };
+    const btn = document.querySelector(
+      '[data-testid="image-view-next"]',
+    ) as HTMLElement;
+    btn.click();
+    await new Promise<void>((resolve) => {
+      let n = 0;
+      const tick = (): void => {
+        shot();
+        n += 1;
+        if (n < 12) {
+          requestAnimationFrame(tick);
+        } else {
+          resolve();
+        }
+      };
+      requestAnimationFrame(tick);
+    });
+    return out;
+  });
+
+  const firstNewFrame = frames.findIndex((f) => f.fullSrc.includes("pic-2"));
+  expect(firstNewFrame).toBeGreaterThanOrEqual(0);
+  // 新原图挂载的首帧起（含）到采样结束：交接层必须在位（旧实现首帧 out=false）。
+  for (let i = firstNewFrame; i < frames.length; i += 1) {
+    expect(frames[i].out).toBe(true);
+  }
+  expect(frames[firstNewFrame].outSrc ?? "").toContain("pic-1");
+
+  // #3278：图片滚动容器显式关掉原生滚动锚定（同 .cm-scroller/#1678）。
+  const overflowAnchor = await page
+    .getByTestId("image-preview-scroll")
+    .evaluate((el) => getComputedStyle(el).overflowAnchor);
+  expect(overflowAnchor).toBe("none");
+});
