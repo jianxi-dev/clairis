@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   FONT_FAMILY,
   ignoreStoredViewport,
+  localFontIdOf,
   localFontNameOf,
   mapElement,
   mapSceneToInitialData,
@@ -172,6 +173,21 @@ describe("excalidrawInitialData 纯映射", () => {
       mapElement(EL({ kind: "text", text: "你好", fontFamily: "2999" }), 0)
         ?.fontFamily,
     ).toBe(FONT_FAMILY.Excalifont);
+  });
+
+  it("fontFamily 本地字体族名反查稳定 id（1.2 / A-2.2）", () => {
+    registerLocalFontFamilies([
+      { id: 2002, family: "PingFang SC" },
+      { id: 2003, family: "Songti SC" },
+    ]);
+    expect(localFontIdOf("PingFang SC")).toBe(2002);
+    expect(localFontIdOf("Songti SC")).toBe(2003);
+    expect(
+      mapElement(
+        EL({ kind: "text", text: "你好", fontFamily: "PingFang SC" }),
+        0,
+      )?.fontFamily,
+    ).toBe(2002);
   });
 
   it("箭头保留 points / 双向箭头；缺 endArrowhead 默认 arrow", () => {

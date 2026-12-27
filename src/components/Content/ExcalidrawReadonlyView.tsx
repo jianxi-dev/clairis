@@ -2,10 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { log } from "../../utils/log";
-import {
-  loadExcalidraw,
-  registerSystemFontFamilies,
-} from "./excalidrawInitialData";
+import { loadExcalidraw } from "./excalidrawInitialData";
 import { preferredExcalidrawLang } from "../../lib/excalidrawLocale";
 import {
   resolveCanvasBackgroundColor,
@@ -78,15 +75,22 @@ export default function ExcalidrawReadonlyView({
     let cancelled = false;
     setStatus("loading");
     setInitialData(null);
-    import("./excalidrawInitialData")
-      .then(({ mapSceneToInitialData }) => {
-        if (cancelled) return;
-        setInitialData(
-          mapSceneToInitialData(scene, resolveCanvasBackgroundColor()),
-        );
+    // 1.2 / A-2.2：先注册本机字体（族名 → 稳定 id），再映射场景，
+    // 只读预览才能把本地中文字体的 id / 族名解析到官方注册表并真实渲染。
+    Promise.all([import("./excalidrawInitialData"), loadExcalidraw()])
+      .then(([mod]) => {
+        if (cancelled) return null;
+        return mod
+          .registerSystemFontFamilies(invoke)
+          .then(() =>
+            mod.mapSceneToInitialData(scene, resolveCanvasBackgroundColor()),
+          );
+      })
+      .then((mapped) => {
+        if (cancelled || mapped == null) return;
+        setInitialData(mapped);
       })
       .catch((e: unknown) => {
-        if (cancelled) return;
         log.warn("ExcalidrawReadonlyView", "映射只读场景失败", e);
         setStatus("error");
       });
@@ -102,7 +106,6 @@ export default function ExcalidrawReadonlyView({
     loadExcalidraw()
       .then(({ Excalidraw }) => {
         if (cancelled) return;
-        registerSystemFontFamilies(invoke).catch(() => {});
         const root = createRoot(host);
         rootRef.current = root;
         root.render(

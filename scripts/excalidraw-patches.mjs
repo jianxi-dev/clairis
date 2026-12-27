@@ -306,6 +306,16 @@ const PICKER_ITEM_GUARDED =
 const PICKER_ITEM_NEW =
   'text:R.localized??R.name??M[0]?.fontFace?.family??"Unknown"';
 
+// 选择器排序（excalidraw-editor-4 1.2 / A-2.1）：官方 `Ry` 按
+// `text.toLowerCase()` 升序，拉丁字族（Excalifont / Nunito / Cascadia…）排在
+// 中文字族（小赖 / 苹方-简 / 宋体-简）之前。改为「含 CJK 的显示名整体在前，
+// 组内仍按字典序」，并补 value 兜底使顺序稳定（同字典序时按注册表 id）。
+// CJK 判定覆盖官方 `Ie` / `Un` 常量名与宿主注入的 `localized`（本地化名）。
+const PICKER_SORT_OLD =
+  ".sort((k,R)=>k.text.toLowerCase()>R.text.toLowerCase()?1:-1)";
+const PICKER_SORT_NEW =
+  '.sort((k,R)=>{const a=k.text.toLowerCase(),b=R.text.toLowerCase(),ak=/[\\u2e80-\\u9fff\\uac00-\\ud7af\\uf900-\\ufaff]/.test(a),bk=/[\\u2e80-\\u9fff\\uac00-\\ud7af\\uf900-\\ufaff]/.test(b);if(ak!==bk)return ak?-1:1;if(a>b)return 1;if(a<b)return-1;const av=k.value,bv=R.value;return av>bv?1:av<bv?-1:0})';
+
 // index.js：暴露 `registerLocalFont` 模块导出（宿主 `registerSystemFontFamilies`
 // 调用）。官方字体注册表类（`br` / `Qf` / `Nn` / `ne`）未导出，故在 index.js
 // 包一层模块级导出，委托给 `br.registerLocalFont`。
@@ -326,6 +336,7 @@ export function patchFontFamilies({ write = true } = {}) {
     b7: 0,
     localBridge: 0,
     pickerItem: 0,
+    pickerSort: 0,
     changedFiles: [],
   };
   for (const p of exFiles) {
@@ -377,6 +388,10 @@ export function patchFontFamilies({ write = true } = {}) {
       code = code.replace(PICKER_ITEM_OLD, PICKER_ITEM_NEW);
       report.pickerItem += 1;
     }
+    if (code.includes(PICKER_SORT_OLD)) {
+      code = code.replace(PICKER_SORT_OLD, PICKER_SORT_NEW);
+      report.pickerSort += 1;
+    }
     if (code.includes(INDEX_BRIDGE_ANCHOR) && !code.includes("__biaoyueRegisterLocalFont")) {
       code = code.replace(INDEX_BRIDGE_ANCHOR, INDEX_BRIDGE);
       report.indexBridge = (report.indexBridge ?? 0) + 1;
@@ -422,6 +437,7 @@ export function assertFontFamilies() {
     ? readFileSync(indexPath, "utf8")
     : "";
   const pickerPatched = indexCode.includes(PICKER_ITEM_NEW);
+  const pickerSortPatched = indexCode.includes(PICKER_SORT_NEW);
   const indexBridge =
     indexCode.includes("__biaoyueRegisterLocalFont") &&
     indexCode.includes(" as registerLocalFont");
@@ -441,6 +457,9 @@ export function assertFontFamilies() {
   if (!pickerPatched) {
     throw new Error(`字体选择器显示名补丁未命中（index.js）`);
   }
+  if (!pickerSortPatched) {
+    throw new Error(`字体选择器中文优先排序补丁未命中（index.js）`);
+  }
   if (!indexBridge) {
     throw new Error(`本地字体注册导出未注入（index.js registerLocalFont）`);
   }
@@ -451,6 +470,7 @@ export function assertFontFamilies() {
     residualB7,
     bridge,
     pickerPatched,
+    pickerSortPatched,
     indexBridge,
   };
 }
@@ -1179,7 +1199,7 @@ export function main(argv = process.argv.slice(2)) {
         `eval 残留 ${report.residualEvalFiles} / data-worker 残留 ${report.dataWorkerResidual} / ` +
         `blob-worker ${report.blobWorkerRefs} / 跳过字族 local:!0 ${report.xiaolaiMetaLocal}+${report.liberationMetaLocal} / ` +
         `bound-text reflow 残留 ${report.boundTextReflowResidual} / zh-CN 缺失键 0 / ` +
-      `Xiaolai 可选 + 本地字体桥就绪`,
+      `Xiaolai 可选 + 本地字体桥就绪 + 选择器中文优先排序就绪`,
     );
     return report;
   }
@@ -1192,7 +1212,7 @@ export function main(argv = process.argv.slice(2)) {
       `bound-text reflow ${report.boundTextReflowRewrites} / ` +
       `字体族 ${report.fontFamilies.xiaolaiSelectable}/${report.fontFamilies.ea}/` +
       `${report.fontFamilies.bo}/${report.fontFamilies.b7}/${report.fontFamilies.localBridge}/` +
-      `${report.fontFamilies.pickerItem} / ` +
+      `${report.fontFamilies.pickerItem}/${report.fontFamilies.pickerSort} / ` +
       `zh-CN 语言包 ${report.zhLocalePatched ? "已补齐" : "已就绪"}；` +
       `改写文件 ${report.changedFiles.length} 个`,
   );
