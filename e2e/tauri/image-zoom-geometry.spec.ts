@@ -1268,3 +1268,75 @@ test("滚轮放大到 400% 后指针内容点不漂移（fx/fy 视觉矩形比�
   expect(Math.abs(dY)).toBeLessThan(1.5);
   await page.screenshot({ path: path.join(ART, "16-wheel-4x-anchor.png") });
 });
+
+// #3287：WKWebView 捏合会同时派发 gesture* 与 ctrlKey wheel（同 #2085 imageLightbox）。
+// 旧实现只在 gestureActive 期间忽略 wheel，gestureend 之后尾部的 ctrl+wheel 会另起
+// 一个滚轮会话（在提交前旧 scale 上再乘一档 + 鼠标位锚点），真机表现为捏合「左右
+// 小晃、位置位移」。判据：gestureend 后同任务派发的 ctrl+wheel 不得再叠加缩放（150%
+// 不被推到 ~188%/125%），而去重窗口（200ms）过后真实 ctrl+wheel 仍可缩放。
+test("捏合双派发去重：gesture 结束后的尾部 ctrl+wheel 不叠加缩放（#3287）", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  await expect(page.getByTestId("image-view-scale")).toBeVisible();
+  await page.getByTestId("image-preview-lowres").waitFor({ state: "visible" });
+  await page.waitForTimeout(200);
+  expect(await scalePercent(page)).toBeCloseTo(100, 0);
+
+  await page.evaluate(() => {
+    const img = document.querySelector(
+      '[data-testid="image-preview-img"]',
+    ) as HTMLElement;
+    const stage = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const fireGesture = (type: string, scale?: number): void => {
+      const e = new Event(type, { bubbles: false });
+      Object.assign(e, { clientX: 600, clientY: 300, scale });
+      img.dispatchEvent(e);
+    };
+    fireGesture("gesturestart", 1);
+    fireGesture("gesturechange", 1.5);
+    fireGesture("gestureend", 1.5);
+    // 同一捏合尾部 WebKit 同时派发的 ctrl+wheel（3 个事件，单帧钳 1.25 档）。
+    for (let i = 0; i < 3; i += 1) {
+      stage.dispatchEvent(
+        new WheelEvent("wheel", {
+          ctrlKey: true,
+          deltaY: -120,
+          clientX: 600,
+          clientY: 300,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }
+  });
+  await page.waitForTimeout(500);
+  expect(await scalePercent(page)).toBeCloseTo(150, 0);
+
+  // 去重窗口过后，真实的 ctrl+wheel 仍生效（窗口是 200ms，不是永久屏蔽）。
+  await page.waitForTimeout(300);
+  await wheelZoom(page, -120);
+  await page.waitForTimeout(400);
+  expect(await scalePercent(page)).toBeGreaterThan(150);
+  await page.screenshot({ path: path.join(ART, "17-gesture-wheel-dedupe.png") });
+});
