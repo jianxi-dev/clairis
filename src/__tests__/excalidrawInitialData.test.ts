@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FONT_FAMILY,
+  ignoreStoredViewport,
   mapElement,
   mapSceneToInitialData,
 } from "../components/Content/excalidrawInitialData";
@@ -280,5 +281,39 @@ describe("excalidrawInitialData 纯映射", () => {
     expect(data.elements).toHaveLength(2);
     expect(data.elements[0].id).toBe("dup");
     expect(data.elements[1].id).not.toBe("dup");
+  });
+});
+
+describe("ignoreStoredViewport", () => {
+  it("剥离旧 scrollX / scrollY / zoom 并置 scrollToContent", () => {
+    const input = {
+      type: "excalidraw",
+      elements: [],
+      appState: {
+        scrollX: 123,
+        scrollY: -45,
+        zoom: { value: 0.2 },
+        viewBackgroundColor: "#ffffff",
+      },
+    };
+    const out = ignoreStoredViewport(input) as {
+      appState: Record<string, unknown>;
+      scrollToContent: boolean;
+    };
+    expect(out.appState).not.toHaveProperty("scrollX");
+    expect(out.appState).not.toHaveProperty("scrollY");
+    expect(out.appState).not.toHaveProperty("zoom");
+    expect(out.appState.viewBackgroundColor).toBe("#ffffff");
+    expect(out.scrollToContent).toBe(true);
+    expect(input.appState).toHaveProperty("scrollX", 123);
+  });
+
+  it("无 appState 时补空 appState；非对象原样返回", () => {
+    const out = ignoreStoredViewport({ type: "excalidraw" }) as {
+      appState: Record<string, unknown>;
+    };
+    expect(out.appState).toEqual({});
+    expect(ignoreStoredViewport(null)).toBeNull();
+    expect(ignoreStoredViewport("x")).toBe("x");
   });
 });

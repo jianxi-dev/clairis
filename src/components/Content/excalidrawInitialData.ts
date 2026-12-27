@@ -262,6 +262,33 @@ export async function loadExcalidraw(): Promise<ExcalidrawModule> {
   return mod;
 }
 
+/**
+ * 剥离文件自带视口（scrollX / scrollY / zoom），并置 `scrollToContent: true`，
+ * 供进入编辑时按内容适配居中（excalidraw-editor-3 1.2 / D2）。
+ *
+ * 旧文件可能带陈旧视口（如 zoom 0.2 / 偏移 scroll），直接喂给官方 restore
+ * 会停在旧视野。官方 `initializeScene` 在 `scrollToContent` 为真时用内容
+ * 中心覆盖 scrollX/scrollY，但**不重算 zoom**；zoom 由编辑宿主在 API ready
+ * 后 `scrollToContent(elements, { fitToContent: true })` 重算。这里把 zoom
+ * 归一到默认 1，避免 restore 阶段先套用旧缩放。
+ *
+ * 不改原对象（保存 merge 底 `originalScene` 仍是进入前的快照，见 ExcalidrawEditor
+ * 的 clonePlain）；非对象输入原样返回。
+ */
+export function ignoreStoredViewport(initialData: unknown): unknown {
+  if (typeof initialData !== "object" || initialData === null) return initialData;
+  const source = initialData as Record<string, unknown>;
+  const rawAppState = source.appState;
+  const appState =
+    typeof rawAppState === "object" && rawAppState !== null
+      ? { ...(rawAppState as Record<string, unknown>) }
+      : {};
+  delete appState.scrollX;
+  delete appState.scrollY;
+  delete appState.zoom;
+  return { ...source, appState, scrollToContent: true };
+}
+
 export interface MappedInitialData {
   type: "excalidraw";
   version: 2;

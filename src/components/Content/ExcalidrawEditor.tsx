@@ -70,6 +70,10 @@ interface ExcalidrawImperativeAPI {
   getSceneElements: () => readonly ExcalidrawElementData[];
   getAppState: () => Record<string, unknown>;
   getFiles: () => Record<string, unknown>;
+  scrollToContent: (
+    target: readonly unknown[],
+    opts?: { fitToContent?: boolean; animate?: boolean },
+  ) => void;
 }
 
 const IS_DARWIN =
@@ -233,11 +237,24 @@ function ExcalidrawCanvas({
             }
             excalidrawAPI={(api) => {
               if (cancelled) return;
-              apiRef.current = api as ExcalidrawImperativeAPI;
-              onApi(api as ExcalidrawImperativeAPI);
+              const imperative = api as ExcalidrawImperativeAPI;
+              apiRef.current = imperative;
+              onApi(imperative);
               baselineRef.current = sceneFingerprint(
-                (api as ExcalidrawImperativeAPI).getSceneElements(),
+                imperative.getSceneElements(),
               );
+              // 1.2 / D2：restore 只覆盖 scroll 不重算 zoom，故就绪后再按内容适配。
+              // 回调在构造期触发，推迟到挂载后避免对未挂载组件 setState。
+              const fit = () =>
+                imperative.scrollToContent(imperative.getSceneElements(), {
+                  fitToContent: true,
+                  animate: false,
+                });
+              if (typeof requestAnimationFrame === "function") {
+                requestAnimationFrame(fit);
+              } else {
+                queueMicrotask(fit);
+              }
             }}
             onChange={(elements) => {
               const next = sceneFingerprint(elements);
