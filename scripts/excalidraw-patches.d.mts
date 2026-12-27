@@ -13,6 +13,7 @@ export interface PatchReport {
   ibrWorkerRewrites: number;
   boundTextReflowRewrites: number;
   zhLocalePatched: boolean;
+  enFontCategoryPatched: boolean;
   changedFiles: string[];
 }
 
@@ -26,10 +27,15 @@ export interface AssertReport {
   xiaolaiMetaLocal: number;
   liberationMetaLocal: number;
   boundTextReflowResidual: number;
+  zhLocaleMissing: number;
+  fontCategoryResidual: number;
+  enFontCategoryOk: boolean;
 }
 
 export interface ZhLocaleReport {
   missing: number;
+  fontCategoryResidual: number;
+  enFontCategoryOk: boolean;
 }
 
 export function applyPatches(options?: { write?: boolean }): PatchReport;

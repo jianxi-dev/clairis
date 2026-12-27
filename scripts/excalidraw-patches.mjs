@@ -662,6 +662,30 @@ const ZH_NESTED_LABELS = {
   lineEditor: { editArrow: "编辑箭头" },
 };
 
+// ── 7.1 字体分类按钮中文提示（excalidraw-editor-4 1.4 / A-4.1 D4）──────────
+// 官方文字属性面板字体分类按钮（index.js 的 `Uy`）文案取
+// `g("labels.handDrawn"|"labels.normal"|"labels.code")`，无硬编码英文。
+//
+// 根因（G1 真机 + 运行时探针定位）：`Uy` 是**模块级静态求值**
+// （`var Uy=[{text:g("labels.handDrawn"),...}]`），而官方 locale 是异步加载的
+// （`$s` 里 `Ks=await import('./locales/<code>.json')`）。模块加载时 `Ks` 仍为
+// 初始 `{}`，`g()` 回落 en 默认词典 → 按钮文案为 Hand-drawn / Normal / Code。
+// 同面板的 `showFonts` 在**渲染时**求值（locale 已加载），故显示中文——这正是
+// 「同一面板有的中文有的英文」的原因。
+//
+// 修法：把 en 默认词典（chunk-6U3AYISY.js 的 `labels`）这三个键一并改为中文，
+// 使静态求值（回落 en）与 zh-CN locale（异步加载）两条路径都为中文；同时把
+// zh-CN locale 的值纠正为工票要求口径（手绘 / 正常 / 代码）。`assertZhLocale()`
+// 逐值断言两处词典，英文残留 = 0。
+const ZH_FONT_CATEGORY_LABELS = {
+  handDrawn: "手绘",
+  normal: "正常",
+  code: "代码",
+};
+/** 字体分类按钮提示的英文原值（用于残留断言，精确大小写取自官方 en 词典）。 */
+const FONT_CATEGORY_EN_RESIDUAL = ["Hand-drawn", "Normal", "Code"];
+const EN_CHUNK_FILE = "chunk-6U3AYISY.js";
+
 /** zh-CN 文件整段缺失的 section（英文默认词典有、zh-CN 无对应变量）。 */
 const ZH_MISSING_SECTIONS = {
   element: {
@@ -778,6 +802,43 @@ function appendToObjLiteral(code, varName, addition) {
 }
 
 /**
+ * 应用 en 默认词典字体分类按钮提示补丁（幂等）。
+ *
+ * 官方 `Uy`（字体分类按钮数组）在模块级静态求值 `g("labels.handDrawn")`，
+ * 而 locale 异步加载，故模块加载时 `Ks={}` → 回落 en 默认词典。把 en 词典
+ * （chunk-6U3AYISY.js）的这三个键改为中文，静态求值路径即为中文。
+ * 值已为中文则不改写。
+ */
+export function patchEnFontCategoryLabels({ write = true } = {}) {
+  const p = path.join(
+    ROOT,
+    "node_modules/@excalidraw/excalidraw/dist/prod",
+    EN_CHUNK_FILE,
+  );
+  if (!existsSync(p)) {
+    throw new Error(`en 默认词典不存在：${p}`);
+  }
+  let code = readFileSync(p, "utf8");
+  const before = code;
+  for (const [key, value] of Object.entries(ZH_FONT_CATEGORY_LABELS)) {
+    const re = new RegExp(`(?<![\\w$.])${key}:"((?:[^"\\\\]|\\\\.)*)"`);
+    const m = re.exec(code);
+    if (!m) continue;
+    let decoded;
+    try {
+      decoded = JSON.parse(`"${m[1]}"`);
+    } catch {
+      decoded = m[1];
+    }
+    if (decoded !== value) {
+      code = code.replace(re, `${key}:${zhString(value)}`);
+    }
+  }
+  if (write && code !== before) writeFileSync(p, code);
+  return code !== before;
+}
+
+/**
  * 应用 zh-CN 语言包补丁（幂等）。返回是否改写。
  * 已注入（`showFonts` 已存在）→ 直接返回 false。
  */
@@ -786,10 +847,38 @@ export function patchZhLocale({ write = true } = {}) {
     throw new Error(`zh-CN 语言包不存在：${ZH_LOCALE_PATH}`);
   }
   const code = readFileSync(ZH_LOCALE_PATH, "utf8");
-  // 幂等标记：labels.showFonts 已注入则视为已打补丁。
-  if (code.includes("showFonts:")) return false;
 
   let out = code;
+
+  // 0) 字体分类按钮提示键（excalidraw-editor-4 1.4 / A-4.1 D4）：
+  //    官方 zh-CN 已含 handDrawn / normal / code，但值为「手写 / 普通 / 代码」，
+  //    与工票要求的「手绘 / 正常 / 代码」不一致（用户反馈「提示还是英文」的
+  //    根因是这组键未纳入补丁断言，值漂移不会被 --check 捕获）。此处把值纠正为
+  //    工票要求中文；缺失时补齐。幂等：值已正确则不改写。
+  //    独立于下方 `showFonts` 幂等标记：1.3 已注入过的语言包也要能纠正这组值。
+  for (const [key, value] of Object.entries(ZH_FONT_CATEGORY_LABELS)) {
+    const re = new RegExp(`(?<![\\w$.])${key}:"((?:[^"\\\\]|\\\\.)*)"`);
+    const m = re.exec(out);
+    if (!m) {
+      out = appendToObjLiteral(out, "t", `,${key}:${zhString(value)}`);
+      continue;
+    }
+    let decoded;
+    try {
+      decoded = JSON.parse(`"${m[1]}"`);
+    } catch {
+      decoded = m[1];
+    }
+    if (decoded !== value) {
+      out = out.replace(re, `${key}:${zhString(value)}`);
+    }
+  }
+
+  // 幂等标记：labels.showFonts 已注入则视为 1.3 补丁已完成，跳过后续注入。
+  if (code.includes("showFonts:")) {
+    if (write && out !== code) writeFileSync(ZH_LOCALE_PATH, out);
+    return out !== code;
+  }
 
   // 1) labels 内嵌套 link / lineEditor
   for (const [key, mapping] of Object.entries(ZH_NESTED_LABELS)) {
@@ -982,7 +1071,71 @@ export function assertZhLocale() {
       `zh-CN 语言包仍有 ${missing} 个缺失键（示例：${missingKeys.join(", ")}）`,
     );
   }
-  return { missing };
+
+  // 字体分类按钮中文提示（excalidraw-editor-4 1.4 / A-4.1 D4）：
+  // 逐值断言 labels.handDrawn / normal / code 为中文，且英文原值残留 = 0。
+  const zhLabels = zhFlat(zhObjs[zhMap.labels] ?? "{}");
+  let fontCategoryResidual = 0;
+  const fontCategoryWrong = [];
+  for (const [key, expected] of Object.entries(ZH_FONT_CATEGORY_LABELS)) {
+    const actual = zhLabels[key];
+    if (actual === undefined) {
+      fontCategoryWrong.push(`${key}=缺失`);
+      continue;
+    }
+    // actual 是原始字面量（含引号 / \u 转义），解码后与期望中文比对。
+    let decoded;
+    try {
+      decoded = JSON.parse(actual);
+    } catch {
+      decoded = actual;
+    }
+    if (decoded !== expected) {
+      fontCategoryWrong.push(`${key}=${decoded}(期望 ${expected})`);
+    }
+  }
+  // 英文残留按「值」精确匹配（`code:"Code"` 形态），避免 `convertToCode` /
+  // `hexCode` 等键名子串误报。
+  for (const [key, en] of Object.entries({
+    handDrawn: "Hand-drawn",
+    normal: "Normal",
+    code: "Code",
+  })) {
+    const re = new RegExp(`${key}:"${en}"`, "g");
+    fontCategoryResidual += (zhCode.match(re) ?? []).length;
+  }
+  if (fontCategoryWrong.length > 0 || fontCategoryResidual !== 0) {
+    throw new Error(
+      `zh-CN 字体分类按钮提示未就绪（值不符 ${fontCategoryWrong.join(", ") || "无"}；` +
+        `英文残留 ${fontCategoryResidual} 处，应为 0）`,
+    );
+  }
+
+  // en 默认词典（chunk-6U3AYISY.js）：`Uy` 模块级静态求值回落 en，故也必须为中文。
+  const enLabels = zhFlat(enObjs[enMap.labels] ?? "{}");
+  const enWrong = [];
+  for (const [key, expected] of Object.entries(ZH_FONT_CATEGORY_LABELS)) {
+    const actual = enLabels[key];
+    if (actual === undefined) {
+      enWrong.push(`${key}=缺失`);
+      continue;
+    }
+    let decoded;
+    try {
+      decoded = JSON.parse(actual);
+    } catch {
+      decoded = actual;
+    }
+    if (decoded !== expected) {
+      enWrong.push(`${key}=${decoded}(期望 ${expected})`);
+    }
+  }
+  if (enWrong.length > 0) {
+    throw new Error(
+      `en 默认词典字体分类按钮提示未就绪（${enWrong.join(", ")}）`,
+    );
+  }
+  return { missing, fontCategoryResidual, enFontCategoryOk: enWrong.length === 0 };
 }
 
 /** 收集 `X={...}` 顶层对象字面量（X 为单标识符）。 */
@@ -1098,6 +1251,7 @@ export function applyPatches({ write = true } = {}) {
     ibrWorkerRewrites: 0,
     boundTextReflowRewrites: 0,
     zhLocalePatched: false,
+    enFontCategoryPatched: false,
     fontFamilies: null,
     changedFiles: [],
   };
@@ -1193,7 +1347,8 @@ export function applyPatches({ write = true } = {}) {
   // 字体族：小赖字体可选 + 本地字体注册通路（excalidraw-editor-3 1.9）。
   report.fontFamilies = patchFontFamilies({ write });
 
-  // zh-CN 语言包补齐（excalidraw-editor-3 1.3）。
+  // 字体分类按钮提示：en 默认词典（Uy 静态求值回落）+ zh-CN locale（异步加载）。
+  report.enFontCategoryPatched = patchEnFontCategoryLabels({ write });
   report.zhLocalePatched = patchZhLocale({ write });
 
   // 改写落盘后清掉 Vite 预打包缓存：dev 预打包若在补丁前生成，会继续提供未
@@ -1311,8 +1466,9 @@ export function assertPatched() {
     fail(`blob: worker 引用数 ${blobWorkerRefs} < 3（pica 1 + ibr 2）`);
   }
 
-  // zh-CN 语言包：缺失键必须为 0（excalidraw-editor-3 1.3）。
-  assertZhLocale();
+  // zh-CN 语言包：缺失键必须为 0（excalidraw-editor-3 1.3）；
+  // 字体分类按钮提示中文、英文残留 = 0（excalidraw-editor-4 1.4）。
+  const zhLocale = assertZhLocale();
 
   return {
     version,
@@ -1326,6 +1482,9 @@ export function assertPatched() {
     xiaolaiMetaLocal,
     liberationMetaLocal,
     boundTextReflowResidual: 0,
+    zhLocaleMissing: zhLocale.missing,
+    fontCategoryResidual: zhLocale.fontCategoryResidual,
+    enFontCategoryOk: zhLocale.enFontCategoryOk,
   };
 }
 
@@ -1341,7 +1500,8 @@ export function main(argv = process.argv.slice(2)) {
         `eval 残留 ${report.residualEvalFiles} / data-worker 残留 ${report.dataWorkerResidual} / ` +
         `blob-worker ${report.blobWorkerRefs} / Xiaolai metadata 官方 ${report.xiaolaiMetaOfficial} / ` +
         `Liberation local:!0 ${report.liberationMetaLocal} / ` +
-        `bound-text reflow 残留 ${report.boundTextReflowResidual} / zh-CN 缺失键 0 / ` +
+        `bound-text reflow 残留 ${report.boundTextReflowResidual} / zh-CN 缺失键 ${report.zhLocaleMissing} / ` +
+        `字体分类按钮中文提示就绪（zh-CN 英文残留 ${report.fontCategoryResidual} + en 词典 ${report.enFontCategoryOk ? "就绪" : "未就绪"}） / ` +
       `本地字体桥就绪 + 选择器中文优先排序就绪 + 场景字族 CJK 分组就绪`,
     );
     return report;
@@ -1358,7 +1518,8 @@ export function main(argv = process.argv.slice(2)) {
       `${report.fontFamilies.bo}/${report.fontFamilies.b7}/${report.fontFamilies.localBridge}/` +
       `${report.fontFamilies.pickerItem}/${report.fontFamilies.pickerSort}/` +
       `${report.fontFamilies.pickerSceneCjk} / ` +
-      `zh-CN 语言包 ${report.zhLocalePatched ? "已补齐" : "已就绪"}；` +
+      `zh-CN 语言包 ${report.zhLocalePatched ? "已补齐" : "已就绪"} / ` +
+      `en 词典字体分类 ${report.enFontCategoryPatched ? "已纠正" : "已就绪"}；` +
       `改写文件 ${report.changedFiles.length} 个`,
   );
   assertPatched();
