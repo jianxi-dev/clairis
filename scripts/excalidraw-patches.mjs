@@ -316,6 +316,24 @@ const PICKER_SORT_OLD =
 const PICKER_SORT_NEW =
   '.sort((k,R)=>{const a=k.text.toLowerCase(),b=R.text.toLowerCase(),ak=/[\\u2e80-\\u9fff\\uac00-\\ud7af\\uf900-\\ufaff]/.test(a),bk=/[\\u2e80-\\u9fff\\uac00-\\ud7af\\uf900-\\ufaff]/.test(b);if(ak!==bk)return ak?-1:1;if(a>b)return 1;if(a<b)return-1;const av=k.value,bv=R.value;return av>bv?1:av<bv?-1:0})';
 
+// 场景字族分组（excalidraw-editor-4 1.2 / A-2.1 补强）：官方把「本场景在用字族」
+// 固定钉在第一组（sceneFonts），再按字典序排 availableFonts。当场景用默认
+// Excalifont（fontFamily 5）时，Excalifont 是拉丁字族却被钉进 scene 组，排在
+// 所有中文字族之前，违反「全部中文条目索引 < 全部英文条目索引」。
+// 修法：scene 组只保留「在用且显示名含 CJK」的字族；拉丁在用字族（Excalifont /
+// Nunito / Comic Shanns…）落回 available 组，按同一 CJK-first 比较器排到中文之后。
+// `f`/`b` 是过滤前分组，`w`/`S` 是搜索过滤后分组，两处同口径。
+const PICKER_SCENE_CJK = "[\\u2e80-\\u9fff\\uac00-\\ud7af\\uf900-\\ufaff]";
+const PICKER_F_OLD = "f=Ar(()=>u.filter(k=>h.has(k.value)),[u,h])";
+const PICKER_F_NEW = `f=Ar(()=>u.filter(k=>h.has(k.value)&&/${PICKER_SCENE_CJK}/.test(k.text)),[u,h])`;
+const PICKER_B_OLD =
+  "b=Ar(()=>u.filter(k=>!h.has(k.value)&&(c||!k.deprecated)),[u,h,c])";
+const PICKER_B_NEW = `b=Ar(()=>u.filter(k=>(!h.has(k.value)||!/${PICKER_SCENE_CJK}/.test(k.text))&&(c||!k.deprecated)),[u,h,c])`;
+const PICKER_W_OLD = "w=Ar(()=>x.filter(k=>h.has(k.value)),[x,h])";
+const PICKER_W_NEW = `w=Ar(()=>x.filter(k=>h.has(k.value)&&/${PICKER_SCENE_CJK}/.test(k.text)),[x,h])`;
+const PICKER_S_OLD = "S=Ar(()=>x.filter(k=>!h.has(k.value)),[x,h])";
+const PICKER_S_NEW = `S=Ar(()=>x.filter(k=>!h.has(k.value)||!/${PICKER_SCENE_CJK}/.test(k.text)),[x,h])`;
+
 // index.js：暴露 `registerLocalFont` 模块导出（宿主 `registerSystemFontFamilies`
 // 调用）。官方字体注册表类（`br` / `Qf` / `Nn` / `ne`）未导出，故在 index.js
 // 包一层模块级导出，委托给 `br.registerLocalFont`。
@@ -337,6 +355,7 @@ export function patchFontFamilies({ write = true } = {}) {
     localBridge: 0,
     pickerItem: 0,
     pickerSort: 0,
+    pickerSceneCjk: 0,
     changedFiles: [],
   };
   for (const p of exFiles) {
@@ -392,6 +411,18 @@ export function patchFontFamilies({ write = true } = {}) {
       code = code.replace(PICKER_SORT_OLD, PICKER_SORT_NEW);
       report.pickerSort += 1;
     }
+    // 场景字族分组：拉丁在用字族不再钉在 scene 组（A-2.1）。四处同口径替换。
+    for (const [oldStr, newStr] of [
+      [PICKER_F_OLD, PICKER_F_NEW],
+      [PICKER_B_OLD, PICKER_B_NEW],
+      [PICKER_W_OLD, PICKER_W_NEW],
+      [PICKER_S_OLD, PICKER_S_NEW],
+    ]) {
+      if (code.includes(oldStr)) {
+        code = code.replace(oldStr, newStr);
+        report.pickerSceneCjk += 1;
+      }
+    }
     if (code.includes(INDEX_BRIDGE_ANCHOR) && !code.includes("__biaoyueRegisterLocalFont")) {
       code = code.replace(INDEX_BRIDGE_ANCHOR, INDEX_BRIDGE);
       report.indexBridge = (report.indexBridge ?? 0) + 1;
@@ -438,6 +469,18 @@ export function assertFontFamilies() {
     : "";
   const pickerPatched = indexCode.includes(PICKER_ITEM_NEW);
   const pickerSortPatched = indexCode.includes(PICKER_SORT_NEW);
+  const pickerSceneCjkPatched = [
+    PICKER_F_NEW,
+    PICKER_B_NEW,
+    PICKER_W_NEW,
+    PICKER_S_NEW,
+  ].every((s) => indexCode.includes(s));
+  const pickerSceneCjkResidual = [
+    PICKER_F_OLD,
+    PICKER_B_OLD,
+    PICKER_W_OLD,
+    PICKER_S_OLD,
+  ].reduce((n, s) => n + (indexCode.includes(s) ? 1 : 0), 0);
   const indexBridge =
     indexCode.includes("__biaoyueRegisterLocalFont") &&
     indexCode.includes(" as registerLocalFont");
@@ -460,6 +503,11 @@ export function assertFontFamilies() {
   if (!pickerSortPatched) {
     throw new Error(`字体选择器中文优先排序补丁未命中（index.js）`);
   }
+  if (pickerSceneCjkResidual !== 0 || !pickerSceneCjkPatched) {
+    throw new Error(
+      `字体选择器场景字族 CJK 分组补丁未就绪（残留 ${pickerSceneCjkResidual} / 命中 ${pickerSceneCjkPatched}）`,
+    );
+  }
   if (!indexBridge) {
     throw new Error(`本地字体注册导出未注入（index.js registerLocalFont）`);
   }
@@ -471,6 +519,8 @@ export function assertFontFamilies() {
     bridge,
     pickerPatched,
     pickerSortPatched,
+    pickerSceneCjkPatched,
+    pickerSceneCjkResidual,
     indexBridge,
   };
 }
@@ -1199,7 +1249,7 @@ export function main(argv = process.argv.slice(2)) {
         `eval 残留 ${report.residualEvalFiles} / data-worker 残留 ${report.dataWorkerResidual} / ` +
         `blob-worker ${report.blobWorkerRefs} / 跳过字族 local:!0 ${report.xiaolaiMetaLocal}+${report.liberationMetaLocal} / ` +
         `bound-text reflow 残留 ${report.boundTextReflowResidual} / zh-CN 缺失键 0 / ` +
-      `Xiaolai 可选 + 本地字体桥就绪 + 选择器中文优先排序就绪`,
+      `Xiaolai 可选 + 本地字体桥就绪 + 选择器中文优先排序就绪 + 场景字族 CJK 分组就绪`,
     );
     return report;
   }
@@ -1212,7 +1262,8 @@ export function main(argv = process.argv.slice(2)) {
       `bound-text reflow ${report.boundTextReflowRewrites} / ` +
       `字体族 ${report.fontFamilies.xiaolaiSelectable}/${report.fontFamilies.ea}/` +
       `${report.fontFamilies.bo}/${report.fontFamilies.b7}/${report.fontFamilies.localBridge}/` +
-      `${report.fontFamilies.pickerItem}/${report.fontFamilies.pickerSort} / ` +
+      `${report.fontFamilies.pickerItem}/${report.fontFamilies.pickerSort}/` +
+      `${report.fontFamilies.pickerSceneCjk} / ` +
       `zh-CN 语言包 ${report.zhLocalePatched ? "已补齐" : "已就绪"}；` +
       `改写文件 ${report.changedFiles.length} 个`,
   );

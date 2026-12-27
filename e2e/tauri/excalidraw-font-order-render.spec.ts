@@ -31,6 +31,41 @@ const SYSTEM_FONTS = `
 /** 苹方-简的稳定 id（族名字典序第 3 个，2000 起）。 */
 const PINGFANG_ID = 2002;
 
+/** 默认 Excalifont 场景（fontFamily 5）：QG-5 探针发现官方把在用拉丁字族钉在
+ *  scene 组最前，破坏「中文全在英文前」。此场景专测该回归。 */
+const SCENE_EXCALIFONT = `
+  window.__biaoyue_excalidraw_scene__ = {
+    elements: [
+      { id: "text-1", kind: "text", x: 80, y: 80, width: 200, height: 30,
+        angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent",
+        text: "你好，标月", fontSize: 24, fontFamily: "5", points: [] }
+    ],
+    diagnostics: []
+  };
+`;
+
+/** 编辑态源码：文本用默认 Excalifont（fontFamily 5）。 */
+const EDIT_SOURCE_EXCALIFONT = `
+  window.__biaoyue_excalidraw_source__ = JSON.stringify({
+    type: "excalidraw",
+    version: 2,
+    source: "biaoyue",
+    elements: [
+      { id: "text-1", type: "text", x: 80, y: 80, width: 200, height: 30,
+        angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent",
+        fillStyle: "solid", strokeWidth: 2, strokeStyle: "solid", roughness: 1,
+        opacity: 100, seed: 1, roundness: null, isDeleted: false,
+        boundElements: null, updated: 1, link: null, locked: false,
+        groupIds: [], frameId: null, index: null, version: 1, versionNonce: 1,
+        fontSize: 24, fontFamily: 5, text: "你好，标月",
+        textAlign: "left", verticalAlign: "top", containerId: null,
+        originalText: "你好，标月", autoResize: true, lineHeight: 1.25 }
+    ],
+    appState: { viewBackgroundColor: "#ffffff" },
+    files: {}
+  });
+`;
+
 /** 只读预览场景：一个中文字文本，fontFamily 为本地中文字体族名（编辑态源码同族）。 */
 const SCENE = `
   window.__biaoyue_excalidraw_scene__ = {
@@ -146,6 +181,72 @@ function isCjk(text: string): boolean {
   return /[⺠-鿿가-힯豈-﫿]/.test(text);
 }
 
+/** 打开字体选择器并断言「全部中文条目索引 < 全部英文条目索引」。 */
+async function expectCjkBeforeLatin(page: Page) {
+  await openFontPicker(page);
+  const items = await page
+    .locator(".dropdown-menu.fonts .dropdown-menu-item")
+    .allTextContents();
+  expect(items.length).toBeGreaterThan(0);
+  const cjkIndexes: number[] = [];
+  const latinIndexes: number[] = [];
+  items.forEach((text, index) => {
+    if (isCjk(text)) cjkIndexes.push(index);
+    else latinIndexes.push(index);
+  });
+  expect(cjkIndexes.length).toBeGreaterThan(0);
+  expect(latinIndexes.length).toBeGreaterThan(0);
+  expect(Math.max(...cjkIndexes)).toBeLessThan(Math.min(...latinIndexes));
+  return items;
+}
+
+test("默认 Excalifont 场景：选择器全部中文条目仍排在英文之前（含 Excalifont）", async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({ content: SYSTEM_FONTS });
+  await page.addInitScript({ content: SCENE_EXCALIFONT });
+  await page.addInitScript({ content: EDIT_SOURCE_EXCALIFONT });
+  await page.addInitScript({ content: FONT_PROBE });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  await openFile(page, "/Users/test/fonts-excalifont.excalidraw");
+  await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
+    timeout: 15000,
+  });
+
+  await enterEdit(page);
+  await selectTextElement(page);
+  const items = await expectCjkBeforeLatin(page);
+
+  // Excalifont 是场景在用拉丁字族，必须落在中文之后的 available 组（无独立 scene 组）。
+  const excalifontIndex = items.findIndex((t) => t.includes("Excalifont"));
+  expect(excalifontIndex).toBeGreaterThanOrEqual(0);
+  expect(isCjk(items[excalifontIndex])).toBe(false);
+  expect(Math.max(...items.map((t, i) => (isCjk(t) ? i : -1)))).toBeLessThan(
+    excalifontIndex,
+  );
+
+  // 渲染不崩：画布仍按 Excalifont 出字。
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  const fonts = await page.evaluate(
+    () =>
+      (
+        window as unknown as { __biaoyue_font_probe__?: string[] }
+      ).__biaoyue_font_probe__ ?? [],
+  );
+  expect(fonts.some((font) => font.includes("Excalifont"))).toBe(true);
+  expect(consoleErrors).toEqual([]);
+});
+
 test("字体选择器中文名优先；本地中文字体真实渲染并保存回显；零远程", async ({
   page,
 }) => {
@@ -183,24 +284,9 @@ test("字体选择器中文名优先；本地中文字体真实渲染并保存�
 
   await enterEdit(page);
   await selectTextElement(page);
-  await openFontPicker(page);
 
   // A-2.1：中文 / 本地化名条目全部排在英文字族之前。
-  const items = await page
-    .locator(".dropdown-menu.fonts .dropdown-menu-item")
-    .allTextContents();
-  expect(items.length).toBeGreaterThan(0);
-  const cjkIndexes: number[] = [];
-  const latinIndexes: number[] = [];
-  items.forEach((text, index) => {
-    if (isCjk(text)) cjkIndexes.push(index);
-    else latinIndexes.push(index);
-  });
-  expect(cjkIndexes.length).toBeGreaterThan(0);
-  expect(latinIndexes.length).toBeGreaterThan(0);
-  const lastCjk = Math.max(...cjkIndexes);
-  const firstLatin = Math.min(...latinIndexes);
-  expect(lastCjk).toBeLessThan(firstLatin);
+  await expectCjkBeforeLatin(page);
 
   // 选中「苹方-简」→ 画布 font 串含该中文族名。
   const before = await page.evaluate(
