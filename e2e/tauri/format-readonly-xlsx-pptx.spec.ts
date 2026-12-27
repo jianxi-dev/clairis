@@ -266,11 +266,24 @@ test("结构化 pptx 幻灯片：形状文本 / 表格 / 图片、翻页与缩�
     window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
   });
   await expect(page.getByTestId("viewer-zoom-value")).toHaveText("110%");
-  // 缩放走布局宽度：inner 宽度 110%，滚动容器不再挂 CSS zoom。
-  await expect(page.getByTestId("pptx-slides-inner")).toHaveAttribute(
-    "style",
-    /width:\s*110%/,
-  );
+  // 缩放走布局宽度：inner 宽度 = min(960px,100%) × 1.1，滚动容器不再挂 CSS zoom。
+  const canvasWidth = () =>
+    page
+      .locator('[data-slide-index="0"] .pptx-slide-canvas')
+      .evaluate((el) => el.getBoundingClientRect().width);
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("preview-scale", { detail: 0 }));
+  });
+  await expect(page.getByTestId("viewer-zoom-value")).toHaveText("100%");
+  await page.waitForTimeout(200);
+  const resetWidth = await canvasWidth();
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+  });
+  await expect(page.getByTestId("viewer-zoom-value")).toHaveText("110%");
+  await page.waitForTimeout(200);
+  const zoomedWidth = await canvasWidth();
+  expect(zoomedWidth / resetWidth).toBeCloseTo(1.1, 2);
   expect(
     await page
       .locator(".pptx-slides")
