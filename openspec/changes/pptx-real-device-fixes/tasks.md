@@ -296,3 +296,9 @@
 - [x] 26.2 缩略图联动：`.is-active`/`aria-current` 同步；`thumbRailRef`+`thumbRefs` effect 仅当选中缩略图不可见时调整 rail.scrollTop（nearest、已可见不跳），不滚外层；缩略图点击仍 goToSlide 滚正文；缩略图样式不变（A-23.2）
 - [x] 26.3 选中视觉：`.pptx-slide-active{outline:none}`；阴影仅落 `.pptx-slide-active .pptx-slide-canvas`（`app-text 14%` 6px/20px + `app-accent 28%` 8px/28px，160ms）；页码不参与；未选中画布保持基础阴影（A-23.3；decisions.md 追加「修订 2」）
 - [x] 26.4 测试与验证：PptxViewer 单测（正文点击不滚/缩略图滚正文/媒体点击/文本回退/rail 已可见不跳）78 passed；e2e round4 新增 4 条（点击选中+缩略图同步、阴影计算值、rail 自动滚动及不跳、缩略图点击滚正文）共 8/8；刻解析测（toolbar 第 2 / 3 页、body scroll 0→0、section outline none、canvas 双层阴影、number 无样式、thumb scrollTop=611）；截图 /tmp/shots6/selection.png；vitest 311 files / 4256 passed；tsc 0 / eslint 0 error
+
+## 27. 2026-12-27 复测补充：triangle adj 顶点方向 + 缩略图页码居左
+
+- [x] 27.1 `pptxGeom.ts` `triangle` 按 `adj` 算顶点 X（`w*clamp(adj,0,100000)/100000`，缺省 50000 保持原 TRI_UP 字节一致；`isoscelestriangle`/`flowchartextract` 仍固定等腰）；pptxGeom 单测 +5（33 passed）：页 10 四个 adj=100000 三角与 WPS 方向/位置一致（截图 /tmp/shots7/kb10.png）（A-24.1）
+- [x] 27.2 缩略图页码居左：`PptxViewer.tsx` index span 移到 canvas 之前；CSS index `text-align:center; padding-top:0.1rem`；选中样式不变（截图 /tmp/shots7/thumbs.png；PptxViewer 78 passed；e2e round4 8/8）（A-24.2；decisions.md 追加修订行）
+- [x] 27.3 文档：anchors R-24 / design D20补+D27 / decisions.md / requirements 记录；conformance generate|lock|verify

@@ -290,7 +290,10 @@ export function presetGeometrySvgPath(
       return ellipse(w, h);
 
     // ── 三角形族 ───────────────────────────────────────────────
-    case "triangle":
+    case "triangle": {
+      const apexX = (w * clampAdj(adj(adjust, "adj", 50000), 0, 100000)) / 100000;
+      return `M ${P(apexX / w, 0, w, h)} L ${P(1, 1, w, h)} L ${P(0, 1, w, h)} Z`;
+    }
     case "isoscelestriangle":
     case "flowchartextract":
       return TRI_UP;

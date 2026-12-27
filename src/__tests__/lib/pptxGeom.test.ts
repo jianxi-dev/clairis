@@ -329,4 +329,38 @@ describe("presetGeometrySvgPath adjust（OOXML avLst 引导值）", () => {
       );
     }
   });
+
+  it("triangle 缺省 adj 为等腰（顶点 0.5w,0）", () => {
+    const d = presetGeometrySvgPath("triangle", 280, 280)!;
+    expect(d).toBe("M 140.00 0.00 L 280.00 280.00 L 0.00 280.00 Z");
+  });
+
+  it("triangle adj=100000 顶点在右上（直角三角形，同 WPS）", () => {
+    const d = presetGeometrySvgPath("triangle", 280, 280, { adj: 100000 })!;
+    expect(d).toContain("M 280.00 0.00");
+    expect(d).toContain("L 280.00 280.00");
+    expect(d).toContain("L 0.00 280.00");
+    expect(d).not.toContain("140.00 0.00");
+  });
+
+  it("triangle adj=25000 顶点 x=70", () => {
+    const d = presetGeometrySvgPath("triangle", 280, 280, { adj: 25000 })!;
+    expect(d).toContain("M 70.00 0.00");
+  });
+
+  it("triangle adj 越界钳制到 [0,100000]", () => {
+    expect(presetGeometrySvgPath("triangle", 280, 280, { adj: 200000 })).toBe(
+      presetGeometrySvgPath("triangle", 280, 280, { adj: 100000 }),
+    );
+    const neg = presetGeometrySvgPath("triangle", 280, 280, { adj: -5000 })!;
+    expect(neg).toContain("M 0.00 0.00");
+  });
+
+  it("isoscelestriangle / flowchartextract 不受 adj 影响", () => {
+    for (const token of ["isoscelestriangle", "flowchartextract"]) {
+      expect(presetGeometrySvgPath(token, 280, 280, { adj: 100000 })).toBe(
+        "M 140.00 0.00 L 280.00 280.00 L 0.00 280.00 Z",
+      );
+    }
+  });
 });

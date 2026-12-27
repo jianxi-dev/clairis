@@ -726,6 +726,26 @@
           "source": "实测:既有单测/ e2e 全绿；决策:D26"
         }
       ]
+    },
+    {
+      "id": "R-24",
+      "text": "pptx 三角 adj 顶点位置 + 缩略图页码居左",
+      "anchors": [
+        {
+          "id": "A-24.1",
+          "claim": "triangle 顶点按 adj 偏移",
+          "kind": "exact",
+          "assert": "`presetGeometrySvgPath(\"triangle\", w, h, {adj})` SHALL 输出顶点 `(w*clamp(adj,0,100000)/100000, 0)` + `(w,h)` + `(0,h)`；缺省 50000 输出与旧等腰 `TRI_UP` 完全一致；`adj=100000` 为顶点在右上角的直角三角（页 10 核高基/去IOE/芯片半导体/全面信创均 adj=100000，与 WPS 方向/位置一致）；`isoscelestriangle`/`flowchartextract` 不受 adj 影响",
+          "source": "实测:模型 slide10 4 个 triangle adj=100000；截图 /tmp/shots7/kb10.png 与 WPS 对照；单测 pptxGeom 33 passed；决策:D20 补"
+        },
+        {
+          "id": "A-24.2",
+          "claim": "缩略图页码居左",
+          "kind": "exact",
+          "assert": "缩略图按钮内 `.pptx-thumbnail-index` SHALL 渲染在 `.pptx-thumbnail-canvas` 之前（flex 行，页码在图左侧顶左对齐，text-align center，padding-top .1rem）；`.pptx-thumbnail.is-active` 边框/底色与激活页码 accent 规则保持不变",
+          "source": "实测:截图 /tmp/shots7/thumbs.png（1..6 页码均在缩略图左侧）；PptxViewer 78 单测 + e2e round4 8/8；决策:D27"
+        }
+      ]
     }
   ]
 }

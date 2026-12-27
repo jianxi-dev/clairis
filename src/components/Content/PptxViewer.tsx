@@ -3091,6 +3091,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                       else thumbRefs.current.delete(i);
                     }}
                   >
+                    <span className="pptx-thumbnail-index">{i + 1}</span>
                     <span className="pptx-thumbnail-canvas">
                       {hasStructuredSlide(s) ? (
                         <SlideCanvas
@@ -3104,7 +3105,6 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                         </span>
                       )}
                     </span>
-                    <span className="pptx-thumbnail-index">{i + 1}</span>
                   </button>
                 ))}
               </aside>

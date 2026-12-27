@@ -1643,7 +1643,8 @@
 .pptx-thumbnail-index {
   flex: 0 0 auto;
   min-width: 1.1em;
-  padding-top: 0.1em;
+  text-align: center;
+  padding-top: 0.1rem;
   color: var(--viewer-ink-3);
   font-size: 0.72em;
   font-variant-numeric: tabular-nums;
