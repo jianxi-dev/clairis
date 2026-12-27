@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
 import { log } from "../../utils/log";
-import { loadExcalidraw } from "./excalidrawInitialData";
+import {
+  loadExcalidraw,
+  registerSystemFontFamilies,
+} from "./excalidrawInitialData";
 import { preferredExcalidrawLang } from "../../lib/excalidrawLocale";
 import {
   resolveCanvasBackgroundColor,
@@ -98,6 +102,7 @@ export default function ExcalidrawReadonlyView({
     loadExcalidraw()
       .then(({ Excalidraw }) => {
         if (cancelled) return;
+        registerSystemFontFamilies(invoke).catch(() => {});
         const root = createRoot(host);
         rootRef.current = root;
         root.render(
