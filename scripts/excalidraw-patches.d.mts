@@ -12,6 +12,7 @@ export interface PatchReport {
   picaWorkerRewrites: number;
   ibrWorkerRewrites: number;
   boundTextReflowRewrites: number;
+  boundTextAnchorRewrites: number;
   zhLocalePatched: boolean;
   enFontCategoryPatched: boolean;
   changedFiles: string[];
@@ -27,6 +28,7 @@ export interface AssertReport {
   xiaolaiMetaLocal: number;
   liberationMetaLocal: number;
   boundTextReflowResidual: number;
+  boundTextAnchorResidual: number;
   zhLocaleMissing: number;
   fontCategoryResidual: number;
   enFontCategoryOk: boolean;
@@ -46,4 +48,8 @@ export function patchBoundTextReflow(options?: { write?: boolean }): {
   rewrites: number;
 };
 export function assertBoundTextReflow(): { residual: number };
+export function patchBoundTextAnchor(options?: { write?: boolean }): {
+  rewrites: number;
+};
+export function assertBoundTextAnchor(): { residual: number };
 export function main(argv?: string[]): PatchReport | AssertReport;
