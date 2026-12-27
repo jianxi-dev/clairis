@@ -5,6 +5,7 @@ import { log } from "../../utils/log";
 import { useEditorStore } from "../../stores/editorStore";
 import { useStore } from "../../stores/index";
 import { isExcalidrawMarkdownContent } from "../../lib/excalidrawContent";
+import { ignoreStoredViewport } from "./excalidrawInitialData";
 import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
 import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
 import ExcalidrawReadonlyView from "./ExcalidrawReadonlyView";
@@ -231,7 +232,8 @@ export default function ExcalidrawViewer({
       const parsed = JSON.parse(source.content) as Record<string, unknown>;
       const mod = await import("./ExcalidrawEditor");
       setEditSource({
-        initialData: parsed,
+        // 1.2 / D2：进入编辑忽略文件自带视口，按内容适配居中。
+        initialData: ignoreStoredViewport(parsed),
         baseSha256: source.baseSha256,
         format: source.format,
       });
