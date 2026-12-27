@@ -144,7 +144,9 @@ export default function ExcalidrawReadonlyView({
                 canvasActions: {
                   loadScene: false,
                   saveToActiveFile: false,
-                  export: { saveFileToDisk: false },
+                  // `false` 隐藏官方「保存到...」菜单项（否则渲染空弹窗）；
+                  // 与编辑态 ExcalidrawEditor 一致，只读预览无保存入口。
+                  export: false,
                   changeViewBackgroundColor: false,
                 },
               } as never
