@@ -1340,3 +1340,127 @@ test("捏合双派发去重：gesture 结束后的尾部 ctrl+wheel 不叠加缩
   expect(await scalePercent(page)).toBeGreaterThan(150);
   await page.screenshot({ path: path.join(ART, "17-gesture-wheel-dedupe.png") });
 });
+
+// #3290：fits 态锚点夹取滑动——旧 computePinchTarget 把 fits 可视 left 夹回
+// [16, 16+(contentW−newW)]，newW≈contentW 时区间塌缩，指针锚点被钉边（真机
+// 复算误差 wheel +142.8px / pinch +187.6px，缩放途中画面随锚点滑动 = 左右小晃
+// + 位置位移）。判据：全屏 fits 余量充足时，从 100% 捏合到「接近满宽仍 fits」
+// 再进溢出，预览中与提交后指针下内容点都留在指针处（±2px；旧实现 X 偏 ~190px）。
+test("fits 近满宽捏合不夹取：预览与提交指针内容点都留在原位（#3290）", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await boot(page);
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("preview=1") || url.includes("preview.png")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_PREVIEW),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: pngBody(PNG_FULL),
+    });
+  });
+
+  await openImage(page, "long-1.png");
+  await expect(page.getByTestId("image-view-scale")).toBeVisible();
+  await page.getByTestId("image-view-fullscreen").click();
+  await page.waitForTimeout(200);
+  await page.getByTestId("image-preview-lowres").waitFor({ state: "visible" });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const p = document.querySelector(
+          '[data-testid="image-preview-lowres"]',
+        ) as HTMLImageElement | null;
+        return !!p && p.complete && p.naturalWidth > 0;
+      }),
+    )
+    .toBe(true);
+  await page.waitForTimeout(200);
+  expect(await scalePercent(page)).toBeCloseTo(100, 0);
+
+  const geo = await page.evaluate(() => {
+    const stage = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    const content = document.querySelector(
+      '[data-testid="image-preview-content"]',
+    ) as HTMLElement;
+    const sr = stage.getBoundingClientRect();
+    const cr = content.getBoundingClientRect();
+    const contentW = stage.clientWidth - 32;
+    const baseW = cr.width;
+    // s1：newW = contentW − 8（fits 但离满宽仅 8px，旧夹取区间塌缩到 [16,24]）；
+    // s2：再放大到溢出。
+    const s1 = (contentW - 8) / baseW;
+    const s2 = s1 + 0.3;
+    const px = Math.round(cr.left + cr.width * 0.1);
+    const py = Math.round(sr.top + stage.clientHeight * 0.35);
+    return {
+      px,
+      py,
+      s1,
+      s2,
+      fx: (px - cr.left) / cr.width,
+      fy: (py - cr.top) / cr.height,
+    };
+  });
+
+  const fire = async (type: string, scale?: number): Promise<void> => {
+    await page.evaluate(
+      ({ t, s, x, y }) => {
+        const img = document.querySelector(
+          '[data-testid="image-preview-img"]',
+        ) as HTMLElement;
+        const e = new Event(t, { bubbles: false });
+        Object.assign(e, { clientX: x, clientY: y, scale: s });
+        img.dispatchEvent(e);
+      },
+      { t: type, s: scale, x: geo.px, y: geo.py },
+    );
+    await page.evaluate(
+      () => new Promise((r) => requestAnimationFrame(() => r(null))),
+    );
+  };
+
+  const drift = async (): Promise<{ dx: number; dy: number }> => {
+    const r = await contentVisualRect(page);
+    return {
+      dx: r.x + geo.fx * r.w - geo.px,
+      dy: r.y + geo.fy * r.h - geo.py,
+    };
+  };
+
+  await fire("gesturestart", 1);
+  await fire("gesturechange", geo.s1);
+  const d1 = await drift();
+  expect(Math.abs(d1.dx)).toBeLessThan(2);
+  expect(Math.abs(d1.dy)).toBeLessThan(2);
+
+  await fire("gesturechange", geo.s2);
+  const d2 = await drift();
+  expect(Math.abs(d2.dx)).toBeLessThan(2);
+  expect(Math.abs(d2.dy)).toBeLessThan(2);
+
+  await fire("gestureend", geo.s2);
+  await page.waitForTimeout(200);
+  const d3 = await drift();
+  expect(Math.abs(d3.dx)).toBeLessThan(2);
+  expect(Math.abs(d3.dy)).toBeLessThan(2);
+  // 锚点把图推出盒外后仍可达：slack 扩出滚动区（被推出部分可经拖拽/滚动找回）。
+  const reach = await page.evaluate(() => {
+    const stage = document.querySelector(
+      '[data-testid="image-preview-scroll"]',
+    ) as HTMLElement;
+    return stage.scrollWidth - stage.clientWidth;
+  });
+  expect(reach).toBeGreaterThan(50);
+  await page.screenshot({ path: path.join(ART, "18-fits-anchor-free.png") });
+});

@@ -1352,6 +1352,15 @@ function rotatedSize(
     : { width: height, height: width };
 }
 
+interface ScrollSlack {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+const ZERO_SLACK: ScrollSlack = { left: 0, top: 0, right: 0, bottom: 0 };
+
 interface PinchTarget {
   newW: number;
   newH: number;
@@ -1359,6 +1368,7 @@ interface PinchTarget {
   top: number;
   scrollLeft: number;
   scrollTop: number;
+  slack: ScrollSlack;
   r: number;
   tx: number;
   ty: number;
@@ -1412,35 +1422,40 @@ function computePinchTarget(
     ay === undefined ? clientH / 2 : ay + 16,
     clientH,
   );
-  // #3271（再落 #3268）：fits（图不溢出内容盒）时旧实现恒居中，忽略指针锚点——
-  // 宽窗格 100% 下图片本就居中，从 100% 放大绕视口中心生长，指针下的内容点会
-  // 左/右漂（真机 /tmp/biaoyue-zoom.log 实测 X −56..+5px、Y −115..+0.5px）。
-  // 有锚点时改为按指针锚定（clamp 进内容盒，图始终留在 padding 内）；无锚点
-  // （按钮/⌘± 缩放走 applyScale，不经此函数）保持居中。锚点在视口中心且图居中
-  // 时 fx=0.5 → 与居中完全等价，既有中心锚点用例不受影响。
-  const anchoredLeft = anchorX - fx * newW;
-  const left =
-    newW <= contentW
-      ? ax === undefined
-        ? 16 + (contentW - newW) / 2
-        : Math.min(16 + (contentW - newW), Math.max(16, anchoredLeft))
-      : 16;
-  const anchoredTop = anchorY - fy * newH;
-  const top =
-    newH <= contentH
-      ? ay === undefined
-        ? 16 + (contentH - newH) / 2
-        : Math.min(16 + (contentH - newH), Math.max(16, anchoredTop))
-      : 16;
-  const maxLeft = Math.max(0, newW + 32 - clientW);
-  const maxTop = Math.max(0, newH + 32 - clientH);
-  const scrollLeft =
-    newW <= contentW ? 0 : clampScroll(left + fx * newW - anchorX, maxLeft);
-  const scrollTop =
-    newH <= contentH ? 0 : clampScroll(top + fy * newH - anchorY, maxTop);
+  // #3290：锚点夹取滑动修复——旧实现把 fits 可视 left/top 夹回内容盒
+  // `[16, 16+(contentW−newW)]`，newW≈contentW 时区间塌缩 → 指针锚点被钉边，
+  // 真机复算误差高达 wheel +142.8px / pinch +187.6px（缩放途中画面随锚点滑动，
+  // commit 后新会话重取 fx 才归零 → "左右小晃 + 位置位移"；Y 同理至 −48.7px）。
+  // 改为「锚点要求 + 动态滚动余量（slack）」：可视位 `visLeft = anchorX − clamp01(fx)·newW`
+  // 不夹取；超出默认滚动范围的部分由内层 flex 的 padding（slack）扩出滚动区来达成，
+  // 使跨 fits/overflow 的每一帧都精确满足锚点、且被推出盒外的部分仍可拖回查看：
+  //   base0 = 16 + max(0,(contentW−newW)/2)（无 slack 时布局位）
+  //   overflow = max(0, newW − contentW)
+  //   slackLeft = max(0, visLeft − base0)；slackRight = max(0, base0 − overflow − visLeft)
+  //   scrollLeft = base0 + slackLeft − visLeft（∈ [0, overflow+slackLeft+slackRight]）
+  // 中心锚点（fx=0.5 且图居中）时 slack=0、scroll 与旧公式逐式等价；预览期不改
+  // 布局/滚动，tx/ty 直接落目标视觉位（不扣 scrollLeft）。
+  const fx01 = Math.min(1, Math.max(0, fx));
+  const fy01 = Math.min(1, Math.max(0, fy));
+  const visLeft = anchorX - fx01 * newW;
+  const visTop = anchorY - fy01 * newH;
+  const baseLeft = 16 + Math.max(0, (contentW - newW) / 2);
+  const baseTop = 16 + Math.max(0, (contentH - newH) / 2);
+  const overflowX = Math.max(0, newW - contentW);
+  const overflowY = Math.max(0, newH - contentH);
+  const slack: ScrollSlack = {
+    left: Math.max(0, visLeft - baseLeft),
+    top: Math.max(0, visTop - baseTop),
+    right: Math.max(0, baseLeft - overflowX - visLeft),
+    bottom: Math.max(0, baseTop - overflowY - visTop),
+  };
+  const scrollLeft = baseLeft + slack.left - visLeft;
+  const scrollTop = baseTop + slack.top - visTop;
+  const left = visLeft;
+  const top = visTop;
   const r = imgW > 0 ? newW / imgW : 1;
-  const tx = left - scrollLeft - layoutLeft + scrollLeftAtStart;
-  const ty = top - scrollTop - layoutTop + scrollTopAtStart;
+  const tx = visLeft - layoutLeft + scrollLeftAtStart;
+  const ty = visTop - layoutTop + scrollTopAtStart;
   return {
     newW,
     newH,
@@ -1448,6 +1463,7 @@ function computePinchTarget(
     top,
     scrollLeft,
     scrollTop,
+    slack,
     r,
     tx,
     ty,
@@ -1610,6 +1626,12 @@ function ImageViewer({
   // #3271：content 层平移补偿——fits 锚定时 computePinchTarget 算出的 left/top
   // 与 flex 居中布局（sizer offsetLeft）的差值，以 translate 承载（布局不变）。
   const [contentOffset, setContentOffset] = useState({ x: 0, y: 0 });
+  // #3290：锚点提交后的滚动余量（内层 flex padding）——由 commit target 算出，
+  // 与 scale 同批渲染，使被锚点推出盒外的部分仍可拖回查看。
+  const [scrollSlack, setScrollSlack] = useState<ScrollSlack>(ZERO_SLACK);
+  // #3290：提交 tick——手势回到原倍率（scale 不变）时 setScale 不触发重渲染，
+  // useLayoutEffect 依赖需靠它重跑，提交目标才能落地。
+  const [commitTick, setCommitTick] = useState(0);
   // 加载无空白（#2948 / R-6）：已解码的当前帧 src 与加载态。
   // previousSrc 让同查看器切图时保留上一帧；首次打开（无上一帧）用占位兜底，
   // 二者都避免整页空白。就绪直接替换，不淡入（img 恒 opacity 1、无 transition）。
@@ -1856,6 +1878,7 @@ function ImageViewer({
       // #3271：新图基准布局，平移补偿归零。
       contentOffsetRef.current = { x: 0, y: 0 };
       setContentOffset({ x: 0, y: 0 });
+      setScrollSlack(ZERO_SLACK);
       swapScrollResetRef.current = true;
       setSwapTick((n) => n + 1);
       swappedPathRef.current = path;
@@ -2418,6 +2441,9 @@ function ImageViewer({
     startLeft: number;
     startTop: number;
     active: boolean;
+    // #3290：本轮拖动的最新目标滚动（浮点）；scroll 守卫据此写回/判定外部改动。
+    targetLeft: number;
+    targetTop: number;
   } | null>(null);
   const [dragging, setDragging] = useState(false);
   // 同目录图片列表（design D2）：只扫一次，切图复用；读取失败/空则隐藏切换。
@@ -2463,9 +2489,12 @@ function ImageViewer({
   );
   renderedRef.current = rendered;
   // design D2：仅内容溢出容器时可拖；未溢出不给抓手指针。
+  // #3290：锚点提交带出的滚动余量（slack）同样是可拖动区。
   const canPan =
     rendered.width > containerBox.width ||
-    rendered.height > containerBox.height;
+    rendered.height > containerBox.height ||
+    scrollSlack.left + scrollSlack.right + scrollSlack.top + scrollSlack.bottom >
+      0;
 
   // 容器内容盒：padding 16 两侧，按 clientWidth - 32 计。宽供基准宽，高供 canPan。
   // #3115：用 useLayoutEffect 在首帧绘制前量到真实宽度——原先 useEffect 晚一拍，
@@ -2514,6 +2543,7 @@ function ImageViewer({
         // #3271：按钮/⌘± 缩放走视口中心补偿，平移补偿归零。
         contentOffsetRef.current = { x: 0, y: 0 };
         setContentOffset({ x: 0, y: 0 });
+        setScrollSlack(ZERO_SLACK);
         setScale(clamped);
         beginZoomProbe(clamped);
         return;
@@ -2521,6 +2551,8 @@ function ImageViewer({
       // #3271：平移补偿归零（视口中心锚点与居中布局等价，无需 translate）。
       contentOffsetRef.current = { x: 0, y: 0 };
       setContentOffset({ x: 0, y: 0 });
+      // #3290：按钮/⌘± 是居中范式，锚点留下的滚动余量一并清掉，恢复默认滚动区。
+      setScrollSlack(ZERO_SLACK);
       const imgW = box.offsetWidth;
       const imgH = box.offsetHeight;
       if (imgW > 0 && imgH > 0) {
@@ -2563,8 +2595,10 @@ function ImageViewer({
       stage.scrollTop = commitTarget.scrollTop;
       // #3271：fits 锚定时目标 left/top 与 flex 居中布局（sizer offsetLeft/Top）
       // 的差值以 content 层 translate 承载；溢出时 left=16、offsetLeft=0 → 0。
-      const ox = commitTarget.left - 16 - box.offsetLeft;
-      const oy = commitTarget.top - 16 - box.offsetTop;
+      // #3290：left/top 现为「目标视觉位」（不夹取），平移补偿需补回 scrollLeft/Top：
+      // 视觉 left = 16 + offsetLeft + ox − scrollLeft = commitTarget.left。
+      const ox = commitTarget.left - 16 - box.offsetLeft + commitTarget.scrollLeft;
+      const oy = commitTarget.top - 16 - box.offsetTop + commitTarget.scrollTop;
       contentOffsetRef.current = { x: ox, y: oy };
       setContentOffset({ x: ox, y: oy });
       if (content) {
@@ -2642,7 +2676,7 @@ function ImageViewer({
     );
     stage.scrollLeft = nextLeft;
     stage.scrollTop = nextTop;
-  }, [scale, rotation]);
+  }, [scale, rotation, commitTick]);
 
   // #3244：原子 swap 时把旧图的滚动位置归零（新图按自己的比例从顶部起）。
   // 用 swapTick 触发——100% 切图时 scale/rotation 都不变，不能挂在上面的
@@ -2661,6 +2695,7 @@ function ImageViewer({
     // #3271：新图基准布局，平移补偿归零。
     contentOffsetRef.current = { x: 0, y: 0 };
     setContentOffset({ x: 0, y: 0 });
+    setScrollSlack(ZERO_SLACK);
   }, [swapTick]);
 
   const reset = useCallback(() => {
@@ -2670,6 +2705,7 @@ function ImageViewer({
     // #3271：复位后 content 层只保留 scale，平移补偿归零。
     contentOffsetRef.current = { x: 0, y: 0 };
     setContentOffset({ x: 0, y: 0 });
+    setScrollSlack(ZERO_SLACK);
     const c = contentRef.current;
     if (c) c.style.transform = "scale(1)";
     const stage = containerRef.current;
@@ -2793,6 +2829,7 @@ function ImageViewer({
       // #3271：切图即换基准布局，平移补偿归零。
       contentOffsetRef.current = { x: 0, y: 0 };
       setContentOffset({ x: 0, y: 0 });
+      setScrollSlack(ZERO_SLACK);
       // #3244：缩放/旋转/滚动/加载态的复位全部延迟到原子 swap（[path] epoch
       // effect 内），切换瞬间保持旧画面与旧尺寸不动；这里只取消在途手势/滚轮
       // 并清预览 transform。
@@ -2893,6 +2930,8 @@ function ImageViewer({
     gestureCommitTargetRef.current = target;
     commitSourceRef.current = "pinch";
     gestureGeoRef.current = null;
+    setScrollSlack(target ? target.slack : ZERO_SLACK);
+    setCommitTick((n) => n + 1);
     setScale(nextScale);
     beginZoomProbe(nextScale);
   }, [beginZoomProbe]);
@@ -2919,6 +2958,8 @@ function ImageViewer({
     gestureCommitTargetRef.current = session.target;
     commitSourceRef.current = "wheel";
     gestureCleanupRef.current = true;
+    setScrollSlack(session.target.slack);
+    setCommitTick((n) => n + 1);
     setScale(session.targetScale);
     beginZoomProbe(session.targetScale);
   }, [beginZoomProbe]);
@@ -2986,8 +3027,16 @@ function ImageViewer({
         // 的 sizer 宽，与实际视觉宽 base×scale 差 ≤0.5px，放大到 4× 后会变成
         // 提交瞬间 ~3px 的锚点漂移；getBoundingClientRect 已含 translate/scale。
         const cr = content.getBoundingClientRect();
-        const fx = cr.width > 0 ? (cx - cr.left) / cr.width : 0.5;
-        const fy = cr.height > 0 ? (cy - cr.top) / cr.height : 0.5;
+        // #3290：fx/fy 夹到 [0,1]——指针落在 padding 空白（图外）时按最近边缘锚定，
+        // 避免锚点自由模型把图拉出视口外。
+        const fx =
+          cr.width > 0
+            ? Math.min(1, Math.max(0, (cx - cr.left) / cr.width))
+            : 0.5;
+        const fy =
+          cr.height > 0
+            ? Math.min(1, Math.max(0, (cy - cr.top) / cr.height))
+            : 0.5;
         session = {
           geo: {
             baseW: baseWidth,
@@ -3210,8 +3259,15 @@ function ImageViewer({
           layoutTop: box.offsetTop,
           scrollLeftAtStart: stage.scrollLeft,
           scrollTopAtStart: stage.scrollTop,
-          fx: cr.width > 0 ? (midX - cr.left) / cr.width : 0.5,
-          fy: cr.height > 0 ? (midY - cr.top) / cr.height : 0.5,
+          // #3290：同滚轮，夹到 [0,1]（图外空白按最近边缘锚定）。
+          fx:
+            cr.width > 0
+              ? Math.min(1, Math.max(0, (midX - cr.left) / cr.width))
+              : 0.5,
+          fy:
+            cr.height > 0
+              ? Math.min(1, Math.max(0, (midY - cr.top) / cr.height))
+              : 0.5,
           imgW: box.offsetWidth,
           imgH: box.offsetHeight,
           ax,
@@ -3488,6 +3544,8 @@ function ImageViewer({
       startLeft: el.scrollLeft,
       startTop: el.scrollTop,
       active: false,
+      targetLeft: el.scrollLeft,
+      targetTop: el.scrollTop,
     };
     appendDragLog({
       ev: "drag-down",
@@ -3503,6 +3561,39 @@ function ImageViewer({
       ],
     });
   }, []);
+
+  // #3290：拖动期间锁住滚动——真机拖拽移出窗口后 pointerup 读到 scrollTop=545
+  // 而最后一次写值 630（差 85.8px，见 /tmp/biaoyue-drag.log）：有本应用之外的
+  // 滚动改动（原生滚动/自动滚动）在事件之间改 scroll，与指针目标互相打架 → "画面
+  // 哆嗦"。判到外部改动即写回指针目标并记 scroll-drift 探针（下轮可定根因）。
+  useEffect(() => {
+    if (!dragging) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const onScroll = (): void => {
+      const drag = dragRef.current;
+      if (!drag || !drag.active) return;
+      const dl = el.scrollLeft - drag.targetLeft;
+      const dt = el.scrollTop - drag.targetTop;
+      if (Math.abs(dl) <= 1 && Math.abs(dt) <= 1) return;
+      appendDragLog({
+        ev: "scroll-drift",
+        got: [el.scrollLeft, el.scrollTop],
+        want: [
+          Math.round(drag.targetLeft * 100) / 100,
+          Math.round(drag.targetTop * 100) / 100,
+        ],
+        max: [
+          Math.max(0, el.scrollWidth - el.clientWidth),
+          Math.max(0, el.scrollHeight - el.clientHeight),
+        ],
+      });
+      el.scrollLeft = drag.targetLeft;
+      el.scrollTop = drag.targetTop;
+    };
+    el.addEventListener("scroll", onScroll);
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [dragging]);
 
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
@@ -3523,8 +3614,10 @@ function ImageViewer({
     }
     const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
     const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
-    el.scrollLeft = clampScroll(drag.startLeft - dx, maxLeft);
-    el.scrollTop = clampScroll(drag.startTop - dy, maxTop);
+    drag.targetLeft = clampScroll(drag.startLeft - dx, maxLeft);
+    drag.targetTop = clampScroll(drag.startTop - dy, maxTop);
+    el.scrollLeft = drag.targetLeft;
+    el.scrollTop = drag.targetTop;
     appendDragLog({
       ev: "drag-move",
       cx: e.clientX,
@@ -3550,7 +3643,31 @@ function ImageViewer({
       scroll: el
         ? [Math.round(el.scrollLeft), Math.round(el.scrollTop)]
         : null,
+      // #3290：补记目标与滚动区尺寸——判「pointerup 偏 85px」是外部改 scroll 还是
+      // 滚动区高度变化（scrollHeight 缩水会让浏览器把 scrollTop 夹到新 max）。
+      want: [
+        Math.round(drag.targetLeft * 100) / 100,
+        Math.round(drag.targetTop * 100) / 100,
+      ],
+      scrollSize: el ? [el.scrollWidth, el.scrollHeight] : null,
+      clientSize: el ? [el.clientWidth, el.clientHeight] : null,
     });
+    if (el && drag.active) {
+      const sample = (phase: string): void => {
+        const cur = containerRef.current;
+        if (!cur) return;
+        appendDragLog({
+          ev: "drag-end-late",
+          phase,
+          scroll: [Math.round(cur.scrollLeft), Math.round(cur.scrollTop)],
+          scrollSize: [cur.scrollWidth, cur.scrollHeight],
+        });
+      };
+      requestAnimationFrame(() => {
+        sample("+1raf");
+        window.setTimeout(() => sample("+120ms"), 120);
+      });
+    }
     if (el && drag.active && el.hasPointerCapture(e.pointerId)) {
       el.releasePointerCapture(e.pointerId);
     }
@@ -4068,6 +4185,13 @@ function ImageViewer({
             width: "max-content",
             margin: "0 auto",
             position: "relative",
+            // #3290：锚点提交后的滚动余量——padding 扩出滚动区，使指向任意锚点
+            // 推出的内容仍可滚动查看（content-box：padding 不占内容盒尺寸）。
+            boxSizing: "content-box",
+            paddingLeft: scrollSlack.left,
+            paddingTop: scrollSlack.top,
+            paddingRight: scrollSlack.right,
+            paddingBottom: scrollSlack.bottom,
           }}
         >
           {showPlaceholder && (
