@@ -538,6 +538,35 @@ interface AppStore {
   excalidrawEditRequest: string | null;
   requestExcalidrawEdit: (path: string) => void;
   consumeExcalidrawEditRequest: (path: string) => void;
+  /**
+   * 白板编辑会话（excalidraw-editor-4 1.7 / D7a）：按页签 id 记忆「是否处于
+   * 编辑态」。`ExcalidrawViewer` 的 `editing` 曾是组件本地 state，切应用内
+   * 浏览器页签 / 重挂载即丢 → 回到只读预览。提升到 store 后，切页签（keep-alive
+   * 隐藏而非卸载）与 LRU 淘汰重挂都能恢复编辑态；页签关闭时清空。
+   */
+  excalidrawEditSessions: Record<string, boolean>;
+  setExcalidrawEditSession: (tabId: string, editing: boolean) => void;
+  /**
+   * 白板编辑草稿（1.7 / D7a）：按页签 id 存最近一次未保存场景（官方序列化 JSON
+   * + 进入编辑时的磁盘 sha）。切页签 / 浏览器页签激活会卸载编辑宿主，切回时
+   * 用草稿恢复，避免未保存内容丢失。保存成功 / 退出编辑时清空。
+   */
+  excalidrawDrafts: Record<
+    string,
+    { content: string; baseSha256: string; format: string }
+  >;
+  setExcalidrawDraft: (
+    tabId: string,
+    draft: { content: string; baseSha256: string; format: string } | null,
+  ) => void;
+  /**
+   * 待导入素材库（1.7 / D7b）：addLibrary 深链到达时若当前无编辑中的白板，
+   * 先存这里，等用户进入编辑态后由 `ExcalidrawEditor` 消费导入。
+   */
+  pendingLibraryImport: { libraryUrl: string; idToken: string | null } | null;
+  setPendingLibraryImport: (
+    pending: { libraryUrl: string; idToken: string | null } | null,
+  ) => void;
   setMediaPlaylists: (playlists: Record<string, MediaPlaylistEntry[]>) => void;
   setMediaPlaylist: (dir: string, entries: MediaPlaylistEntry[]) => void;
   markClean: () => void;
@@ -686,6 +715,24 @@ function performClose(
   }
   // 页签关闭即清掉其查看器缩放记忆；重开同一文件回到新打开大小。
   clearViewerSessionMemory(id);
+  // 编辑会话随页签关闭清空（1.7 / D7a）：重开同一文件回到只读预览。
+  const sessions = get().excalidrawEditSessions;
+  if (sessions[id]) {
+    set({
+      excalidrawEditSessions: Object.fromEntries(
+        Object.entries(sessions).filter(([tabId]) => tabId !== id),
+      ),
+    });
+  }
+  // 草稿随页签关闭清空（1.7 / D7a）：重开同一文件不恢复旧草稿。
+  const drafts = get().excalidrawDrafts;
+  if (drafts[id]) {
+    set({
+      excalidrawDrafts: Object.fromEntries(
+        Object.entries(drafts).filter(([tabId]) => tabId !== id),
+      ),
+    });
+  }
   const { [id]: _removed, ...remaining } = state.tabs;
   const leaf = leafOfTab(state.paneRoot, id);
 
@@ -739,6 +786,15 @@ const initialState = {
   scrollPositions: {} as Record<string, ScrollPosition>,
   embedScrollPositions: {} as Record<string, ScrollPosition>,
   excalidrawEditRequest: null as string | null,
+  excalidrawEditSessions: {} as Record<string, boolean>,
+  excalidrawDrafts: {} as Record<
+    string,
+    { content: string; baseSha256: string; format: string }
+  >,
+  pendingLibraryImport: null as {
+    libraryUrl: string;
+    idToken: string | null;
+  } | null,
   mediaPlaylists: {} as Record<string, MediaPlaylistEntry[]>,
   recentFiles: [] as RecentFile[],
   scene: "portal" as Scene,
@@ -1195,6 +1251,29 @@ export const useStore = create<AppStore>((set, get) => ({
     if (get().excalidrawEditRequest !== path) return;
     set({ excalidrawEditRequest: null });
   },
+
+  setExcalidrawEditSession: (tabId, editing) => {
+    const sessions = get().excalidrawEditSessions;
+    if (editing === !!sessions[tabId]) return;
+    set({
+      excalidrawEditSessions: editing
+        ? { ...sessions, [tabId]: true }
+        : Object.fromEntries(
+            Object.entries(sessions).filter(([id]) => id !== tabId),
+          ),
+    });
+  },
+
+  setExcalidrawDraft: (tabId, draft) => {
+    const drafts = get().excalidrawDrafts;
+    const next = { ...drafts };
+    if (draft) next[tabId] = draft;
+    else delete next[tabId];
+    if (Object.keys(next).length === Object.keys(drafts).length && !draft) return;
+    set({ excalidrawDrafts: next });
+  },
+
+  setPendingLibraryImport: (pending) => set({ pendingLibraryImport: pending }),
 
   setMediaPlaylists: (playlists: Record<string, MediaPlaylistEntry[]>) => {
     // 同 setScrollPositions：内容相等时保持既有引用（bug #1494）。

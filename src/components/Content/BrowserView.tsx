@@ -65,6 +65,7 @@ import {
   makeUniqueEvidenceId,
   makeWebPageEvidence,
 } from "../../lib/agent/evidence";
+import { routeAddLibrary } from "./excalidrawLibraryBridge";
 import BrowserSettingsPanel from "../BrowserSettingsPanel";
 import Icon from "../Icon";
 import FaviconImg from "../FaviconImg";
@@ -380,6 +381,9 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
         );
       }
       dispatchBridgeMessage(payload);
+      if (payload.type === "addLibrary") {
+        routeAddLibrary(payload.payload);
+      }
     }).then((fn) => {
       // StrictMode 双挂载：清理先于 resolve 时迟到反注册，防监听器泄漏
       //（晨测五轮：泄漏监听曾使 linkroute 建签两次）。

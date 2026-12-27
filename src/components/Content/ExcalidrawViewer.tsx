@@ -72,7 +72,22 @@ export default function ExcalidrawViewer({
   const [loading, setLoading] = useState(false);
   // 编辑态（excalidraw-editor 1.1）：默认只读；点「编辑」才动态加载官方引擎。
   // 1.2：进入编辑前读原始源码（read_excalidraw_source），保留 base_sha256 供保存冲突校验。
-  const [editing, setEditing] = useState(false);
+  // 1.7 / D7a：编辑态按页签 id 存 store，切页签 / 重挂载后仍处编辑态。
+  const storeEditing = useStore((s) =>
+    sessionKey ? !!s.excalidrawEditSessions[sessionKey] : false,
+  );
+  const [editing, setEditingState] = useState(storeEditing);
+  const editingRef = useRef(editing);
+  const setEditing = useCallback(
+    (next: boolean) => {
+      editingRef.current = next;
+      setEditingState(next);
+      if (sessionKey) {
+        useStore.getState().setExcalidrawEditSession(sessionKey, next);
+      }
+    },
+    [sessionKey],
+  );
   const [editorModule, setEditorModule] = useState<
     typeof import("./ExcalidrawEditor") | null
   >(null);
@@ -85,6 +100,16 @@ export default function ExcalidrawViewer({
     baseSha256: string;
     format: string;
   } | null>(null);
+  // 1.7 / D7a：store 里的会话标记是本页签跨挂载的持久层。挂载时若 store
+  // 已记编辑态（切页签 / LRU 淘汰重挂），立即恢复：先读源码挂载编辑宿主，
+  // 避免「切回来变回只读预览」。
+  useEffect(() => {
+    if (!storeEditing) return;
+    // 点击「编辑」已置编辑态时不再重跑（否则 startEditing 二次执行 → 双挂载）。
+    if (editingRef.current) return;
+    void startEditing();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeEditing]);
   // 锁定（excalidraw-plugin: locked）文档只读：无编辑入口，给可读提示。
   const [readonlyReason, setReadonlyReason] = useState<string | null>(null);
   // 图片容器（`.excalidraw.svg` / `.excalidraw.png`）无内嵌 scene：降级为普通
@@ -104,7 +129,7 @@ export default function ExcalidrawViewer({
     setEditSource(null);
     setEditStarting(false);
     setReadonlyReason(null);
-  }, [filePath]);
+  }, [filePath, setEditing]);
 
   // 解析应用主题 → 三态（亮 / 暗 / 暖）。只读预览与编辑态共用同一解析：主题
   // 切换时重挂载只读视图以换背景色。应用主题由 useConfig.applyTheme 落到 html
@@ -264,11 +289,37 @@ export default function ExcalidrawViewer({
   // 期间不再停在无反馈的只读预览）；并发点击用 ref 锁挡掉。
   const startingRef = useRef(false);
   const startEditing = useCallback(async () => {
-    if (editing || startingRef.current) return;
+    if (startingRef.current) return;
     startingRef.current = true;
     setEditStarting(true);
     setEditorError(null);
     try {
+      // 1.7 / D7a：有未保存草稿时直接用草稿恢复（切页签 / 浏览器页签激活会卸载
+      // 编辑宿主，重新进编辑若从磁盘重载会丢未保存改动）。草稿 baseSha256 与
+      // 当前磁盘一致时才可用；不一致（磁盘被外部改写）则丢弃草稿从磁盘读。
+      const draft = sessionKey
+        ? useStore.getState().excalidrawDrafts[sessionKey]
+        : null;
+      if (draft) {
+        try {
+          const mod = await import("./ExcalidrawEditor");
+          setEditSource({
+            initialData: ignoreStoredViewport(
+              JSON.parse(draft.content) as Record<string, unknown>,
+            ),
+            baseSha256: draft.baseSha256,
+            format: draft.format,
+          });
+          setEditorModule(() => mod);
+          setEditing(true);
+          return;
+        } catch {
+          // 草稿损坏：丢弃，走磁盘读取。
+          if (sessionKey) {
+            useStore.getState().setExcalidrawDraft(sessionKey, null);
+          }
+        }
+      }
       let source: {
         content: string;
         baseSha256: string;
@@ -312,7 +363,7 @@ export default function ExcalidrawViewer({
       startingRef.current = false;
       setEditStarting(false);
     }
-  }, [editing, filePath]);
+  }, [filePath, sessionKey]);
 
   // 内嵌白板的「编辑白板」请求（excalidraw-editor 2.4）：打开本路径页签后自动
   // 进入编辑态。订阅 store 瞬态（页签已挂载时也能收到），消费后即清，避免切回
@@ -329,9 +380,13 @@ export default function ExcalidrawViewer({
     setEditorModule(null);
     setEditSource(null);
     setEditStarting(false);
+    // 退出编辑清草稿（1.7 / D7a）：磁盘内容为准，不再恢复。
+    if (sessionKey) {
+      useStore.getState().setExcalidrawDraft(sessionKey, null);
+    }
     // 取消 / 退出后从磁盘刷新只读预览（保存成功时磁盘已是新内容）。
     setReloadToken((n) => n + 1);
-  }, []);
+  }, [sessionKey, setEditing]);
 
   // 保存成功留在编辑态（1.4 / D5）：只把新磁盘 sha 记为冲突校验基线，
   // 不清编辑态、不刷新只读预览；取消 / 退出仍走 stopEditing。
@@ -445,6 +500,7 @@ export default function ExcalidrawViewer({
             initialData={editSource.initialData}
             theme={resolvedTheme}
             baseSha256={editSource.baseSha256}
+            format={editSource.format}
             onExit={stopEditing}
             onSaved={handleSaved}
           />
