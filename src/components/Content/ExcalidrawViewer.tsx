@@ -72,7 +72,9 @@ export default function ExcalidrawViewer({
     typeof import("./ExcalidrawEditor") | null
   >(null);
   const [editorError, setEditorError] = useState<string | null>(null);
-  const [editorTheme, setEditorTheme] = useState<ExcalidrawAppTheme>("light");
+  // 进入编辑的过渡态：点击后立即显示加载反馈，与编辑宿主 chunk 的加载解耦
+  // （否则冷动态 import 期间界面停在只读预览，用户看不到任何反馈 → 误以为卡死）。
+  const [editStarting, setEditStarting] = useState(false);
   const [editSource, setEditSource] = useState<{
     initialData: unknown;
     baseSha256: string;
@@ -97,6 +99,7 @@ export default function ExcalidrawViewer({
     setEditorModule(null);
     setEditorError(null);
     setEditSource(null);
+    setEditStarting(false);
     setReadonlyReason(null);
   }, [filePath]);
 
@@ -129,10 +132,6 @@ export default function ExcalidrawViewer({
       mq.removeEventListener("change", sync);
     };
   }, []);
-  useEffect(() => {
-    if (!editing) return;
-    setEditorTheme(resolvedTheme);
-  }, [editing, resolvedTheme]);
 
   useEffect(() => {
     if (!filePath) {
@@ -204,44 +203,82 @@ export default function ExcalidrawViewer({
     [attachContainer],
   );
 
+  // 1.7：只读预览 ready 后预加载编辑宿主 chunk（idle / 微任务），让首次点击
+  // 编辑时模块已在手，消掉冷 import 的等待。失败静默——真点击时再走可读错误。
+  useEffect(() => {
+    if (!scene || editing) return;
+    let cancelled = false;
+    const preload = () => {
+      if (cancelled) return;
+      void import("./ExcalidrawEditor").catch(() => {});
+    };
+    if (typeof requestIdleCallback === "function") {
+      const handle = requestIdleCallback(preload, { timeout: 1500 });
+      return () => {
+        cancelled = true;
+        cancelIdleCallback(handle);
+      };
+    }
+    const handle = setTimeout(preload, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
+  }, [scene, editing]);
+
   // 点「编辑」：先读原始源码（拿 base_sha256），再动态 import 编辑宿主（独立
   // chunk，读路径不加载），加载完成后挂载。读失败给出可读错误，不进编辑态。
+  // 1.7：点击即置 editStarting 显示加载反馈，与宿主 chunk 加载解耦（冷 import
+  // 期间不再停在无反馈的只读预览）；并发点击用 ref 锁挡掉。
+  const startingRef = useRef(false);
   const startEditing = useCallback(async () => {
-    if (editing) return;
+    if (editing || startingRef.current) return;
+    startingRef.current = true;
+    setEditStarting(true);
     setEditorError(null);
-    let source: { content: string; baseSha256: string; format: string; editable: boolean };
     try {
-      source = await invoke<{
+      let source: {
         content: string;
         baseSha256: string;
         format: string;
         editable: boolean;
-      }>("read_excalidraw_source", { path: filePath });
-    } catch (e) {
-      log.warn("ExcalidrawViewer", "读取 excalidraw 源码失败", e);
-      setEditorError(
-        excalidrawErrorMessage(e, "无法读取 Excalidraw 源码，请重试"),
-      );
-      return;
-    }
-    if (!source.editable) {
-      setReadonlyReason("该文档已锁定，不可编辑");
-      return;
-    }
-    try {
-      const parsed = JSON.parse(source.content) as Record<string, unknown>;
-      const mod = await import("./ExcalidrawEditor");
-      setEditSource({
-        // 1.2 / D2：进入编辑忽略文件自带视口，按内容适配居中。
-        initialData: ignoreStoredViewport(parsed),
-        baseSha256: source.baseSha256,
-        format: source.format,
-      });
-      setEditorModule(() => mod);
-      setEditing(true);
-    } catch (e) {
-      log.warn("ExcalidrawViewer", "进入 excalidraw 编辑失败", e);
-      setEditorError(excalidrawErrorMessage(e, "无法加载编辑引擎，请重试"));
+      };
+      try {
+        source = await invoke<{
+          content: string;
+          baseSha256: string;
+          format: string;
+          editable: boolean;
+        }>("read_excalidraw_source", { path: filePath });
+      } catch (e) {
+        log.warn("ExcalidrawViewer", "读取 excalidraw 源码失败", e);
+        setEditorError(
+          excalidrawErrorMessage(e, "无法读取 Excalidraw 源码，请重试"),
+        );
+        return;
+      }
+      if (!source.editable) {
+        setReadonlyReason("该文档已锁定，不可编辑");
+        return;
+      }
+      try {
+        const parsed = JSON.parse(source.content) as Record<string, unknown>;
+        const mod = await import("./ExcalidrawEditor");
+        setEditSource({
+          // 1.2 / D2：进入编辑忽略文件自带视口，按内容适配居中。
+          initialData: ignoreStoredViewport(parsed),
+          baseSha256: source.baseSha256,
+          format: source.format,
+        });
+        setEditorModule(() => mod);
+        setEditing(true);
+      } catch (e) {
+        log.warn("ExcalidrawViewer", "进入 excalidraw 编辑失败", e);
+        setEditorError(excalidrawErrorMessage(e, "无法加载编辑引擎，请重试"));
+      }
+    } finally {
+      startingRef.current = false;
+      setEditStarting(false);
     }
   }, [editing, filePath]);
 
@@ -259,6 +296,7 @@ export default function ExcalidrawViewer({
     setEditing(false);
     setEditorModule(null);
     setEditSource(null);
+    setEditStarting(false);
     // 取消 / 退出后从磁盘刷新只读预览（保存成功时磁盘已是新内容）。
     setReloadToken((n) => n + 1);
   }, []);
@@ -373,7 +411,7 @@ export default function ExcalidrawViewer({
             tabId={sessionKey ?? ""}
             filePath={filePath}
             initialData={editSource.initialData}
-            theme={editorTheme}
+            theme={resolvedTheme}
             baseSha256={editSource.baseSha256}
             onExit={stopEditing}
             onSaved={handleSaved}
@@ -413,6 +451,14 @@ export default function ExcalidrawViewer({
                   style={{ color: "var(--viewer-ink-3)", fontSize: "var(--fs-12)" }}
                 >
                   {readonlyReason}
+                </span>
+              ) : editStarting ? (
+                <span
+                  data-testid="excalidraw-edit-starting"
+                  role="status"
+                  style={{ color: "var(--viewer-ink-3)", fontSize: "var(--fs-12)" }}
+                >
+                  正在加载编辑引擎…
                 </span>
               ) : (
                 <button
