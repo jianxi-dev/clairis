@@ -759,6 +759,26 @@
           "source": "实测:DOM computed（三层 color(srgb…) 0.18/0.14/0.4 + transform matrix(1,0,0,1,0,-2)；section outline none；number box-shadow none）；PptxViewer 79 passed；e2e round4 8/8（含 3 层阴影/translateY/-2px/未选中 none）；截图 /tmp/shots8/selA.png；决策:D28"
         }
       ]
+    },
+    {
+      "id": "R-26",
+      "text": "pptx 选中视觉精修（对称环绕光晕 + 四角圆角 + 容器留白）",
+      "anchors": [
+        {
+          "id": "A-26.1",
+          "claim": "对称光晕（无偏移/上浮）",
+          "kind": "exact",
+          "assert": "`.pptx-slide-active .pptx-slide-canvas` SHALL `box-shadow: 0 0 0.375rem color-mix(in srgb, var(--app-text) 9%, transparent), 0 0 1.125rem color-mix(in srgb, var(--app-accent) 26%, transparent)`（两层 x/y 偏移 0；SHALL NOT 含 y 偏移/translateY）；`transform: none`；基础画布过渡回 `box-shadow 160ms ease`",
+          "source": "实测:DOM computed `color(srgb .141 .149 .169 / .09) 0px 0px 6px, color(srgb .388 .4 .945 / .26) 0px 0px 18px`、transform none；PptxViewer 79 passed；e2e round4 8/8；决策:D29"
+        },
+        {
+          "id": "A-26.2",
+          "claim": "四角圆角 + 环绕不被裁",
+          "kind": "exact",
+          "assert": "选中画布 `border-radius: var(--viewer-radius-lg)`（12px，光晕随之圆角）；`.pptx-slides` 四边对称 padding `1rem 1rem 1.25rem 1rem` 替代旧右/底单侧 padding，使光晕在上下左右均完整围绕页面不裁边；未选中页保留基础单层阴影与 6px 圆角，页码朴素、缩略图不变",
+          "source": "实测:computed radius 12px、shell padding 16px 16px 20px；截图 /tmp/shots9/selB.png 四边光晕对称可见；e2e round4 8/8；决策:D29"
+        }
+      ]
     }
   ]
 }

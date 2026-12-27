@@ -310,3 +310,11 @@
 - [x] 28.1 `viewers.css`：`.pptx-slide-active .pptx-slide-canvas` 三层阴影（中性 18% 0.25rem/0.5rem + 中性 14% 1rem/2rem + accent 40% 0 0 2.25rem）+ `translateY(-0.125rem)` + 过渡含 transform；基础画布过渡补 transform；其他页不淡化、页码/缩略图不变（A-25.1）
 - [x] 28.2 测试：PptxViewer 单测 +1（选中视觉规则断言，79 passed）；e2e round4 选中视觉用例改为 3 层计算阴影（含 0.4）+ `matrix(1,0,0,1,0,-2)` + 未选中 transform none（8/8）；`npm test` 311 files / 4262 passed；tsc 0 / eslint 0 error
 - [x] 28.3 文档：anchors R-25 / design D28 / decisions.md 修订 3 / requirements；conformance generate|lock|verify
+
+## 29. 2026-12-27 选中视觉精修（用户反馈 A 阴影太宽/不对称：对称环绕 + 圆角 + 留白，D29）
+
+**视觉锚点**: ledger:pptx 正文页选中态（修订 4 · 对称光晕）
+
+- [x] 29.1 CSS：选中画布两层零偏移对称光晕（中性 9% 0 0 .375rem + accent 26% 0 0 1.125rem）+ `border-radius: var(--viewer-radius-lg)`；去 translateY/transform 过渡；`.pptx-slides` 四边 padding `1rem 1rem 1.25rem 1rem` 防裁边；其他页/页码/缩略图不变（A-26.1/A-26.2）
+- [x] 29.2 测试：PptxViewer 单测更新（2 层零偏移光晕、无 transform、radius lg）；e2e round4 视觉断言改为 2 层 `0px 0px 6px/18px`、transform none、borderRadius 12px（8/8）；`npm test` 311 files / 4262 passed；tsc/eslint 0
+- [x] 29.3 文档：anchors R-26 / design D29 / decisions 修订 4 / requirements；conformance verify；DOM 实测与截图 /tmp/shots9/selB.png

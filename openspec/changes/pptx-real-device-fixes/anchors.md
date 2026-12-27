@@ -1,7 +1,7 @@
 # 验收锚点 — pptx-real-device-fixes
 
 > 本 change 由用户 2026-12-24 / 2026-12-25（含第二轮、第三轮复测）真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的源码事实（2026-12-24 / 2026-12-25）、用户真机反馈与显式设计决策（design.md D1–D19）。断言含具体期望值与来源。
-> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）；R-22 对应 2026-12-26 第五轮复测修正（连接符原始 adj / marker / dash、EMF POLYPOLYGON16、duotone 线性 shade）；R-23 对应 2026-12-26 正文页点击选中态需求对账后实施；R-24 对应 2026-12-27 三角 adj 方向与缩略图页码居左；R-25 对应 2026-12-27 选中视觉方案 A（强浮起三层影+上浮）。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
+> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）；R-22 对应 2026-12-26 第五轮复测修正（连接符原始 adj / marker / dash、EMF POLYPOLYGON16、duotone 线性 shade）；R-23 对应 2026-12-26 正文页点击选中态需求对账后实施；R-24 对应 2026-12-27 三角 adj 方向与缩略图页码居左；R-25 对应 2026-12-27 选中视觉方案 A（强浮起三层影+上浮）；R-26 对应 2026-12-27 选中光晕精修（对称环绕+圆角+留白，替代 A 的偏移/上浮）。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
 
 ## R-1 pptx 内嵌图片在桌面端可见（对应 spec：pptx 内嵌图片在桌面端可见）
 
@@ -271,3 +271,13 @@
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-25.1 | exact | 方案 A 三层阴影 + 上浮 | `.pptx-slide-active .pptx-slide-canvas` SHALL `box-shadow: 0 0.25rem 0.5rem color-mix(in srgb, var(--app-text) 18%, transparent), 0 1rem 2rem color-mix(in srgb, var(--app-text) 14%, transparent), 0 0 2.25rem color-mix(in srgb, var(--app-accent) 40%, transparent)` + `transform: translateY(-0.125rem)` + `transition: box-shadow 160ms ease, transform 160ms ease`；基础 `.pptx-slide-canvas` 过渡含 transform 使取消选中回弹；section 仍 `outline:none` 无阴影；未选中页不淡化、页码不变、缩略图不变 | 实测:DOM computed（三层 color(srgb…) 0.18/0.14/0.4 + transform matrix(1,0,0,1,0,-2)；section outline none；number box-shadow none）；PptxViewer 79 passed；e2e round4 8/8（含 3 层阴影/translateY/-2px/未选中 none）；截图 /tmp/shots8/selA.png；决策:D28 |
+
+
+## R-26 pptx 选中视觉精修（对称环绕光晕 + 四角圆角 + 容器留白）
+
+选中画布改为两层零偏移对称光晕（中性 9% 0 0 0.375rem + 主题 accent 26% 0 0 1.125rem），四角 `--viewer-radius-lg`（12px），无 transform/上浮；滚动容器四边对称留白 1rem（底 1.25rem）使光晕不被裁剪；其他页基础阴影/6px 圆角不动、页码/缩略图不变。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-26.1 | exact | 对称光晕（无偏移/上浮） | `.pptx-slide-active .pptx-slide-canvas` SHALL `box-shadow: 0 0 0.375rem color-mix(in srgb, var(--app-text) 9%, transparent), 0 0 1.125rem color-mix(in srgb, var(--app-accent) 26%, transparent)`（两层 x/y 偏移 0；SHALL NOT 含 y 偏移/translateY）；`transform: none`；基础画布过渡回 `box-shadow 160ms ease` | 实测:DOM computed `color(srgb .141 .149 .169 / .09) 0px 0px 6px, color(srgb .388 .4 .945 / .26) 0px 0px 18px`、transform none；PptxViewer 79 passed；e2e round4 8/8；决策:D29 |
+| A-26.2 | exact | 四角圆角 + 环绕不被裁 | 选中画布 `border-radius: var(--viewer-radius-lg)`（12px，光晕随之圆角）；`.pptx-slides` 四边对称 padding `1rem 1rem 1.25rem 1rem` 替代旧右/底单侧 padding，使光晕在上下左右均完整围绕页面不裁边；未选中页保留基础单层阴影与 6px 圆角，页码朴素、缩略图不变 | 实测:computed radius 12px、shell padding 16px 16px 20px；截图 /tmp/shots9/selB.png 四边光晕对称可见；e2e round4 8/8；决策:D29 |

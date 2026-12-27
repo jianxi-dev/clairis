@@ -476,7 +476,7 @@ test.describe("pptx 正文页点击选中 / 缩略图联动", () => {
     expect(after).toBe(before);
   });
 
-  test("选中视觉（Option A）：section 无 outline/阴影，画布三层阴影 + 上浮 2px，页码不受影响", async ({
+  test("选中视觉（Option A）：section 无 outline/阴影，画布对称微光晕（两层零偏移）+ 12px 圆角、无位移，页码不受影响", async ({
     page,
   }) => {
     await boot(page, SELECT_SLIDES.slice(0, 3), "/Users/test/sel-visual.pptx");
@@ -499,15 +499,24 @@ test.describe("pptx 正文页点击选中 / 缩略图联动", () => {
     );
     const canvasStyle = await activeCanvas.evaluate((el) => {
       const cs = getComputedStyle(el);
-      return { boxShadow: cs.boxShadow, transform: cs.transform };
+      return {
+        boxShadow: cs.boxShadow,
+        transform: cs.transform,
+        borderRadius: cs.borderRadius,
+      };
     });
     expect(canvasStyle.boxShadow).not.toBe("none");
-    // 三层阴影：近景中性 18% + 远景中性 14% + 主题 accent 40% 光晕。
+    // 两层对称光晕：中性 9% 近景 + 主题 accent 26% 远景，两层 x/y 偏移均为 0。
     const layers = canvasStyle.boxShadow.split(/,(?![^(]*\))/);
-    expect(layers).toHaveLength(3);
+    expect(layers).toHaveLength(2);
     expect(canvasStyle.boxShadow).toMatch(/color\(srgb/);
-    expect(canvasStyle.boxShadow).toContain("0.4");
-    expect(canvasStyle.transform).toBe("matrix(1, 0, 0, 1, 0, -2)");
+    expect(canvasStyle.boxShadow).toContain("0.09");
+    expect(canvasStyle.boxShadow).toContain("0.26");
+    for (const layer of layers) {
+      expect(layer).toMatch(/0px 0px/);
+    }
+    expect(canvasStyle.transform).toBe("none");
+    expect(canvasStyle.borderRadius).toBe("12px");
 
     const unselectedStyle = await page
       .locator('[data-slide-index="1"] .pptx-slide-canvas')

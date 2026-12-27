@@ -745,20 +745,20 @@
   border-bottom: 0;
 }
 
-/* 正文页选中态（Option A 强浮起）：选中效果只落在页面画布 .pptx-slide-canvas
- * 上，section 本身无 outline / 无阴影，页码保持朴素。三层阴影——近景中性
- * 18% + 远景中性 14% + 主题 accent 40% 光晕——并上浮 2px，纯 token 混色，无裸 hex。 */
+/* 正文页选中态（Option A 选中可见但不凸显）：选中效果只落在页面画布
+ * .pptx-slide-canvas 上，section 本身无 outline / 无阴影，页码保持朴素。
+ * 对称微光晕环绕页面——中性 9% 近景 + 主题 accent 26% 远景——四周等距、无方向
+ * 偏移、不上浮，四角 12px 圆角；纯 token 混色，无裸 hex。 */
 .pptx-slide-active {
   outline: none;
 }
 
 .pptx-slide-active .pptx-slide-canvas {
+  border-radius: var(--viewer-radius-lg);
   box-shadow:
-    0 0.25rem 0.5rem color-mix(in srgb, var(--app-text) 18%, transparent),
-    0 1rem 2rem color-mix(in srgb, var(--app-text) 14%, transparent),
-    0 0 2.25rem color-mix(in srgb, var(--app-accent) 40%, transparent);
-  transform: translateY(-0.125rem);
-  transition: box-shadow 160ms ease, transform 160ms ease;
+    0 0 0.375rem color-mix(in srgb, var(--app-text) 9%, transparent),
+    0 0 1.125rem color-mix(in srgb, var(--app-accent) 26%, transparent);
+  transition: box-shadow 160ms ease;
 }
 
 /* 结构化页的标题 / 文本块条（#3012）：画布上方标题、下方正文，需与画布留白。 */
@@ -806,7 +806,7 @@
     var(--type-font-body, sans-serif);
   box-shadow: 0 0.25rem 1rem
     color-mix(in srgb, var(--app-text) 12%, transparent);
-  transition: box-shadow 160ms ease, transform 160ms ease;
+  transition: box-shadow 160ms ease;
 }
 
 .pptx-title {
@@ -1584,10 +1584,8 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding-right: 0.35rem;
-  /* 末页选中环（outline-offset 0.25rem + 环宽）需要底部留白，否则被本容器
-   * overflow:auto 裁掉；0.5rem 覆盖环外缘。 */
-  padding-bottom: 0.5rem;
+  /* 选中态光晕四周等距外扩，四边留白避免被本容器 overflow:auto 裁掉。 */
+  padding: 1rem 1rem 1.25rem 1rem;
 }
 
 .pptx-thumbnails {
