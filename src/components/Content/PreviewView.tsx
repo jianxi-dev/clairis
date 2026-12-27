@@ -1858,7 +1858,13 @@ function ImageViewer({
     tinyForPath,
     scheduleOutgoingClear,
   ]);
-  useEffect(() => {
+  // #3278：切图预效应帧——path 变化后的 DOM commit 会把新原图 <img> 按新 path 重挂
+  // （旧原图因 key 变化立即卸载），而「旧帧冻结成交接层（armOutgoing）」原先在被动
+  // useEffect（绘制之后）才执行 → 浏览器先绘出一帧「新图已挂进旧尺寸盒 / 只剩背景」
+  // 的中间态；新图是长海报时旧宽盒里就是一条竖窄条（真机「切长海报偶发竖窄条/横条、
+  // 时闪时不闪」）。改为 useLayoutEffect：绘制前冻结旧帧，armOutgoing 的 setState 在
+  // layout 阶段同步重渲染，整屏不透明交接层与本帧一起交回绘制，不再有未覆盖的中间帧。
+  useLayoutEffect(() => {
     previewEpochRef.current += 1;
     const epoch = previewEpochRef.current;
     // #3269：切图时间线起点。旧 epoch 的采样器/定时器全部作废（越界写入会
@@ -1973,6 +1979,13 @@ function ImageViewer({
         });
       }
     }
+  }, [path, armOutgoing, clearOutgoing]);
+  useEffect(() => {
+    // #3278：epoch 自增与旧帧冻结已在 layout 阶段（绘制前）完成；这里沿用当前 epoch。
+    // 同一帧内再次切图（连按切图）时旧 path 的被动 effect 作废——新 path 的 layout
+    // 已另起 epoch 并冻结新旧帧。
+    if (switchPathRef.current !== path) return;
+    const epoch = previewEpochRef.current;
     // #3244：延迟重置 —— 不在切图时清空显示态。旧预览 img 保持挂载（旧 src/
     // 旧 naturalSize），画面在切换瞬间毫无变化；新预览在后台预取/预解码完成后
     // 一次性原子替换。旧实现立即清 previewSrc/previewReady/naturalSize/scale/
@@ -2911,6 +2924,13 @@ function ImageViewer({
             : stageRect.top + stage.clientHeight / 2;
         const ax = cx - stageRect.left - 16;
         const ay = cy - stageRect.top - 16;
+        // #3278：fx/fy 改取「内容层视觉矩形」的比例——旧式
+        // (scroll+ax−offsetLeft−offset)/sizer.offsetWidth 用的是 round(base×scale)
+        // 的 sizer 宽，与实际视觉宽 base×scale 差 ≤0.5px，放大到 4× 后会变成
+        // 提交瞬间 ~3px 的锚点漂移；getBoundingClientRect 已含 translate/scale。
+        const cr = content.getBoundingClientRect();
+        const fx = cr.width > 0 ? (cx - cr.left) / cr.width : 0.5;
+        const fy = cr.height > 0 ? (cy - cr.top) / cr.height : 0.5;
         session = {
           geo: {
             baseW: baseWidth,
@@ -2924,19 +2944,8 @@ function ImageViewer({
             layoutTop: box.offsetTop,
             scrollLeftAtStart: stage.scrollLeft,
             scrollTopAtStart: stage.scrollTop,
-            // #3271：扣掉 content 层平移补偿，否则第二段会话起点漂移。
-            fx:
-              (stage.scrollLeft +
-                ax -
-                box.offsetLeft -
-                contentOffsetRef.current.x) /
-              box.offsetWidth,
-            fy:
-              (stage.scrollTop +
-                ay -
-                box.offsetTop -
-                contentOffsetRef.current.y) /
-              box.offsetHeight,
+            fx,
+            fy,
             imgW: box.offsetWidth,
             imgH: box.offsetHeight,
             ax,
@@ -3101,6 +3110,11 @@ function ImageViewer({
           stageRect.top + stage.clientHeight / 2;
         const ax = midX - stageRect.left - 16;
         const ay = midY - stageRect.top - 16;
+        // #3278：同滚轮会话——取内容层视觉矩形比例（见 onWheel 说明）。
+        const content = contentRef.current;
+        const cr = content
+          ? content.getBoundingClientRect()
+          : { left: 0, top: 0, width: 0, height: 0 };
         gestureGeoRef.current = {
           baseW: baseWidth,
           baseH: baseHeight,
@@ -3113,19 +3127,8 @@ function ImageViewer({
           layoutTop: box.offsetTop,
           scrollLeftAtStart: stage.scrollLeft,
           scrollTopAtStart: stage.scrollTop,
-          // #3271：同滚轮会话——扣掉 content 层平移补偿。
-          fx:
-            (stage.scrollLeft +
-              ax -
-              box.offsetLeft -
-              contentOffsetRef.current.x) /
-            box.offsetWidth,
-          fy:
-            (stage.scrollTop +
-              ay -
-              box.offsetTop -
-              contentOffsetRef.current.y) /
-            box.offsetHeight,
+          fx: cr.width > 0 ? (midX - cr.left) / cr.width : 0.5,
+          fy: cr.height > 0 ? (midY - cr.top) / cr.height : 0.5,
           imgW: box.offsetWidth,
           imgH: box.offsetHeight,
           ax,
@@ -3887,6 +3890,12 @@ function ImageViewer({
           WebkitUserSelect: "none",
           // design D3：抑制滚轮/触控板在边界的弹性越界回弹。
           overscrollBehavior: "contain",
+          // #3278：关掉 WKWebView 原生滚动锚定（同 #1678 的 .cm-scroller / #2722 的
+          // .content-scroll）。缩放提交会改 sizer 尺寸 + content 层 transform，锚定
+          // 按「锚点元素布局位没动」把 scrollLeft/scrollTop 拉回缩放前的位置——真机
+          // 4× 提交后 197ms 读到滚动回到提交前的 (0,198)（画面跳左上角），随后逐帧
+          // 回调成过渡漂移。
+          overflowAnchor: "none",
           cursor: dragging ? "grabbing" : canPan ? "grab" : "default",
         }}
         onKeyDown={onKeyDown}
