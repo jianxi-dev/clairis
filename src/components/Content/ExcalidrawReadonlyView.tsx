@@ -3,39 +3,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { log } from "../../utils/log";
 import { loadExcalidraw } from "./excalidrawInitialData";
 import { preferredExcalidrawLang } from "../../lib/excalidrawLocale";
+import {
+  resolveCanvasBackgroundColor,
+  resolveEngineTheme,
+  type ExcalidrawAppTheme,
+} from "../../lib/excalidrawTheme";
 import { useEditorStore } from "../../stores/editorStore";
 import type { ExcalidrawScene } from "./ExcalidrawViewer";
 
-export type ExcalidrawReadonlyTheme = "light" | "dark";
-
-/** 应用主题 → 官方 "light" / "dark"（与 useConfig.applyTheme 同口径）。 */
-export function resolveExcalidrawTheme(
-  themePref: string,
-  media: MediaQueryList | null,
-): ExcalidrawReadonlyTheme {
-  const dark =
-    themePref === "dark" ||
-    (themePref !== "light" && themePref !== "warm" && !!media?.matches);
-  return dark ? "dark" : "light";
-}
-
-/** 应用主题背景 token（亮 / 暗 / 暖主题各有一组值，跟随当前生效主题）。 */
-const CANVAS_BG_TOKEN = "--app-bg";
-
-const FALLBACK_BG_TOKEN: Record<ExcalidrawReadonlyTheme, string> = {
-  light: "--app-surface",
-  dark: "--app-sunken",
-};
-
-/** 解析当前应用主题色作为白板画布底色（不取 scene 的 viewBackgroundColor）。 */
-export function resolveCanvasBackgroundColor(
-  theme: ExcalidrawReadonlyTheme,
-): string {
-  const root = getComputedStyle(document.documentElement);
-  const value = root.getPropertyValue(CANVAS_BG_TOKEN).trim();
-  if (value) return value;
-  return root.getPropertyValue(FALLBACK_BG_TOKEN[theme]).trim();
-}
+export type ExcalidrawReadonlyTheme = ExcalidrawAppTheme;
 
 interface ExcalidrawReadonlyViewProps {
   scene: ExcalidrawScene | null;
@@ -52,8 +28,9 @@ interface ExcalidrawReadonlyViewProps {
  * 官方引擎只读视图（excalidraw-editor-2 1.1）。
  *
  * 用官方 `<Excalidraw viewModeEnabled />` 挂载：无编辑工具条、无保存入口、
- * 不可改场景；`initialData` 由受控场景映射，背景强制应用主题亮/暗两色。
- * 页签预览与 Markdown 内嵌共用同一组件（内嵌经 createRoot 挂载）。
+ * 不可改场景；`initialData` 由受控场景映射，背景强制应用主题色（亮 / 暗 / 暖
+ * 三态，暗色传预补偿色）。页签预览与 Markdown 内嵌共用同一组件（内嵌经
+ * createRoot 挂载）。
  */
 export default function ExcalidrawReadonlyView({
   scene,
@@ -78,7 +55,7 @@ export default function ExcalidrawReadonlyView({
       .then(({ mapSceneToInitialData }) => {
         if (cancelled) return;
         setInitialData(
-          mapSceneToInitialData(scene, resolveCanvasBackgroundColor(theme)),
+          mapSceneToInitialData(scene, resolveCanvasBackgroundColor()),
         );
       })
       .catch((e: unknown) => {
@@ -103,7 +80,7 @@ export default function ExcalidrawReadonlyView({
         root.render(
           <Excalidraw
             initialData={initialData as never}
-            theme={theme}
+            theme={resolveEngineTheme(theme)}
             langCode={preferredExcalidrawLang(useEditorStore.getState().config)}
             viewModeEnabled
             UIOptions={
@@ -144,7 +121,7 @@ export default function ExcalidrawReadonlyView({
       data-testid={testId}
       data-status={status}
       data-theme={theme}
-      data-canvas-bg={resolveCanvasBackgroundColor(theme)}
+      data-canvas-bg={resolveCanvasBackgroundColor()}
       style={{ position: "relative", width: "100%", height: "100%" }}
     >
       {status === "loading" || status === "error" ? (

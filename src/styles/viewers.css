@@ -1365,6 +1365,54 @@
   font-size: var(--fs-12);
 }
 
+/* 暖色主题官方 UI 覆盖（excalidraw-editor-3 1.1 / D1）：官方 .excalidraw 的
+ * 岛屿 / 按钮 / 图标填充等 CSS 变量只由 light / dark 驱动，暖色（html.warm，
+ * 官方 theme 仍映射 light）会落回纯白。这里把同一批变量指向应用暖色 token，
+ * 亮 / 暗主题不受影响（选择器带 .warm）。数值只用 var() / rem，不写裸 px。 */
+html.warm .excalidraw {
+  --island-bg-color: var(--app-surface);
+  --default-bg-color: var(--app-surface);
+  --input-bg-color: var(--app-surface);
+  --input-hover-bg-color: var(--app-sunken);
+  --input-border-color: var(--app-border);
+  --input-label-color: var(--app-text-2);
+  --popup-bg-color: var(--app-surface);
+  --popup-secondary-bg-color: var(--app-sunken);
+  --popup-text-color: var(--app-text);
+  --popup-text-inverted-color: var(--app-surface);
+  --overlay-bg-color: color-mix(in srgb, var(--app-surface) 94%, transparent);
+  --button-gray-1: var(--app-sunken);
+  --button-gray-2: var(--app-border);
+  --button-gray-3: var(--app-border-strong);
+  --button-special-active-bg-color: var(--app-accent-soft);
+  --button-destructive-bg-color: color-mix(
+    in srgb,
+    var(--app-danger) 12%,
+    transparent
+  );
+  --button-destructive-color: var(--app-danger);
+  --icon-fill-color: var(--app-text);
+  --default-border-color: var(--app-border);
+  --dialog-border-color: var(--app-border);
+  --sidebar-border-color: var(--app-border);
+  --sidebar-bg-color: var(--app-surface);
+  --avatar-border-color: var(--app-border);
+  --keybinding-color: var(--app-text-3);
+  --color-surface-high: var(--app-sunken);
+  --color-surface-mid: var(--app-bg);
+  --color-surface-low: var(--app-bg);
+  --color-surface-lowest: var(--app-surface);
+  --color-on-surface: var(--app-text);
+  --color-icon-white: var(--app-text);
+  --color-border-outline: var(--app-border-strong);
+  --color-border-outline-variant: var(--app-border);
+  --text-primary-color: var(--app-text);
+  --color-muted: var(--app-text-3);
+  --color-muted-darker: var(--app-text-2);
+  --color-muted-darkest: var(--app-text);
+  --color-disabled: var(--app-text-4);
+}
+
 /* ── 3f. drawio 官方 viewer 沙箱（format-fidelity-a 票 4.2）───────
  * 官方 viewer.min.js 在 sandbox iframe 内离线渲染（替换自研 SVG）。
  * 页签 / 缩放工具条 / 告警条在宿主侧；iframe 只承载画布。
