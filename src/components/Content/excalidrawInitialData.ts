@@ -30,7 +30,38 @@ export const FONT_FAMILY = {
   "Lilita One": 7,
   "Comic Shanns": 8,
   "Liberation Sans": 9,
+  /** 小赖字体（官方 fallback 字族，1.9 起可选）。 */
+  Xiaolai: 100,
 } as const;
+
+/**
+ * 本地系统字体 id 段起始（1.9 / A-9.2）：宿主把 `list_system_fonts` 的结果按
+ * `LOCAL_FONT_ID_BASE + index` 注入官方注册表，避免与内置常量冲突。
+ * 官方 `Un["Segoe UI Emoji"] = 1000`，故从 2000 起避开该 id 段。
+ */
+export const LOCAL_FONT_ID_BASE = 2000;
+
+/** 本地字体 id → 族名（宿主注入，供只读映射 / 保存回显查名）。 */
+const LOCAL_FONT_NAMES = new Map<number, string>();
+
+/**
+ * 注册本机字体 id → 族名（宿主在挂载编辑引擎前调用；只读映射也读它）。
+ * 幂等：同 id 覆盖为最新族名。
+ */
+export function registerLocalFontFamilies(
+  fonts: readonly { id: number; family: string }[],
+): void {
+  for (const font of fonts) {
+    if (Number.isFinite(font.id) && font.family) {
+      LOCAL_FONT_NAMES.set(font.id, font.family);
+    }
+  }
+}
+
+/** 本地字体 id → 族名（未注册返回 null）。 */
+export function localFontNameOf(id: number): string | null {
+  return LOCAL_FONT_NAMES.get(id) ?? null;
+}
 
 /** 官方 `TEXT_ALIGN` / `VERTICAL_ALIGN` / `ROUNDNESS` 常量值。 */
 export const TEXT_ALIGN = {
@@ -77,6 +108,8 @@ function pointsOf(el: ExcalidrawElement): [number, number][] {
 function fontFamilyOf(el: ExcalidrawElement): number {
   const raw = el.fontFamily;
   if (raw == null || raw === "") return FONT_FAMILY.Excalifont;
+  if (raw === "100") return FONT_FAMILY.Xiaolai;
+  if (raw === "Xiaolai") return FONT_FAMILY.Xiaolai;
   if (/^[1-9]$/.test(raw)) {
     const mapped: Record<string, number> = {
       "1": FONT_FAMILY.Virgil,
@@ -84,6 +117,10 @@ function fontFamilyOf(el: ExcalidrawElement): number {
       "3": FONT_FAMILY.Cascadia,
     };
     return mapped[raw] ?? FONT_FAMILY.Excalifont;
+  }
+  const asNumber = Number(raw);
+  if (Number.isFinite(asNumber) && asNumber >= LOCAL_FONT_ID_BASE) {
+    return localFontNameOf(asNumber) ? asNumber : FONT_FAMILY.Excalifont;
   }
   const byName = raw as keyof typeof FONT_FAMILY;
   return FONT_FAMILY[byName] ?? FONT_FAMILY.Excalifont;
@@ -245,6 +282,12 @@ export interface ExcalidrawModule {
     files: Record<string, unknown>,
     type: "local" | "database",
   ) => string;
+  /** 构建期补丁注入的本地字体注册器（1.9 / A-9.2）。 */
+  registerLocalFont?: (font: {
+    id: number;
+    name: string;
+    localized?: string;
+  }) => unknown;
 }
 
 const MODULE_CACHE: { current: ExcalidrawModule | null } = { current: null };
@@ -260,6 +303,73 @@ export async function loadExcalidraw(): Promise<ExcalidrawModule> {
   await import("@excalidraw/excalidraw/index.css");
   MODULE_CACHE.current = mod;
   return mod;
+}
+
+export interface LocalFontRegistration {
+  id: number;
+  family: string;
+  localized: string;
+}
+
+/**
+ * 把本机已安装字体注入官方字体注册表（1.9 / A-9.2）。
+ *
+ * 宿主在挂载编辑引擎前调用：先 `list_system_fonts`（Rust 枚举，macOS 走
+ * NSFontManager），再按 `LOCAL_FONT_ID_BASE + index` 调官方补丁注入的
+ * `registerLocalFont`。本地字体走系统已安装字族渲染，无网络请求。
+ *
+ * 返回成功注入的字体列表（供只读映射 / 保存回显查名）。枚举失败或空数组时
+ * 返回空列表，不抛错（编辑引擎仍可用内置字族）。
+ */
+export async function registerSystemFontFamilies(
+  invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>,
+  loadModule: () => Promise<ExcalidrawModule> = loadExcalidraw,
+): Promise<LocalFontRegistration[]> {
+  let fonts: { family: string; localized: string }[];
+  try {
+    const raw = await invoke("list_system_fonts");
+    if (!Array.isArray(raw)) return [];
+    fonts = raw.map((item) => {
+      if (typeof item === "string") return { family: item, localized: item };
+      const rec = item as Record<string, unknown>;
+      const family = typeof rec.family === "string" ? rec.family : "";
+      const localized =
+        typeof rec.localized === "string" && rec.localized
+          ? rec.localized
+          : family;
+      return { family, localized };
+    });
+  } catch {
+    return [];
+  }
+  const registered: LocalFontRegistration[] = [];
+  if (fonts.length === 0) return registered;
+  let mod: ExcalidrawModule | null = null;
+  try {
+    mod = await loadModule();
+  } catch {
+    return registered;
+  }
+  const registerLocalFont = mod.registerLocalFont;
+  if (!registerLocalFont) return registered;
+  fonts.forEach((font, index) => {
+    if (!font.family) return;
+    const id = LOCAL_FONT_ID_BASE + index;
+    try {
+      registerLocalFont({
+        id,
+        name: font.family,
+        localized: font.localized,
+      });
+    } catch {
+      return;
+    };
+    registered.push({ id, family: font.family, localized: font.localized });
+  });
+  registerLocalFontFamilies(
+    registered.map((font) => ({ id: font.id, family: font.family })),
+  );
+  return registered;
 }
 
 /**

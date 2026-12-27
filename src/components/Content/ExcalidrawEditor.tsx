@@ -10,6 +10,7 @@ import {
 import { mergeExcalidrawSavedScene } from "./excalidrawMerge";
 import {
   loadExcalidraw,
+  registerSystemFontFamilies,
   type ExcalidrawElementData,
   type ExcalidrawModule,
 } from "./excalidrawInitialData";
@@ -238,6 +239,9 @@ function ExcalidrawCanvas({
     loadExcalidraw()
       .then(({ Excalidraw }) => {
         if (cancelled) return;
+        // 1.9 / A-9.2：先把本机已安装字体注入官方注册表，再挂载编辑器，
+        // 字体选择器才能列出本地字族。枚举失败时静默降级（内置字族仍可用）。
+        registerSystemFontFamilies(invoke).catch(() => {});
         const root = createRoot(host);
         rootRef.current = root;
         root.render(

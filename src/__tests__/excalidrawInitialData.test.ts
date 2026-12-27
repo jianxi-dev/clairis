@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   FONT_FAMILY,
   ignoreStoredViewport,
+  localFontNameOf,
   mapElement,
   mapSceneToInitialData,
+  registerLocalFontFamilies,
 } from "../components/Content/excalidrawInitialData";
 import type {
   ExcalidrawElement,
@@ -137,6 +139,37 @@ describe("excalidrawInitialData 纯映射", () => {
     ).toBe(FONT_FAMILY.Excalifont);
     expect(
       mapElement(EL({ kind: "text", text: "a", fontFamily: "" }), 0)
+        ?.fontFamily,
+    ).toBe(FONT_FAMILY.Excalifont);
+  });
+
+  it("fontFamily 小赖字体（100 / Xiaolai）映射到 FONT_FAMILY.Xiaolai", () => {
+    expect(
+      mapElement(EL({ kind: "text", text: "你好", fontFamily: "100" }), 0)
+        ?.fontFamily,
+    ).toBe(FONT_FAMILY.Xiaolai);
+    expect(
+      mapElement(EL({ kind: "text", text: "你好", fontFamily: "Xiaolai" }), 0)
+        ?.fontFamily,
+    ).toBe(FONT_FAMILY.Xiaolai);
+  });
+
+  it("fontFamily 本地字体 id（≥2000）注册后映射；未注册回落 Excalifont", () => {
+    registerLocalFontFamilies([
+      { id: 2000, family: "PingFang SC" },
+      { id: 2001, family: "Songti SC" },
+    ]);
+    expect(
+      mapElement(EL({ kind: "text", text: "你好", fontFamily: "2000" }), 0)
+        ?.fontFamily,
+    ).toBe(2000);
+    expect(
+      mapElement(EL({ kind: "text", text: "你好", fontFamily: "2001" }), 0)
+        ?.fontFamily,
+    ).toBe(2001);
+    expect(localFontNameOf(2000)).toBe("PingFang SC");
+    expect(
+      mapElement(EL({ kind: "text", text: "你好", fontFamily: "2999" }), 0)
         ?.fontFamily,
     ).toBe(FONT_FAMILY.Excalifont);
   });

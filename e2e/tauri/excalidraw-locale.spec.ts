@@ -99,13 +99,13 @@ test("编辑态与只读预览界面中文，语言资源本地加载且无远�
   await expect(selectTool).toHaveAttribute("aria-label", "选择");
 
   // 字体选择器 tooltip 中文（A-3.1）：官方按钮 title 取 labels.showFonts。
-  // 先点选文字元素，属性面板才出现字体选择器。
+  // 先全选画布元素，属性面板才出现字体选择器（元素坐标随视口 / scrollToContent
+  // 变化，全选比固定像素点击稳定）。
   await selectTool.evaluate((el) => {
     const label = el.closest("label") ?? (el as HTMLElement);
     (label as HTMLElement).click();
   });
-  const canvasBox = (await page.locator(".excalidraw canvas").first().boundingBox())!;
-  await page.mouse.click(canvasBox.x + 80, canvasBox.y + 122);
+  await page.keyboard.press("ControlOrMeta+a");
   const fontPicker = page.getByTestId("font-family-show-fonts");
   await expect(fontPicker).toHaveCount(1);
   await expect(fontPicker).toHaveAttribute("title", "显示字体选择器");
