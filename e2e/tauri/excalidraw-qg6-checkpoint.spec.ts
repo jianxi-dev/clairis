@@ -723,7 +723,7 @@ test("QG-6 集成 checkpoint：12 个用户可见能力面（#3259 / A-11.1）",
       id: "S8",
       capability: "保存按钮宽度稳定",
       status: "pass",
-      detail: `保存 ${idle.width.toFixed(1)}px → 保存中 ${saving.width.toFixed(1)}px（Δ${delta.toFixed(2)}px ≤1px），保存后回到「保存」`,
+      detail: `保存 ${idle.width.toFixed(1)}px → 保存中 ${saving.width.toFixed(1)}px（Δ${delta.toFixed(2)}px ≤1px，文案恒为「保存」），保存后回到「保存」`,
       screenshot: shotPath,
     });
   }

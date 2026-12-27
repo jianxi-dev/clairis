@@ -485,10 +485,20 @@ export default function ExcalidrawEditor({
             type="button"
             className="excalidraw-editor-save"
             data-testid="excalidraw-save"
+            data-saving={saving ? "true" : "false"}
+            aria-busy={saving ? true : undefined}
             disabled={saving}
             onClick={() => void save()}
           >
-            {saving ? "保存中…" : "保存"}
+            {/* 文案恒为「保存」：保存中态只靠 spinner + 禁用表达，不换字，
+                避免文案长度变化把按钮盒宽撑开（1.5 / A-5.1）。 */}
+            保存
+            {saving ? (
+              <span
+                className="excalidraw-editor-save-spinner"
+                aria-hidden="true"
+              />
+            ) : null}
           </button>
           <button
             type="button"
