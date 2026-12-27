@@ -1,7 +1,7 @@
 # 验收锚点 — pptx-real-device-fixes
 
 > 本 change 由用户 2026-12-24 / 2026-12-25（含第二轮、第三轮复测）真机测试反馈直接驱动（本地流程，无 GitHub spec issue / 票）。锚点来源为 Atlas 核验的源码事实（2026-12-24 / 2026-12-25）、用户真机反馈与显式设计决策（design.md D1–D19）。断言含具体期望值与来源。
-> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）；R-22 对应 2026-12-26 第五轮复测修正（连接符原始 adj / marker / dash、EMF POLYPOLYGON16、duotone 线性 shade）；R-23 对应 2026-12-26 正文页点击选中态需求对账后实施；R-24 对应 2026-12-27 三角 adj 方向与缩略图页码居左。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
+> R-1..R-3 对应 2026-12-24 轮次三条 ADDED Requirement；R-4..R-8 对应 2026-12-25 第一轮五条 ADDED Requirement；R-9..R-13 对应 2026-12-25 第二轮五条 ADDED Requirement；R-14..R-17 对应 2026-12-25 第三轮复测四条 ADDED Requirement；R-18..R-21 对应 2026-12-26 第四轮真机反馈四条（几何/连接符、SmartArt 预渲染、EMF+duotone、a:br/表格）；R-22 对应 2026-12-26 第五轮复测修正（连接符原始 adj / marker / dash、EMF POLYPOLYGON16、duotone 线性 shade）；R-23 对应 2026-12-26 正文页点击选中态需求对账后实施；R-24 对应 2026-12-27 三角 adj 方向与缩略图页码居左；R-25 对应 2026-12-27 选中视觉方案 A（强浮起三层影+上浮）。协同办公 slide11 OLE Visio EMF 预览为已知限制，不设锚点（见 design D9 后 Non-goal 说明）。
 
 ## R-1 pptx 内嵌图片在桌面端可见（对应 spec：pptx 内嵌图片在桌面端可见）
 
@@ -262,3 +262,12 @@
 |---|---|---|---|---|
 | A-24.1 | exact | triangle 顶点按 adj 偏移 | `presetGeometrySvgPath("triangle", w, h, {adj})` SHALL 输出顶点 `(w*clamp(adj,0,100000)/100000, 0)` + `(w,h)` + `(0,h)`；缺省 50000 输出与旧等腰 `TRI_UP` 完全一致；`adj=100000` 为顶点在右上角的直角三角（页 10 核高基/去IOE/芯片半导体/全面信创均 adj=100000，与 WPS 方向/位置一致）；`isoscelestriangle`/`flowchartextract` 不受 adj 影响 | 实测:模型 slide10 4 个 triangle adj=100000；截图 /tmp/shots7/kb10.png 与 WPS 对照；单测 pptxGeom 33 passed；决策:D20 补 |
 | A-24.2 | exact | 缩略图页码居左 | 缩略图按钮内 `.pptx-thumbnail-index` SHALL 渲染在 `.pptx-thumbnail-canvas` 之前（flex 行，页码在图左侧顶左对齐，text-align center，padding-top .1rem）；`.pptx-thumbnail.is-active` 边框/底色与激活页码 accent 规则保持不变 | 实测:截图 /tmp/shots7/thumbs.png（1..6 页码均在缩略图左侧）；PptxViewer 78 单测 + e2e round4 8/8；决策:D27 |
+
+
+## R-25 pptx 选中视觉方案 A（用户选定：强浮起影）
+
+选中画布三层阴影（近景中性 18% 0.25rem/0.5rem + 远景中性 14% 1rem/2rem + 主题 accent 40% 0 0 2.25rem）+ 上浮 `translateY(-0.125rem)`（2px），过渡 160ms box-shadow+transform；不淡化其他页、页码朴素、无标记/线框、缩略图不变。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-25.1 | exact | 方案 A 三层阴影 + 上浮 | `.pptx-slide-active .pptx-slide-canvas` SHALL `box-shadow: 0 0.25rem 0.5rem color-mix(in srgb, var(--app-text) 18%, transparent), 0 1rem 2rem color-mix(in srgb, var(--app-text) 14%, transparent), 0 0 2.25rem color-mix(in srgb, var(--app-accent) 40%, transparent)` + `transform: translateY(-0.125rem)` + `transition: box-shadow 160ms ease, transform 160ms ease`；基础 `.pptx-slide-canvas` 过渡含 transform 使取消选中回弹；section 仍 `outline:none` 无阴影；未选中页不淡化、页码不变、缩略图不变 | 实测:DOM computed（三层 color(srgb…) 0.18/0.14/0.4 + transform matrix(1,0,0,1,0,-2)；section outline none；number box-shadow none）；PptxViewer 79 passed；e2e round4 8/8（含 3 层阴影/translateY/-2px/未选中 none）；截图 /tmp/shots8/selA.png；决策:D28 |

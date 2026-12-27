@@ -302,3 +302,11 @@
 - [x] 27.1 `pptxGeom.ts` `triangle` 按 `adj` 算顶点 X（`w*clamp(adj,0,100000)/100000`，缺省 50000 保持原 TRI_UP 字节一致；`isoscelestriangle`/`flowchartextract` 仍固定等腰）；pptxGeom 单测 +5（33 passed）：页 10 四个 adj=100000 三角与 WPS 方向/位置一致（截图 /tmp/shots7/kb10.png）（A-24.1）
 - [x] 27.2 缩略图页码居左：`PptxViewer.tsx` index span 移到 canvas 之前；CSS index `text-align:center; padding-top:0.1rem`；选中样式不变（截图 /tmp/shots7/thumbs.png；PptxViewer 78 passed；e2e round4 8/8）（A-24.2；decisions.md 追加修订行）
 - [x] 27.3 文档：anchors R-24 / design D20补+D27 / decisions.md / requirements 记录；conformance generate|lock|verify
+
+## 28. 2026-12-27 选中视觉方案 A（用户选定，D28）
+
+**视觉锚点**: ledger:pptx 正文页选中态（修订 3 · 方案 A）
+
+- [x] 28.1 `viewers.css`：`.pptx-slide-active .pptx-slide-canvas` 三层阴影（中性 18% 0.25rem/0.5rem + 中性 14% 1rem/2rem + accent 40% 0 0 2.25rem）+ `translateY(-0.125rem)` + 过渡含 transform；基础画布过渡补 transform；其他页不淡化、页码/缩略图不变（A-25.1）
+- [x] 28.2 测试：PptxViewer 单测 +1（选中视觉规则断言，79 passed）；e2e round4 选中视觉用例改为 3 层计算阴影（含 0.4）+ `matrix(1,0,0,1,0,-2)` + 未选中 transform none（8/8）；`npm test` 311 files / 4262 passed；tsc 0 / eslint 0 error
+- [x] 28.3 文档：anchors R-25 / design D28 / decisions.md 修订 3 / requirements；conformance generate|lock|verify

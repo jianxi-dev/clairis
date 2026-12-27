@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import PptxViewer, {
   __clearPptxSlideCacheForTests,
@@ -6,6 +9,10 @@ import PptxViewer, {
   type PptxSlide,
 } from "../../components/Content/PptxViewer";
 import { useStore } from "../../stores/index";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const repoRoot = path.resolve(__dirname, "../../..");
 
 const invokeMock = vi.fn();
 
@@ -2829,5 +2836,26 @@ describe("PptxViewer 正文页点击选中 / 缩略图联动", () => {
     });
     expect(sections()[1].dataset.slideActive).toBe("true");
     expect(sections()[1].classList.contains("pptx-slide-active")).toBe(true);
+  });
+
+  it("选中视觉（Option A）：画布三层阴影（中性 18%/14% + accent 40% 光晕）+ 上浮 2px，section 无 outline", () => {
+    const css = fs.readFileSync(
+      path.resolve(repoRoot, "src/styles/viewers.css"),
+      "utf8",
+    );
+    const rule = /\.pptx-slide-active\s+\.pptx-slide-canvas\s*\{([^}]*)\}/.exec(
+      css,
+    );
+    expect(rule).not.toBeNull();
+    const body = rule![1];
+    expect(body).toContain("var(--app-text) 18%");
+    expect(body).toContain("var(--app-text) 14%");
+    expect(body).toContain("var(--app-accent) 40%");
+    expect(body.match(/color-mix\(/g) ?? []).toHaveLength(3);
+    expect(body).toContain("transform: translateY(-0.125rem)");
+    expect(body).toContain(
+      "transition: box-shadow 160ms ease, transform 160ms ease",
+    );
+    expect(css).toMatch(/\.pptx-slide-active\s*\{\s*outline:\s*none;\s*\}/);
   });
 });

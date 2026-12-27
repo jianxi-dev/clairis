@@ -476,7 +476,7 @@ test.describe("pptx 正文页点击选中 / 缩略图联动", () => {
     expect(after).toBe(before);
   });
 
-  test("选中视觉：section 无 outline/阴影，画布双层软阴影，页码不受影响", async ({
+  test("选中视觉（Option A）：section 无 outline/阴影，画布三层阴影 + 上浮 2px，页码不受影响", async ({
     page,
   }) => {
     await boot(page, SELECT_SLIDES.slice(0, 3), "/Users/test/sel-visual.pptx");
@@ -494,18 +494,30 @@ test.describe("pptx 正文页点击选中 / 缩略图联动", () => {
     expect(sectionStyle.outlineStyle).toBe("none");
     expect(sectionStyle.boxShadow).toBe("none");
 
-    const canvasShadow = await page
-      .locator('[data-slide-active="true"] .pptx-slide-canvas')
-      .evaluate((el) => getComputedStyle(el).boxShadow);
-    expect(canvasShadow).not.toBe("none");
-    // 两层阴影（中性墨 + accent 光晕）。
-    expect(canvasShadow.match(/rgba?\(|color\(srgb/g)?.length).toBeGreaterThan(1);
+    const activeCanvas = page.locator(
+      '[data-slide-active="true"] .pptx-slide-canvas',
+    );
+    const canvasStyle = await activeCanvas.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { boxShadow: cs.boxShadow, transform: cs.transform };
+    });
+    expect(canvasStyle.boxShadow).not.toBe("none");
+    // 三层阴影：近景中性 18% + 远景中性 14% + 主题 accent 40% 光晕。
+    const layers = canvasStyle.boxShadow.split(/,(?![^(]*\))/);
+    expect(layers).toHaveLength(3);
+    expect(canvasStyle.boxShadow).toMatch(/color\(srgb/);
+    expect(canvasStyle.boxShadow).toContain("0.4");
+    expect(canvasStyle.transform).toBe("matrix(1, 0, 0, 1, 0, -2)");
 
-    const unselectedShadow = await page
+    const unselectedStyle = await page
       .locator('[data-slide-index="1"] .pptx-slide-canvas')
-      .evaluate((el) => getComputedStyle(el).boxShadow);
-    expect(unselectedShadow).not.toBe("none");
-    expect(canvasShadow).not.toBe(unselectedShadow);
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { boxShadow: cs.boxShadow, transform: cs.transform };
+      });
+    expect(unselectedStyle.boxShadow).not.toBe("none");
+    expect(canvasStyle.boxShadow).not.toBe(unselectedStyle.boxShadow);
+    expect(unselectedStyle.transform).toBe("none");
 
     // 页码不被选中态波及：无 outline / 无阴影。
     const numberStyle = await page

@@ -746,6 +746,19 @@
           "source": "实测:截图 /tmp/shots7/thumbs.png（1..6 页码均在缩略图左侧）；PptxViewer 78 单测 + e2e round4 8/8；决策:D27"
         }
       ]
+    },
+    {
+      "id": "R-25",
+      "text": "pptx 选中视觉方案 A（用户选定：强浮起影）",
+      "anchors": [
+        {
+          "id": "A-25.1",
+          "claim": "方案 A 三层阴影 + 上浮",
+          "kind": "exact",
+          "assert": "`.pptx-slide-active .pptx-slide-canvas` SHALL `box-shadow: 0 0.25rem 0.5rem color-mix(in srgb, var(--app-text) 18%, transparent), 0 1rem 2rem color-mix(in srgb, var(--app-text) 14%, transparent), 0 0 2.25rem color-mix(in srgb, var(--app-accent) 40%, transparent)` + `transform: translateY(-0.125rem)` + `transition: box-shadow 160ms ease, transform 160ms ease`；基础 `.pptx-slide-canvas` 过渡含 transform 使取消选中回弹；section 仍 `outline:none` 无阴影；未选中页不淡化、页码不变、缩略图不变",
+          "source": "实测:DOM computed（三层 color(srgb…) 0.18/0.14/0.4 + transform matrix(1,0,0,1,0,-2)；section outline none；number box-shadow none）；PptxViewer 79 passed；e2e round4 8/8（含 3 层阴影/translateY/-2px/未选中 none）；截图 /tmp/shots8/selA.png；决策:D28"
+        }
+      ]
     }
   ]
 }
