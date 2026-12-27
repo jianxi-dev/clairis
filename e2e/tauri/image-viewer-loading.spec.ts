@@ -791,3 +791,82 @@ test("加载失败走既有回退：不残留占位/旧帧假象", async ({ page
   });
   await page.screenshot({ path: path.join(ART, "04-error-fallback.png") });
 });
+
+// #3277：交接层必须是「整屏不透明底 + 旧内容视觉盒」——不透明底挡住新内容，
+// 旧帧矩形与切换瞬间旧内容的视口矩形一致（含缩放/滚动/旋转），否则新图会从
+// 旁边/底下透出（真机 epoch 10「两张图同框」）。
+test("#3277 交接层为不透明整屏覆盖且旧帧矩形与旧内容视觉盒一致", async ({
+  page,
+}) => {
+  await boot(page);
+  // pic-2 的预览与原图都延迟 2s：切图后交接层有稳定窗口可测。
+  await page.route(`${PROXY}/**`, async (route) => {
+    const url = route.request().url();
+    if (url.includes("pic-2")) {
+      await new Promise((r) => setTimeout(r, 2000));
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_B),
+      });
+      return;
+    }
+    if (url.includes("preview.png") || url.includes("pic-1")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBody(PNG_A),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await openImage(page, "pic-1.png");
+  await expect
+    .poll(async () => (await readImgState(page)).previewSrc, { timeout: 8000 })
+    .toContain("pic-1");
+  await expect(page.getByTestId("image-preview-outgoing")).toHaveCount(0);
+
+  // 切换前记录旧内容（content 层，含 transform）的视口矩形。
+  const before = await page.evaluate(() => {
+    const content = document.querySelector(
+      '[data-testid="image-preview-content"]',
+    ) as HTMLElement;
+    const r = content.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  });
+
+  await page.getByTestId("image-view-next").click();
+  const layer = page.getByTestId("image-preview-outgoing-layer");
+  const img = page.getByTestId("image-preview-outgoing");
+  await expect(layer).toHaveCount(1, { timeout: 3000 });
+  expect(await img.getAttribute("src")).toContain("pic-1");
+
+  // 不透明底：背景 token 解析为非 transparent。
+  const bg = await layer.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(bg).not.toBe("rgba(0, 0, 0, 0)");
+  expect(bg).not.toBe("transparent");
+
+  // 旧帧矩形 = 切换瞬间旧内容的视口矩形（±2px，取整误差）。
+  const rect = await img.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  });
+  expect(Math.abs(rect.left - before.left)).toBeLessThan(2);
+  expect(Math.abs(rect.top - before.top)).toBeLessThan(2);
+  expect(Math.abs(rect.width - before.width)).toBeLessThan(2);
+  expect(Math.abs(rect.height - before.height)).toBeLessThan(2);
+
+  // 覆盖层整屏：铺满查看器根。
+  const root = await layer.evaluate((el) => {
+    const host = el.parentElement as HTMLElement;
+    const r = host.getBoundingClientRect();
+    const lr = el.getBoundingClientRect();
+    return { rootW: r.width, rootH: r.height, layerW: lr.width, layerH: lr.height };
+  });
+  expect(Math.abs(root.layerW - root.rootW)).toBeLessThan(1);
+  expect(Math.abs(root.layerH - root.rootH)).toBeLessThan(1);
+
+  await expect(img).toHaveCount(0, { timeout: 8000 });
+});
