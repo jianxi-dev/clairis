@@ -1172,6 +1172,138 @@ fn parse_slide_order(presentation_xml: &str, rels_xml: &str) -> Vec<String> {
     order
 }
 
+/// 判定 `sldId` 是否属于主幻灯片表 `p:sldIdLst`：本地名 sldId 且前缀为 p
+/// （含默认命名空间下的无前缀写法）。`p14:sldId` 前缀为 p14，不属主表。
+fn is_main_slide_list_id(name: &[u8]) -> bool {
+    match name.iter().position(|b| *b == b':') {
+        Some(pos) => &name[..pos] == b"p",
+        None => true,
+    }
+}
+
+/// 判定元素是否属于 `p14:sectionLst` 分区表：`p14:section` 与 `p14:sldId`
+/// 本地名分别为 section / sldId，但前缀为 p14（非 p）。
+fn is_section_element(name: &[u8], local: &[u8]) -> bool {
+    match name.iter().position(|b| *b == b':') {
+        Some(pos) => &name[pos + 1..] == local && &name[..pos] != b"p",
+        None => false,
+    }
+}
+
+/// PPT 分区（`ppt/presentation.xml` 的 `p14:sectionLst`）：名称 + 幻灯片序号
+/// （0 基，按 `p:sldIdLst` 声明顺序）。供幻灯片浏览视图分组。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxSection {
+    /// 分区名（`p14:section/@name`）。
+    pub name: String,
+    /// 分区内幻灯片序号（0 基；未知 id 跳过，空分区保留空表）。
+    pub slide_indices: Vec<usize>,
+}
+
+/// 解析 `ppt/presentation.xml` 的分区列表（`p14:sectionLst`）。
+///
+/// 纯函数、零 IO：先按 `p:sldIdLst` 的 `p:sldId/@id` 声明顺序建 id→序号映射，
+/// 再按 `p14:section` 声明顺序收集其 `p14:sldId/@id`。未知 id 跳过；分区顺序
+/// 与分区内页序保留；无 `sectionLst` / 属性缺失 / XML 损坏一律返回空 vec（优雅
+/// 降级，不 panic）。
+fn parse_sections(presentation_xml: &str) -> Vec<PptxSection> {
+    use quick_xml::events::Event;
+
+    let mut reader = quick_xml::Reader::from_str(presentation_xml);
+    reader.config_mut().trim_text(false);
+
+    let mut slide_id_order: Vec<String> = Vec::new();
+    // 分区暂存：名称 + 分区内 slide id（声明顺序）；末尾统一翻译为序号。
+    let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+    let mut open_section: Option<(usize, Vec<String>)> = None;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                let name = e.name();
+                let local = name.local_name();
+                if local.as_ref() == b"sldId" && is_main_slide_list_id(name.as_ref()) {
+                    // 只取无前缀的 `id`，避免属性顺序变化时误取 `r:id`。
+                    if let Some(id) = attr_qualified_value(e.attributes(), b"", b"id") {
+                        slide_id_order.push(id);
+                    }
+                } else if is_section_element(name.as_ref(), b"section") {
+                    let idx = sections.len();
+                    sections.push((
+                        attr_value(e.attributes(), "name").unwrap_or_default(),
+                        Vec::new(),
+                    ));
+                    open_section = Some((idx, Vec::new()));
+                } else if is_section_element(name.as_ref(), b"sldId") {
+                    if let Some((_, ids)) = open_section.as_mut() {
+                        if let Some(id) = attr_qualified_value(e.attributes(), b"", b"id") {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                let name = e.name();
+                if name.local_name().as_ref() == b"sldId" && is_main_slide_list_id(name.as_ref()) {
+                    // 只取无前缀的 `id`，避免属性顺序变化时误取 `r:id`。
+                    if let Some(id) = attr_qualified_value(e.attributes(), b"", b"id") {
+                        slide_id_order.push(id);
+                    }
+                } else if is_section_element(name.as_ref(), b"section") {
+                    sections.push((
+                        attr_value(e.attributes(), "name").unwrap_or_default(),
+                        Vec::new(),
+                    ));
+                } else if is_section_element(name.as_ref(), b"sldId") {
+                    if let Some((_, ids)) = open_section.as_mut() {
+                        if let Some(id) = attr_qualified_value(e.attributes(), b"", b"id") {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+            Ok(Event::End(e)) => {
+                if e.name().local_name().as_ref() == b"section" {
+                    if let Some((idx, ids)) = open_section.take() {
+                        sections[idx].1 = ids;
+                    }
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    if let Some((idx, ids)) = open_section.take() {
+        sections[idx].1 = ids;
+    }
+    if sections.is_empty() {
+        return Vec::new();
+    }
+
+    let index_of: HashMap<&str, usize> = slide_id_order
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
+    sections
+        .into_iter()
+        .map(|(name, ids)| {
+            let mut seen: HashSet<usize> = HashSet::new();
+            let slide_indices = ids
+                .iter()
+                .filter_map(|id| index_of.get(id.as_str()).copied())
+                .filter(|i| seen.insert(*i))
+                .collect();
+            PptxSection {
+                name,
+                slide_indices,
+            }
+        })
+        .collect()
+}
+
 /// 把 slide 关系目标归一为 zip 条目名（相对 `ppt/`）。
 fn slide_entry_name(target: &str) -> Option<String> {
     let t = target.trim();
@@ -1636,6 +1768,25 @@ pub async fn read_pptx_document(app: AppHandle, path: String) -> Result<Vec<Pptx
         })?
 }
 
+/// 只读读取 pptx 分区（`p14:sectionLst`）：受限解包 → 解析分区名与幻灯片序号，
+/// 序列化为 camelCase JSON 供幻灯片浏览视图分组。
+///
+/// 复用 `read_pptx_document` 的受限解包与错误映射；分区解析是纯函数，失败降级
+/// 为空 vec（无分区 / 损坏都不报错）。零执行、只读文本。
+#[tauri::command]
+pub async fn read_pptx_sections(path: String) -> Result<Vec<PptxSection>, AppError> {
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || {
+        let parts = extract_pptx_parts(&target)?;
+        Ok::<Vec<PptxSection>, AppError>(parse_sections(&parts.presentation_xml))
+    })
+    .await
+    .map_err(|e| AppError::Validation {
+        context: "pptx".into(),
+        message: format!("pptx 分区解析任务失败：{e}"),
+    })?
+}
+
 /// 按 `imageEntry` 提取嵌入图片到本地缓存路径（模型 JSON 不再内联图片字节）。
 /// EMF 矢量图元先转 SVG 再落盘（前端 `<img>` 可直接显示）。
 #[tauri::command]
@@ -1939,6 +2090,186 @@ mod tests {
         );
         assert_eq!(slides[1].title.as_deref(), Some("第二页标题"));
         assert_eq!(slides[1].blocks, vec!["次页正文".to_string()]);
+    }
+
+    #[test]
+    fn parse_sections_maps_ids_to_indices_in_order() {
+        let presentation = r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">
+          <p:sldIdLst>
+            <p:sldId id="256" r:id="rId1"/>
+            <p:sldId id="257" r:id="rId2"/>
+            <p:sldId id="258" r:id="rId3"/>
+          </p:sldIdLst>
+          <p:extLst>
+            <p14:sectionLst>
+              <p14:section name="1.信创背景及发展">
+                <p14:sldId id="256"/>
+                <p14:sldId id="257"/>
+              </p14:section>
+              <p14:section name="2.致远互联信创历程">
+                <p14:sldId id="258"/>
+              </p14:section>
+            </p14:sectionLst>
+          </p:extLst>
+        </p:presentation>"#;
+
+        let sections = parse_sections(presentation);
+        assert_eq!(
+            sections,
+            vec![
+                PptxSection {
+                    name: "1.信创背景及发展".into(),
+                    slide_indices: vec![0, 1],
+                },
+                PptxSection {
+                    name: "2.致远互联信创历程".into(),
+                    slide_indices: vec![2],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_sections_empty_without_section_lst() {
+        let presentation = r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+          <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+        </p:presentation>"#;
+        assert!(parse_sections(presentation).is_empty());
+    }
+
+    #[test]
+    fn parse_sections_malformed_xml_returns_empty() {
+        assert!(parse_sections("<p:presentation><p14:sectionLst><p14:section").is_empty());
+        assert!(parse_sections("").is_empty());
+    }
+
+    #[test]
+    fn parse_sections_skips_unknown_ids_keeps_empty_section_and_order() {
+        let presentation = r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">
+          <p:sldIdLst>
+            <p:sldId id="256" r:id="rId1"/>
+            <p:sldId id="257" r:id="rId2"/>
+          </p:sldIdLst>
+          <p:extLst>
+            <p14:sectionLst>
+              <p14:section name="甲"/>
+              <p14:section name="乙">
+                <p14:sldId id="999"/>
+                <p14:sldId id="257"/>
+                <p14:sldId id="256"/>
+              </p14:section>
+            </p14:sectionLst>
+          </p:extLst>
+        </p:presentation>"#;
+
+        let sections = parse_sections(presentation);
+        assert_eq!(sections.len(), 2, "分区顺序保留");
+        assert_eq!(sections[0].name, "甲");
+        assert!(sections[0].slide_indices.is_empty(), "空分区保留空表");
+        assert_eq!(sections[1].name, "乙");
+        assert_eq!(
+            sections[1].slide_indices,
+            vec![1, 0],
+            "未知 id 跳过，页序按分区内声明顺序"
+        );
+    }
+
+    #[test]
+    fn parse_sections_reads_unprefixed_slide_id_regardless_of_attr_order() {
+        let presentation = r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:sldIdLst>
+            <p:sldId r:id="rId1" id="256"/>
+            <p:sldId r:id="rId2" id="257"/>
+          </p:sldIdLst>
+          <p:extLst>
+            <p14:sectionLst>
+              <p14:section name="分区"><p14:sldId id="257"/><p14:sldId id="256"/></p14:section>
+            </p14:sectionLst>
+          </p:extLst>
+        </p:presentation>"#;
+
+        let sections = parse_sections(presentation);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].slide_indices, vec![1, 0], "不误取 r:id");
+    }
+
+    #[test]
+    fn pptx_section_serializes_to_camel_case() {
+        let section = PptxSection {
+            name: "甲".into(),
+            slide_indices: vec![0, 2],
+        };
+        let json = serde_json::to_string(&section).expect("应可序列化");
+        assert!(json.contains(r#""slideIndices":[0,2]"#), "got {json}");
+        assert!(!json.contains("slide_indices"), "got {json}");
+    }
+
+    #[test]
+    fn parse_slide_order_ignores_section_lst() {
+        let presentation = r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:sldIdLst>
+            <p:sldId id="256" r:id="rId1"/>
+            <p:sldId id="257" r:id="rId2"/>
+          </p:sldIdLst>
+          <p:extLst>
+            <p14:sectionLst>
+              <p14:section name="仅一页"><p14:sldId id="257"/></p14:section>
+            </p14:sectionLst>
+          </p:extLst>
+        </p:presentation>"#;
+
+        let order = parse_slide_order(presentation, RELS_XML);
+        assert_eq!(
+            order,
+            vec![
+                "ppt/slides/slide1.xml".to_string(),
+                "ppt/slides/slide2.xml".to_string()
+            ],
+            "有 sectionLst 时仍按 p:sldIdLst 排序"
+        );
+    }
+
+    #[test]
+    fn read_pptx_sections_end_to_end_from_zip() {
+        let presentation = r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:sldIdLst>
+            <p:sldId id="256" r:id="rId1"/>
+            <p:sldId id="257" r:id="rId2"/>
+          </p:sldIdLst>
+          <p:extLst>
+            <p14:sectionLst>
+              <p14:section name="甲"/>
+              <p14:section name="乙"><p14:sldId id="257"/><p14:sldId id="256"/></p14:section>
+            </p14:sectionLst>
+          </p:extLst>
+        </p:presentation>"#;
+        let dir = temp_dir("sections-e2e");
+        let path = dir.path().join("sections.pptx");
+        build_zip(
+            &path,
+            &[
+                (PRESENTATION_ENTRY, presentation.as_bytes()),
+                (PRESENTATION_RELS_ENTRY, RELS_XML.as_bytes()),
+                ("ppt/slides/slide1.xml", SLIDE1_XML.as_bytes()),
+                ("ppt/slides/slide2.xml", SLIDE2_XML.as_bytes()),
+            ],
+        );
+
+        let parts = extract_pptx_parts(&path).expect("应解包");
+        let sections = parse_sections(&parts.presentation_xml);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].name, "甲");
+        assert!(sections[0].slide_indices.is_empty());
+        assert_eq!(sections[1].name, "乙");
+        assert_eq!(sections[1].slide_indices, vec![1, 0]);
     }
 
     #[test]

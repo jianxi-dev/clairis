@@ -155,6 +155,7 @@ commands.allow = [
   "read_xlsx_document",
   "read_xlsx_model",
   "read_pptx_document",
+  "read_pptx_sections",
   "resolve_pptx_media",
   "resolve_pptx_image",
   "resolve_pptx_embedding",

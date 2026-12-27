@@ -7111,6 +7111,13 @@ async function mockInvoke(cmd, args) {
       { title: "第二页标题", blocks: ["次页正文"] },
     ];
   }
+  if (cmd === "read_pptx_sections" && args && args.path) {
+    // 幻灯片浏览分区 mock：__biaoyue_pptx_sections__ 为分区数组时回克隆，
+    // 未注入回空数组（无分区平铺）。
+    var sections = window.__biaoyue_pptx_sections__;
+    if (Array.isArray(sections)) return cloneJson(sections);
+    return [];
+  }
   if (cmd === "read_xmind_document" && args && args.path) {
     // xmind 只读查看 mock：正常 xmind 返回固定受控大纲节点（sheet rootTopic 树）；
     // 损坏路径（__biaoyue_xmind_fail__）拒绝为可读错误。节点形状与 Rust

@@ -2940,3 +2940,197 @@ describe("PptxViewer 正文页点击选中 / 缩略图联动", () => {
     expect(dark).toContain("68%");
   });
 });
+
+describe("PptxViewer 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
+  const SORTER_SLIDES: PptxSlide[] = Array.from({ length: 6 }, (_, i) => ({
+    title: `第${i + 1}页`,
+    blocks: [],
+    width: 12_192_000,
+    height: 6_858_000,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "shape",
+        x: 0,
+        y: 0,
+        w: 6_000_000,
+        h: 800_000,
+        paragraphs: [{ runs: [{ text: `第${i + 1}页`, size: 28 }] }],
+      },
+    ],
+  }));
+
+  /** 夹具：read_pptx_document 回幻灯片；read_pptx_sections 回分区（可空）。 */
+  const mockSorter = (sections: { name: string; slideIndices: number[] }[]) => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve(SORTER_SLIDES);
+      if (cmd === "read_pptx_sections") return Promise.resolve(sections);
+      return Promise.resolve(null);
+    });
+  };
+
+  it("工具条开关进入页网格：分区标题 + 6 页项 + 页码；退出后无 DOM 残留", async () => {
+    mockSorter([
+      { name: "第一部分", slideIndices: [0, 1, 2] },
+      { name: "第二部分", slideIndices: [3, 4, 5] },
+    ]);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/sorter.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(6);
+    });
+
+    expect(container.querySelector('[data-testid="pptx-sorter"]')).toBeNull();
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(getByTestId("pptx-sorter")).not.toBeNull();
+    });
+    expect(
+      container.querySelectorAll('[data-testid="pptx-sorter-item"]'),
+    ).toHaveLength(6);
+    const titles = Array.from(
+      container.querySelectorAll(
+        '[data-testid="pptx-sorter-section-title"]',
+      ),
+    ).map((el) => el.textContent);
+    expect(titles).toEqual(["第一部分", "第二部分"]);
+    const indices = Array.from(
+      container.querySelectorAll(
+        '[data-testid="pptx-sorter-item"] .pptx-sorter-index',
+      ),
+    ).map((el) => el.textContent);
+    expect(indices).toEqual(["1", "2", "3", "4", "5", "6"]);
+
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pptx-sorter"]')).toBeNull();
+    });
+  });
+
+  it("无分区平铺：无分区标题，6 页平铺", async () => {
+    mockSorter([]);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/sorter-flat.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(6);
+    });
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-sorter-item"]'),
+      ).toHaveLength(6);
+    });
+    expect(
+      container.querySelector('[data-testid="pptx-sorter-section-title"]'),
+    ).toBeNull();
+  });
+
+  it("read_pptx_sections 失败降级：不显示分区标题，页网格仍可用", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve(SORTER_SLIDES);
+      if (cmd === "read_pptx_sections") return Promise.reject("不支持的命令");
+      return Promise.resolve(null);
+    });
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/sorter-fail.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(6);
+    });
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-sorter-item"]'),
+      ).toHaveLength(6);
+    });
+    expect(
+      container.querySelector('[data-testid="pptx-sorter-section-title"]'),
+    ).toBeNull();
+  });
+
+  it("单击选中 + Ctrl 跳选 + Shift 连选；双击回阅读视图定位", async () => {
+    mockSorter([{ name: "A", slideIndices: [0, 1] }]);
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/sorter-sel.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(6);
+    });
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    const items = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-sorter-item"]',
+        ),
+      );
+    await waitFor(() => expect(items()).toHaveLength(6));
+
+    // 单击第 2 页 → 单选 + 当前页。
+    await act(async () => {
+      items()[1].click();
+    });
+    expect(items()[1].classList.contains("is-selected")).toBe(true);
+    expect(items()[1].getAttribute("aria-pressed")).toBe("true");
+    expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 6 页");
+
+    // Ctrl 跳选第 4 页 → 两项，当前页不变。
+    await act(async () => {
+      items()[3].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      );
+    });
+    expect(
+      items().filter((el) => el.classList.contains("is-selected")),
+    ).toHaveLength(2);
+    expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 6 页");
+
+    // Shift 连选第 6 页 → 2..6 共 5 项。
+    await act(async () => {
+      items()[5].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, shiftKey: true }),
+      );
+    });
+    const selectedIdx = items()
+      .filter((el) => el.classList.contains("is-selected"))
+      .map((el) => Number(el.dataset.slideIndex));
+    expect(selectedIdx).toEqual([1, 2, 3, 4, 5]);
+    expect(getByTestId("pptx-slide-index").textContent).toBe("第 2 / 6 页");
+
+    // 双击第 3 页 → 退出浏览 + 选中清空 + 定位到第 3 页。
+    await act(async () => {
+      items()[2].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pptx-sorter"]')).toBeNull();
+    });
+    expect(
+      container.querySelectorAll('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveLength(0);
+    await waitFor(() => {
+      expect(getByTestId("pptx-slide-index").textContent).toBe("第 3 / 6 页");
+    });
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+});
