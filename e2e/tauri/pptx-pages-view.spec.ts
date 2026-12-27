@@ -822,3 +822,364 @@ test.describe("pptx 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
     );
   });
 });
+
+// ── pptx-pages-view 1.4 复制选中页内容（R-4 / A-4.1、A-4.2）──────────
+//
+// 选中多页后 ⌘C / 工具条「复制」把各页全部可读文本（标题 / 正文 / 形状 /
+// 表格 / 图表 / 导图 / OLE）按页序写入剪贴板；未选中不劫持 ⌘C；所选页无
+// 文本时提示且不写剪贴板。
+
+const COPY_SLIDES: Record<string, unknown>[] = [
+  {
+    title: "第一页标题",
+    blocks: ["第一页正文"],
+    width: SLIDE_W,
+    height: SLIDE_H,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "shape",
+        x: 0,
+        y: 0,
+        w: 6_000_000,
+        h: 800_000,
+        paragraphs: [{ runs: [{ text: "第一页形状" }] }],
+      },
+    ],
+  },
+  {
+    title: "第二页标题",
+    blocks: ["第二页正文"],
+    width: SLIDE_W,
+    height: SLIDE_H,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "shape",
+        x: 0,
+        y: 0,
+        w: 6_000_000,
+        h: 800_000,
+        paragraphs: [{ runs: [{ text: "第二页形状" }] }],
+      },
+      {
+        kind: "table",
+        x: 0,
+        y: 1_000_000,
+        w: 6_000_000,
+        h: 800_000,
+        table: {
+          colWidths: [6_000_000],
+          rows: [
+            {
+              cells: [{ paragraphs: [{ runs: [{ text: "第二页表格" }] }] }],
+            },
+          ],
+        },
+      },
+      {
+        kind: "chart",
+        x: 0,
+        y: 2_000_000,
+        w: 6_000_000,
+        h: 2_000_000,
+        chart: {
+          kind: "bar",
+          title: "第二页图表",
+          categories: ["分类甲", "分类乙"],
+          series: [{ name: "系列一", values: [1, 2] }],
+        },
+      },
+      {
+        kind: "diagram",
+        x: 0,
+        y: 4_200_000,
+        w: 6_000_000,
+        h: 800_000,
+        diagram: { nodes: [{ text: "第二页导图" }] },
+      },
+      {
+        kind: "ole",
+        x: 0,
+        y: 5_200_000,
+        w: 6_000_000,
+        h: 800_000,
+        ole: { name: "第二页对象" },
+      },
+    ],
+  },
+  {
+    title: "第三页标题",
+    blocks: ["第三页正文"],
+    width: SLIDE_W,
+    height: SLIDE_H,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "shape",
+        x: 0,
+        y: 0,
+        w: 6_000_000,
+        h: 800_000,
+        paragraphs: [{ runs: [{ text: "第三页形状" }] }],
+      },
+    ],
+  },
+  {
+    title: "第四页标题",
+    blocks: ["第四页正文"],
+    width: SLIDE_W,
+    height: SLIDE_H,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "shape",
+        x: 0,
+        y: 0,
+        w: 6_000_000,
+        h: 800_000,
+        paragraphs: [{ runs: [{ text: "第四页形状" }] }],
+      },
+    ],
+  },
+  {
+    title: "第五页标题",
+    blocks: ["第五页正文"],
+    width: SLIDE_W,
+    height: SLIDE_H,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "shape",
+        x: 0,
+        y: 0,
+        w: 6_000_000,
+        h: 800_000,
+        paragraphs: [{ runs: [{ text: "第五页形状" }] }],
+      },
+    ],
+  },
+  {
+    title: null,
+    blocks: [],
+    width: SLIDE_W,
+    height: SLIDE_H,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "image",
+        x: 0,
+        y: 0,
+        w: 1_000_000,
+        h: 1_000_000,
+        imageEntry: "ppt/media/p6.png",
+      },
+    ],
+  },
+];
+
+async function bootCopy(page: Page): Promise<void> {
+  fs.mkdirSync(".artifacts/3307", { recursive: true });
+  await page.addInitScript({
+    content: `
+      window.__copiedTexts__ = [];
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: (t) => {
+            window.__copiedTexts__.push(String(t));
+            return Promise.resolve();
+          },
+        },
+      });
+    `,
+  });
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_pptx_slides__ = ${JSON.stringify(COPY_SLIDES)};`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openFile(page, "/Users/test/pptx-copy.pptx");
+  await expect(page.getByTestId("pptx-viewer-content")).toHaveCount(1);
+  await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(6);
+}
+
+test.describe("pptx 复制选中页内容（pptx-pages-view 1.4）", () => {
+  test("选中第 2、4 页复制（⌘C 与按钮），多页按页序含全部内容", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootCopy(page);
+
+    const thumbs = page.getByTestId("pptx-thumbnail");
+    await expect(thumbs).toHaveCount(6);
+    await thumbs.nth(1).click();
+    await thumbs.nth(3).click({ modifiers: ["ControlOrMeta"] });
+
+    await expect(page.getByTestId("pptx-selected-count")).toHaveText(
+      "已选 2 页",
+    );
+    const copyBtn = page.getByTestId("pptx-copy-selected");
+    await expect(copyBtn).toBeEnabled();
+
+    await page.screenshot({ path: ".artifacts/3307/copy-selected.png" });
+    console.log(
+      "PROBE_3307 copy-selected " +
+        JSON.stringify({
+          selected: await page
+            .locator('[data-testid="pptx-thumbnail"].is-selected')
+            .evaluateAll((els) =>
+              els.map((el) => Number((el as HTMLElement).dataset.slideIndex)),
+            ),
+          countText: await page.getByTestId("pptx-selected-count").innerText(),
+          disabled: await copyBtn.isDisabled(),
+        }),
+    );
+
+    // 真实键盘 ⌘C / Ctrl+C。
+    await page.keyboard.press(
+      process.platform === "darwin" ? "Meta+c" : "Control+c",
+    );
+    await expect
+      .poll(async () => page.evaluate(() => window.__copiedTexts__.length))
+      .toBe(1);
+    const text = await page.evaluate(() => window.__copiedTexts__[0]);
+    expect(text).toContain("第 2 页");
+    expect(text).toContain("第 4 页");
+    expect(text.indexOf("第 2 页")).toBeLessThan(text.indexOf("第 4 页"));
+    for (const frag of [
+      "第二页标题",
+      "第二页正文",
+      "第二页形状",
+      "第二页表格",
+      "第二页图表",
+      "分类甲",
+      "系列一",
+      "第二页导图",
+      "第二页对象",
+      "第四页标题",
+      "第四页正文",
+      "第四页形状",
+    ]) {
+      expect(text).toContain(frag);
+    }
+    for (const frag of ["第一页标题", "第三页标题", "第五页标题"]) {
+      expect(text).not.toContain(frag);
+    }
+    for (const header of ["第 1 页", "第 3 页", "第 5 页"]) {
+      expect(text).not.toContain(header);
+    }
+
+    await expect(copyBtn).toHaveText("已复制");
+    await page.screenshot({ path: ".artifacts/3307/copy-copied.png" });
+    console.log(
+      "PROBE_3307 copy-copied " +
+        JSON.stringify({
+          buttonText: await copyBtn.innerText(),
+          length: text.length,
+        }),
+    );
+
+    // 清空剪贴板记录，切到幻灯片浏览（选中保留），用按钮再复制一次。
+    await page.evaluate(() => {
+      window.__copiedTexts__ = [];
+    });
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter-item")).toHaveCount(6);
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(2);
+    await page.getByTestId("pptx-copy-selected").click();
+    await expect
+      .poll(async () => page.evaluate(() => window.__copiedTexts__.length))
+      .toBe(1);
+    const viaButton = await page.evaluate(() => window.__copiedTexts__[0]);
+    expect(viaButton).toContain("第 2 页");
+    expect(viaButton).toContain("第 4 页");
+    await page.screenshot({ path: ".artifacts/3307/copy-sorter-button.png" });
+    console.log(
+      "PROBE_3307 copy-sorter-button " +
+        JSON.stringify({
+          copiedCount: await page.evaluate(() => window.__copiedTexts__.length),
+          buttonText: await copyBtn.innerText(),
+        }),
+    );
+  });
+
+  test("未选中不劫持 ⌘C + 无文本提示", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootCopy(page);
+
+    const copyBtn = page.getByTestId("pptx-copy-selected");
+    await expect(copyBtn).toBeDisabled();
+
+    // 未选中：dispatch ⌘C 不应被拦截（defaultPrevented 为 false），也不写剪贴板。
+    const noSelection = await page.evaluate(() => {
+      const ev = new KeyboardEvent("keydown", {
+        key: "c",
+        metaKey: true,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(ev);
+      return {
+        prevented: ev.defaultPrevented,
+        copied: window.__copiedTexts__.length,
+      };
+    });
+    expect(noSelection.prevented).toBe(false);
+    expect(noSelection.copied).toBe(0);
+
+    // 选中纯图片页（第 6 页）：⌘C 被拦截但无文本 → 提示，不写剪贴板。
+    await page.getByTestId("pptx-thumbnail").nth(5).click();
+    await expect(page.getByTestId("pptx-selected-count")).toHaveText(
+      "已选 1 页",
+    );
+    const emptyCase = await page.evaluate(() => {
+      const ev = new KeyboardEvent("keydown", {
+        key: "c",
+        metaKey: true,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(ev);
+      return {
+        prevented: ev.defaultPrevented,
+        copied: window.__copiedTexts__.length,
+        alertText: document.querySelector(".pptx-media-notice")?.textContent,
+      };
+    });
+    expect(emptyCase.prevented).toBe(true);
+    expect(emptyCase.copied).toBe(0);
+    await expect(page.locator(".pptx-media-notice")).toContainText(
+      "所选页没有可复制的文本",
+    );
+    await page.screenshot({ path: ".artifacts/3307/copy-empty-alert.png" });
+    console.log(
+      "PROBE_3307 copy-empty " +
+        JSON.stringify({
+          alertText: emptyCase.alertText,
+          copiedCount: emptyCase.copied,
+          prevented: emptyCase.prevented,
+        }),
+    );
+
+    // 切到第 2 页再复制：剪贴板恢复可用。
+    await page.getByTestId("pptx-thumbnail").nth(1).click();
+    await expect(page.getByTestId("pptx-selected-count")).toHaveText(
+      "已选 1 页",
+    );
+    await page.keyboard.press(
+      process.platform === "darwin" ? "Meta+c" : "Control+c",
+    );
+    await expect
+      .poll(async () => page.evaluate(() => window.__copiedTexts__.length))
+      .toBe(1);
+    const recovered = await page.evaluate(() => window.__copiedTexts__[0]);
+    expect(recovered).toContain("第二页标题");
+    expect(recovered).not.toContain("第 2 页");
+  });
+});
