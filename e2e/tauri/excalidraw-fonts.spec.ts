@@ -1,11 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 
 /**
- * 字体：小赖字体（Xiaolai）可选 + 系统本地字体可选（excalidraw-editor-3 1.9 / A-9.1 A-9.2）。
+ * 字体：系统本地字体可选（excalidraw-editor-3 1.9 / A-9.1 A-9.2；1.3 合并独立小赖项）。
  *
  * 断言（功能语言）：
- * - 编辑态字体选择器出现「小赖字体 / Xiaolai」条目，选中后画布文字按该字族渲染；
- * - 字体选择器出现本机已安装字体（本地字体分组），选中后文字按所选字族渲染；
+ * - 编辑态字体选择器出现本机已安装字体（本地字体分组），选中后画布文字按该字族渲染；
+ * - 字体选择器不出现内置独立「小赖字体 / Xiaolai」项（1.3 合并回手绘字体）；
  * - 保存后重开，fontFamily 字段回显（数字 id 不变）；
  * - 全程无远程字体请求（本地字体走系统字族，零网络）。
  */
@@ -88,7 +88,7 @@ async function openFontPicker(page: Page) {
   await expect(page.locator(".dropdown-menu.fonts")).toHaveCount(1);
 }
 
-test("小赖字体可选并渲染中文；本地字体列表可选；零远程字体请求", async ({
+test("本地字体列表可选并渲染；无内置独立「小赖字体」项；零远程字体请求", async ({
   page,
 }) => {
   const probe = installProbe(page);
@@ -105,7 +105,6 @@ test("小赖字体可选并渲染中文；本地字体列表可选；零远程�
       window.__biaoyue_system_fonts__ = [
         { family: "PingFang SC", localized: "苹方-简" },
         { family: "Songti SC", localized: "宋体-简" },
-        { family: "Xiaolai", localized: "小赖字体" },
         { family: "Arial", localized: "Arial" }
       ];
     `,
@@ -123,19 +122,14 @@ test("小赖字体可选并渲染中文；本地字体列表可选；零远程�
   await selectTextElement(page);
   await openFontPicker(page);
 
-  // A-9.1：小赖字体条目存在（显示名含「小赖字体」）。
-  const xiaolaiItem = page.locator(
-    ".dropdown-menu.fonts .dropdown-menu-item",
-    { hasText: "小赖字体 / Xiaolai" },
-  );
-  await expect(xiaolaiItem).toHaveCount(1);
-
-  // 选中赖字体 → 画布文字 font-family 变为 Xiaolai。
-  await xiaolaiItem.click();
-  await expect(page.locator(".dropdown-menu.fonts")).toHaveCount(0);
+  // A-3.2：内置独立「小赖字体 / Xiaolai」项不出现（1.3 合并回手绘字体）。
+  await expect(
+    page.locator(".dropdown-menu.fonts .dropdown-menu-item", {
+      hasText: "小赖字体 / Xiaolai",
+    }),
+  ).toHaveCount(0);
 
   // A-9.2：本地字体分组列出本机字体（苹方-简 / 宋体-简）。
-  await openFontPicker(page);
   const localGroup = page.locator(".dropdown-menu.fonts .dropdown-menu-group", {
     hasText: "可用字体",
   });
@@ -153,7 +147,7 @@ test("小赖字体可选并渲染中文；本地字体列表可选；零远程�
 
   // 选中本地字体「苹方-简」→ 保存后 fontFamily 字段为对应数字 id。
   // 1.2 起 id 按族名字典序稳定分配：Arial=2000、PingFang SC=2001、
-  // Songti SC=2002、Xiaolai=2003（见 excalidrawInitialData.sortLocalFonts）。
+  // Songti SC=2002（见 excalidrawInitialData.sortLocalFonts）。
   const PINGFANG_ID = 2001;
   await page
     .locator(".dropdown-menu.fonts .dropdown-menu-item", { hasText: "苹方-简" })

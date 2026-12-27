@@ -1,10 +1,15 @@
 标月（Biaoyue）打包的 Excalidraw 编辑引擎本地字体（源自 @excalidraw/excalidraw 0.18.1）。
-仅含 7 个拉丁字族；CJK 字体 Xiaolai 与 Liberation Sans 不打包，编辑引擎内对应
-fontFamily 已改写为 `local:<family>` 走系统字体回退。
+含 7 个拉丁字族与 CJK 手绘字族 Xiaolai（官方「手绘」字体 / Excalifont 的中文回退，
+209 片 unicode-range 切片）；Liberation Sans 不打包，编辑引擎内对应 fontFamily 已
+改写为 `local:Liberation` 走系统字体回退。
 
 Excalifont
   Copyright (c) 2024 by Excalidraw. Excalifont is a trademark of Excalidraw.
   Designed by Your Own Font Foundry (Virgil) and Ján Filípek / DizajnDesign.
+  Licensed under the SIL Open Font License, Version 1.1 (below).
+
+Xiaolai（小赖字体）
+  Copyright (c) 2024 by Excalidraw. Xiaolai is a trademark of Excalidraw.
   Licensed under the SIL Open Font License, Version 1.1 (below).
 
 Virgil

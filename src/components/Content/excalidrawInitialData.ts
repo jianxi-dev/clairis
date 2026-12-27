@@ -30,8 +30,6 @@ export const FONT_FAMILY = {
   "Lilita One": 7,
   "Comic Shanns": 8,
   "Liberation Sans": 9,
-  /** 小赖字体（官方 fallback 字族，1.9 起可选）。 */
-  Xiaolai: 100,
 } as const;
 
 /**
@@ -139,12 +137,12 @@ function pointsOf(el: ExcalidrawElement): [number, number][] {
 }
 
 /** 字体族：Rust 透传的是字符串（如 "1" / "2" / "3" / "Comic Shanns" / ""），
- *  官方 `fontFamily` 是数字常量。空 / 未知 → 默认 Excalifont（5）。 */
+ *  官方 `fontFamily` 是数字常量。空 / 未知 → 默认 Excalifont（5）。
+ *  Xiaolai（官方 100）是 Excalifont 的 CJK 回退，不是独立可选字族（1.3 起）。 */
 function fontFamilyOf(el: ExcalidrawElement): number {
   const raw = el.fontFamily;
   if (raw == null || raw === "") return FONT_FAMILY.Excalifont;
-  if (raw === "100") return FONT_FAMILY.Xiaolai;
-  if (raw === "Xiaolai") return FONT_FAMILY.Xiaolai;
+  if (raw === "100" || raw === "Xiaolai") return FONT_FAMILY.Excalifont;
   if (/^[1-9]$/.test(raw)) {
     const mapped: Record<string, number> = {
       "1": FONT_FAMILY.Virgil,

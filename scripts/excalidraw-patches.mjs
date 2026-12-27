@@ -7,8 +7,9 @@
  * dev / build 启动时做一次严格校验（`assertPatched`），pattern 缺失即失败。
  *
  * 五类补丁：
- *   1. 字体：`"./fonts/Xiaolai/…"` / `"./fonts/Liberation/…"` 字面量 → `"local:<family>"`
- *      （走系统字体回退；本地只打包 7 个拉丁字族，见 public/excalidraw-assets/fonts）。
+ *   1. 字体：`"./fonts/Liberation/…"` 字面量 → `"local:Liberation"`（走系统字体回退）；
+ *      Xiaolai 自 1.3 起打包进 public/excalidraw-assets/fonts/Xiaolai/，URL 保持官方
+ *      `./fonts/Xiaolai/<file>`（见上方 XIAOLAI_FONT_FILES）。
  *   2. 去 CDN 字体回退：删掉 `…push(new URL(n, ASSETS_FALLBACK_URL)), n` 分支
  *      （否则离线环境会去 esm.sh 拉字体）。
  *   3. eval-free：改写 Emscripten 子集器 glue 的 3 处 `new Function` / `Function.apply`，
@@ -45,10 +46,10 @@ const EX_DIRS = [
 const PICA_DIR = path.join(ROOT, "node_modules/pica/dist");
 const IBR_DIR = path.join(ROOT, "node_modules/image-blob-reduce/dist");
 
-/** 不打包的字族：Xiaolai（12.67MB / 209 片）与 Liberation（GPL）。 */
-const SKIPPED_FONT_FAMILIES = new Set(["Xiaolai", "Liberation"]);
+/** 不打包的字族：Liberation（GPL）。Xiaolai 自 excalidraw-editor-4 1.3 起打包。 */
+const SKIPPED_FONT_FAMILIES = new Set(["Liberation"]);
 
-/** 本地打包的 7 个拉丁字族（public/excalidraw-assets/fonts）。 */
+/** 本地打包的字族（public/excalidraw-assets/fonts）：7 个拉丁字族 + Xiaolai（手绘 / CJK 回退）。 */
 export const LOCAL_FONT_FAMILIES = [
   "Assistant",
   "Cascadia",
@@ -57,7 +58,23 @@ export const LOCAL_FONT_FAMILIES = [
   "Lilita",
   "Nunito",
   "Virgil",
+  "Xiaolai",
 ];
+
+// ── 1.3 手绘字体真实生效（excalidraw-editor-4 1.3 / A-3.1 D3）──────────────
+// 官方「手绘」字体 = Excalifont（fontFamily 5），中文走回退链 `bo(5) = [Xiaolai,
+// Segoe UI Emoji]`。1.1 把 Xiaolai 当「不打包字族」：URL 改写为 `local:Xiaolai`
+// 且 metadata 标 `local:!0`，官方 `fontFacesLoader` / `loadFontFaces` 对
+// `local:!0` 家族跳过 FontFace 注册与 CSS 注入 → 中文回退落到系统字体，点「手绘」
+// 无字形变化。1.3 把 209 片 Xiaolai woff2 打包进 public/excalidraw-assets/fonts/Xiaolai/，
+// 并恢复官方 URL + 去掉 `local:!0`，让官方切片 FontFace 注册 / unicode-range 加载生效。
+//
+// 逐片替换：把 `var <id>="local:Xiaolai"` 还原为官方 `./fonts/Xiaolai/<file>`。
+// 顺序必须与官方产物声明序一致（每片 unicode-range 不同，错配会让字形落到错误
+// 切片 / 加载失败）。官方声明序取自 dev 产物（未压缩，带 `// fonts/Xiaolai/<file>`
+// 注释）的注释序；prod 压缩后变量名被 minify，但声明序与 dev 一致。
+const XIAOLAI_FONT_FILES = listXiaolaiFontFiles();
+const XIAOLAI_LOCAL_STRING = /"local:Xiaolai"/g;
 
 // ── 3 处 eval-free 改写（与 spike / Orca 同 regex）────────────────────────
 // dev 产物（未压缩，带换行 + 真实变量名）与 prod 产物（压缩，`${A}` 形式）形态
@@ -163,12 +180,14 @@ const FONT_CDN_FALLBACK =
   /(\w+)\.push\(new URL\((\w+),(\w+)\.ASSETS_FALLBACK_URL\)\),(\w+)/;
 const FONT_STRING = /"\.\/fonts\/([A-Za-z]+)\/([\w.-]+\.woff2)"/g;
 const LOCAL_FONT_STRING = /"local:(Xiaolai|Liberation)"/g;
-// 跳过字族的 metadata 标 `local:!0`：Excalidraw 对 `local:!0` 的家族不加
-// FontFace 到 document.fonts；否则空 source 的 FontFace 会让 `document.fonts.load`
-// 对包含该家族的回退链（Excalifont → Xiaolai, Segoe UI Emoji）抛 SyntaxError
-// 「The source provided ('') could not be parsed as a value list.」。
-const XIAOLAI_META_RE =
-  /\[Un\.Xiaolai\]:\{metrics:\{[^}]*\},fallback:!0(,local:!0)?\}/g;
+// Xiaolai 自 1.3 起打包并恢复官方 URL（见上方 XIAOLAI_FONT_FILES）：metadata 用
+// 官方原样（`fallback:!0`，无 `local:!0`），让官方切片 FontFace 注册 / 加载生效。
+// Liberation 仍跳过打包，metadata 标 `local:!0`（否则空 source 的 FontFace 会让
+// `document.fonts.load` 对含该家族的回退链抛 SyntaxError）。
+const XIAOLAI_META_SELECTABLE_PATCHED =
+  /\[Un\.Xiaolai\]:\{metrics:\{[^}]*\},local:!0,[^}]*\}/g;
+const XIAOLAI_META_OFFICIAL =
+  "[Un.Xiaolai]:{metrics:{unitsPerEm:1e3,ascender:880,descender:-144,lineHeight:1.15},fallback:!0}";
 const LIBERATION_META_RE =
   /\[Ie\["Liberation Sans"\]\]:\{metrics:\{[^}]*\},serverSide:!0(,local:!0)?\}/g;
 const markLocalMetadata = (code, re) =>
@@ -189,6 +208,37 @@ function listJsFiles(dir) {
   return readdirSync(dir)
     .filter((f) => f.endsWith(".js"))
     .map((f) => path.join(dir, f));
+}
+
+/**
+ * 1.3 手绘字体：Xiaolai 209 片 woff2 的**官方声明序**（excalidraw-editor-4 1.3）。
+ *
+ * prod chunk 已压缩（变量名 minify），但声明序与 dev 产物一致；dev 产物未压缩，
+ * 每片带 `// fonts/Xiaolai/<file>` 注释，故从 dev 产物抽注释序作为权威顺序。
+ * 顺序必须与 prod 声明序逐片对应（每片 unicode-range 不同），否则字形落到错误切片。
+ */
+function listXiaolaiFontFiles() {
+  const devDir = path.join(
+    ROOT,
+    "node_modules/@excalidraw/excalidraw/dist/dev",
+  );
+  const devFiles = listJsFiles(devDir);
+  for (const p of devFiles) {
+    const code = readFileSync(p, "utf8");
+    const re = /\/\/ fonts\/Xiaolai\/(Xiaolai-Regular-[a-f0-9]+\.woff2)\nvar \w+ = "local:Xiaolai"/g;
+    const files = [];
+    let m;
+    while ((m = re.exec(code)) !== null) files.push(m[1]);
+    if (files.length > 0) return files;
+  }
+  // 回落：目录字典序（dev 产物缺失时；顺序可能不对应 unicode-range，仅兜底）。
+  const dir = path.join(ROOT, "public/excalidraw-assets/fonts/Xiaolai");
+  if (!existsSync(dir)) {
+    throw new Error("未找到 Xiaolai 字体资源（public/excalidraw-assets/fonts/Xiaolai）");
+  }
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(".woff2"))
+    .sort();
 }
 
 // ── 6. 椭圆 / 菱形绑定文字 reflow 公式（excalidraw-editor-3 1.4 / A-4.1 A-4.2）
@@ -253,48 +303,43 @@ export function assertBoundTextReflow() {
   return { residual };
 }
 
-// ── 6.5 字体族：小赖字体可选 + 系统本地字体可选（excalidraw-editor-3 1.9 / A-9.1 A-9.2）
+// ── 6.5 字体族：系统本地字体可选（excalidraw-editor-3 1.9 / A-9.1 A-9.2）
 // 官方 0.18.1 把 Xiaolai（fontFamily=100）标 `fallback:!0`，字体选择器
 // （index.js 的 `Ry`）按 `!serverSide && !fallback` 过滤，故小赖字体不可选；
 // 且官方无本地字体枚举 / 注册通路（`register` 只认 `Ie` / `Un` 常量）。
 // 修法（构建期补丁，离线零远程）：
-//   a) Xiaolai metadata 去 `fallback:!0` → 选择器纳入；
-//   b) `ea`（fontFamily → CSS font-family 串）先查 `Un`（Xiaolai=100），
-//      否则中文会落到 `Tn`（Segoe UI Emoji）；
-//   c) `bo`（回退链）为 Xiaolai 补 `[Xiaolai, Segoe UI Emoji]`；
-//   d) `B7`（restore 时 fontFamily 字符串 → 数字）认 `Un` 名称；
-//   e) 注入 `registerLocalFont` / `localFontCssFamily` 运行期通路：宿主把
+//   a) 注入 `registerLocalFont` / `localFontCssFamily` 运行期通路：宿主把
 //      `list_system_fonts` 的结果注入，官方注册表按数字 id 收录，选择器与画布
-//      都能按该 id 渲染（本地字体走系统已安装字族，无网络请求）。
+//      都能按该 id 渲染（本地字体走系统已安装字族，无网络请求）；
+//   b) `ea`（fontFamily → CSS font-family 串）在查完 `Ie` 后查本地字体注册表。
+// 1.3（excalidraw-editor-4）撤销 1.9 的 Xiaolai 独立可选改动：Xiaolai 回到官方
+// `fallback:!0`（选择器不出现独立「小赖字体 / Xiaolai」项），手绘字体的 CJK
+// 回退链 `bo(5) = [Xiaolai, Segoe UI Emoji]` 保留（官方原样）。
 // 幂等：每处替换前检测补丁标记，已注入则跳过；`assertPatched` 校验残留 = 0。
-const XIAOLAI_META_SELECTABLE =
-  /\[Un\.Xiaolai\]:\{metrics:\{[^}]*\},(?:fallback:!0,)?local:!0\}/g;
-const XIAOLAI_META_SELECTABLE_NEW =
-  "[Un.Xiaolai]:{metrics:{unitsPerEm:1e3,ascender:880,descender:-144,lineHeight:1.15},local:!0,name:\"Xiaolai\",localized:\"小赖字体 / Xiaolai\"}";
 
-const EA_OLD =
+const EA_OFFICIAL =
   "ea=({fontFamily:e})=>{for(let[t,n]of Object.entries(Ie))if(n===e)return`${t}${bo(n).map(r=>`, ${r}`).join(\"\")}`;return Tn}";
-const EA_NEW =
-  "ea=({fontFamily:e})=>{let n=Object.entries(Un).find(([,t])=>t===e);if(n)return n[0];for(let[t,n]of Object.entries(Ie))if(n===e)return`${t}${bo(n).map(r=>`, ${r}`).join(\"\")}`;return Tn}";
+const EA_WITH_LOCAL =
+  "ea=({fontFamily:e})=>{for(let[t,n]of Object.entries(Ie))if(n===e)return`${t}${bo(n).map(r=>`, ${r}`).join(\"\")}`;return ne.localFontCssFamily(e)||Tn}";
+// 1.9 的 ea（含 Un 分支）→ 1.3 目标（去 Un 分支，保留本地字体桥）。
+const EA_19 =
+  "ea=({fontFamily:e})=>{let n=Object.entries(Un).find(([,t])=>t===e);if(n)return n[0];for(let[t,n]of Object.entries(Ie))if(n===e)return`${t}${bo(n).map(r=>`, ${r}`).join(\"\")}`;return ne.localFontCssFamily(e)||Tn}";
 
-const BO_OLD = "bo=e=>{switch(e){case Ie.Excalifont:return[Mn,Tn];default:return[Tn]}}";
-const BO_NEW =
+const BO_OFFICIAL =
+  "bo=e=>{switch(e){case Ie.Excalifont:return[Mn,Tn];default:return[Tn]}}";
+// 1.9 的 bo（含 Un.Xiaolai 分支）→ 官方原样。
+const BO_19 =
   "bo=e=>{switch(e){case Ie.Excalifont:case Un.Xiaolai:return[Mn,Tn];default:return[Tn]}}";
 
-const B7_OLD = "B7=e=>Object.keys(Ie).includes(e)?Ie[e]:Ft";
-const B7_NEW =
+const B7_OFFICIAL = "B7=e=>Object.keys(Ie).includes(e)?Ie[e]:Ft";
+const B7_19 =
   "B7=e=>Object.keys(Ie).includes(e)?Ie[e]:Object.keys(Un).includes(e)?Un[e]:Ft";
 
 // 运行期本地字体通路：在 `static getAllFamilies` 后追加两个静态方法。
 // `registerLocalFont({id,name,localized})` 把宿主枚举的系统字体按数字 id 收录；
-// `localFontCssFamily(id)` 供 `ea` 查 CSS 族名（补丁 ea 时已内联 Un 分支，
-// 本地字体走 `window.__biaoyue_local_fonts__` 映射）。
+// `localFontCssFamily(id)` 供 `ea` 查 CSS 族名。
 const LOCAL_FONT_BRIDGE_ANCHOR = "static getAllFamilies(){return Array.from(ne.registered.keys())}";
 const LOCAL_FONT_BRIDGE = `${LOCAL_FONT_BRIDGE_ANCHOR}static registerLocalFont(t){let n=t.id,r=t.name,o=t.localized||r;if(!Number.isFinite(n)||n<1e3||!r)return ne.registered;let i=ne.registered.get(n);return i||ne.registered.set(n,{metadata:{metrics:{unitsPerEm:1e3,ascender:886,descender:-374,lineHeight:1.25},local:!0,name:r,localized:o},fontFaces:[]}),ne.registered}static localFontCssFamily(t){let n=ne.registered.get(t);return n?.metadata?.name||null}`;
-
-// ea 需要同时认本地字体 id（>=1000）：在 Un 分支后查注册表。
-const EA_WITH_LOCAL =
-  "ea=({fontFamily:e})=>{let n=Object.entries(Un).find(([,t])=>t===e);if(n)return n[0];for(let[t,n]of Object.entries(Ie))if(n===e)return`${t}${bo(n).map(r=>`, ${r}`).join(\"\")}`;return ne.localFontCssFamily(e)||Tn}";
 
 // 选择器（index.js 的 `Ry`）：Xiaolai 显示「小赖字体 / Xiaolai」；本地字体显示
 // metadata.localized（宿主注入的本地化族名）。补丁点：列表项 text 与 filter。
@@ -348,7 +393,7 @@ export function patchFontFamilies({ write = true } = {}) {
     throw new Error(`未找到 Excalidraw 产物（dist/prod）：依赖未安装？`);
   }
   const report = {
-    xiaolaiSelectable: 0,
+    xiaolaiMeta: 0,
     ea: 0,
     bo: 0,
     b7: 0,
@@ -362,31 +407,34 @@ export function patchFontFamilies({ write = true } = {}) {
     let code = readFileSync(p, "utf8");
     const before = code;
 
-    if (XIAOLAI_META_SELECTABLE.test(code)) {
-      XIAOLAI_META_SELECTABLE.lastIndex = 0;
-      code = code.replace(XIAOLAI_META_SELECTABLE, XIAOLAI_META_SELECTABLE_NEW);
-      XIAOLAI_META_SELECTABLE.lastIndex = 0;
-      report.xiaolaiSelectable += 1;
+    // 1.3：Xiaolai metadata 回到官方 `fallback:!0`（撤销 1.9 独立可选）。
+    if (XIAOLAI_META_SELECTABLE_PATCHED.test(code)) {
+      XIAOLAI_META_SELECTABLE_PATCHED.lastIndex = 0;
+      code = code.replace(XIAOLAI_META_SELECTABLE_PATCHED, XIAOLAI_META_OFFICIAL);
+      XIAOLAI_META_SELECTABLE_PATCHED.lastIndex = 0;
+      report.xiaolaiMeta += 1;
     }
-    if (code.includes(EA_OLD)) {
-      code = code.replace(EA_OLD, EA_NEW);
+    // 1.3：ea 去掉 1.9 的 Un 分支（保留本地字体桥）。
+    if (code.includes(EA_19)) {
+      code = code.replace(EA_19, EA_WITH_LOCAL);
+      report.ea += 1;
+    } else if (code.includes(EA_OFFICIAL) && !code.includes("ne.localFontCssFamily")) {
+      code = code.replace(EA_OFFICIAL, EA_WITH_LOCAL);
       report.ea += 1;
     }
-    if (code.includes(BO_OLD)) {
-      code = code.replace(BO_OLD, BO_NEW);
+    // 1.3：bo 回到官方原样（去掉 Un.Xiaolai 分支）。
+    if (code.includes(BO_19)) {
+      code = code.replace(BO_19, BO_OFFICIAL);
       report.bo += 1;
     }
-    if (code.includes(B7_OLD)) {
-      code = code.replace(B7_OLD, B7_NEW);
+    // 1.3：B7 回到官方原样（去掉 Un 名称反查）。
+    if (code.includes(B7_19)) {
+      code = code.replace(B7_19, B7_OFFICIAL);
       report.b7 += 1;
     }
     if (code.includes(LOCAL_FONT_BRIDGE_ANCHOR) && !code.includes("registerLocalFont")) {
       code = code.replace(LOCAL_FONT_BRIDGE_ANCHOR, LOCAL_FONT_BRIDGE);
       report.localBridge += 1;
-    }
-    // ea 内联本地字体查询（在 EA_NEW 已替换后追加 ne.localFontCssFamily 分支）。
-    if (code.includes(EA_NEW) && !code.includes("ne.localFontCssFamily")) {
-      code = code.replace(EA_NEW, EA_WITH_LOCAL);
     }
 
     if (write && code !== before) {
@@ -447,18 +495,24 @@ export function assertFontFamilies() {
   if (exFiles.length === 0) {
     throw new Error(`未找到 Excalidraw 产物（dist/prod）：依赖未安装？`);
   }
-  let residualFallback = 0;
+  let xiaolaiOfficialMeta = 0;
+  let xiaolaiSelectableResidual = 0;
   let residualEa = 0;
   let residualBo = 0;
   let residualB7 = 0;
   let bridge = 0;
   for (const p of exFiles) {
     const code = readFileSync(p, "utf8");
-    residualFallback += (code.match(/\[Un\.Xiaolai\]:\{metrics:\{[^}]*\},fallback:!0/g) ?? [])
-      .length;
-    if (code.includes(EA_OLD)) residualEa += 1;
-    if (code.includes(BO_OLD)) residualBo += 1;
-    if (code.includes(B7_OLD)) residualB7 += 1;
+    // 1.3：Xiaolai metadata 必须是官方 `fallback:!0`（无 local:!0 / name / localized）。
+    xiaolaiOfficialMeta += (code.match(
+      /\[Un\.Xiaolai\]:\{metrics:\{[^}]*\},fallback:!0\}/g,
+    ) ?? []).length;
+    xiaolaiSelectableResidual += (code.match(
+      /\[Un\.Xiaolai\]:\{metrics:\{[^}]*\},local:!0/g,
+    ) ?? []).length;
+    if (code.includes(EA_19)) residualEa += 1;
+    if (code.includes(BO_19)) residualBo += 1;
+    if (code.includes(B7_19)) residualB7 += 1;
     if (code.includes("registerLocalFont") && code.includes("localFontCssFamily")) {
       bridge += 1;
     }
@@ -484,9 +538,9 @@ export function assertFontFamilies() {
   const indexBridge =
     indexCode.includes("__biaoyueRegisterLocalFont") &&
     indexCode.includes(" as registerLocalFont");
-  if (residualFallback !== 0) {
+  if (xiaolaiOfficialMeta !== 1 || xiaolaiSelectableResidual !== 0) {
     throw new Error(
-      `Xiaolai metadata 仍标 fallback:!0（${residualFallback} 处），选择器会过滤掉`,
+      `Xiaolai metadata 未回到官方 fallback:!0（官方 ${xiaolaiOfficialMeta} 处 / 1.9 可选残留 ${xiaolaiSelectableResidual} 处）`,
     );
   }
   if (residualEa !== 0 || residualBo !== 0 || residualB7 !== 0) {
@@ -512,7 +566,8 @@ export function assertFontFamilies() {
     throw new Error(`本地字体注册导出未注入（index.js registerLocalFont）`);
   }
   return {
-    residualFallback,
+    xiaolaiOfficialMeta,
+    xiaolaiSelectableResidual,
     residualEa,
     residualBo,
     residualB7,
@@ -1035,6 +1090,7 @@ export function applyPatches({ write = true } = {}) {
   const report = {
     version: assertVersion(),
     fontRewrites: 0,
+    xiaolaiFontRestored: 0,
     cdnFallbacks: 0,
     localMetadataPatched: 0,
     evalFreeApplied: [],
@@ -1063,8 +1119,26 @@ export function applyPatches({ write = true } = {}) {
       return m;
     });
 
+    // 1.3：Xiaolai URL 从 `local:Xiaolai` 还原为官方 `./fonts/Xiaolai/<file>`
+    //（按官方声明序逐片对应；见 listXiaolaiFontFiles）。
+    if (XIAOLAI_LOCAL_STRING.test(code)) {
+      XIAOLAI_LOCAL_STRING.lastIndex = 0;
+      let index = 0;
+      code = code.replace(XIAOLAI_LOCAL_STRING, () => {
+        const file = XIAOLAI_FONT_FILES[index];
+        index += 1;
+        return JSON.stringify(`./fonts/Xiaolai/${file}`);
+      });
+      XIAOLAI_LOCAL_STRING.lastIndex = 0;
+      if (index !== XIAOLAI_FONT_FILES.length) {
+        throw new Error(
+          `Xiaolai 字体片数不匹配：产物含 ${index} 处 local:Xiaolai，打包 ${XIAOLAI_FONT_FILES.length} 片`,
+        );
+      }
+      report.xiaolaiFontRestored = index;
+    }
+
     const beforeMeta = code;
-    code = markLocalMetadata(code, XIAOLAI_META_RE);
     code = markLocalMetadata(code, LIBERATION_META_RE);
     if (code !== beforeMeta) report.localMetadataPatched += 1;
 
@@ -1149,8 +1223,10 @@ export function assertPatched() {
 
   let localFontRefs = 0;
   let skippedFontRefs = 0;
+  let xiaolaiFontRefs = 0;
   let cdnFallbackResidual = 0;
   let residualEvalFiles = 0;
+  let xiaolaiMetaOfficial = 0;
   let xiaolaiMetaLocal = 0;
   let liberationMetaLocal = 0;
   for (const p of exFiles) {
@@ -1159,9 +1235,14 @@ export function assertPatched() {
     skippedFontRefs += (code.match(FONT_STRING) ?? []).filter((m) =>
       SKIPPED_FONT_FAMILIES.has(m),
     ).length;
-    // Xiaolai：1.9 起去 `fallback:!0`（选择器纳入），保留 `local:!0`。
+    // 1.3：Xiaolai 209 片 URL 已还原为官方 `./fonts/Xiaolai/<file>`。
+    xiaolaiFontRefs += (code.match(/\.\/fonts\/Xiaolai\//g) ?? []).length;
+    // Xiaolai metadata 回到官方 `fallback:!0`（无 local:!0）。
+    xiaolaiMetaOfficial += (
+      code.match(/\[Un\.Xiaolai\]:\{metrics:\{[^}]*\},fallback:!0\}/g) ?? []
+    ).length;
     xiaolaiMetaLocal += (
-      code.match(/\[Un\.Xiaolai\]:\{metrics:\{[^}]*\},local:!0,[^}]*\}/g) ?? []
+      code.match(/\[Un\.Xiaolai\]:\{metrics:\{[^}]*\},local:!0/g) ?? []
     ).length;
     liberationMetaLocal += (
       code.match(
@@ -1172,20 +1253,28 @@ export function assertPatched() {
     cdnFallbackResidual += (code.match(FONT_CDN_FALLBACK) ?? []).length;
     if (evaluatesStrings(code)) residualEvalFiles += 1;
   }
-  if (xiaolaiMetaLocal !== 1 || liberationMetaLocal !== 1) {
+  // 1.3：Xiaolai metadata 官方 fallback:!0 恰 1 处，且无 1.9 的 local:!0 残留。
+  if (xiaolaiMetaOfficial !== 1 || xiaolaiMetaLocal !== 0) {
     fail(
-      `跳过字族 metadata 缺 local:!0（Xiaolai=${xiaolaiMetaLocal} / Liberation=${liberationMetaLocal}，各应为 1）`,
+      `Xiaolai metadata 未回到官方 fallback:!0（官方 ${xiaolaiMetaOfficial} / local 残留 ${xiaolaiMetaLocal}）`,
     );
   }
+  if (liberationMetaLocal !== 1) {
+    fail(`Liberation metadata 缺 local:!0（${liberationMetaLocal} 处，应为 1）`);
+  }
 
-  // prod 产物 210 处：209 Xiaolai + 1 Liberation（dev 走 vite alias 同用 prod）。
-  if (localFontRefs !== 210) {
+  // prod 产物：`local:` 引用仅 Liberation 1 处（Xiaolai 已还原为官方 URL）。
+  if (localFontRefs !== 1) {
+    fail(`local: 字体引用数 ${localFontRefs} ≠ 1（仅 Liberation）`);
+  }
+  // Xiaolai 209 片 URL 还原（dev 走 vite alias 同用 prod）。
+  if (xiaolaiFontRefs !== XIAOLAI_FONT_FILES.length) {
     fail(
-      `local: 字体引用数 ${localFontRefs} ≠ 210（Xiaolai 209 + Liberation 1）`,
+      `Xiaolai 字体 URL 数 ${xiaolaiFontRefs} ≠ ${XIAOLAI_FONT_FILES.length}（打包片数）`,
     );
   }
   if (skippedFontRefs !== 0) {
-    fail(`仍有 ${skippedFontRefs} 处 Xiaolai/Liberation 字面量未改写`);
+    fail(`仍有 ${skippedFontRefs} 处 Liberation 字面量未改写`);
   }
   if (cdnFallbackResidual !== 0) {
     fail(`仍有 ${cdnFallbackResidual} 处 CDN 字体回退未移除`);
@@ -1228,10 +1317,12 @@ export function assertPatched() {
   return {
     version,
     localFontRefs,
+    xiaolaiFontRefs,
     cdnFallbackResidual,
     residualEvalFiles,
     dataWorkerResidual,
     blobWorkerRefs,
+    xiaolaiMetaOfficial,
     xiaolaiMetaLocal,
     liberationMetaLocal,
     boundTextReflowResidual: 0,
@@ -1245,22 +1336,25 @@ export function main(argv = process.argv.slice(2)) {
     const report = assertPatched();
     console.log(
       `[excalidraw-patches] check OK（${EXCALIDRAW_VERSION}）：` +
-        `local 字体 ${report.localFontRefs} / CDN 残留 ${report.cdnFallbackResidual} / ` +
+        `local 字体 ${report.localFontRefs} / Xiaolai 字体 ${report.xiaolaiFontRefs} / ` +
+        `CDN 残留 ${report.cdnFallbackResidual} / ` +
         `eval 残留 ${report.residualEvalFiles} / data-worker 残留 ${report.dataWorkerResidual} / ` +
-        `blob-worker ${report.blobWorkerRefs} / 跳过字族 local:!0 ${report.xiaolaiMetaLocal}+${report.liberationMetaLocal} / ` +
+        `blob-worker ${report.blobWorkerRefs} / Xiaolai metadata 官方 ${report.xiaolaiMetaOfficial} / ` +
+        `Liberation local:!0 ${report.liberationMetaLocal} / ` +
         `bound-text reflow 残留 ${report.boundTextReflowResidual} / zh-CN 缺失键 0 / ` +
-      `Xiaolai 可选 + 本地字体桥就绪 + 选择器中文优先排序就绪 + 场景字族 CJK 分组就绪`,
+      `本地字体桥就绪 + 选择器中文优先排序就绪 + 场景字族 CJK 分组就绪`,
     );
     return report;
   }
   const report = applyPatches({ write: true });
   console.log(
     `[excalidraw-patches] 已应用（${report.version}）：` +
-      `字体 ${report.fontRewrites} / CDN ${report.cdnFallbacks} / ` +
+      `字体 ${report.fontRewrites} / Xiaolai 还原 ${report.xiaolaiFontRestored} / ` +
+      `CDN ${report.cdnFallbacks} / ` +
       `eval-free ${report.evalFreeApplied.length} / ` +
       `pica ${report.picaWorkerRewrites} / ibr ${report.ibrWorkerRewrites} / ` +
       `bound-text reflow ${report.boundTextReflowRewrites} / ` +
-      `字体族 ${report.fontFamilies.xiaolaiSelectable}/${report.fontFamilies.ea}/` +
+      `字体族 ${report.fontFamilies.xiaolaiMeta}/${report.fontFamilies.ea}/` +
       `${report.fontFamilies.bo}/${report.fontFamilies.b7}/${report.fontFamilies.localBridge}/` +
       `${report.fontFamilies.pickerItem}/${report.fontFamilies.pickerSort}/` +
       `${report.fontFamilies.pickerSceneCjk} / ` +

@@ -5,7 +5,7 @@ import { test, expect, type Page } from "@playwright/test";
  * （excalidraw-editor-4 1.2 / A-2.1 A-2.2）。
  *
  * 断言（功能语言）：
- * - 字体选择器里中文名 / 本地化名字体（小赖、苹方-简、宋体-简）全部排在英文字族
+ * - 字体选择器里中文名 / 本地化名字体（苹方-简、宋体-简）全部排在英文字族
  *   （Excalifont / Nunito / Cascadia / Comic Shanns / Lilita One）之前；
  * - 选中「苹方-简」后画布文字实际按该中文字族渲染（canvas 的 font 串含该族名，
  *   不是回退字体）；
@@ -17,12 +17,11 @@ const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 
 /** 本机已安装字体（含中文族 + 一个拉丁族），顺序故意打乱以验证稳定排序。
  *  按族名字典序排序后：Arial=2000、Helvetica=2001、PingFang SC=2002、
- *  Songti SC=2003、Xiaolai=2004（见 excalidrawInitialData.sortLocalFonts）。 */
+ *  Songti SC=2003（见 excalidrawInitialData.sortLocalFonts）。 */
 const SYSTEM_FONTS = `
   window.__biaoyue_system_fonts__ = [
     { family: "Arial", localized: "Arial" },
     { family: "PingFang SC", localized: "苹方-简" },
-    { family: "Xiaolai", localized: "小赖字体" },
     { family: "Songti SC", localized: "宋体-简" },
     { family: "Helvetica", localized: "Helvetica" }
   ];
