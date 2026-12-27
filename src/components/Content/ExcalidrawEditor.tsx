@@ -213,6 +213,13 @@ function ExcalidrawCanvas({
   // 只记录用户真实交互之后的元素变化：Excalidraw 挂载/restore 会规范化元素并触发
   // 若干次 onChange，不能用它们把刚进编辑态误标 dirty（否则未改即脏）。
   const interactedRef = useRef(false);
+  // 1.3 / D2：进入编辑的「按内容适配居中」只跑一次。官方 restore 阶段已用
+  // `scrollToContent: true` 按内容中心覆盖 scroll（见 excalidrawInitialData），
+  // 但那是用构造期的 window 尺寸算的；真正决定 zoom 的 fit 必须等容器布局
+  // 完成、官方 `state.width/height` 已等于容器尺寸后再跑（见下方 fit 调度）。
+  const didInitialFitRef = useRef(false);
+  const fitTimerRef = useRef(0);
+  const fitRetryCountRef = useRef(0);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -305,17 +312,42 @@ function ExcalidrawCanvas({
                 imperative.getSceneElements(),
               );
               // 1.2 / D2：restore 只覆盖 scroll 不重算 zoom，故就绪后再按内容适配。
-              // 回调在构造期触发，推迟到挂载后避免对未挂载组件 setState。
-              const fit = () =>
+              // 1.3 / D2：fit 必须等官方 `state.width/height` 已等于容器尺寸——
+              // 回调在构造期触发，那时官方 state 仍是 `window.innerWidth/innerHeight`
+              // （构造函数初值），`updateDOMRect`（量容器）在 componentDidMount 才跑，
+              // ResizeObserver 更晚。用 rAF 跑 fit 时尺寸常未就绪：zoom 按 window
+              // 高夹到 1、scroll 按 window 尺寸算，内容偏左上角。轮询到官方 size
+              // 与容器实测尺寸一致后再 fit，与直接进编辑同口径。
+              const runFit = () => {
+                if (didInitialFitRef.current) return;
+                const state = imperative.getAppState();
+                const width = Number(state.width);
+                const height = Number(state.height);
+                const hostWidth = host.clientWidth;
+                const hostHeight = host.clientHeight;
+                const sized =
+                  Number.isFinite(width) &&
+                  Number.isFinite(height) &&
+                  width > 0 &&
+                  height > 0 &&
+                  hostWidth > 0 &&
+                  hostHeight > 0 &&
+                  Math.abs(width - hostWidth) <= 1 &&
+                  Math.abs(height - hostHeight) <= 1;
+                if (!sized) {
+                  fitRetryCountRef.current += 1;
+                  if (fitRetryCountRef.current <= 120) {
+                    fitTimerRef.current = window.setTimeout(runFit, 16);
+                  }
+                  return;
+                }
+                didInitialFitRef.current = true;
                 imperative.scrollToContent(imperative.getSceneElements(), {
                   fitToContent: true,
                   animate: false,
                 });
-              if (typeof requestAnimationFrame === "function") {
-                requestAnimationFrame(fit);
-              } else {
-                queueMicrotask(fit);
-              }
+              };
+              runFit();
             }}
             onChange={(elements) => {
               const next = sceneFingerprint(elements);
@@ -344,6 +376,7 @@ function ExcalidrawCanvas({
       window.removeEventListener("keydown", onCtrlHistory, true);
       window.removeEventListener("preview-scale", onScale);
       host.removeEventListener("click", onLibraryBrowse, true);
+      window.clearTimeout(fitTimerRef.current);
       apiRef.current = null;
       onApi(null);
     };
