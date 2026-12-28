@@ -30,6 +30,7 @@ import {
 } from "../../lib/pptxRenderTree";
 import { presetGeometrySvgPath } from "../../lib/pptxGeom";
 import {
+  groupSelection,
   marqueeHits,
   rangeSelection,
   singleSelection,
@@ -2192,6 +2193,8 @@ function useMarqueeSelection({
       }
       const target = e.target as HTMLElement | null;
       if (target?.closest("[data-marquee-item]")) return;
+      // 分组标题点击自处理（整组并入），不当空白清除。
+      if (target?.closest('[data-testid="pptx-sorter-section-title"]')) return;
       cbRef.current.onBlank();
     };
 
@@ -2952,6 +2955,17 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     [activeIndex, goToSlide, selAnchor, selected],
   );
 
+  // 点击分组标题：该组全部页并入选中集（不清空其他已选、重复点击不取消、
+  // 忽略修饰键），anchor 落到组首索引。空组（无标题渲染）不进此路径。
+  const onSorterGroupClick = useCallback(
+    (indices: readonly number[]) => {
+      if (indices.length === 0) return;
+      setSelected((prev) => groupSelection(prev, indices));
+      setSelAnchor(Math.min(...indices));
+    },
+    [],
+  );
+
   const onSorterItemDoubleClick = useCallback(
     (index: number) => {
       setSelected(new Set());
@@ -3603,12 +3617,15 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
             {sorterGroups.map((group, gi) => (
               <section className="pptx-sorter-group" key={gi}>
                 {group.name ? (
-                  <h3
+                  <button
+                    type="button"
                     className="pptx-sorter-section-title"
                     data-testid="pptx-sorter-section-title"
+                    aria-label={`选中分组 ${group.name} 全部页`}
+                    onClick={() => onSorterGroupClick(group.indices)}
                   >
                     {group.name}
-                  </h3>
+                  </button>
                 ) : null}
                 <div className="pptx-sorter-grid">
                   {group.indices.map((i) => {

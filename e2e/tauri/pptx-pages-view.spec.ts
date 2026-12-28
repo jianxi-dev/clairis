@@ -463,6 +463,85 @@ test.describe("pptx 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
     );
   });
 
+  test("点击分组标题选中整组", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page, SORTER_SECTIONS);
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    const items = page.getByTestId("pptx-sorter-item");
+    await expect(items).toHaveCount(6);
+    const titles = page.getByTestId("pptx-sorter-section-title");
+    await expect(titles).toHaveText(["第一部分", "第二部分"]);
+
+    // 字号小一档：0.6875rem = 11px（ledger:pptx 幻灯片浏览分组标题字号与整组选择）。
+    const fontSize = await titles.first().evaluate(
+      (el) => getComputedStyle(el).fontSize,
+    );
+    expect(fontSize).toBe("11px");
+    // 标题为 button，带动作 aria-label。
+    expect(await titles.first().evaluate((el) => el.tagName)).toBe("BUTTON");
+    expect(await titles.first().getAttribute("aria-label")).toBe(
+      "选中分组 第一部分 全部页",
+    );
+
+    // 先单选第 5 页（属第二部分），再点「第一部分」→ 并入 0,1,2，不清空第 5 页。
+    await items.nth(4).click();
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(1);
+    await titles.first().click();
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(4);
+    for (const i of [0, 1, 2, 4]) {
+      await expect(
+        page.locator(
+          `[data-testid="pptx-sorter-item"][data-slide-index="${i}"].is-selected`,
+        ),
+      ).toHaveCount(1);
+    }
+    await expect(page.getByTestId("pptx-selected-count")).toHaveText("已选 4 页");
+
+    // 重复点击不取消（并集幂等）。
+    await titles.first().click();
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(4);
+    await expect(page.getByTestId("pptx-selected-count")).toHaveText("已选 4 页");
+
+    // 单边框口径（#3343）：选中页 outline = accent，无第二条 accent 边框。
+    const style = await page
+      .locator(
+        '[data-testid="pptx-sorter-item"][data-slide-index="0"].is-selected',
+      )
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const probe = document.createElement("span");
+        probe.style.color = "var(--app-accent)";
+        document.body.appendChild(probe);
+        const accent = getComputedStyle(probe).color;
+        probe.remove();
+        return { outlineColor: cs.outlineColor, borderColor: cs.borderColor, accent };
+      });
+    expect(style.outlineColor).toBe(style.accent);
+    expect(style.borderColor).not.toBe(style.accent);
+
+    await page.screenshot({ path: ".artifacts/3344/group-select-union.png" });
+    console.log(
+      "PROBE_3344 group-select-union " +
+        JSON.stringify({
+          fontSize,
+          selected: await page
+            .locator('[data-testid="pptx-sorter-item"].is-selected')
+            .evaluateAll((els) =>
+              els.map((el) => Number((el as HTMLElement).dataset.slideIndex)),
+            ),
+          count: await page.getByTestId("pptx-selected-count").textContent(),
+          style,
+        }),
+    );
+  });
+
   test("多选四态与选中边框", async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await bootSorter(page);

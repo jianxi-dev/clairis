@@ -3236,6 +3236,74 @@ describe("PptxViewer 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
     });
     expect(getByTestId("pptx-sorter")).not.toBeNull();
   });
+
+  it("点击分组标题选中整组：并入不清空、计数叠加、重复点击不取消", async () => {
+    mockSorter([
+      { name: "第一部分", slideIndices: [0, 1, 2] },
+      { name: "第二部分", slideIndices: [3, 4, 5] },
+    ]);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/sorter-group.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(6);
+    });
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    const items = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-sorter-item"]',
+        ),
+      );
+    await waitFor(() => expect(items()).toHaveLength(6));
+
+    // 先单选第 5 页（属第二部分），再点「第一部分」标题 → 并入 0,1,2。
+    await act(async () => {
+      items()[4].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      );
+    });
+    expect(
+      container.querySelectorAll('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveLength(1);
+    expect(
+      container.querySelector('[data-testid="pptx-selected-count"]')?.textContent,
+    ).toBe("已选 1 页");
+
+    const titles = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-sorter-section-title"]',
+        ),
+      );
+    expect(titles()).toHaveLength(2);
+    await act(async () => {
+      titles()[0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    const selectedIdx = () =>
+      items()
+        .filter((el) => el.classList.contains("is-selected"))
+        .map((el) => Number(el.dataset.slideIndex))
+        .sort((a, b) => a - b);
+    expect(selectedIdx()).toEqual([0, 1, 2, 4]);
+    expect(getByTestId("pptx-selected-count").textContent).toBe("已选 4 页");
+
+    // 重复点击同一标题：并集幂等，计数不变。
+    await act(async () => {
+      titles()[0].click();
+    });
+    expect(selectedIdx()).toEqual([0, 1, 2, 4]);
+    expect(getByTestId("pptx-selected-count").textContent).toBe("已选 4 页");
+
+    // 标题为 button，带动作 aria-label，可见文本仍为分组名。
+    expect(titles()[0].tagName).toBe("BUTTON");
+    expect(titles()[0].getAttribute("aria-label")).toBe("选中分组 第一部分 全部页");
+    expect(titles()[0].textContent).toBe("第一部分");
+  });
 });
 
 describe("PptxViewer 缩略图多选（pptx-pages-view 1.3）", () => {
