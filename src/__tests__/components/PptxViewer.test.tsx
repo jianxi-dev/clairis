@@ -3522,3 +3522,166 @@ describe("PptxViewer 复制所选页内容（pptx-pages-view 1.4）", () => {
     window.getSelection()?.removeAllRanges();
   });
 });
+
+describe("PptxViewer 幻灯片浏览缩放（pptx-sorter-refine 1.1）", () => {
+  const SORTER_ZOOM_SLIDES: PptxSlide[] = Array.from({ length: 6 }, (_, i) => ({
+    title: `第${i + 1}页`,
+    blocks: [],
+    width: 12_192_000,
+    height: 6_858_000,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "shape",
+        x: 0,
+        y: 0,
+        w: 6_000_000,
+        h: 800_000,
+        paragraphs: [{ runs: [{ text: `第${i + 1}页`, size: 28 }] }],
+      },
+    ],
+  }));
+
+  const mockSorterZoom = () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_pptx_document") return Promise.resolve(SORTER_ZOOM_SLIDES);
+      if (cmd === "read_pptx_sections") return Promise.resolve([]);
+      return Promise.resolve(null);
+    });
+  };
+
+  const sorterVar = (container: HTMLElement) =>
+    (
+      container.querySelector('[data-testid="pptx-sorter"]') as HTMLElement
+    ).style.getPropertyValue("--pptx-sorter-zoom");
+
+  it("浏览态工具条 + 走 --pptx-sorter-zoom，⌘0 复位 100%", async () => {
+    mockSorterZoom();
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/sorter-zoom.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(6);
+    });
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(getByTestId("pptx-sorter")).not.toBeNull();
+    });
+    expect(sorterVar(container)).toBe("1");
+
+    await act(async () => {
+      getByTestId("viewer-zoom-in").click();
+    });
+    expect(sorterVar(container)).toBeCloseTo(1.1, 6);
+    expect(getByTestId("viewer-zoom-value").textContent).toBe("110%");
+    // 页码字号不随缩放变化（CSS 规则不含 zoom 变量）。
+    const css = fs.readFileSync(
+      path.resolve(repoRoot, "src/styles/viewers.css"),
+      "utf8",
+    );
+    const indexRule = /\.pptx-sorter-index\s*\{([^}]*)\}/.exec(css)![1];
+    expect(indexRule).not.toContain("--pptx-sorter-zoom");
+
+    await act(async () => {
+      getByTestId("viewer-zoom-value").click();
+    });
+    expect(sorterVar(container)).toBe("1");
+    expect(getByTestId("viewer-zoom-value").textContent).toBe("100%");
+  });
+
+  it("浏览态与阅读态各自记忆：互不覆写，退出再进入保留", async () => {
+    mockSorterZoom();
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/sorter-memory.pptx" sessionKey="sorter-zoom-tab" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(6);
+    });
+    const innerZoomOf = () => {
+      const inner = container.querySelector(
+        '[data-testid="pptx-slides-inner"]',
+      ) as HTMLElement;
+      const m = /\*\s*([0-9.]+)\s*\)?$/.exec(inner.style.width);
+      return m ? parseFloat(m[1]) : Number.NaN;
+    };
+
+    // 阅读态先放大到 1.1，再进浏览态放大到 1.1（各自独立）。
+    act(() => {
+      window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+    });
+    await waitFor(() => expect(innerZoomOf()).toBeCloseTo(1.1, 3));
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(getByTestId("pptx-sorter")).not.toBeNull();
+    });
+    await act(async () => {
+      getByTestId("viewer-zoom-in").click();
+    });
+    expect(sorterVar(container)).toBeCloseTo(1.1, 6);
+
+    // 退出浏览：阅读态仍是 1.1，未被浏览态操作覆写。
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pptx-sorter"]')).toBeNull();
+    });
+    expect(innerZoomOf()).toBeCloseTo(1.1, 3);
+
+    // 再进浏览：浏览态缩放保留 1.1。
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(getByTestId("pptx-sorter")).not.toBeNull();
+    });
+    expect(sorterVar(container)).toBeCloseTo(1.1, 6);
+  });
+
+  it("浏览态 preview-scale 作用于浏览态；⌘0 只复位当前视图", async () => {
+    mockSorterZoom();
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/sorter-scale.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(6);
+    });
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(getByTestId("pptx-sorter")).not.toBeNull();
+    });
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent("preview-scale", { detail: 1 }));
+    });
+    await waitFor(() => expect(sorterVar(container)).toBeCloseTo(1.1, 6));
+    act(() => {
+      window.dispatchEvent(new CustomEvent("preview-scale", { detail: 0 }));
+    });
+    await waitFor(() => expect(sorterVar(container)).toBe("1"));
+
+    // 阅读态此时仍是 100%（未被浏览态事件改写）。
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pptx-sorter"]')).toBeNull();
+    });
+    const inner = container.querySelector(
+      '[data-testid="pptx-slides-inner"]',
+    ) as HTMLElement;
+    expect(inner.style.width).toContain("*1)");
+  });
+});

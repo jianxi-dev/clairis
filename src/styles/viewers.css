@@ -1972,7 +1972,12 @@ html.warm .excalidraw {
 
 .pptx-sorter-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11.25rem, 1fr));
+  grid-template-columns: repeat(
+    auto-fill,
+    calc(11.25rem * var(--pptx-sorter-zoom, 1))
+  );
+  width: max-content;
+  min-width: 100%;
   gap: 1rem;
 }
 
