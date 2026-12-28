@@ -219,6 +219,11 @@ export interface PptxShape {
   duotone?: [string, string] | null;
   /** 嵌入图片媒体条目（ppt/media/...）；前端调 resolve_pptx_image 换本地路径。 */
   imageEntry?: string | null;
+  /**
+   * 图片裁剪区（`a:srcRect`）：[l, t, r, b]，各为原图宽 / 高的分数，允许负值。
+   * 可见区域 = 原图 [l, 1-r] × [t, 1-b]；null / 全 0 表示不裁剪。
+   */
+  crop?: [number, number, number, number] | null;
   anchor?: string | null;
   padding?: [number, number, number, number] | null;
   /** bodyPr wrap="none"：单行不换行。 */
@@ -1516,7 +1521,14 @@ function ShapeNode({
     if (!src) return null;
     const duotone = shape.duotone ?? null;
     const imageClass = `${pctClass(thumbnail, "shape-image")}${clickable ? " pptx-shape-media" : ""}${animClass}`;
-    if (duotone) {
+    // a:srcRect 裁剪：把原图 [l, 1-r] × [t, 1-b] 映射到形状盒。负值（outset）
+    // 让可见区越过原图边界，越界部分自然透明；cw/ch <= 0 无可见区，不渲染。
+    const [cl, ct, cr, cb] = shape.crop ?? [0, 0, 0, 0];
+    const cw = 1 - cl - cr;
+    const ch = 1 - ct - cb;
+    const hasCrop = shape.crop != null && (cl !== 0 || ct !== 0 || cr !== 0 || cb !== 0);
+    if (hasCrop && (cw <= 0 || ch <= 0)) return null;
+    if (duotone || hasCrop) {
       // a:duotone：先去饱和为灰度，再按 [暗端, 亮端] 逐通道线性重映射。
       const toRgb = (hex: string): [number, number, number] => {
         const c = hex.trim().replace(/^#/, "");
@@ -1529,8 +1541,8 @@ function ShapeNode({
           parseInt(v.slice(4, 6), 16) / 255,
         ];
       };
-      const [r1, g1, b1] = toRgb(duotone[0]);
-      const [r2, g2, b2] = toRgb(duotone[1]);
+      const [r1, g1, b1] = duotone ? toRgb(duotone[0]) : [0, 0, 0];
+      const [r2, g2, b2] = duotone ? toRgb(duotone[1]) : [1, 1, 1];
       const duoId = `${markerId}-duotone`;
       return (
         <svg
@@ -1539,19 +1551,21 @@ function ShapeNode({
           {...shapeIdAttr}
           {...interaction}
           style={{ ...pos, transform }}
-          viewBox="0 0 1 1"
+          viewBox={hasCrop ? `${cl} ${ct} ${cw} ${ch}` : "0 0 1 1"}
           preserveAspectRatio="none"
         >
-          <defs>
-            <filter id={duoId} colorInterpolationFilters="sRGB">
-              <feColorMatrix type="saturate" values="0" />
-              <feComponentTransfer>
-                <feFuncR type="table" tableValues={`${r1} ${r2}`} />
-                <feFuncG type="table" tableValues={`${g1} ${g2}`} />
-                <feFuncB type="table" tableValues={`${b1} ${b2}`} />
-              </feComponentTransfer>
-            </filter>
-          </defs>
+          {duotone && (
+            <defs>
+              <filter id={duoId} colorInterpolationFilters="sRGB">
+                <feColorMatrix type="saturate" values="0" />
+                <feComponentTransfer>
+                  <feFuncR type="table" tableValues={`${r1} ${r2}`} />
+                  <feFuncG type="table" tableValues={`${g1} ${g2}`} />
+                  <feFuncB type="table" tableValues={`${b1} ${b2}`} />
+                </feComponentTransfer>
+              </filter>
+            </defs>
+          )}
           <image
             href={src}
             x="0"
@@ -1559,7 +1573,7 @@ function ShapeNode({
             width="1"
             height="1"
             preserveAspectRatio="none"
-            filter={`url(#${duoId})`}
+            filter={duotone ? `url(#${duoId})` : undefined}
           />
         </svg>
       );

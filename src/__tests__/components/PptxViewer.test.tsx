@@ -292,6 +292,169 @@ describe("PptxViewer 结构化版面 / 翻页 / 缩放", () => {
     expect(nodes[1].querySelector("filter")).toBeNull();
   });
 
+  it("srcRect 裁剪图片渲染 SVG viewBox，未裁剪仍为 img", async () => {
+    const src = "data:image/png;base64,iVBORw0KGgo=";
+    const cropSlide: PptxSlide = {
+      title: "裁剪",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "image",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          image: src,
+          crop: [0, 0, 0.5, 0],
+        },
+        {
+          kind: "image",
+          x: 1000000,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          image: src,
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([cropSlide]);
+    const { container } = render(<PptxViewer filePath="/tmp/crop.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="pptx-image"]')).toHaveLength(2);
+    });
+    const nodes = Array.from(
+      container.querySelectorAll('[data-testid="pptx-image"]'),
+    );
+    const cropped = nodes[0];
+    expect(cropped.tagName.toLowerCase()).toBe("svg");
+    expect(cropped.getAttribute("viewBox")).toBe("0 0 0.5 1");
+    expect(cropped.getAttribute("preserveAspectRatio")).toBe("none");
+    const inner = cropped.querySelector("image");
+    expect(inner?.getAttribute("href")).toBe(src);
+    expect(inner?.getAttribute("width")).toBe("1");
+    expect(inner?.getAttribute("height")).toBe("1");
+    // 无裁剪：保持 <img>。
+    expect(nodes[1].tagName.toLowerCase()).toBe("img");
+  });
+
+  it("srcRect 负值 outset 扩大可见区（viewBox 高度 > 1）", async () => {
+    const src = "data:image/png;base64,iVBORw0KGgo=";
+    const slide: PptxSlide = {
+      title: "负裁剪",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "image",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          image: src,
+          crop: [0, 0, 0.51188, -0.03611],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/crop-neg.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pptx-image"]')).not.toBeNull();
+    });
+    const svg = container.querySelector('[data-testid="pptx-image"]') as SVGSVGElement;
+    expect(svg.getAttribute("viewBox")).toBe("0 0 0.48812 1.03611");
+  });
+
+  it("duotone + 裁剪并存：滤镜链与裁剪 viewBox 同时生效", async () => {
+    const src = "data:image/png;base64,iVBORw0KGgo=";
+    const slide: PptxSlide = {
+      title: "双色调裁剪",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "image",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          image: src,
+          crop: [0, 0, 0.5, 0],
+          duotone: ["#0a7a3e", "#FFFFFF"],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/duo-crop.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pptx-image"]')).not.toBeNull();
+    });
+    const svg = container.querySelector('[data-testid="pptx-image"]') as SVGSVGElement;
+    expect(svg.getAttribute("viewBox")).toBe("0 0 0.5 1");
+    expect(svg.querySelector("filter")).not.toBeNull();
+    const inner = svg.querySelector("image");
+    expect(inner?.getAttribute("filter")).toContain("url(#");
+    expect(inner?.getAttribute("href")).toBe(src);
+  });
+
+  it("裁剪区无可见宽度（cw <= 0）不渲染任何节点", async () => {
+    const src = "data:image/png;base64,iVBORw0KGgo=";
+    const slide: PptxSlide = {
+      title: "空裁剪",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "image",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          image: src,
+          crop: [0, 0, 1, 0],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/crop-empty.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pptx-slide-canvas"]')).not.toBeNull();
+    });
+    expect(container.querySelector('[data-testid="pptx-image"]')).toBeNull();
+  });
+
+  it("crop 全 0 视为未裁剪，仍渲染 <img>", async () => {
+    const src = "data:image/png;base64,iVBORw0KGgo=";
+    const slide: PptxSlide = {
+      title: "零裁剪",
+      blocks: [],
+      width: 12192000,
+      height: 6858000,
+      shapes: [
+        {
+          kind: "image",
+          x: 0,
+          y: 0,
+          w: 1000000,
+          h: 1000000,
+          image: src,
+          crop: [0, 0, 0, 0],
+        },
+      ],
+    };
+    invokeMock.mockResolvedValue([slide]);
+    const { container } = render(<PptxViewer filePath="/tmp/crop-zero.pptx" />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pptx-image"]')).not.toBeNull();
+    });
+    const node = container.querySelector('[data-testid="pptx-image"]') as HTMLElement;
+    expect(node.tagName.toLowerCase()).toBe("img");
+  });
+
   it("内嵌图片按 resolve_pptx_image 结果转 asset:// 协议（真机破图修复）", async () => {
     const imageSlide: PptxSlide = {
       title: "图片页",
