@@ -3359,6 +3359,21 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     );
   }, [presentIndex, slides.length]);
 
+  // 浏览态 Esc 退回阅读视图（pptx-sorter-refine 1.2 / D2）：capture 阶段绑定，
+  // 仅在浏览态且演示全屏未打开时注册——演示的 Escape → onClose 优先，不双处理；
+  // 不清选中集（选中页保留），浮层/演示存在时浮层优先。
+  useEffect(() => {
+    if (!sorter || presenting) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSorter(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [sorter, presenting]);
+
   const activeDiagnostics = useMemo(
     () => slides[activeIndex]?.diagnostics ?? [],
     [slides, activeIndex],
@@ -3497,9 +3512,10 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
                   className="viewer-toolbar-button"
                   data-testid="pptx-sorter-toggle"
                   aria-pressed={sorter}
+                  aria-label={sorter ? "阅读视图" : "幻灯片浏览"}
                   onClick={() => setSorter((v) => !v)}
                 >
-                  幻灯片浏览
+                  {sorter ? "阅读视图" : "幻灯片浏览"}
                 </button>
                 {selected.size > 0 ? (
                   <span data-testid="pptx-selected-count">
