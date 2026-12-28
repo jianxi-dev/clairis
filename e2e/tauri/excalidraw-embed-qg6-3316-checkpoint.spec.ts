@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
@@ -716,9 +717,7 @@ test("QG-6 集成 checkpoint：1.1–1.4 四项修正的 12 个用户可见能�
       [BOARD_PATH] as const,
     );
     await page.waitForTimeout(500);
-    const entry = page.getByTestId("excalidraw-edit-entry");
-    await expect(entry).toHaveCount(1);
-    await entry.click();
+    await clickMenuEdit(page);
     await waitForEditorReady(page);
     const state = await readEditorAppState(page);
     expect(state).not.toBeNull();

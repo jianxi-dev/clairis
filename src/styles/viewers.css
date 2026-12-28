@@ -1291,21 +1291,6 @@
   gap: var(--space-8);
 }
 
-.excalidraw-edit-entry {
-  height: var(--sf-ctrl-height);
-  padding: 0 var(--space-8);
-  border: 0.0625rem solid var(--app-border);
-  border-radius: var(--radius-8);
-  background: var(--app-surface);
-  color: var(--app-text);
-  font-size: var(--fs-12);
-  cursor: pointer;
-}
-
-.excalidraw-edit-entry:hover {
-  background: var(--app-sunken);
-}
-
 .excalidraw-editor-host {
   display: flex;
   flex-direction: column;

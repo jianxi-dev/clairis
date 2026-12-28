@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { log } from "../../utils/log";
+import Icon from "../Icon";
 import { loadExcalidraw } from "./excalidrawInitialData";
+import type { IconName } from "../../ui/icons";
 import { preferredExcalidrawLang } from "../../lib/excalidrawLocale";
 import {
   resolveAppTheme,
@@ -24,6 +26,16 @@ import {
 import type { ExcalidrawScene } from "./ExcalidrawViewer";
 
 export type ExcalidrawReadonlyTheme = ExcalidrawAppTheme;
+
+/**
+ * 只读视图官方主菜单顶部的自定义项（excalidraw-editor-6 1.1 / D1）。
+ * 预览态传「编辑」（pencil），内嵌传「编辑」（1.3 复用）；不传则官方默认菜单不变。
+ */
+export interface ExcalidrawReadonlyMenuEntry {
+  label: string;
+  icon: IconName;
+  onSelect: () => void;
+}
 
 /** 官方只读视图暴露的缩放面（宿主用它注册 zoom 控制器）。 */
 export interface ExcalidrawReadonlyZoom {
@@ -52,6 +64,12 @@ interface ExcalidrawReadonlyViewProps {
    * 页签预览不传（保持既有全幅行为，不回归）。
    */
   fitToWidth?: boolean;
+  /**
+   * 官方主菜单顶部自定义项（excalidraw-editor-6 1.1 / D1）：传则用自定义
+   * `<MainMenu>` 覆盖官方 fallback（官方 children 渲染在 DefaultMainMenu 之前），
+   * 组合保留官方默认项；不传则官方默认菜单不变（页签预览默认不回归）。
+   */
+  menuEntry?: ExcalidrawReadonlyMenuEntry;
 }
 
 /**
@@ -71,6 +89,7 @@ export default function ExcalidrawReadonlyView({
   className,
   onApi,
   fitToWidth = false,
+  menuEntry,
 }: ExcalidrawReadonlyViewProps) {
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading",
@@ -101,6 +120,8 @@ export default function ExcalidrawReadonlyView({
   const apiRef = useRef<ExcalidrawReadonlyZoom | null>(null);
   const onApiRef = useRef(onApi);
   onApiRef.current = onApi;
+  const menuEntryRef = useRef(menuEntry);
+  menuEntryRef.current = menuEntry;
 
   useEffect(() => {
     let cancelled = false;
@@ -135,7 +156,7 @@ export default function ExcalidrawReadonlyView({
     if (!host || status !== "loading" || initialData === null) return;
     let cancelled = false;
     loadExcalidraw()
-      .then(({ Excalidraw }) => {
+      .then(({ Excalidraw, MainMenu }) => {
         if (cancelled) return;
         const root = createRoot(host);
         rootRef.current = root;
@@ -194,6 +215,49 @@ export default function ExcalidrawReadonlyView({
             queueMicrotask(applyFit);
           }
         };
+        const uiOptions = {
+          canvasActions: {
+            loadScene: false,
+            saveToActiveFile: false,
+            // `false` 隐藏官方「保存到...」菜单项（否则渲染空弹窗）；
+            // 与编辑态 ExcalidrawEditor 一致，只读预览无保存入口。
+            export: false,
+            changeViewBackgroundColor: false,
+            saveAsImage: true,
+          },
+        } as const;
+        // 自定义菜单（excalidraw-editor-6 1.1 / D1）：官方 LayerUI 把 children 放在
+        // DefaultMainMenu 之前，自定义 <MainMenu> 覆盖官方 fallback（__fallback 在
+        // 双渲染时返回 null），故此处必须组合官方默认项，不能只放自定义项。
+        const menuEntry = menuEntryRef.current;
+        const mainMenu = menuEntry && MainMenu ? (
+          <MainMenu>
+            <MainMenu.Item
+              icon={<Icon name={menuEntry.icon} size={18} />}
+              onSelect={menuEntry.onSelect}
+            >
+              {menuEntry.label}
+            </MainMenu.Item>
+            <MainMenu.DefaultItems.LoadScene />
+            <MainMenu.DefaultItems.SaveToActiveFile />
+            {uiOptions.canvasActions.export ? (
+              <MainMenu.DefaultItems.Export />
+            ) : null}
+            {uiOptions.canvasActions.saveAsImage ? (
+              <MainMenu.DefaultItems.SaveAsImage />
+            ) : null}
+            <MainMenu.DefaultItems.SearchMenu />
+            <MainMenu.DefaultItems.Help />
+            <MainMenu.DefaultItems.ClearCanvas />
+            <MainMenu.Separator />
+            <MainMenu.Group title="Excalidraw links">
+              <MainMenu.DefaultItems.Socials />
+            </MainMenu.Group>
+            <MainMenu.Separator />
+            <MainMenu.DefaultItems.ToggleTheme />
+            <MainMenu.DefaultItems.ChangeCanvasBackground />
+          </MainMenu>
+        ) : null;
         root.render(
           <Excalidraw
             initialData={initialData as never}
@@ -261,19 +325,10 @@ export default function ExcalidrawReadonlyView({
               }
               manualZoom = true;
             }}
-            UIOptions={
-              {
-                canvasActions: {
-                  loadScene: false,
-                  saveToActiveFile: false,
-                  // `false` 隐藏官方「保存到...」菜单项（否则渲染空弹窗）；
-                  // 与编辑态 ExcalidrawEditor 一致，只读预览无保存入口。
-                  export: false,
-                  changeViewBackgroundColor: false,
-                },
-              } as never
-            }
-          />,
+            UIOptions={uiOptions as never}
+          >
+            {mainMenu}
+          </Excalidraw>,
         );
         setStatus("ready");
         return () => {
@@ -361,6 +416,7 @@ export function mountExcalidrawReadonly(
   scene: ExcalidrawScene | null,
   theme: ExcalidrawReadonlyTheme,
   fitToWidth = false,
+  menuEntry?: ExcalidrawReadonlyMenuEntry,
 ): () => void {
   const root = createRoot(host);
   root.render(
@@ -369,6 +425,7 @@ export function mountExcalidrawReadonly(
       theme={theme}
       className="excalidraw-readonly-fill"
       fitToWidth={fitToWidth}
+      menuEntry={menuEntry}
     />,
   );
   return () => queueMicrotask(() => root.unmount());

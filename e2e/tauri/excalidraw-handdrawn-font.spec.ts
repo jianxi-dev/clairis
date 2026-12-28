@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * 手绘字体真实生效 + 独立「小赖字体」项移除
@@ -106,9 +107,7 @@ function installProbe(page: Page) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
@@ -291,7 +290,7 @@ test("手绘字体渲染中文手写字形；零远程；无独立「小赖字�
   const beforeReopen = (await fontProbe(page)).length;
   await page.getByTestId("excalidraw-exit-edit").click();
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
-  await page.getByTestId("excalidraw-edit-entry").click();
+  await clickMenuEdit(page);
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
   await page.waitForTimeout(1200);
   const reopenFonts = (await fontProbe(page)).slice(beforeReopen);

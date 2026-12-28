@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * `.excalidraw.svg` / `.excalidraw.png` 内嵌 scene 只读 + 编辑 + 保存往返
@@ -91,9 +92,7 @@ function host(page: Page) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   // 交互层是 interactive canvas；并断言其唯一，避免 keep-alive 累积的只读
   // 视图 canvas 被 .first() 误选（拖拽会画进只读视图）。
   const canvas = page.locator(".excalidraw canvas.interactive");
@@ -303,7 +302,7 @@ test("无内嵌 scene 的 SVG：图片可见 + 可读提示 + 无编辑入口", 
     "没有内嵌",
   );
   await expect(page.getByTestId("excalidraw-plain-image-el")).toHaveCount(1);
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+  await expect(page.getByTestId("main-menu-trigger")).toHaveCount(0);
   expect(await saveCalls(page)).toBe(0);
 });
 

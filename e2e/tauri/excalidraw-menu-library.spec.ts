@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * 官方菜单「保存到...」隐藏 + 素材库「浏览素材库」应用内浏览器打开
@@ -42,9 +43,7 @@ async function openFile(page: Page, filePath: string) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);

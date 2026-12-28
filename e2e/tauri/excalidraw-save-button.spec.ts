@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * 保存按钮宽度稳定不抖动（excalidraw-editor-4 1.5 / A-5.1、#3296）。
@@ -79,9 +80,7 @@ function saveButton(page: Page) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });

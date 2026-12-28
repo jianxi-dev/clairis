@@ -1,4 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  clickMenuEdit,
+  expectMenuEditAbsent,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * Obsidian Excalidraw Markdown（`.excalidraw.md`）只读预览 + 编辑 + 原位回写
@@ -84,9 +88,7 @@ function host(page: Page) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   // 交互层是 interactive canvas（static 是渲染层，不接事件）。
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
@@ -389,7 +391,7 @@ test("locked：无编辑入口 + 可读提示", async ({ page }) => {
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
   });
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+  await expectMenuEditAbsent(page);
   await expect(page.getByTestId("excalidraw-readonly-reason")).toContainText(
     "锁定",
   );
@@ -407,7 +409,7 @@ test("缺块 / 损坏：可读错误态、无白屏", async ({ page }) => {
   await expect(page.getByTestId("excalidraw-viewer").last()).toContainText(
     "Drawing",
   );
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+  await expect(page.getByTestId("main-menu-trigger")).toHaveCount(0);
 
   // 损坏的 compressed-json 块（同一 test 内换文件，查看器 keep-alive 会累积，
   // 故断言最新一个查看器）。
@@ -421,5 +423,5 @@ test("缺块 / 损坏：可读错误态、无白屏", async ({ page }) => {
   await expect(page.getByTestId("excalidraw-viewer").last()).toContainText(
     "解码失败",
   );
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+  await expect(page.getByTestId("main-menu-trigger")).toHaveCount(0);
 });

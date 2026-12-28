@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * 字体：系统本地字体可选（excalidraw-editor-3 1.9 / A-9.1 A-9.2；1.3 合并独立小赖项）。
@@ -59,9 +60,7 @@ function installProbe(page: Page) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
@@ -180,7 +179,7 @@ test("本地字体列表可选并渲染；无内置独立「小赖字体」项�
   // 重开：fontFamily 回显（保存内容里数字 id 不变）。
   await page.getByTestId("excalidraw-exit-edit").click();
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
-  await page.getByTestId("excalidraw-edit-entry").click();
+  await clickMenuEdit(page);
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
   await page.waitForTimeout(500);
   await selectTextElement(page);

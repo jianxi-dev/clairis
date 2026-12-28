@@ -1,4 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  expectMenuEditPresent,
+  menuEditItem,
+  openExcalidrawMainMenu,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * Excalidraw 编辑引擎接入（excalidraw-editor 1.1 / R-1；2.1 预览改官方只读）。
@@ -118,13 +123,15 @@ test("excalidraw 编辑入口：默认只读 → 编辑 → 退出回只读（R-
   await expect(page.getByTestId("excalidraw-diagnostics")).toHaveCount(0);
   await expect(viewer).not.toContainText("项不支持元素");
 
-  // 「编辑」入口存在。
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await expect(entry).toHaveText("编辑");
+  // 官方菜单第一项「编辑」存在且带图标。
+  const menu = await openExcalidrawMainMenu(page);
+  const editItem = menuEditItem(menu);
+  await expect(editItem).toHaveCount(1);
+  await expect(editItem).toHaveText("编辑");
+  await expect(editItem.locator("svg")).toHaveCount(1);
 
   // 点「编辑」→ 进入编辑态（工具条出现，画布仍在）。
-  await entry.click();
+  await editItem.click();
   const canvas = page.locator(".excalidraw canvas");
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
   await expect(page.getByTestId("excalidraw-exit-edit")).toHaveText("退出编辑");
@@ -146,7 +153,7 @@ test("excalidraw 编辑入口：默认只读 → 编辑 → 退出回只读（R-
   await page.getByTestId("excalidraw-exit-edit").click();
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(0);
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
+  await expectMenuEditPresent(page);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
   });
