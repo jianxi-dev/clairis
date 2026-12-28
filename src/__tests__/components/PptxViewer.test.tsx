@@ -3133,6 +3133,109 @@ describe("PptxViewer 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
     });
     expect(scrollIntoView).toHaveBeenCalled();
   });
+
+  it("Esc 退回阅读视图且保留选中集；开关文案随状态互换", async () => {
+    mockSorter([{ name: "A", slideIndices: [0, 1] }]);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/sorter-esc.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(6);
+    });
+
+    // 普通态文案 = 「幻灯片浏览」，aria-label 同步。
+    expect(getByTestId("pptx-sorter-toggle").textContent).toBe("幻灯片浏览");
+    expect(getByTestId("pptx-sorter-toggle").getAttribute("aria-label")).toBe(
+      "幻灯片浏览",
+    );
+    expect(getByTestId("pptx-sorter-toggle").getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(getByTestId("pptx-sorter")).not.toBeNull();
+    });
+    // 浏览态文案 = 「阅读视图」，aria-pressed 翻转。
+    expect(getByTestId("pptx-sorter-toggle").textContent).toBe("阅读视图");
+    expect(getByTestId("pptx-sorter-toggle").getAttribute("aria-label")).toBe(
+      "阅读视图",
+    );
+    expect(getByTestId("pptx-sorter-toggle").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+
+    // 选中第 2、4 页。
+    const items = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="pptx-sorter-item"]',
+        ),
+      );
+    await act(async () => {
+      items()[1].click();
+    });
+    await act(async () => {
+      items()[3].dispatchEvent(
+        new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+      );
+    });
+    expect(
+      container.querySelectorAll('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveLength(2);
+
+    // Esc → 页网格卸载，选中计数保留，文案回到「幻灯片浏览」。
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pptx-sorter"]')).toBeNull();
+    });
+    expect(getByTestId("pptx-selected-count").textContent).toBe("已选 2 页");
+    expect(getByTestId("pptx-sorter-toggle").textContent).toBe("幻灯片浏览");
+    expect(getByTestId("pptx-sorter-toggle").getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+  });
+
+  it("演示全屏打开时 Esc 优先退出演示，浏览态 Esc 不抢", async () => {
+    mockSorter([]);
+    const { container, getByTestId } = render(
+      <PptxViewer filePath="/tmp/sorter-present-esc.pptx" />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="pptx-slide-canvas"]'),
+      ).toHaveLength(6);
+    });
+    await act(async () => {
+      getByTestId("pptx-sorter-toggle").click();
+    });
+    await waitFor(() => {
+      expect(getByTestId("pptx-sorter")).not.toBeNull();
+    });
+
+    // 进入演示全屏（工具条「▶ 演示」）。
+    await act(async () => {
+      getByTestId("pptx-present").click();
+    });
+    await waitFor(() => {
+      expect(getByTestId("pptx-presentation")).not.toBeNull();
+    });
+
+    // Esc 关闭演示层；浏览态 Esc 未注册（presenting 优先），页网格不受影响。
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="pptx-presentation"]')).toBeNull();
+    });
+    expect(getByTestId("pptx-sorter")).not.toBeNull();
+  });
 });
 
 describe("PptxViewer 缩略图多选（pptx-pages-view 1.3）", () => {

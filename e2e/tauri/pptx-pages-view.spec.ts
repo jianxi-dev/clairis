@@ -823,6 +823,112 @@ test.describe("pptx 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
   });
 });
 
+// ── pptx-sorter-refine 1.2 Esc 退出与开关文案互换（R-2 / A-2.1）──────────
+//
+// 浏览态按 Esc 退回阅读视图：页网格卸载、选中集保留、按钮文案回到「幻灯片浏览」；
+// 普通态按钮文案「幻灯片浏览」、浏览态「阅读视图」，点击互切；演示全屏打开时
+// Esc 仍优先退出演示（浏览态 Esc 不抢）。
+
+test.describe("pptx 浏览态 Esc 退出与开关文案（pptx-sorter-refine 1.2）", () => {
+  test("Esc 退回阅读视图：页网格卸载、选中保留、文案互换", async ({
+    page,
+  }) => {
+    fs.mkdirSync(".artifacts/3342", { recursive: true });
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    const toggle = page.getByTestId("pptx-sorter-toggle");
+    // 普通态：文案与 aria-label 均为「幻灯片浏览」，aria-pressed=false。
+    await expect(toggle).toHaveText("幻灯片浏览");
+    await expect(toggle).toHaveAttribute("aria-label", "幻灯片浏览");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+    await toggle.click();
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(1);
+    await expect(page.getByTestId("pptx-sorter-item")).toHaveCount(6);
+    // 浏览态：文案与 aria-label 均为「阅读视图」，aria-pressed=true。
+    await expect(toggle).toHaveText("阅读视图");
+    await expect(toggle).toHaveAttribute("aria-label", "阅读视图");
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: ".artifacts/3342/label-reading-view.png" });
+    console.log(
+      "PROBE_3342 label-reading-view " +
+        JSON.stringify({
+          label: await toggle.innerText(),
+          ariaLabel: await toggle.getAttribute("aria-label"),
+          ariaPressed: await toggle.getAttribute("aria-pressed"),
+        }),
+    );
+
+    // 选中第 2、4 页（单击 + Ctrl 跳选）。
+    const items = page.getByTestId("pptx-sorter-item");
+    await items.nth(1).click();
+    await items.nth(3).click({ modifiers: ["ControlOrMeta"] });
+    await expect(page.getByTestId("pptx-selected-count")).toHaveText(
+      "已选 2 页",
+    );
+
+    // Esc → 页网格卸载，选中计数保留，文案回到「幻灯片浏览」。
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(0);
+    await expect(page.getByTestId("pptx-sorter-item")).toHaveCount(0);
+    await expect(page.getByTestId("pptx-selected-count")).toHaveText(
+      "已选 2 页",
+    );
+    await expect(toggle).toHaveText("幻灯片浏览");
+    await expect(toggle).toHaveAttribute("aria-label", "幻灯片浏览");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await page.screenshot({ path: ".artifacts/3342/esc-exit-keeps-selection.png" });
+    console.log(
+      "PROBE_3342 esc-exit-keeps-selection " +
+        JSON.stringify({
+          sorterNodes: await page.getByTestId("pptx-sorter").count(),
+          itemNodes: await page.getByTestId("pptx-sorter-item").count(),
+          selectedCount: await page.getByTestId("pptx-selected-count").innerText(),
+          label: await toggle.innerText(),
+        }),
+    );
+
+    // 再点击按钮重新进入浏览态：同一选中集仍在（2 页）。
+    await toggle.click();
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(1);
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(2);
+  });
+
+  test("演示全屏打开时 Esc 优先退出演示，浏览态 Esc 不抢", async ({
+    page,
+  }) => {
+    fs.mkdirSync(".artifacts/3342", { recursive: true });
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(1);
+
+    await page.getByTestId("pptx-present").click();
+    await expect(page.getByTestId("pptx-presentation")).toHaveCount(1);
+
+    // Esc 关闭演示层；浏览态 Esc 未注册（presenting 优先），页网格不受影响。
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("pptx-presentation")).toHaveCount(0);
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(1);
+    await page.screenshot({ path: ".artifacts/3342/presentation-esc-priority.png" });
+    console.log(
+      "PROBE_3342 presentation-esc-priority " +
+        JSON.stringify({
+          presentationNodes: await page.getByTestId("pptx-presentation").count(),
+          sorterNodes: await page.getByTestId("pptx-sorter").count(),
+        }),
+    );
+
+    // 演示关闭后浏览态 Esc 恢复生效：再按一次退回阅读视图。
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(0);
+  });
+});
+
 // ── pptx-pages-view 1.4 复制选中页内容（R-4 / A-4.1、A-4.2）──────────
 //
 // 选中多页后 ⌘C / 工具条「复制」把各页全部可读文本（标题 / 正文 / 形状 /
