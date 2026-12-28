@@ -509,10 +509,10 @@ test.describe("pptx 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
     ).toHaveCount(4);
     await expect(page.getByTestId("pptx-selected-count")).toHaveText("已选 4 页");
 
-    // 单边框口径（#3343）：选中页 outline = accent，无第二条 accent 边框。
+    // 单边框口径（#3343 / #3365）：选中页画布 outline = accent，item 与页码无 accent 描边。
     const style = await page
       .locator(
-        '[data-testid="pptx-sorter-item"][data-slide-index="0"].is-selected',
+        '[data-testid="pptx-sorter-item"][data-slide-index="0"].is-selected .pptx-sorter-canvas',
       )
       .evaluate((el) => {
         const cs = getComputedStyle(el);
@@ -579,9 +579,10 @@ test.describe("pptx 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
 
     // 选中边框：outline 0.125rem 实线 + --app-accent 色；且只有一条边框
     // （D4 单边框：当前页不再画 accent border-color，只留 outline）。
+    // #3365：描边只画在画布上，item 与页码本身无 accent 描边。
     const style = await page
       .locator(
-        '[data-testid="pptx-sorter-item"][data-slide-index="2"].is-selected',
+        '[data-testid="pptx-sorter-item"][data-slide-index="2"].is-selected .pptx-sorter-canvas',
       )
       .evaluate((el) => {
         const cs = getComputedStyle(el);
@@ -738,9 +739,10 @@ test.describe("pptx 缩略图多选（pptx-pages-view 1.3）", () => {
     expect(Math.abs((await scrollTop()) - before)).toBeLessThanOrEqual(1);
 
     // 选中描边：0.125rem 实线 + --app-accent 色；单边框（D4：当前页不画 border）。
+    // #3365：描边只画在画布上，item 与页码本身无 accent 描边。
     const style = await page
       .locator(
-        '[data-testid="pptx-thumbnail"][data-slide-index="2"].is-selected',
+        '[data-testid="pptx-thumbnail"][data-slide-index="2"].is-selected .pptx-thumbnail-canvas',
       )
       .evaluate((el) => {
         const cs = getComputedStyle(el);
@@ -875,9 +877,16 @@ test.describe("pptx 缩略图多选（pptx-pages-view 1.3）", () => {
 // 点空白清除后全部页 outline ≠ accent（无边框残留）。
 
 test.describe("pptx 选中态单边框与单击替换（pptx-sorter-refine 1.4）", () => {
+  // #3365：选中描边只画在画布上；这里读画布 outline，item outline 仅用于断言无残留。
+  const canvasClass = (testid: string) =>
+    testid === "pptx-sorter-item"
+      ? ".pptx-sorter-canvas"
+      : ".pptx-thumbnail-canvas";
   const outlineOf = (page: Page, testid: string, index: number) =>
     page
-      .locator(`[data-testid="${testid}"][data-slide-index="${index}"]`)
+      .locator(
+        `[data-testid="${testid}"][data-slide-index="${index}"] ${canvasClass(testid)}`,
+      )
       .evaluate((el) => {
         const cs = getComputedStyle(el);
         const probe = document.createElement("span");
@@ -885,8 +894,17 @@ test.describe("pptx 选中态单边框与单击替换（pptx-sorter-refine 1.4�
         document.body.appendChild(probe);
         const accent = getComputedStyle(probe).color;
         probe.remove();
-        return { outlineColor: cs.outlineColor, borderColor: cs.borderColor, accent };
+        return {
+          outlineStyle: cs.outlineStyle,
+          outlineColor: cs.outlineColor,
+          borderColor: cs.borderColor,
+          accent,
+        };
       });
+  const itemOutlineOf = (page: Page, testid: string, index: number) =>
+    page
+      .locator(`[data-testid="${testid}"][data-slide-index="${index}"]`)
+      .evaluate((el) => getComputedStyle(el).outlineStyle);
 
   test("单击替换选中集（无修饰键）：旧页无残留、新页单边框", async ({
     page,
@@ -934,13 +952,15 @@ test.describe("pptx 选中态单边框与单击替换（pptx-sorter-refine 1.4�
       ),
     ).toHaveCount(1);
 
-    // 单边框：第 4 页 outline = accent 且 border-color ≠ accent。
+    // 单边框：第 4 页画布 outline = accent 且 border-color ≠ accent；item 本身无 accent 描边。
     const sorterStyle = await outlineOf(page, "pptx-sorter-item", 3);
     expect(sorterStyle.outlineColor).toBe(sorterStyle.accent);
     expect(sorterStyle.borderColor).not.toBe(sorterStyle.accent);
-    // 旧页第 2 页：无 outline、无 accent border（无残留）。
+    const sorterItem = await itemOutlineOf(page, "pptx-sorter-item", 3);
+    expect(sorterItem).toBe("none");
+    // 旧页第 2 页：画布无 outline、无 accent border（无残留）。
     const oldStyle = await outlineOf(page, "pptx-sorter-item", 1);
-    expect(oldStyle.outlineColor).not.toBe(oldStyle.accent);
+    expect(oldStyle.outlineStyle).toBe("none");
     expect(oldStyle.borderColor).not.toBe(oldStyle.accent);
     await page.screenshot({ path: ".artifacts/3343/single-border-sorter.png" });
     console.log(
@@ -962,7 +982,7 @@ test.describe("pptx 选中态单边框与单击替换（pptx-sorter-refine 1.4�
     ).toHaveCount(0);
     for (const i of [0, 1, 2, 3, 4, 5]) {
       const s = await outlineOf(page, "pptx-sorter-item", i);
-      expect(s.outlineColor).not.toBe(s.accent);
+      expect(s.outlineStyle).toBe("none");
       expect(s.borderColor).not.toBe(s.accent);
     }
     await page.screenshot({ path: ".artifacts/3343/blank-clear-no-residue.png" });
@@ -1002,13 +1022,187 @@ test.describe("pptx 选中态单边框与单击替换（pptx-sorter-refine 1.4�
     const thumbStyle = await outlineOf(page, "pptx-thumbnail", 2);
     expect(thumbStyle.outlineColor).toBe(thumbStyle.accent);
     expect(thumbStyle.borderColor).not.toBe(thumbStyle.accent);
+    const thumbItem = await itemOutlineOf(page, "pptx-thumbnail", 2);
+    expect(thumbItem).toBe("none");
     const thumbOld = await outlineOf(page, "pptx-thumbnail", 0);
-    expect(thumbOld.outlineColor).not.toBe(thumbOld.accent);
+    expect(thumbOld.outlineStyle).toBe("none");
     expect(thumbOld.borderColor).not.toBe(thumbOld.accent);
     await page.screenshot({ path: ".artifacts/3343/single-border-thumbnail.png" });
+    await page.screenshot({ path: ".artifacts/3365/selection-replaces-single-outline.png" });
     console.log(
       "PROBE_3343 single-border-thumbnail " +
         JSON.stringify({ thumbStyle, thumbOld }),
+    );
+  });
+});
+
+// ── #3365 框选不产生原生文本选择 + 选中边框只框画布 ────────────────────
+//
+// 缺陷 A：缩略图 rail 空白处拖拽圈选时，浏览器原生文本选择会把缩略图内的页
+// 面文字与页码一起高亮（.pptx-thumbnails 缺 user-select: none）。
+// 缺陷 B：选中态描边画在整个 item 按钮上，把页码也框进去；应只画在页面画布
+// 上（.pptx-thumbnail-canvas / .pptx-sorter-canvas），页码留在框外。
+
+test.describe("#3365 框选不选字 + 边框只框画布", () => {
+  const accentOf = (page: Page) =>
+    page.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--app-accent)";
+      document.body.appendChild(probe);
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      return accent;
+    });
+
+  const outlineOf = (page: Page, selector: string) =>
+    page.locator(selector).evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        outlineColor: cs.outlineColor,
+      };
+    });
+
+  test("缩略图栏：框选不产生原生文本选择 + 选中边框只在画布", async ({
+    page,
+  }) => {
+    fs.mkdirSync(".artifacts/3365", { recursive: true });
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    const thumbs = page.getByTestId("pptx-thumbnail");
+    await expect(thumbs).toHaveCount(6);
+
+    // 从第 1、2 项之间的空白拖到第 4、5 项之间的空白 → 命中第 2、3、4 项。
+    const rects = await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('[data-testid="pptx-thumbnail"]'),
+      ).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      }),
+    );
+    const x = rects[0].left + 12;
+    const y1 = (rects[0].bottom + rects[1].top) / 2;
+    const y2 = (rects[3].bottom + rects[4].top) / 2;
+    await page.mouse.move(x, y1);
+    await page.mouse.down();
+    await page.mouse.move(x, (y1 + y2) / 2, { steps: 4 });
+    await expect(page.getByTestId("pptx-marquee")).toHaveCount(1);
+    await page.mouse.move(x, y2, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.getByTestId("pptx-marquee")).toHaveCount(0);
+
+    // 行为 A：框选后无原生文本选择（页码 / 页面文字都不被选中）。
+    const selectionText = await page.evaluate(
+      () => window.getSelection()?.toString() ?? "",
+    );
+    expect(selectionText).toBe("");
+    await page.screenshot({ path: ".artifacts/3365/thumb-marquee-no-text-select.png" });
+
+    // 命中 3 项。
+    await expect(
+      page.locator('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveCount(3);
+
+    // 行为 B：选中描边只在画布上，item 与页码本身无 accent 描边。
+    const accent = await accentOf(page);
+    const canvasStyle = await outlineOf(
+      page,
+      '[data-testid="pptx-thumbnail"][data-slide-index="2"].is-selected .pptx-thumbnail-canvas',
+    );
+    expect(canvasStyle.outlineStyle).toBe("solid");
+    expect(canvasStyle.outlineWidth).toBe("2px");
+    expect(canvasStyle.outlineColor).toBe(accent);
+
+    const itemStyle = await outlineOf(
+      page,
+      '[data-testid="pptx-thumbnail"][data-slide-index="2"].is-selected',
+    );
+    expect(itemStyle.outlineStyle).toBe("none");
+
+    // 页码不被画框（outline-style 为 none；其 outline-color 随文字色，不代表描边）。
+    const indexStyle = await outlineOf(
+      page,
+      '[data-testid="pptx-thumbnail"][data-slide-index="2"].is-selected .pptx-thumbnail-index',
+    );
+    expect(indexStyle.outlineStyle).toBe("none");
+
+    await page.screenshot({ path: ".artifacts/3365/thumb-outline-canvas-only.png" });
+    console.log(
+      "PROBE_3365 thumbs " +
+        JSON.stringify({ selectionText, accent, canvasStyle, itemStyle, indexStyle }),
+    );
+  });
+
+  test("浏览视图：框选不产生原生文本选择 + 选中边框只在画布", async ({
+    page,
+  }) => {
+    fs.mkdirSync(".artifacts/3365", { recursive: true });
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    const items = page.getByTestId("pptx-sorter-item");
+    await expect(items).toHaveCount(6);
+
+    // 从第 2、3 项之间拖到第 5、6 项之间 → 命中第 3、4、5 项。
+    const rects = await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll('[data-testid="pptx-sorter-item"]'),
+      ).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      }),
+    );
+    const y = (rects[0].top + rects[0].bottom) / 2;
+    const x1 = (rects[1].right + rects[2].left) / 2;
+    const x2 = (rects[4].right + rects[5].left) / 2;
+    await page.mouse.move(x1, y);
+    await page.mouse.down();
+    await page.mouse.move(x1 + (x2 - x1) / 2, y, { steps: 4 });
+    await expect(page.getByTestId("pptx-marquee")).toHaveCount(1);
+    await page.mouse.move(x2, y, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.getByTestId("pptx-marquee")).toHaveCount(0);
+
+    // 行为 A：浏览态本就 user-select:none，框选后同样无原生文本选择。
+    const selectionText = await page.evaluate(
+      () => window.getSelection()?.toString() ?? "",
+    );
+    expect(selectionText).toBe("");
+
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(3);
+
+    // 行为 B：选中描边只在画布上，item 与顶部页码本身无 accent 描边。
+    const accent = await accentOf(page);
+    const canvasStyle = await outlineOf(
+      page,
+      '[data-testid="pptx-sorter-item"][data-slide-index="3"].is-selected .pptx-sorter-canvas',
+    );
+    expect(canvasStyle.outlineStyle).toBe("solid");
+    expect(canvasStyle.outlineWidth).toBe("2px");
+    expect(canvasStyle.outlineColor).toBe(accent);
+
+    const itemStyle = await outlineOf(
+      page,
+      '[data-testid="pptx-sorter-item"][data-slide-index="3"].is-selected',
+    );
+    expect(itemStyle.outlineStyle).toBe("none");
+
+    const indexStyle = await outlineOf(
+      page,
+      '[data-testid="pptx-sorter-item"][data-slide-index="3"].is-selected .pptx-sorter-index',
+    );
+    expect(indexStyle.outlineStyle).toBe("none");
+
+    await page.screenshot({ path: ".artifacts/3365/sorter-outline-canvas-only.png" });
+    console.log(
+      "PROBE_3365 sorter " +
+        JSON.stringify({ selectionText, accent, canvasStyle, itemStyle, indexStyle }),
     );
   });
 });
