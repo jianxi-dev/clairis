@@ -1,5 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickMenuEdit,
+  menuActionItem,
+  openExcalidrawMainMenu,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 官方菜单「保存到...」隐藏 + 素材库「浏览素材库」应用内浏览器打开
@@ -46,7 +50,7 @@ async function enterEdit(page: Page) {
   await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(500);
 }
 
@@ -111,9 +115,15 @@ test("官方菜单无「保存到...」且「导出图片」可用", async ({ pa
   await exportImage.click();
   await expect(page.locator(".ImageExportModal")).toHaveCount(1);
   await page.keyboard.press("Escape");
+  await page.waitForTimeout(200);
 
-  // 应用自带保存按钮不变。
-  await expect(page.getByTestId("excalidraw-save")).toHaveCount(1);
+  // 应用自带保存入口（官方菜单「保存」项）不变。
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  const menu2 = await openExcalidrawMainMenu(page);
+  await expect(menuActionItem(menu2, "保存")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(menu2).toHaveCount(0);
 });
 
 test("素材库「浏览素材库」在应用内浏览器页签打开官方 https 链接", async ({

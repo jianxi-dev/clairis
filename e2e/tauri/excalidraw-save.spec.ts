@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
+  clickEditorMenuItem,
   clickMenuEdit,
   expectMenuEditPresent,
 } from "../helpers/excalidraw-menu-edit";
@@ -75,7 +76,7 @@ async function enterEdit(page: Page) {
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   return canvas.first();
 }
 
@@ -144,7 +145,6 @@ test("⌘S 保存：元素 +1、调用数 1、跳过自动保存（A-2.1）", as
 
   await expect(host(page)).toHaveCount(1);
   await expect(host(page)).toHaveAttribute("data-dirty", "false");
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
   expect(await readCalls(page)).toBe(readsBefore);
 
   await drawRectangle(page, canvas);
@@ -167,7 +167,7 @@ test("⌘S 保存：元素 +1、调用数 1、跳过自动保存（A-2.1）", as
   await page.waitForTimeout(2300);
   expect(await saveCalls(page)).toBe(2);
 
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
@@ -201,7 +201,7 @@ test("外部改写后保存：冲突提示、不覆盖、保留编辑态（A-2.2
   }, externalText);
 
   const before = await saveCalls(page);
-  await page.getByTestId("excalidraw-save").click();
+  await clickEditorMenuItem(page, "保存");
   await expect(page.getByTestId("excalidraw-editor-alert")).toBeVisible({
     timeout: 3000,
   });
@@ -234,7 +234,7 @@ test("取消：不写盘、磁盘 SHA 不变、回只读预览", async ({ page }
   await drawRectangle(page, canvas);
   await expect(host(page)).toHaveAttribute("data-dirty", "true");
 
-  await page.getByTestId("excalidraw-cancel-edit").click();
+  await clickEditorMenuItem(page, "取消");
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,

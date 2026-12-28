@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 字体分类按钮（手绘 / 正常 / 代码）中文提示补齐
@@ -77,7 +80,7 @@ async function enterEdit(page: Page) {
   await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(500);
 }
 
@@ -169,7 +172,7 @@ test("字体分类按钮提示为中文（手绘/正常/代码），英文残留
   }
 
   // 退出编辑：按钮随面板消失，无残留提示。
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
   for (const btn of CATEGORY_BUTTONS) {
     await expect(page.getByTestId(btn.testId)).toHaveCount(0);

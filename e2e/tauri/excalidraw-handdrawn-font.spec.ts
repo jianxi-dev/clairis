@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 手绘字体真实生效 + 独立「小赖字体」项移除
@@ -110,7 +113,7 @@ async function enterEdit(page: Page) {
   await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(500);
 }
 
@@ -263,7 +266,7 @@ test("手绘字体渲染中文手写字形；零远程；无独立「小赖字�
   await page.waitForTimeout(300);
 
   // 保存：fontFamily 落盘为 5（Excalifont，手绘字体）。
-  await page.getByTestId("excalidraw-save").click();
+  await clickEditorMenuItem(page, "保存");
   await expect
     .poll(() => saveCalls(page).then((calls) => calls.length))
     .toBeGreaterThan(0);
@@ -288,10 +291,10 @@ test("手绘字体渲染中文手写字形；零远程；无独立「小赖字�
 
   // 重开回显：仍按手绘链渲染（font 串含 Xiaolai）。
   const beforeReopen = (await fontProbe(page)).length;
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
   await clickMenuEdit(page);
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(1200);
   const reopenFonts = (await fontProbe(page)).slice(beforeReopen);
   expect(reopenFonts.length).toBeGreaterThan(0);

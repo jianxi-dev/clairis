@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
+  clickEditorMenuItem,
   clickMenuEdit,
   expectMenuEditAbsent,
 } from "../helpers/excalidraw-menu-edit";
@@ -92,7 +93,7 @@ async function enterEdit(page: Page) {
   // 交互层是 interactive canvas（static 是渲染层，不接事件）。
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   // 只读视图与编辑宿主各自挂载官方 canvas；断言交互画布唯一，避免 keep-alive
   // 累积的只读视图 canvas 被 .first() 误选（拖拽会画进只读视图）。
   await expect(page.locator(".excalidraw canvas.interactive")).toHaveCount(1);
@@ -229,7 +230,7 @@ test("compressed-json：预览 → 编辑 → ⌘S 保存 → 重开解析出新
   await expect(host(page)).toHaveCount(1);
   await expect(host(page)).toHaveAttribute("data-dirty", "false");
 
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,

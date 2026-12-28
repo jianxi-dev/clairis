@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 预览态官方菜单隐藏「保存到...」（excalidraw-editor-4 1.1 / A-1.1、#3292）。
@@ -55,7 +58,7 @@ async function enterEdit(page: Page) {
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(900);
 }
 

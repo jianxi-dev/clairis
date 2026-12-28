@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * `.excalidraw.svg` / `.excalidraw.png` 内嵌 scene 只读 + 编辑 + 保存往返
@@ -98,7 +101,7 @@ async function enterEdit(page: Page) {
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   // keep-alive 累积的旧编辑宿主会让保存桥指向旧实例的 scene；断言唯一。
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   const readonlyHosts = await page
@@ -228,7 +231,7 @@ test("SVG：预览 → 编辑 → ⌘S 保存 → 重开解析出新增元素且
   await expect(host(page)).toHaveCount(1);
   await expect(host(page)).toHaveAttribute("data-dirty", "false");
 
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
@@ -278,7 +281,7 @@ test("PNG：预览 → 编辑 → 保存 → 重开解析出新增元素且仍�
   );
   expect(savedSceneCount).toBe(2);
 
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
@@ -320,7 +323,7 @@ test("取消编辑：磁盘字节不变", async ({ page }) => {
   await drawRectangle(page, canvas);
   await expect(host(page)).toHaveAttribute("data-dirty", "true");
 
-  await page.getByTestId("excalidraw-cancel-edit").click();
+  await clickEditorMenuItem(page, "取消");
   await expect(host(page)).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,

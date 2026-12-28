@@ -1,7 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
+  clickEditorMenuItem,
   clickMenuEdit,
   expectMenuEditPresent,
+  menuActionItem,
+  openExcalidrawMainMenu,
 } from "../helpers/excalidraw-menu-edit";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -373,7 +376,7 @@ async function enterEdit(page: Page) {
       .locator(".excalidraw-editor-canvas .excalidraw canvas.interactive")
       .first(),
   ).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(900);
 }
 
@@ -704,33 +707,36 @@ test("QG-6 集成 checkpoint：1.1–1.7 七项修正的 12 个用户可见能�
     });
   }
 
-  // ---- S6：保存按钮宽度稳定 + 文案恒「保存」+ spinner（1.5）----
+  // ---- S6：菜单「保存」项保存中态宽度稳定 + 文案「保存中…」（1.5 / 1.2）----
   {
     await installFixtures(page, { scene: DEFAULT_SCENE });
     await delaySaveInvoke(page, 300);
     await openFile(page, "/Users/test/qg6-save-button.excalidraw");
     await enterEdit(page);
-    const btn = page.getByTestId("excalidraw-save");
+    const menu = await openExcalidrawMainMenu(page);
+    const btn = menuActionItem(menu, "保存");
+    await expect(btn).toHaveCount(1);
     const idle = (await btn.boundingBox())!;
-    await expect(btn).toHaveText("保存");
     await btn.click();
-    await page.waitForTimeout(120);
-    const saving = (await btn.boundingBox())!;
+    // 点击后官方 onSelect 关闭菜单，保存中态需重新展开菜单断言。
+    const menuSaving = await openExcalidrawMainMenu(page);
+    await expect(menuActionItem(menuSaving, "保存中…")).toHaveCount(1);
+    const saving = (await menuActionItem(menuSaving, "保存中…").boundingBox())!;
     const delta = Math.abs(saving.width - idle.width);
-    const textDuring = await btn.innerText();
-    const spinnerCount = await page
-      .locator(".excalidraw-editor-save-spinner")
-      .count();
-    await expect(btn).toHaveText("保存", { timeout: 5000 });
+    const textDuring = (
+      await menuActionItem(menuSaving, "保存中…").innerText()
+    ).trim();
+    await expect(menuActionItem(menuSaving, "保存")).toHaveCount(1, {
+      timeout: 5000,
+    });
     const shotPath = await shot(page, "s6-save-button-stable");
     expect(delta).toBeLessThanOrEqual(1);
-    expect(textDuring.trim()).toBe("保存");
-    expect(spinnerCount).toBe(1);
+    expect(textDuring).toBe("保存中…");
     record({
       id: "S6",
-      capability: "保存按钮宽度稳定 + 文案恒「保存」+ spinner（1.5）",
+      capability: "保存入口保存中态宽度稳定 + 文案「保存中…」（1.5 / 1.2）",
       status: "pass",
-      detail: `保存 ${idle.width.toFixed(1)}px → 保存中 ${saving.width.toFixed(1)}px（Δ${delta.toFixed(2)}px ≤1px）；文案恒「保存」=${textDuring.trim() === "保存"}；spinner=${spinnerCount}（应 1）`,
+      detail: `保存 ${idle.width.toFixed(1)}px → 保存中 ${saving.width.toFixed(1)}px（Δ${delta.toFixed(2)}px ≤1px）；保存中文案=${textDuring}；保存后回到「保存」`,
       screenshot: shotPath,
     });
   }
@@ -800,7 +806,7 @@ test("QG-6 集成 checkpoint：1.1–1.7 七项修正的 12 个用户可见能�
     }
 
     // S9：矩形不回归 + 保存往返 100x50（椭圆 / 菱形保存后尺寸不变）。
-    await page.getByTestId("excalidraw-save").click();
+    await clickEditorMenuItem(page, "保存");
     await expect
       .poll(async () => (await diskText(page)) !== disk, { timeout: 5000 })
       .toBe(true);
@@ -872,14 +878,14 @@ test("QG-6 集成 checkpoint：1.1–1.7 七项修正的 12 个用户可见能�
       );
       if (board) store.switchTab(board.id);
     });
-    await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+    await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
     await expect(page.getByTestId("excalidraw-readonly-host")).toHaveCount(0);
     const shotPath = await shot(page, "s10-cross-tab-keeps-edit");
     record({
       id: "S10",
       capability: "编辑态跨页签保持 + 草稿（1.7）",
       status: "pass",
-      detail: `切到素材库浏览器页签再切回：编辑工具条=1、编辑入口=0（仍编辑态）；浏览器页签数 ${before.length}→${before.length + 1}`,
+      detail: `切到素材库浏览器页签再切回：编辑宿主=1、只读宿主=0（仍编辑态）；浏览器页签数 ${before.length}→${before.length + 1}`,
       screenshot: shotPath,
     });
   }

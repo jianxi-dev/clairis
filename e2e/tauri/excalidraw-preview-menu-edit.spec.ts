@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
+  clickEditorMenuItem,
   clickMenuEdit,
   expectMenuEditAbsent,
   menuEditItem,
@@ -144,10 +145,9 @@ test("预览态官方菜单第一项「编辑」带图标且进入编辑，顶�
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1, {
     timeout: 20000,
   });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
 
   // 退出编辑回预览：菜单「编辑」项仍在，独立按钮仍无残留。
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
   await expect(page.locator(".excalidraw-edit-entry")).toHaveCount(0);
   const menu2 = await openExcalidrawMainMenu(page);

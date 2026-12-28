@@ -1,5 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickMenuEdit,
+  menuActionItem,
+  openExcalidrawMainMenu,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 编辑态工具栏不再提供「导出 SVG / 导出 PNG」（excalidraw-editor-2 1.5 / D6）。
@@ -91,7 +95,7 @@ async function enterEdit(page: Page) {
   // 只认活动编辑宿主内的可见画布。
   const canvas = host(page).locator(".excalidraw canvas");
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   return canvas.first();
 }
 
@@ -189,10 +193,13 @@ test("编辑态工具栏：导出 SVG / 导出 PNG 按钮数量 = 0，取消 / �
   await expect(page.getByTestId("excalidraw-export-png")).toHaveCount(0);
   await expect(page.locator(".excalidraw-editor-export")).toHaveCount(0);
 
-  // 其余编辑动作不受影响。
-  await expect(page.getByTestId("excalidraw-cancel-edit")).toHaveCount(1);
-  await expect(page.getByTestId("excalidraw-save")).toHaveCount(1);
-  await expect(page.getByTestId("excalidraw-exit-edit")).toHaveCount(1);
+  // 其余编辑动作不受影响（移入官方菜单顶部三项）。
+  const menu = await openExcalidrawMainMenu(page);
+  await expect(menuActionItem(menu, "取消")).toHaveCount(1);
+  await expect(menuActionItem(menu, "保存")).toHaveCount(1);
+  await expect(menuActionItem(menu, "退出编辑")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
 });
 
 test("SVG 容器：编辑 → ⌘S 保存 → 落盘仍是合法 SVG 且内嵌 scene 元素 +1", async ({

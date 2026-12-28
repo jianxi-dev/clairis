@@ -18,6 +18,8 @@ import {
   type ExcalidrawElementData,
   type ExcalidrawModule,
 } from "./excalidrawInitialData";
+import Icon from "../Icon";
+import type { IconName } from "../../ui/icons";
 import { useStore } from "../../stores/index";
 import { useEditorStore } from "../../stores/editorStore";
 import {
@@ -183,10 +185,24 @@ export interface ExcalidrawEditorProps {
   onSaved: (sha256: string) => void;
 }
 
+/** 编辑态官方主菜单顶部三项（excalidraw-editor-6 1.2 / D2）。
+ *  图标在既有 IconName 内定稿：取消 = close（X），保存 = save 语义用 export 形
+ *  （既有无 save 键，export 为「落盘 / 导出」最接近者），退出编辑 = undo（回退
+ *  到预览）。order 0/1/2 固定菜单顶部顺序。 */
+const EDIT_MENU_ICONS = {
+  cancel: "close",
+  save: "export",
+  exit: "undo",
+} as const satisfies Record<string, IconName>;
+
 function ExcalidrawCanvas({
   initialData,
   theme,
   canvasBackground,
+  saving,
+  onCancel,
+  onSave,
+  onExit,
   onStatus,
   onApi,
   onDirty,
@@ -195,6 +211,10 @@ function ExcalidrawCanvas({
   initialData: unknown;
   theme: ExcalidrawTheme;
   canvasBackground: string;
+  saving: boolean;
+  onCancel: () => void;
+  onSave: () => void;
+  onExit: () => void;
   onStatus: (status: "loading" | "ready" | "error", message?: string) => void;
   onApi: (api: ExcalidrawImperativeAPI | null) => void;
   onDirty: () => void;
@@ -208,6 +228,15 @@ function ExcalidrawCanvas({
   const rootRef = useRef<Root | null>(null);
   const onChangeRef = useRef(onDirty);
   onChangeRef.current = onDirty;
+  // 菜单回调走 ref：官方 <Excalidraw> 只在挂载时读一次，回调变化通过 ref 同步，
+  // 避免把回调放进挂载 effect 依赖导致引擎反复卸载重建。
+  const menuActionsRef = useRef({ onCancel, onSave, onExit });
+  menuActionsRef.current = { onCancel, onSave, onExit };
+  // saving 需驱动菜单项禁用 / 文案，但同样不能进挂载 effect 依赖：用 ref + 强制
+  // 重渲染，由独立 effect 同步（见下方 savingSyncEffect）。
+  const savingUiRef = useRef(saving);
+  const renderEditorRef = useRef<() => void>(() => {});
+  const [, forceMenuRender] = useState(0);
   const baselineRef = useRef<string | null>(null);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   // 只记录用户真实交互之后的元素变化：Excalidraw 挂载/restore 会规范化元素并触发
@@ -280,87 +309,136 @@ function ExcalidrawCanvas({
     window.addEventListener("preview-scale", onScale);
 
     loadExcalidraw()
-      .then(({ Excalidraw }) => {
+      .then(({ Excalidraw, MainMenu }) => {
         if (cancelled) return;
         // 1.9 / A-9.2：先把本机已安装字体注入官方注册表，再挂载编辑器，
         // 字体选择器才能列出本地字族。枚举失败时静默降级（内置字族仍可用）。
         registerSystemFontFamilies(invoke).catch(() => {});
         const root = createRoot(host);
         rootRef.current = root;
-        root.render(
-          <Excalidraw
-            initialData={themedInitialData as never}
-            theme={resolveEngineTheme(theme)}
-            langCode={preferredExcalidrawLang(useEditorStore.getState().config)}
-            UIOptions={
-              {
-                canvasActions: {
-                  loadScene: false,
-                  saveToActiveFile: false,
-                  // `false` 隐藏官方「保存到...」菜单项：应用自带保存 / ⌘S，
-                  // 官方 save-to-disk 与主机文件模型冲突（1.6 / D6）。
-                  export: false,
-                },
-              } as never
-            }
-            excalidrawAPI={(api) => {
-              if (rootRef.current !== root) return;
-              const imperative = api as ExcalidrawImperativeAPI;
-              apiRef.current = imperative;
-              onApi(imperative);
-              baselineRef.current = sceneFingerprint(
-                imperative.getSceneElements(),
-              );
-              // 1.2 / D2：restore 只覆盖 scroll 不重算 zoom，故就绪后再按内容适配。
-              // 1.3 / D2：fit 必须等官方 `state.width/height` 已等于容器尺寸——
-              // 回调在构造期触发，那时官方 state 仍是 `window.innerWidth/innerHeight`
-              // （构造函数初值），`updateDOMRect`（量容器）在 componentDidMount 才跑，
-              // ResizeObserver 更晚。用 rAF 跑 fit 时尺寸常未就绪：zoom 按 window
-              // 高夹到 1、scroll 按 window 尺寸算，内容偏左上角。轮询到官方 size
-              // 与容器实测尺寸一致后再 fit，与直接进编辑同口径。
-              const runFit = () => {
-                if (didInitialFitRef.current) return;
-                const state = imperative.getAppState();
-                const width = Number(state.width);
-                const height = Number(state.height);
-                const hostWidth = host.clientWidth;
-                const hostHeight = host.clientHeight;
-                const sized =
-                  Number.isFinite(width) &&
-                  Number.isFinite(height) &&
-                  width > 0 &&
-                  height > 0 &&
-                  hostWidth > 0 &&
-                  hostHeight > 0 &&
-                  Math.abs(width - hostWidth) <= 1 &&
-                  Math.abs(height - hostHeight) <= 1;
-                if (!sized) {
-                  fitRetryCountRef.current += 1;
-                  if (fitRetryCountRef.current <= 120) {
-                    fitTimerRef.current = window.setTimeout(runFit, 16);
+        const renderEditor = () => {
+          // 编辑态官方主菜单（1.2 / D2）：自定义 <MainMenu> 作为 children 覆盖
+          // 官方 fallback，顶部前三项「取消」「保存」「退出编辑」（各带图标），
+          // 其后组合官方默认项。saving 时保存项禁用 + 文案「保存中…」。
+          const actions = menuActionsRef.current;
+          const mainMenu = MainMenu ? (
+            <MainMenu>
+              <MainMenu.Item
+                icon={<Icon name={EDIT_MENU_ICONS.cancel} size={18} />}
+                order={0}
+                onSelect={actions.onCancel}
+              >
+                取消
+              </MainMenu.Item>
+              <MainMenu.Item
+                icon={<Icon name={EDIT_MENU_ICONS.save} size={18} />}
+                order={1}
+                disabled={savingUiRef.current}
+                onSelect={actions.onSave}
+              >
+                {savingUiRef.current ? "保存中…" : "保存"}
+              </MainMenu.Item>
+              <MainMenu.Item
+                icon={<Icon name={EDIT_MENU_ICONS.exit} size={18} />}
+                order={2}
+                onSelect={actions.onExit}
+              >
+                退出编辑
+              </MainMenu.Item>
+            <MainMenu.DefaultItems.LoadScene />
+            <MainMenu.DefaultItems.SaveToActiveFile />
+            <MainMenu.DefaultItems.SaveAsImage />
+            <MainMenu.DefaultItems.SearchMenu />
+            <MainMenu.DefaultItems.Help />
+            <MainMenu.DefaultItems.ClearCanvas />
+            <MainMenu.Separator />
+            <MainMenu.Group title="Excalidraw links">
+              <MainMenu.DefaultItems.Socials />
+            </MainMenu.Group>
+            <MainMenu.Separator />
+            <MainMenu.DefaultItems.ToggleTheme />
+            <MainMenu.DefaultItems.ChangeCanvasBackground />
+          </MainMenu>
+        ) : null;
+          root.render(
+            <Excalidraw
+              initialData={themedInitialData as never}
+              theme={resolveEngineTheme(theme)}
+              langCode={preferredExcalidrawLang(useEditorStore.getState().config)}
+              UIOptions={
+                {
+                  canvasActions: {
+                    loadScene: false,
+                    saveToActiveFile: false,
+                    // `false` 隐藏官方「保存到...」菜单项：应用自带保存 / ⌘S，
+                    // 官方 save-to-disk 与主机文件模型冲突（1.6 / D6）。
+                    export: false,
+                  },
+                } as never
+              }
+              excalidrawAPI={(api) => {
+                if (rootRef.current !== root) return;
+                const imperative = api as ExcalidrawImperativeAPI;
+                apiRef.current = imperative;
+                onApi(imperative);
+                baselineRef.current = sceneFingerprint(
+                  imperative.getSceneElements(),
+                );
+                // 1.2 / D2：restore 只覆盖 scroll 不重算 zoom，故就绪后再按内容适配。
+                // 1.3 / D2：fit 必须等官方 `state.width/height` 已等于容器尺寸——
+                // 回调在构造期触发，那时官方 state 仍是 `window.innerWidth/innerHeight`
+                // （构造函数初值），`updateDOMRect`（量容器）在 componentDidMount 才跑，
+                // ResizeObserver 更晚。用 rAF 跑 fit 时尺寸常未就绪：zoom 按 window
+                // 高夹到 1、scroll 按 window 尺寸算，内容偏左上角。轮询到官方 size
+                // 与容器实测尺寸一致后再 fit，与直接进编辑同口径。
+                const runFit = () => {
+                  if (didInitialFitRef.current) return;
+                  const state = imperative.getAppState();
+                  const width = Number(state.width);
+                  const height = Number(state.height);
+                  const hostWidth = host.clientWidth;
+                  const hostHeight = host.clientHeight;
+                  const sized =
+                    Number.isFinite(width) &&
+                    Number.isFinite(height) &&
+                    width > 0 &&
+                    height > 0 &&
+                    hostWidth > 0 &&
+                    hostHeight > 0 &&
+                    Math.abs(width - hostWidth) <= 1 &&
+                    Math.abs(height - hostHeight) <= 1;
+                  if (!sized) {
+                    fitRetryCountRef.current += 1;
+                    if (fitRetryCountRef.current <= 120) {
+                      fitTimerRef.current = window.setTimeout(runFit, 16);
+                    }
+                    return;
                   }
+                  didInitialFitRef.current = true;
+                  imperative.scrollToContent(imperative.getSceneElements(), {
+                    fitToContent: true,
+                    animate: false,
+                  });
+                };
+                runFit();
+              }}
+              onChange={(elements) => {
+                const next = sceneFingerprint(elements);
+                if (baselineRef.current === null) {
+                  baselineRef.current = next;
                   return;
                 }
-                didInitialFitRef.current = true;
-                imperative.scrollToContent(imperative.getSceneElements(), {
-                  fitToContent: true,
-                  animate: false,
-                });
-              };
-              runFit();
-            }}
-            onChange={(elements) => {
-              const next = sceneFingerprint(elements);
-              if (baselineRef.current === null) {
-                baselineRef.current = next;
-                return;
-              }
-              if (interactedRef.current && next !== baselineRef.current) {
-                onChangeRef.current();
-              }
-            }}
-          />,
-        );
+                if (interactedRef.current && next !== baselineRef.current) {
+                  onChangeRef.current();
+                }
+              }}
+            >
+              {mainMenu}
+            </Excalidraw>,
+          );
+        };
+        renderEditorRef.current = renderEditor;
+        renderEditor();
         onStatus("ready");
       })
       .catch((e: unknown) => {
@@ -381,6 +459,13 @@ function ExcalidrawCanvas({
       onApi(null);
     };
   }, [themedInitialData, theme, onStatus, onApi]);
+
+  // saving 变化：同步到菜单 ref 并触发一次重渲染（不重建官方引擎）。
+  useEffect(() => {
+    savingUiRef.current = saving;
+    renderEditorRef.current();
+    forceMenuRender((n) => n + 1);
+  }, [saving]);
 
   // 保存成功后把脏基线推进到当前元素：官方 onChange 在保存触发的重渲染里
   // 仍会比对「进编辑态时的快照」，不推进会把已保存的画布再次标脏（1.4 / D5）。
@@ -612,51 +697,6 @@ export default function ExcalidrawEditor({
       data-theme={theme}
       data-canvas-bg={canvasBackground}
     >
-      <div
-        className="excalidraw-editor-toolbar"
-        data-testid="excalidraw-editor-toolbar"
-        role="toolbar"
-        aria-label="Excalidraw 编辑工具"
-      >
-        <span className="excalidraw-editor-title">编辑画布</span>
-        <div className="excalidraw-editor-actions">
-          <button
-            type="button"
-            className="excalidraw-editor-cancel"
-            data-testid="excalidraw-cancel-edit"
-            onClick={onExit}
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            className="excalidraw-editor-save"
-            data-testid="excalidraw-save"
-            data-saving={saving ? "true" : "false"}
-            aria-busy={saving ? true : undefined}
-            disabled={saving}
-            onClick={() => void save()}
-          >
-            {/* 文案恒为「保存」：保存中态只靠 spinner + 禁用表达，不换字，
-                避免文案长度变化把按钮盒宽撑开（1.5 / A-5.1）。 */}
-            保存
-            {saving ? (
-              <span
-                className="excalidraw-editor-save-spinner"
-                aria-hidden="true"
-              />
-            ) : null}
-          </button>
-          <button
-            type="button"
-            className="excalidraw-editor-exit"
-            data-testid="excalidraw-exit-edit"
-            onClick={onExit}
-          >
-            退出编辑
-          </button>
-        </div>
-      </div>
       {alert ? (
         <div
           className="excalidraw-editor-alert"
@@ -677,6 +717,10 @@ export default function ExcalidrawEditor({
         initialData={initialData}
         theme={theme}
         canvasBackground={canvasBackground}
+        saving={saving}
+        onCancel={onExit}
+        onSave={() => void save()}
+        onExit={onExit}
         onStatus={handleStatus}
         onApi={handleApi}
         onDirty={handleDirtyWithDraft}

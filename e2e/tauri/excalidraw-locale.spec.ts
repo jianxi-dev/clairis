@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * Excalidraw 引擎界面中文（excalidraw-editor-2 1.9 / D10）。
@@ -94,7 +97,7 @@ test("编辑态与只读预览界面中文，语言资源本地加载且无远�
 
   // 进入编辑态：官方工具条出现中文 aria-label（「选择」）。
   await clickMenuEdit(page);
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   const selectTool = page.getByTestId("toolbar-selection");
   await expect(selectTool).toHaveCount(1);
   await expect(selectTool).toHaveAttribute("aria-label", "选择");
@@ -139,7 +142,7 @@ test("编辑态与只读预览界面中文，语言资源本地加载且无远�
   );
 
   // 退出编辑回只读：仍无外部请求、无 CSP 违规、无 console error。
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
 
   expect(probe.external).toEqual([]);
