@@ -72,20 +72,25 @@ excalidraw SHALL 支持 opt-in 编辑态：只读视图的「编辑」入口（�
 - **WHEN** 用户在编辑态展开画布左上角官方主菜单
 - **THEN** 顶部前三项 SHALL 依次为带图标的「取消」「保存」「退出编辑」；点「取消」/「退出编辑」SHALL 退出回预览；点「保存」SHALL 触发保存，保存中该项 SHALL 禁用并显示「保存中…」，保存错误 SHALL 在画布上方显示告警
 
+#### Scenario: 编辑态进入定位与主题
+
+- **WHEN** 用户从预览进入编辑态（文件含偏移元素 / 旧 scroll / zoom）
+- **THEN** 内容 SHALL 按内容适配并居中于可视区（元素中心 ≈ 画布中心），SHALL NOT 沿用旧 scroll / zoom；编辑态画布背景 SHALL 为当前主题背景色（亮 / 暗 / 暖），暖色主题下官方 UI SHALL 跟随应用暖色 token
+
 #### Scenario: 绑定文字编辑不变形
 
 - **WHEN** 用户双击椭圆 / 菱形容器中央进入绑定文字编辑（文字原本单行放得下）
 - **THEN** 文字 SHALL 保持单行，容器 width / height SHALL 不变；矩形 / 已有多行文本 SHALL 行为不变；保存往返后场景字段 SHALL 保真
 
+#### Scenario: 绑定文字垂直居中
+
+- **WHEN** 用户双击椭圆 / 菱形容器中央进入绑定文字编辑
+- **THEN** 文字中心 y SHALL ≈ 容器中心 y（偏移 ≤2px，与预览位置一致，不下移）；保存往返后位置 / 尺寸 SHALL 保持
+
 #### Scenario: 保存按钮宽度稳定
 
 - **WHEN** 用户在编辑态点击「保存」进入保存中状态
-- **THEN** 保存按钮盒宽变化 SHALL ≤1px，SHALL NOT 向左拉长回弹
-
-#### Scenario: 编辑态进入定位与主题
-
-- **WHEN** 用户从预览进入编辑态（文件含偏移元素 / 旧 scroll / zoom）
-- **THEN** 内容 SHALL 按内容适配并居中于可视区（元素中心 ≈ 画布中心），SHALL NOT 沿用旧 scroll / zoom；编辑态画布背景 SHALL 为当前主题背景色（亮 / 暗 / 暖），暖色主题下官方 UI SHALL 跟随应用暖色 token
+- **THEN** 保存按钮盒宽变化 SHALL ≤1px，SHALL NOT 向左拉长回弹；按钮宽度 SHALL 等于 1.8 加宽前原宽（不含 `min-width` 撑宽）；文案 SHALL 保持「保存」；保存中指示（spinner / disabled / aria-busy）SHALL 存在
 
 #### Scenario: 保存项状态稳定
 
@@ -124,7 +129,7 @@ excalidraw SHALL 支持 opt-in 编辑态：只读视图的「编辑」入口（�
 
 ### Requirement: Markdown 内嵌白板
 
-Markdown 正文 SHALL 支持 `![alt](x.excalidraw)` / `![alt](x.excalidraw.md)` 与裸 `.md` 白板的内嵌只读白板预览（以官方引擎只读视图 `viewModeEnabled` 渲染，不再使用静态近似渲染）；内嵌块（含 MD 编辑态 `.cm-embed-excalidraw` 与阅读 / 预览态 `.preview-embed-excalidraw`）的编辑入口 SHALL 位于该内嵌白板自身画布左上角官方主菜单第一项「编辑」（带编辑图标），SHALL NOT 在块内提供独立「编辑白板」按钮；点击 SHALL 经现有链路打开目标文件并进入编辑态。行内代码 span 内的图片 / 内嵌语法 SHALL NOT 被解析为内嵌块（渲染为代码文本）；无显式宽度的内嵌**白板**块 SHALL 默认全宽（等于正文宽度，SHALL NOT 缩成窄条）。`.excalidraw.svg` / `.excalidraw.png` SHALL 保持既有图片内嵌。目标缺失 / 损坏 / 无文件路径 / 非 Tauri 等不可编辑态 SHALL 不出现编辑项并显示可读回退，移除后 SHALL 无残留。真实已保存文档的相对路径引用 SHALL 正确解析到文档目录并在内嵌块显示白板，SHALL NOT 显示「无法读取白板」。
+Markdown 正文 SHALL 支持 `![alt](x.excalidraw)` / `![alt](x.excalidraw.md)` 与裸 `.md` 白板的内嵌只读白板预览（官方引擎只读视图 `viewModeEnabled`）；内嵌块（含 MD 编辑态 `.cm-embed-excalidraw` 与阅读 / 预览态 `.preview-embed-excalidraw`）的编辑入口 SHALL 位于该内嵌白板自身画布左上角官方主菜单第一项「编辑」（带编辑图标），SHALL NOT 在块内提供独立「编辑白板」按钮；点击 SHALL 经现有链路打开目标文件并进入编辑态。内嵌白板（编辑态与预览态）初始视图 SHALL 按容器宽度等比适配并居中（横向全部图形可见、不越界），容器 resize SHALL 重新适配，用户手动缩放后 SHALL NOT 被强制覆盖；预览态 SHALL 正常显示图形（不空白、不窄条）；点编辑入口打开的目标文件进入编辑后 SHALL 按内容适配居中。内嵌白板主题 / 背景 SHALL 跟随当前实际生效应用主题（亮 / 暗 / 暖），切换主题 SHALL 实时刷新。行内代码 span 内的图片 / 内嵌语法 SHALL NOT 被解析为内嵌块；无显式宽度的内嵌**白板**块 SHALL 默认全宽。`.excalidraw.svg` / `.excalidraw.png` SHALL 保持既有图片内嵌。目标缺失 / 损坏 / 无文件路径 / 非 Tauri 等不可编辑态 SHALL 不出现编辑项并显示可读回退，移除后 SHALL 无残留。相对路径引用 SHALL 解析到文档目录并显示白板，不出现读取失败提示。
 
 #### Scenario: 内嵌只读白板与编辑入口
 
@@ -145,6 +150,26 @@ Markdown 正文 SHALL 支持 `![alt](x.excalidraw)` / `![alt](x.excalidraw.md)` 
 
 - **WHEN** 内嵌目标缺失 / 损坏 / 无文件路径 / 非 Tauri，或文档移除该引用
 - **THEN** SHALL 显示可读回退；编辑项数量 SHALL 为 0；移除后内嵌节点 SHALL 无残留
+
+#### Scenario: 编辑态内嵌按容器宽度适配
+
+- **WHEN** 文档含内嵌白板且用户处于编辑态（CM6 widget 内嵌只读视图）
+- **THEN** 内嵌白板初始视图 SHALL 按容器宽度等比适配并居中（横向全部图形可见、右边界不越界）；容器 resize 后 SHALL 重新适配；用户手动缩放后 SHALL NOT 被强制覆盖
+
+#### Scenario: 预览态内嵌显示图形
+
+- **WHEN** 文档含内嵌白板且用户处于预览态
+- **THEN** 内嵌白板 SHALL 正常显示图形（canvas 可见且有内容，正常宽度非窄条，无空白，无「无法读取白板」）
+
+#### Scenario: 编辑白板打开适配居中
+
+- **WHEN** 用户在预览态内嵌白板点官方主菜单第一项「编辑」
+- **THEN** 打开的目标文件 SHALL 进入编辑态且内容按内容适配居中（与直接打开该文件进入编辑一致），SHALL NOT 停在左上角小图
+
+#### Scenario: 内嵌白板主题跟随
+
+- **WHEN** 应用主题为亮 / 暖 / 暗任一时查看内嵌白板（编辑态或预览态）
+- **THEN** 内嵌白板主题 / 背景 SHALL 跟随当前实际生效应用主题（亮 / 暗 / 暖），SHALL NOT 在亮 / 暖下显示暗色；切换主题后 SHALL 实时刷新
 
 ### Requirement: excalidraw 白板缩放
 
