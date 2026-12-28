@@ -210,6 +210,23 @@ export function resolveEngineTheme(
 }
 
 /**
+ * 订阅应用主题变化（html class `.dark` / `.warm` 的增删，1.4 / D3）。
+ *
+ * 内嵌白板（编辑态 widget / 预览态 DOM）不在 React 树里，主题切换后需要主动
+ * 重解析并刷新；页签预览（`ExcalidrawViewer`）已有自己的 observer，这里只服务
+ * 内嵌链路。返回退订函数，宿主卸载时必须调用（零残留）。
+ */
+export function subscribeAppTheme(
+  onChange: (theme: ExcalidrawAppTheme) => void,
+  root: HTMLElement = document.documentElement,
+): () => void {
+  if (typeof MutationObserver === "undefined") return () => {};
+  const observer = new MutationObserver(() => onChange(resolveAppTheme(root)));
+  observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+  return () => observer.disconnect();
+}
+
+/**
  * 把解析出的画布背景写进官方 `initialData.appState.viewBackgroundColor`。
  *
  * 只覆盖 `viewBackgroundColor`，其余结构（elements / files / 顶层字段 /
