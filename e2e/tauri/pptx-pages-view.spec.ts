@@ -498,7 +498,8 @@ test.describe("pptx 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
       ).toHaveCount(1);
     }
 
-    // 选中边框：outline 0.125rem 实线 + --app-accent 色。
+    // 选中边框：outline 0.125rem 实线 + --app-accent 色；且只有一条边框
+    // （D4 单边框：当前页不再画 accent border-color，只留 outline）。
     const style = await page
       .locator(
         '[data-testid="pptx-sorter-item"][data-slide-index="2"].is-selected',
@@ -514,12 +515,15 @@ test.describe("pptx 幻灯片浏览视图（pptx-pages-view 1.2）", () => {
           outlineStyle: cs.outlineStyle,
           outlineWidth: cs.outlineWidth,
           outlineColor: cs.outlineColor,
+          borderColor: cs.borderColor,
           accent,
         };
       });
     expect(style.outlineStyle).toBe("solid");
     expect(style.outlineWidth).toBe("2px");
     expect(style.outlineColor).toBe(style.accent);
+    // 单边框：选中+当前页的 border-color 不得是强调色（无第二条边框）。
+    expect(style.borderColor).not.toBe(style.accent);
     await page.screenshot({ path: ".artifacts/3305/sorter-multiselect.png" });
     console.log(
       "PROBE_3305 sorter-multiselect " +
@@ -654,7 +658,7 @@ test.describe("pptx 缩略图多选（pptx-pages-view 1.3）", () => {
     );
     expect(Math.abs((await scrollTop()) - before)).toBeLessThanOrEqual(1);
 
-    // 选中描边：0.125rem 实线 + --app-accent 色。
+    // 选中描边：0.125rem 实线 + --app-accent 色；单边框（D4：当前页不画 border）。
     const style = await page
       .locator(
         '[data-testid="pptx-thumbnail"][data-slide-index="2"].is-selected',
@@ -670,12 +674,14 @@ test.describe("pptx 缩略图多选（pptx-pages-view 1.3）", () => {
           outlineStyle: cs.outlineStyle,
           outlineWidth: cs.outlineWidth,
           outlineColor: cs.outlineColor,
+          borderColor: cs.borderColor,
           accent,
         };
       });
     expect(style.outlineStyle).toBe("solid");
     expect(style.outlineWidth).toBe("2px");
     expect(style.outlineColor).toBe(style.accent);
+    expect(style.borderColor).not.toBe(style.accent);
 
     // 切到幻灯片浏览：同一选中集（5 项，序号 1..5）。
     await page.getByTestId("pptx-sorter-toggle").click();
@@ -781,6 +787,150 @@ test.describe("pptx 缩略图多选（pptx-pages-view 1.3）", () => {
     await expect(
       page.locator('[data-testid="pptx-thumbnail"].is-selected'),
     ).toHaveCount(0);
+  });
+});
+
+// ── pptx-sorter-refine 1.4 单边框 + 无修饰键单击替换（R-4 / A-4.1、A-4.2）──
+//
+// 单击某页 = 替换选中集（单选 + 切当前页）；前一页的 outline 必须消失。
+// 点空白清除后全部页 outline ≠ accent（无边框残留）。
+
+test.describe("pptx 选中态单边框与单击替换（pptx-sorter-refine 1.4）", () => {
+  const outlineOf = (page: Page, testid: string, index: number) =>
+    page
+      .locator(`[data-testid="${testid}"][data-slide-index="${index}"]`)
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const probe = document.createElement("span");
+        probe.style.color = "var(--app-accent)";
+        document.body.appendChild(probe);
+        const accent = getComputedStyle(probe).color;
+        probe.remove();
+        return { outlineColor: cs.outlineColor, borderColor: cs.borderColor, accent };
+      });
+
+  test("单击替换选中集（无修饰键）：旧页无残留、新页单边框", async ({
+    page,
+  }) => {
+    fs.mkdirSync(".artifacts/3343", { recursive: true });
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    // ── 幻灯片浏览：单击第 2 页 → 选中；再单击第 4 页 → 替换。
+    await page.getByTestId("pptx-sorter-toggle").click();
+    const items = page.getByTestId("pptx-sorter-item");
+    await expect(items).toHaveCount(6);
+
+    await items.nth(1).click();
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator(
+        '[data-testid="pptx-sorter-item"][data-slide-index="1"].is-selected',
+      ),
+    ).toHaveCount(1);
+
+    // 无修饰键单击第 4 页 → 第 2 页不再选中，计数仍为 1，当前页为第 4 页。
+    await items.nth(3).click();
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator(
+        '[data-testid="pptx-sorter-item"][data-slide-index="1"].is-selected',
+      ),
+    ).toHaveCount(0);
+    await expect(
+      page.locator(
+        '[data-testid="pptx-sorter-item"][data-slide-index="3"].is-selected',
+      ),
+    ).toHaveCount(1);
+    await expect(page.getByTestId("pptx-selected-count")).toHaveText("已选 1 页");
+    // 当前页 = 第 4 页（页码文本；浏览态无正文页 data-slide-active）。
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 4 / 6 页");
+    await expect(
+      page.locator(
+        '[data-testid="pptx-sorter-item"][data-slide-index="3"].is-active',
+      ),
+    ).toHaveCount(1);
+
+    // 单边框：第 4 页 outline = accent 且 border-color ≠ accent。
+    const sorterStyle = await outlineOf(page, "pptx-sorter-item", 3);
+    expect(sorterStyle.outlineColor).toBe(sorterStyle.accent);
+    expect(sorterStyle.borderColor).not.toBe(sorterStyle.accent);
+    // 旧页第 2 页：无 outline、无 accent border（无残留）。
+    const oldStyle = await outlineOf(page, "pptx-sorter-item", 1);
+    expect(oldStyle.outlineColor).not.toBe(oldStyle.accent);
+    expect(oldStyle.borderColor).not.toBe(oldStyle.accent);
+    await page.screenshot({ path: ".artifacts/3343/single-border-sorter.png" });
+    console.log(
+      "PROBE_3343 single-border-sorter " +
+        JSON.stringify({ sorterStyle, oldStyle }),
+    );
+
+    // 点空白清除：全部页 outline ≠ accent（无残留）。
+    const blank = await page.evaluate(() => {
+      const sorter = document.querySelector(
+        '[data-testid="pptx-sorter"]',
+      ) as HTMLElement;
+      const r = sorter.getBoundingClientRect();
+      return { x: r.left + 8, y: r.bottom - 8 };
+    });
+    await page.mouse.click(blank.x, blank.y);
+    await expect(
+      page.locator('[data-testid="pptx-sorter-item"].is-selected'),
+    ).toHaveCount(0);
+    for (const i of [0, 1, 2, 3, 4, 5]) {
+      const s = await outlineOf(page, "pptx-sorter-item", i);
+      expect(s.outlineColor).not.toBe(s.accent);
+      expect(s.borderColor).not.toBe(s.accent);
+    }
+    await page.screenshot({ path: ".artifacts/3343/blank-clear-no-residue.png" });
+    console.log("PROBE_3343 blank-clear-no-residue " + JSON.stringify({}));
+
+    // ── 缩略图栏：同一模型。
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-thumbnail")).toHaveCount(6);
+    const thumbs = page.getByTestId("pptx-thumbnail");
+
+    await thumbs.nth(0).click();
+    await expect(
+      page.locator('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveCount(1);
+    await thumbs.nth(2).click();
+    await expect(
+      page.locator('[data-testid="pptx-thumbnail"].is-selected'),
+    ).toHaveCount(1);
+    await expect(
+      page.locator(
+        '[data-testid="pptx-thumbnail"][data-slide-index="0"].is-selected',
+      ),
+    ).toHaveCount(0);
+    await expect(
+      page.locator(
+        '[data-testid="pptx-thumbnail"][data-slide-index="2"].is-selected',
+      ),
+    ).toHaveCount(1);
+    await expect(page.getByTestId("pptx-selected-count")).toHaveText("已选 1 页");
+    await expect(page.getByTestId("pptx-slide-index")).toHaveText("第 3 / 6 页");
+    await expect(
+      page.locator(
+        '[data-testid="pptx-thumbnail"][data-slide-index="2"].is-active',
+      ),
+    ).toHaveCount(1);
+
+    const thumbStyle = await outlineOf(page, "pptx-thumbnail", 2);
+    expect(thumbStyle.outlineColor).toBe(thumbStyle.accent);
+    expect(thumbStyle.borderColor).not.toBe(thumbStyle.accent);
+    const thumbOld = await outlineOf(page, "pptx-thumbnail", 0);
+    expect(thumbOld.outlineColor).not.toBe(thumbOld.accent);
+    expect(thumbOld.borderColor).not.toBe(thumbOld.accent);
+    await page.screenshot({ path: ".artifacts/3343/single-border-thumbnail.png" });
+    console.log(
+      "PROBE_3343 single-border-thumbnail " +
+        JSON.stringify({ thumbStyle, thumbOld }),
+    );
   });
 });
 
