@@ -5,8 +5,10 @@ import { log } from "../../utils/log";
 import { loadExcalidraw } from "./excalidrawInitialData";
 import { preferredExcalidrawLang } from "../../lib/excalidrawLocale";
 import {
+  resolveAppTheme,
   resolveCanvasBackgroundColor,
   resolveEngineTheme,
+  subscribeAppTheme,
   type ExcalidrawAppTheme,
 } from "../../lib/excalidrawTheme";
 import { useEditorStore } from "../../stores/editorStore";
@@ -74,6 +76,26 @@ export default function ExcalidrawReadonlyView({
     "loading",
   );
   const [initialData, setInitialData] = useState<unknown>(null);
+  // 1.4 / D3：内嵌宿主（CM6 widget / 预览 DOM）不在 React 树里，主题切换不会
+  // 重渲染 props；订阅 html class 变化，本地同步三态，交给既有 [scene, theme]
+  // 依赖重挂载刷新背景 / 官方 theme。
+  const [resolvedTheme, setResolvedTheme] = useState<ExcalidrawAppTheme>(theme);
+  const [canvasBackground, setCanvasBackground] = useState(() =>
+    resolveCanvasBackgroundColor(document.documentElement),
+  );
+  useEffect(() => {
+    const sync = () => {
+      setResolvedTheme(resolveAppTheme(document.documentElement));
+      setCanvasBackground(resolveCanvasBackgroundColor(document.documentElement));
+    };
+    sync();
+    return subscribeAppTheme(sync);
+  }, [theme]);
+  useEffect(() => {
+    if (theme === resolvedTheme) return;
+    setResolvedTheme(theme);
+    setCanvasBackground(resolveCanvasBackgroundColor(document.documentElement));
+  }, [theme, resolvedTheme]);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<Root | null>(null);
   const apiRef = useRef<ExcalidrawReadonlyZoom | null>(null);
@@ -92,7 +114,7 @@ export default function ExcalidrawReadonlyView({
         return mod
           .registerSystemFontFamilies(invoke)
           .then(() =>
-            mod.mapSceneToInitialData(scene, resolveCanvasBackgroundColor()),
+            mod.mapSceneToInitialData(scene, canvasBackground),
           );
       })
       .then((mapped) => {
@@ -106,7 +128,7 @@ export default function ExcalidrawReadonlyView({
     return () => {
       cancelled = true;
     };
-  }, [scene, theme]);
+  }, [scene, resolvedTheme]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -175,7 +197,7 @@ export default function ExcalidrawReadonlyView({
         root.render(
           <Excalidraw
             initialData={initialData as never}
-            theme={resolveEngineTheme(theme)}
+            theme={resolveEngineTheme(resolvedTheme)}
             langCode={preferredExcalidrawLang(useEditorStore.getState().config)}
             viewModeEnabled
             excalidrawAPI={(api) => {
@@ -267,7 +289,7 @@ export default function ExcalidrawReadonlyView({
     return () => {
       cancelled = true;
     };
-  }, [initialData, status, theme, fitToWidth]);
+  }, [initialData, status, resolvedTheme, fitToWidth]);
 
   // ⌘+ / ⌘- / ⌘0：App 层 preview-scale 事件 → 官方引擎 zoom（1.10 / D10）。
   // 分屏隔离：带 paneId 时只由该窗格的查看器消费。
@@ -299,8 +321,8 @@ export default function ExcalidrawReadonlyView({
       className={className}
       data-testid={testId}
       data-status={status}
-      data-theme={theme}
-      data-canvas-bg={resolveCanvasBackgroundColor()}
+      data-theme={resolvedTheme}
+      data-canvas-bg={canvasBackground}
       style={{ position: "relative", width: "100%", height: "100%" }}
     >
       {status === "loading" || status === "error" ? (

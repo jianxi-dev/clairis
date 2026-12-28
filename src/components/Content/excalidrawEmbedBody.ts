@@ -7,7 +7,6 @@
  * 空白白板块。把渲染与错误文案收在这里，避免三条链路各自漂移。
  */
 import { invoke } from "@tauri-apps/api/core";
-import { useEditorStore } from "../../stores/editorStore";
 import { isTauriEnv } from "../../utils/tauri";
 import { isExcalidrawMarkdownContent } from "../../lib/excalidrawContent";
 import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
@@ -15,7 +14,10 @@ import {
   mountExcalidrawReadonly,
   type ExcalidrawReadonlyTheme,
 } from "./ExcalidrawReadonlyView";
-import { resolveAppTheme } from "../../lib/excalidrawTheme";
+import {
+  resolveAppTheme,
+  subscribeAppTheme,
+} from "../../lib/excalidrawTheme";
 import type { ExcalidrawScene } from "./excalidrawTypes";
 
 /** 内嵌白板宿主类名（编辑态 / 预览态 / 容器显示态共用同一套 CSS 词汇）。 */
@@ -44,6 +46,35 @@ export function openExcalidrawForEdit(filePath: string): void {
 
 function resolveTheme(): ExcalidrawReadonlyTheme {
   return resolveAppTheme(document.documentElement);
+}
+
+/**
+ * 内嵌白板主题跟随（1.4 / D3）：读盘完成后挂载，并订阅 html class 变化——
+ * 主题切换时用新主题重挂只读视图（官方 `theme` / 画布背景随之刷新，fit 由
+ * `fitToWidth` 重新适配，草稿 / 缩放不跨主题保留，符合只读视图语义）。
+ * 返回的清理函数在宿主移除时调用，断开 observer 与退订（零残留）。
+ */
+function mountEmbedReadonly(
+  canvas: HTMLElement,
+  scene: ExcalidrawScene,
+): () => void {
+  let unmount = mountExcalidrawReadonly(canvas, scene, resolveTheme(), true);
+  let remounting = false;
+  const unsubscribe = subscribeAppTheme(() => {
+    if (remounting) return;
+    remounting = true;
+    unmount();
+    queueMicrotask(() => {
+      remounting = false;
+      if (!canvas.isConnected) return;
+      canvas.replaceChildren();
+      unmount = mountExcalidrawReadonly(canvas, scene, resolveTheme(), true);
+    });
+  });
+  return () => {
+    unsubscribe();
+    unmount();
+  };
 }
 
 function appendFallback(body: HTMLElement, message: string): void {
@@ -125,7 +156,7 @@ export function renderExcalidrawEmbedBody(
           ? `${EXCALIDRAW_EMBED_CANVAS_CLASS} ${EXCALIDRAW_EMBED_PREVIEW_CANVAS_CLASS}`
           : EXCALIDRAW_EMBED_CANVAS_CLASS;
       host.appendChild(canvas);
-      const unmount = mountExcalidrawReadonly(canvas, scene, resolveTheme(), true);
+      const unmountTheme = mountEmbedReadonly(canvas, scene);
       const entry = document.createElement("button");
       entry.type = "button";
       entry.className = EXCALIDRAW_EMBED_EDIT_CLASS;
@@ -141,7 +172,7 @@ export function renderExcalidrawEmbedBody(
       const observer = new MutationObserver(() => {
         if (!host.isConnected) {
           observer.disconnect();
-          unmount();
+          unmountTheme();
         }
       });
       observer.observe(body, { childList: true, subtree: true });
