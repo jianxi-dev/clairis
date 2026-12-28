@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  groupSelection,
   marqueeHits,
   rangeSelection,
   singleSelection,
@@ -30,6 +31,25 @@ describe("pptxSelection 选中模型纯函数", () => {
       1, 2, 3, 4,
     ]);
     expect([...rangeSelection(2, 2)]).toEqual([2]);
+  });
+
+  it("groupSelection：并入整组、空组不变、不改原集合", () => {
+    const base = new Set([4]);
+    const merged = groupSelection(base, [0, 1, 2]);
+    expect([...merged].sort((a, b) => a - b)).toEqual([0, 1, 2, 4]);
+    // 重复点击幂等：并集不取消已选项。
+    expect([...groupSelection(merged, [0, 1, 2])].sort((a, b) => a - b)).toEqual(
+      [0, 1, 2, 4],
+    );
+    // indices 内重复项只计一次。
+    expect([...groupSelection(new Set(), [1, 1, 2])].sort((a, b) => a - b)).toEqual(
+      [1, 2],
+    );
+    // 空组：返回原集合副本，不就地修改。
+    const empty = groupSelection(base, []);
+    expect([...empty]).toEqual([4]);
+    expect(empty).not.toBe(base);
+    expect([...base]).toEqual([4]);
   });
 
   it("marqueeHits：相交命中、边界相切不算命中", () => {
