@@ -1893,7 +1893,6 @@ html.warm .excalidraw {
 }
 
 .pptx-thumbnail.is-active {
-  border-color: var(--app-accent);
   background: var(--app-accent-soft);
 }
 
@@ -2001,7 +2000,6 @@ html.warm .excalidraw {
 }
 
 .pptx-sorter-item.is-active {
-  border-color: var(--app-accent);
   background: var(--app-accent-soft);
 }
 
