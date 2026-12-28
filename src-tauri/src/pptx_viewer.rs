@@ -1036,6 +1036,11 @@ pub struct PptxShape {
     /// OLE 元数据（仅 kind=ole）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ole: Option<PptxOle>,
+    /// 图片裁剪区（仅 kind=image）：`a:srcRect` 的 [l, t, r, b]，
+    /// 各为原图宽 / 高的分数（属性原值 ÷ 100000，缺省 0，允许负值）。
+    /// 可见区域 = 原图 [l, 1-r] × [t, 1-b]；四值全 0 或缺失时为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Default)]
@@ -3071,6 +3076,93 @@ mod tests {
         let slide = pic_slide_xml(r#"<p:blipFill><a:blip r:embed="rId9"/></p:blipFill>"#);
         let shape = parse_pic_slide(&slide);
         assert!(shape.duotone.is_none(), "无 duotone 应为 None");
+    }
+
+    #[test]
+    fn pic_src_rect_parses_signed_fractions() {
+        let slide = pic_slide_xml(
+            r#"<p:blipFill><a:blip r:embed="rId9"/><a:srcRect r="51188" b="-3611"/></p:blipFill>"#,
+        );
+        let shape = parse_pic_slide(&slide);
+        let crop = shape.crop.expect("应解析出 crop");
+        assert_eq!(crop[0], 0.0);
+        assert_eq!(crop[1], 0.0);
+        assert!((crop[2] - 0.51188).abs() < 1e-9);
+        assert!((crop[3] - (-0.03611)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn pic_src_rect_left_and_right_crop() {
+        let slide = pic_slide_xml(
+            r#"<p:blipFill><a:blip r:embed="rId9"/><a:srcRect l="9049" r="48471"/></p:blipFill>"#,
+        );
+        let shape = parse_pic_slide(&slide);
+        let crop = shape.crop.expect("应解析出 crop");
+        assert!((crop[0] - 0.09049).abs() < 1e-9);
+        assert_eq!(crop[1], 0.0);
+        assert!((crop[2] - 0.48471).abs() < 1e-9);
+        assert_eq!(crop[3], 0.0);
+    }
+
+    #[test]
+    fn pic_without_src_rect_has_none() {
+        let slide = pic_slide_xml(r#"<p:blipFill><a:blip r:embed="rId9"/></p:blipFill>"#);
+        let shape = parse_pic_slide(&slide);
+        assert!(shape.crop.is_none(), "无 srcRect 应为 None");
+    }
+
+    #[test]
+    fn pic_zero_src_rect_has_none() {
+        let slide = pic_slide_xml(
+            r#"<p:blipFill><a:blip r:embed="rId9"/><a:srcRect l="0" t="0" r="0" b="0"/></p:blipFill>"#,
+        );
+        let shape = parse_pic_slide(&slide);
+        assert!(shape.crop.is_none(), "四值全 0 视为未裁剪");
+    }
+
+    #[test]
+    fn pic_src_rect_matches_real_deck_slide2() {
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+          <p:pic><p:nvPicPr><p:cNvPr id="5" name="图片 4"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="9049" r="48471"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="-8890" y="188595"/><a:ext cx="3183890" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>
+          <p:pic><p:nvPicPr><p:cNvPr id="14" name="图片 13"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill rotWithShape="1"><a:blip r:embed="rId3"/><a:srcRect r="51188" b="-3611"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="775335" y="240665"/><a:ext cx="1026571" cy="315147"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>
+        </p:spTree></p:cSld></p:sld>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image26.png"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image27.png"/></Relationships>"#;
+        let slides = single_slide_with_parts(
+            "real-3367",
+            slide,
+            rels,
+            &[
+                ("ppt/media/image26.png", b"PNG26"),
+                ("ppt/media/image27.png", b"PNG27"),
+            ],
+        );
+        let crops: Vec<Option<[f64; 4]>> = slides[0]
+            .shapes
+            .iter()
+            .filter(|s| s.kind == "image")
+            .map(|s| s.crop)
+            .collect();
+        assert_eq!(crops.len(), 2);
+        let left_bg = crops[0].expect("左蓝底图应裁剪");
+        assert!((left_bg[0] - 0.09049).abs() < 1e-9);
+        assert!((left_bg[2] - 0.48471).abs() < 1e-9);
+        let logo = crops[1].expect("LOGO 图应裁剪");
+        assert!((logo[2] - 0.51188).abs() < 1e-9);
+        assert!((logo[3] - (-0.03611)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn pic_crop_serializes_as_camel_case_field() {
+        let slide = pic_slide_xml(
+            r#"<p:blipFill><a:blip r:embed="rId9"/><a:srcRect r="51188" b="-3611"/></p:blipFill>"#,
+        );
+        let shape = parse_pic_slide(&slide);
+        let json = serde_json::to_string(&shape).unwrap();
+        assert!(json.contains("\"crop\""), "got {json}");
+        assert!(!json.contains("\"crop\":null"), "有裁剪时不应为 null：{json}");
+        let plain = pic_slide_xml(r#"<p:blipFill><a:blip r:embed="rId9"/></p:blipFill>"#);
+        let plain_json = serde_json::to_string(&parse_pic_slide(&plain)).unwrap();
+        assert!(!plain_json.contains("\"crop\""), "无裁剪应省略字段：{plain_json}");
     }
 
     #[test]

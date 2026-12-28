@@ -150,6 +150,40 @@ const DUOTONE_SLIDES = [
   },
 ];
 
+/** srcRect 裁剪页（#3367）：左半裁剪 + 未裁剪对照，验证 SVG viewBox 映射。 */
+const CROP_SLIDES = [
+  {
+    title: "srcRect 裁剪",
+    blocks: [],
+    width: SLIDE_W,
+    height: SLIDE_H,
+    background: "#FFFFFF",
+    shapes: [
+      {
+        kind: "image",
+        shapeId: 41,
+        x: 1_000_000,
+        y: 1_000_000,
+        w: 5_000_000,
+        h: 2_000_000,
+        imageEntry: "ppt/media/image-crop.png",
+        crop: [0, 0, 0.5, 0],
+        paragraphs: [],
+      },
+      {
+        kind: "image",
+        shapeId: 42,
+        x: 7_000_000,
+        y: 1_000_000,
+        w: 5_000_000,
+        h: 2_000_000,
+        imageEntry: "ppt/media/image-plain.png",
+        paragraphs: [],
+      },
+    ],
+  },
+];
+
 /** 硬换行页：blocks 与形状文本完全一致 → 不得再渲染 pptx-block。 */
 const BR_SLIDES = [
   {
@@ -394,6 +428,43 @@ test.describe("pptx 第 4 轮 DOM 实测", () => {
     const plain = nodes.nth(1);
     expect(await plain.evaluate((el) => el.tagName.toLowerCase())).toBe("img");
     expect(await plain.locator("filter").count()).toBe(0);
+  });
+
+  test("srcRect 裁剪图片：SVG viewBox 映射裁剪区，未裁剪仍为 img（#3367）", async ({
+    page,
+  }) => {
+    await boot(page, CROP_SLIDES, "/Users/test/round4-crop.pptx");
+    await expect(page.getByTestId("pptx-slide-canvas")).toHaveCount(1);
+
+    const nodes = page.locator('[data-testid="pptx-image"]');
+    await expect(nodes).toHaveCount(2);
+
+    const cropped = nodes.nth(0);
+    expect(await cropped.evaluate((el) => el.tagName.toLowerCase())).toBe("svg");
+    await expect(cropped).toHaveAttribute("viewBox", "0 0 0.5 1");
+    await expect(cropped).toHaveAttribute("preserveAspectRatio", "none");
+    const inner = cropped.locator("image");
+    await expect(inner).toHaveCount(1);
+    expect(await inner.getAttribute("width")).toBe("1");
+    expect(await inner.getAttribute("height")).toBe("1");
+    expect(await inner.getAttribute("href")).toContain("image-crop");
+
+    // 裁剪形状盒尺寸 = 5_000_000 EMU 宽（幻灯片 12_192_000 → 约 41%）。
+    const box = await cropped.boundingBox();
+    const canvas = await page
+      .locator('[data-slide-index="0"] .pptx-slide-canvas')
+      .boundingBox();
+    expect(box).not.toBeNull();
+    expect(canvas).not.toBeNull();
+    const ratio = box!.width / canvas!.width;
+    expect(ratio).toBeGreaterThan(0.4);
+    expect(ratio).toBeLessThan(0.42);
+
+    // 未裁剪对照：仍是 <img>，且宽度与裁剪图一致（同一形状盒）。
+    const plain = nodes.nth(1);
+    expect(await plain.evaluate((el) => el.tagName.toLowerCase())).toBe("img");
+    const plainBox = await plain.boundingBox();
+    expect(plainBox!.width).toBeCloseTo(box!.width, 0);
   });
 
   test("<a:br/> 硬换行：一段拆两行；已覆盖 blocks 不再倾倒", async ({

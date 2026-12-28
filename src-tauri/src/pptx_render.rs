@@ -1901,6 +1901,7 @@ fn parse_sp_shape_inner(
         chart: None,
         diagram: None,
         ole: None,
+        crop: None,
     })
 }
 
@@ -1933,6 +1934,13 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
     let nv_pr = node.child("nvPicPr").and_then(|nv| nv.child("nvPr"));
     let (href, link_action, media_entry, media_kind) =
         shape_link_and_media(c_nv_pr, nv_pr, ctx.links);
+    // a:srcRect 裁剪：l/t/r/b 为原图宽 / 高的分数（原值 ÷ 100000，缺省 0，允许负值）。
+    // 四值全 0 视为未裁剪（None），前端据 viewBox 映射可见区。
+    let crop = find_desc(node, "srcRect").and_then(|sr| {
+        let v = |name: &str| attr_f64(sr, name).unwrap_or(0.0) / 100000.0;
+        let rect = [v("l"), v("t"), v("r"), v("b")];
+        (rect != [0.0, 0.0, 0.0, 0.0]).then_some(rect)
+    });
     let duotone = blip.child("duotone").and_then(|d| {
         let opaque = |c: &XmlNode| {
             // 双色调端点按不透明色下发：忽略 alpha 修饰返回的 #RRGGBBAA 尾缀。
@@ -2005,6 +2013,7 @@ fn parse_pic_shape(node: &XmlNode, map: Map, ctx: &mut ShapeContext) -> Option<P
         chart: None,
         diagram: None,
         ole: None,
+        crop,
     })
 }
 
@@ -2273,6 +2282,7 @@ fn parse_table_node(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         chart: None,
         diagram: None,
         ole: None,
+        crop: None,
     })
 }
 
@@ -2339,6 +2349,7 @@ fn parse_line_shape(node: &XmlNode, map: Map, ctx: &ShapeContext) -> Option<Pptx
         chart: None,
         diagram: None,
         ole: None,
+        crop: None,
     })
 }
 
@@ -2859,6 +2870,7 @@ fn collect_diagram_shapes(
                             chart: None,
                             diagram: None,
                             ole: None,
+                            crop: None,
                         };
                         out.push(shape);
                         out.push(tx_shape);
@@ -3170,6 +3182,7 @@ fn base_frame_shape(
         chart,
         diagram,
         ole,
+        crop: None,
     }
 }
 
