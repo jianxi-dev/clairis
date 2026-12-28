@@ -1,7 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
+  clickEditorMenuItem,
   clickMenuEdit,
   expectMenuEditPresent,
+  menuActionItem,
   menuEditItem,
   openExcalidrawMainMenu,
 } from "../helpers/excalidraw-menu-edit";
@@ -206,12 +208,12 @@ async function enterEdit(page: Page) {
   await expect(
     page.locator(".excalidraw-editor-canvas .excalidraw canvas.interactive").first(),
   ).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(900);
 }
 
 async function exitEdit(page: Page) {
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
   await page.waitForTimeout(500);
 }
@@ -710,24 +712,50 @@ test("QG-6 集成 checkpoint：12 个用户可见能力面（#3259 / A-11.1）",
     });
   }
 
-  // ---- 场景 8：保存按钮宽度稳定 ----
+  // ---- 场景 8：菜单「保存」项保存中态宽度稳定 ----
   {
+    // 延迟保存命令返回，使保存中态可被观察（与 save-button spec 同口径）。
+    // 当前页已加载，直接 hook 本页 invoke（addInitScript 仅对后续导航生效）。
+    await page.evaluate(() => {
+      const internals = (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (cmd: string, args?: unknown) => unknown;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      const original = internals.invoke;
+      internals.invoke = function (cmd: string, args?: unknown) {
+        if (cmd === "save_excalidraw_document") {
+          return new Promise((resolve) => {
+            setTimeout(() => resolve(original.call(internals, cmd, args)), 300);
+          });
+        }
+        return original.call(internals, cmd, args);
+      };
+    });
     await openFile(page, "/Users/test/qg6.excalidraw");
     await enterEdit(page);
-    const btn = page.getByTestId("excalidraw-save");
+    const menu = await openExcalidrawMainMenu(page);
+    const btn = menuActionItem(menu, "保存");
+    await expect(btn).toHaveCount(1);
     const idle = (await btn.boundingBox())!;
     await btn.click();
-    await page.waitForTimeout(120);
-    const saving = (await btn.boundingBox())!;
+    // 点击后官方 onSelect 关闭菜单，保存中态需重新展开菜单断言。
+    const menuSaving = await openExcalidrawMainMenu(page);
+    await expect(menuActionItem(menuSaving, "保存中…")).toHaveCount(1);
+    const saving = (await menuActionItem(menuSaving, "保存中…").boundingBox())!;
     const delta = Math.abs(saving.width - idle.width);
-    await expect(btn).toHaveText("保存", { timeout: 5000 });
+    await expect(menuActionItem(menuSaving, "保存")).toHaveCount(1, {
+      timeout: 5000,
+    });
     const shotPath = await shot(page, "08-save-button-stable");
     expect(delta).toBeLessThanOrEqual(1);
     record({
       id: "S8",
-      capability: "保存按钮宽度稳定",
+      capability: "保存入口保存中态宽度稳定",
       status: "pass",
-      detail: `保存 ${idle.width.toFixed(1)}px → 保存中 ${saving.width.toFixed(1)}px（Δ${delta.toFixed(2)}px ≤1px，文案恒为「保存」），保存后回到「保存」`,
+      detail: `保存 ${idle.width.toFixed(1)}px → 保存中 ${saving.width.toFixed(1)}px（Δ${delta.toFixed(2)}px ≤1px，文案「保存中…」），保存后回到「保存」`,
       screenshot: shotPath,
     });
   }

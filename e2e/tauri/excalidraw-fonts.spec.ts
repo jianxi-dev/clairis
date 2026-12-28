@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 字体：系统本地字体可选（excalidraw-editor-3 1.9 / A-9.1 A-9.2；1.3 合并独立小赖项）。
@@ -63,7 +66,7 @@ async function enterEdit(page: Page) {
   await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(500);
 }
 
@@ -153,7 +156,7 @@ test("本地字体列表可选并渲染；无内置独立「小赖字体」项�
     .click();
 
   // 保存：保存调用内容里文字元素 fontFamily = 本地字体 id（2000）。
-  await page.getByTestId("excalidraw-save").click();
+  await clickEditorMenuItem(page, "保存");
   await expect
     .poll(() => saveCalls(page).then((calls) => calls.length))
     .toBeGreaterThan(0);
@@ -177,10 +180,10 @@ test("本地字体列表可选并渲染；无内置独立「小赖字体」项�
   expect(savedFontFamilies).toContain(PINGFANG_ID);
 
   // 重开：fontFamily 回显（保存内容里数字 id 不变）。
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
   await clickMenuEdit(page);
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(500);
   await selectTextElement(page);
   await openFontPicker(page);

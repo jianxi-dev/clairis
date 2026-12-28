@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 撤销/重做快捷键（excalidraw-editor 1.6 / D7）。
@@ -37,7 +40,7 @@ async function enterExcalidrawEdit(page: Page) {
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   return canvas.first();
 }
 
@@ -112,7 +115,7 @@ test("excalidraw 编辑态：Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做，焦�
   await page.keyboard.press("Control+z");
   await expect.poll(() => undoDisabled(page)).toBe(true);
   await expect(host(page)).toHaveCount(1);
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
 
   // Ctrl+Shift+Z 重做：历史栈恢复，撤销按钮再次可用。
   await page.keyboard.press("Control+Shift+z");

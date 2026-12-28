@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 素材库链路（excalidraw-editor-4 1.7 / A-7.1 A-7.2 A-7.3）。
@@ -90,7 +93,7 @@ async function enterEdit(page: Page) {
   await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(500);
 }
 
@@ -167,14 +170,14 @@ test("编辑态跨页签保持：切到素材库浏览器页签再切回仍是�
     );
     if (board) store.switchTab(board.id);
   });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await expect(page.getByTestId("excalidraw-readonly-host")).toHaveCount(0);
   await expect(
     page.locator(".excalidraw canvas.interactive").first(),
   ).toBeVisible();
 
   // 未保存改动不丢：保存后落盘内容含新增矩形（元素数 ≥ 2）。
-  await page.getByTestId("excalidraw-save").click();
+  await clickEditorMenuItem(page, "保存");
   await expect
     .poll(async () => {
       const calls = await page.evaluate(

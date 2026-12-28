@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
+  clickEditorMenuItem,
   expectMenuEditPresent,
   menuEditItem,
   openExcalidrawMainMenu,
@@ -130,11 +131,10 @@ test("excalidraw 编辑入口：默认只读 → 编辑 → 退出回只读（R-
   await expect(editItem).toHaveText("编辑");
   await expect(editItem.locator("svg")).toHaveCount(1);
 
-  // 点「编辑」→ 进入编辑态（工具条出现，画布仍在）。
+  // 点「编辑」→ 进入编辑态（编辑宿主出现，画布仍在）。
   await editItem.click();
   const canvas = page.locator(".excalidraw canvas");
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
-  await expect(page.getByTestId("excalidraw-exit-edit")).toHaveText("退出编辑");
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
 
   // 真实交互冒烟：选 Rectangle 工具，在画布上拖拽出矩形，无错误。
@@ -150,9 +150,8 @@ test("excalidraw 编辑入口：默认只读 → 编辑 → 退出回只读（R-
   await page.waitForTimeout(300);
 
   // 退出编辑 → 回只读预览，编辑宿主残留 = 0。
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(0);
   await expectMenuEditPresent(page);
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,

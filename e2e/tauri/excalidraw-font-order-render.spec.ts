@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 字体选择器中文名优先排序 + 本地中文字体真实渲染 / 保存回显
@@ -154,7 +157,7 @@ async function enterEdit(page: Page) {
   await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(500);
 }
 
@@ -311,7 +314,7 @@ test("字体选择器中文名优先；本地中文字体真实渲染并保存�
   expect(newFonts.some((font) => font.includes("Segoe UI Emoji"))).toBe(false);
 
   // 保存 → fontFamily 数字 id 落盘。
-  await page.getByTestId("excalidraw-save").click();
+  await clickEditorMenuItem(page, "保存");
   await expect
     .poll(() => saveCalls(page).then((calls) => calls.length))
     .toBeGreaterThan(0);
@@ -341,10 +344,10 @@ test("字体选择器中文名优先；本地中文字体真实渲染并保存�
         window as unknown as { __biaoyue_font_probe__?: string[] }
       ).__biaoyue_font_probe__?.length ?? 0,
   );
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
   await clickMenuEdit(page);
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(800);
 
   const afterReopen = await page.evaluate(

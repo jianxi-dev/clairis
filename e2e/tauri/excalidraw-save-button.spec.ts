@@ -1,15 +1,19 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickMenuEdit,
+  menuActionItem,
+  openExcalidrawMainMenu,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
- * 保存按钮宽度稳定不抖动（excalidraw-editor-4 1.5 / A-5.1、#3296）。
+ * 编辑态菜单「保存」项保存中态稳定（excalidraw-editor-4 1.5 / A-5.1、#3296；
+ * excalidraw-editor-6 1.2 保存入口移入菜单后改写）。
  *
  * 断言（功能语言）：
- * - 编辑态点「保存」进入保存中态时，按钮盒宽变化 ≤1px（不加宽、不向左拉长回弹）；
- * - 文案在两态恒为「保存」，不切换为「保存中…」；
- * - 保存中态有可见指示（spinner）且按钮禁用、aria-busy=true、data-saving=true；
+ * - 编辑态展开官方菜单点「保存」进入保存中态时，菜单项盒宽变化 ≤1px（不抖动）；
+ * - 保存中菜单项禁用 + 文案「保存中…」；保存完成后回到「保存」；
  * - 保存中重复点击不再触发新的保存（调用数只 +1）；
- * - 保存成功后回到 idle，宽度仍 ≤1px 差，磁盘字节已更新；
+ * - 保存成功后回到 idle，磁盘字节已更新；
  * - 错误路径仍出现可读告警。
  *
  * 中间态可观察性：mock 的 save_excalidraw_document 立即返回，真实保存中态
@@ -75,21 +79,17 @@ async function diskSha(page: Page): Promise<string | null> {
   );
 }
 
-function saveButton(page: Page) {
-  return page.getByTestId("excalidraw-save");
-}
-
 async function enterEdit(page: Page) {
   await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(600);
   return canvas.first();
 }
 
-test("保存中态按钮盒宽稳定（≤1px）、文案恒为「保存」且指示可见（A-5.1）", async ({
+test("保存中菜单项盒宽稳定（≤1px）、文案「保存中…」且禁用（A-5.1 / A-2.2）", async ({
   page,
 }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -100,59 +100,51 @@ test("保存中态按钮盒宽稳定（≤1px）、文案恒为「保存」且�
 
   await enterEdit(page);
 
-  const idleBox = (await saveButton(page).boundingBox())!;
+  const menu = await openExcalidrawMainMenu(page);
+  const save = menuActionItem(menu, "保存");
+  await expect(save).toHaveCount(1);
+  const idleBox = (await save.boundingBox())!;
   expect(idleBox).not.toBeNull();
-  await expect(saveButton(page)).toHaveText("保存");
-  await expect(saveButton(page)).toHaveAttribute("data-saving", "false");
-  await expect(saveButton(page)).not.toHaveAttribute("aria-busy", "true");
 
   const shaBefore = await diskSha(page);
   const callsBefore = await saveCalls(page);
 
   // 真实点击保存：进入保存中态（invoke 延迟 300ms，足够捕获中间态）。
-  await saveButton(page).click();
+  // 官方 onSelect 会关闭菜单，保存中态需重新展开菜单断言。
+  await save.click();
 
-  // 文案恒为「保存」，不切换为「保存中…」。
-  await expect(saveButton(page)).toHaveText("保存");
-  await expect(saveButton(page)).toHaveAttribute("data-saving", "true");
-  await expect(saveButton(page)).toHaveAttribute("aria-busy", "true");
-  await expect(saveButton(page)).toBeDisabled();
-
-  const savingBox = (await saveButton(page).boundingBox())!;
+  const menuSaving = await openExcalidrawMainMenu(page);
+  const saving = menuActionItem(menuSaving, "保存中…");
+  await expect(saving).toHaveCount(1);
+  await expect(saving).toBeDisabled();
+  const savingBox = (await saving.boundingBox())!;
   expect(savingBox).not.toBeNull();
 
-  // 核心断言：两态盒宽差 ≤1px（不加宽、不向左拉长回弹）。
+  // 核心断言：两态盒宽差 ≤1px（菜单布局不抖动）。
   expect(Math.abs(savingBox.width - idleBox.width)).toBeLessThanOrEqual(1);
 
-  // 保存中态有可见 spinner 指示。
-  await expect(
-    page.locator(".excalidraw-editor-save-spinner"),
-  ).toHaveCount(1);
-
-  // 保存中重复点击不触发新的保存（按钮禁用，调用数不增）。
+  // 保存中重复点击不触发新的保存（菜单项禁用，调用数不增）。
   const callsDuringSaving = await saveCalls(page);
-  await saveButton(page).click({ force: true }).catch(() => {});
+  await saving.click({ force: true }).catch(() => {});
   expect(await saveCalls(page)).toBe(callsDuringSaving);
 
-  // 保存完成：回到 idle，调用数 +1，磁盘 SHA 变化，编辑态保留。
-  await expect(saveButton(page)).toHaveAttribute("data-saving", "false", {
+  // 保存完成：回到「保存」，调用数 +1，磁盘 SHA 变化，编辑态保留。
+  await expect(menuActionItem(menuSaving, "保存")).toHaveCount(1, {
     timeout: 3000,
   });
-  await expect(saveButton(page)).not.toHaveAttribute("aria-busy", "true");
+  await expect(menuActionItem(menuSaving, "保存中…")).toHaveCount(0);
   await expect.poll(() => saveCalls(page), { timeout: 3000 }).toBe(
     callsBefore + 1,
   );
   expect(await diskSha(page)).not.toBe(shaBefore);
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
-  await expect(saveButton(page)).toBeVisible();
-  await expect(saveButton(page)).toHaveText("保存");
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
 
   // 保存后盒宽回到 idle 值（仍 ≤1px 差）。
-  const afterBox = (await saveButton(page).boundingBox())!;
+  const afterBox = (await menuActionItem(menuSaving, "保存").boundingBox())!;
   expect(Math.abs(afterBox.width - idleBox.width)).toBeLessThanOrEqual(1);
 });
 
-test("保存失败：仍出现可读告警，按钮回到 idle 且宽度不变（A-5.1）", async ({
+test("保存失败：仍出现可读告警，菜单项回到「保存」且宽度不变（A-5.1 / A-2.2）", async ({
   page,
 }) => {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -179,14 +171,17 @@ test("保存失败：仍出现可读告警，按钮回到 idle 且宽度不变�
 
   await enterEdit(page);
 
-  const idleBox = (await saveButton(page).boundingBox())!;
-  await saveButton(page).click();
+  const menu = await openExcalidrawMainMenu(page);
+  const save = menuActionItem(menu, "保存");
+  const idleBox = (await save.boundingBox())!;
+  await save.click();
 
   await expect(page.getByTestId("excalidraw-editor-alert")).toBeVisible({
     timeout: 3000,
   });
-  await expect(saveButton(page)).toHaveAttribute("data-saving", "false");
-  await expect(saveButton(page)).toHaveText("保存");
-  const afterBox = (await saveButton(page).boundingBox())!;
+  // 点击后菜单已关闭，重新展开断言保存项回到「保存」且宽度不变。
+  const menuAfter = await openExcalidrawMainMenu(page);
+  await expect(menuActionItem(menuAfter, "保存")).toHaveCount(1);
+  const afterBox = (await menuActionItem(menuAfter, "保存").boundingBox())!;
   expect(Math.abs(afterBox.width - idleBox.width)).toBeLessThanOrEqual(1);
 });

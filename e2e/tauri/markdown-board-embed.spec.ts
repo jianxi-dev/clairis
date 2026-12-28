@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { expectMenuEditPresent } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  expectMenuEditPresent,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * Markdown 内嵌只读白板（excalidraw-editor-2 1.1：改官方只读渲染；1.7：修「无法读取白板」）。
@@ -189,7 +192,7 @@ test("内嵌 .excalidraw：官方只读白板出现、编辑入口打开页签�
   expect(probe.editorRequests.length).toBeGreaterThan(0);
 
   // 退出编辑 → 编辑宿主无残留（回只读预览）。
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑", page.getByTestId("excalidraw-editor-canvas"));
   await expect(page.locator(".excalidraw-editor-host .excalidraw canvas")).toHaveCount(0);
   await expectMenuEditPresent(page, page.getByTestId("excalidraw-readonly-stage"));
 
@@ -210,7 +213,7 @@ test("内嵌 .excalidraw：官方只读白板出现、编辑入口打开页签�
   await expect(host.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
   });
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑", page.getByTestId("excalidraw-editor-canvas"));
   await expect(page.locator(".excalidraw-editor-host .excalidraw canvas")).toHaveCount(0);
 });
 

@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 进入编辑默认居中适配（excalidraw-editor-3 1.2 / A-2.1）。
@@ -82,7 +85,7 @@ async function enterEdit(page: Page) {
   );
   await expect(canvas).toHaveCount(1);
   await expect(canvas).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(900);
   return canvas;
 }
@@ -250,7 +253,7 @@ test("进入后手动缩放 / 平移照常，保存写回当前视口（A-2.1）
   expect(afterPan!.scrollY).not.toBe(afterZoom!.scrollY);
 
   // 保存：磁盘内容有效，且元素几何不变（视口不进 elements）。
-  await page.getByTestId("excalidraw-save").click();
+  await clickEditorMenuItem(page, "保存");
   await expect
     .poll(
       async () =>

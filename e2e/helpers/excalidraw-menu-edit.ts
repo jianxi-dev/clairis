@@ -35,6 +35,26 @@ export function menuEditItem(menu: Locator): Locator {
   return menu.locator(".dropdown-menu-item", { hasText: "编辑" });
 }
 
+/** 菜单内文案去空白后等于 label 的项（编辑态「取消」/「保存」/「退出编辑」）。 */
+export function menuActionItem(menu: Locator, label: string): Locator {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return menu
+    .locator(".dropdown-menu-item")
+    .filter({ hasText: new RegExp(`^\\s*${escaped}\\s*$`) });
+}
+
+/** 展开官方菜单并点击文案为 label 的项（编辑态菜单动作通用入口）。 */
+export async function clickEditorMenuItem(
+  page: Page,
+  label: string,
+  scope?: Locator,
+): Promise<void> {
+  const menu = await openExcalidrawMainMenu(page, scope);
+  const item = menuActionItem(menu, label);
+  await expect(item).toHaveCount(1);
+  await item.click();
+}
+
 /** 展开官方菜单并点击第一项「编辑」（不等待编辑态）。 */
 export async function clickMenuEdit(page: Page, scope?: Locator): Promise<void> {
   const menu = await openExcalidrawMainMenu(page, scope);

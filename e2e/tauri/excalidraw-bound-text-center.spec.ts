@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 import { readFileSync } from "node:fs";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
@@ -72,7 +75,7 @@ async function enterEdit(page: Page) {
   await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(900);
   return canvas.first();
 }
@@ -177,7 +180,7 @@ test("椭圆 / 菱形双击文字居中：偏移 ≤2px、单行、100x50、保�
 
     await page.keyboard.press("Escape");
     await page.waitForTimeout(300);
-    await page.getByTestId("excalidraw-save").click();
+    await clickEditorMenuItem(page, "保存");
     await expect
       .poll(async () => (await diskText(page)) !== disk, { timeout: 5000 })
       .toBe(true);

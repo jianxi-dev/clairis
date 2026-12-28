@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * Excalidraw 数据保真与守卫（excalidraw-editor 1.3 / A-3.1）。
@@ -78,7 +81,7 @@ async function enterEdit(page: Page) {
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas).toHaveCount(1);
   await expect(canvas.first()).toBeVisible({ timeout: 60000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   return canvas.first();
 }
 
@@ -284,7 +287,7 @@ test("超限错误态可读、无白屏；5MB 白板可编辑保存（A-3.1）",
   await page.evaluate(
     () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
   );
-  await page.getByTestId("excalidraw-save").click();
+  await clickEditorMenuItem(page, "保存");
   // 5MB 的 mock sha256 是同步长任务，主线程被占时 page.evaluate 会排队；
   // 页面内轮询一次来回，等保存落定且编辑态退出后一次性取回结果。
   const result = await page.evaluate(

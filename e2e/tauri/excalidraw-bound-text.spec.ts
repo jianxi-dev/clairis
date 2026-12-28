@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 import { readFileSync } from "node:fs";
 
 /**
@@ -136,7 +139,7 @@ async function enterEdit(page: Page) {
   await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(800);
   return canvas.first();
 }
@@ -244,7 +247,7 @@ test("真实 dazuka：双击椭圆 / 菱形后容器 100x50 不变、文字单�
   await expect(page.locator(".excalidraw-wysiwyg")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
-  await page.getByTestId("excalidraw-save").click();
+  await clickEditorMenuItem(page, "保存");
   await expect
     .poll(async () => (await diskText(page)) !== disk, { timeout: 5000 })
     .toBe(true);
@@ -262,7 +265,7 @@ test("真实 dazuka：双击椭圆 / 菱形后容器 100x50 不变、文字单�
   await expect(page.locator(".excalidraw-wysiwyg")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
-  await page.getByTestId("excalidraw-save").click();
+  await clickEditorMenuItem(page, "保存");
   await page.waitForTimeout(800);
 
   const afterDiamond = sceneOf((await diskText(page))!);
@@ -295,7 +298,7 @@ test("多行绑定文字保存往返保留换行（回归）", async ({ page }) 
 
   const canvas = await enterEdit(page);
   await canvas.click({ position: { x: 1, y: 1 } });
-  await page.getByTestId("excalidraw-save").click();
+  await clickEditorMenuItem(page, "保存");
   await page.waitForTimeout(800);
 
   const saved = sceneOf((await diskText(page))!);

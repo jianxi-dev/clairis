@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 白板主题跟随（excalidraw-editor-3 1.1 / A-1.1..A-1.4）。
@@ -86,7 +89,7 @@ async function enterEdit(page: Page) {
   await expect(page.locator(".excalidraw canvas.interactive").first()).toBeVisible({
     timeout: 20000,
   });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await page.waitForTimeout(900);
 }
 
@@ -233,7 +236,7 @@ test("编辑态背景跟随主题：亮 / 暗 / 暖各取 --app-bg，scene 红�
     const target = await normColor(page, await appBg());
     expect(colorDistance(rendered, target)).toBeLessThanOrEqual(1);
 
-    await page.getByTestId("excalidraw-exit-edit").click();
+    await clickEditorMenuItem(page, "退出编辑");
     await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
     await page.waitForTimeout(500);
   }
@@ -292,7 +295,7 @@ test("暖色编辑态官方 UI 跟随：岛屿 / 工具按钮取暖色 surface�
     await normColor(page, warm!.bg),
   );
   expect(warm!.island).not.toBe("rgb(255, 255, 255)");
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
   await page.waitForTimeout(500);
 
@@ -301,7 +304,7 @@ test("暖色编辑态官方 UI 跟随：岛屿 / 工具按钮取暖色 surface�
   await enterEdit(page);
   const light = await uiBg();
   expect(light!.island).toBe("rgb(255, 255, 255)");
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
   await page.waitForTimeout(500);
 
@@ -309,7 +312,7 @@ test("暖色编辑态官方 UI 跟随：岛屿 / 工具按钮取暖色 surface�
   await enterEdit(page);
   const dark = await uiBg();
   expect(dark!.island).toBe("rgb(35, 35, 41)");
-  await page.getByTestId("excalidraw-exit-edit").click();
+  await clickEditorMenuItem(page, "退出编辑");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
 });
 

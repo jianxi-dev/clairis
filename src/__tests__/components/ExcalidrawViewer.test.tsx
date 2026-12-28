@@ -121,7 +121,7 @@ describe("ExcalidrawViewer 官方只读预览", () => {
     expect(container.querySelector(".cm-editor")).toBeNull();
     expect(container.querySelector("textarea")).toBeNull();
     expect(
-      container.querySelector('[data-testid="excalidraw-editor-toolbar"]'),
+      container.querySelector('[data-testid="excalidraw-editor-host"]'),
     ).toBeNull();
   });
 

@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
+import {
+  clickEditorMenuItem,
+  clickMenuEdit,
+} from "../helpers/excalidraw-menu-edit";
 import { readFileSync } from "node:fs";
 
 /**
@@ -146,7 +149,7 @@ async function waitForEditorReady(page: Page) {
   );
   await expect(canvas).toHaveCount(1);
   await expect(canvas).toBeVisible({ timeout: 20000 });
-  await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
   await expect
     .poll(async () => await readEditorAppState(page), { timeout: 15000 })
     .not.toBeNull();
