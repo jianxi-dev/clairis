@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * 编辑态工具栏不再提供「导出 SVG / 导出 PNG」（excalidraw-editor-2 1.5 / D6）。
@@ -85,9 +86,7 @@ function host(page: Page) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   // 非活动页签常驻挂载（display:none），全局选择器会命中旧页签的隐藏画布；
   // 只认活动编辑宿主内的可见画布。
   const canvas = host(page).locator(".excalidraw canvas");

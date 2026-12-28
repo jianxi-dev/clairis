@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 import { readFileSync } from "node:fs";
 
 /**
@@ -246,9 +247,7 @@ test("直接打开该文件进入编辑：内容同样适配居中（A-3.1 同�
     ).__biaoyue_openFile__?.(p, "");
   }, BOARD_PATH);
   await page.waitForTimeout(500);
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   await waitForEditorReady(page);
 
   const state = await readEditorAppState(page);

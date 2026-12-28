@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * Excalidraw 引擎界面中文（excalidraw-editor-2 1.9 / D10）。
@@ -92,7 +93,7 @@ test("编辑态与只读预览界面中文，语言资源本地加载且无远�
   );
 
   // 进入编辑态：官方工具条出现中文 aria-label（「选择」）。
-  await page.getByTestId("excalidraw-edit-entry").click();
+  await clickMenuEdit(page);
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
   const selectTool = page.getByTestId("toolbar-selection");
   await expect(selectTool).toHaveCount(1);

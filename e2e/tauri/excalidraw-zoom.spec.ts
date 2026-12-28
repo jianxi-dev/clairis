@@ -1,4 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  clickMenuEdit,
+  expectMenuEditPresent,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 白板缩放：去自研缩放按钮 + ⌘+/⌘-/⌘0 生效（excalidraw-editor-3 1.10 / A-10.1、A-10.2）。
@@ -115,8 +119,8 @@ test("预览无自研缩放按钮、仍有编辑入口与官方缩放控件（A-
   await expect(page.getByTestId("viewer-zoom-in")).toHaveCount(0);
   await expect(page.getByTestId("viewer-zoom-value")).toHaveCount(0);
 
-  // 「编辑」入口保留。
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
+  // 官方菜单「编辑」项保留。
+  await expectMenuEditPresent(page);
 
   // 官方只读视图左下角缩放控件存在（宽窗格桌面布局）。
   await expect(page.locator(".excalidraw .zoom-actions")).toHaveCount(1);
@@ -174,7 +178,7 @@ test("编辑态 ⌘+/⌘- 生效，全局字号不变（A-10.2）", async ({ pag
   await openFile(page, "/Users/test/board.excalidraw");
   await waitPreviewReady(page);
 
-  await page.getByTestId("excalidraw-edit-entry").click();
+  await clickMenuEdit(page);
   await expect(
     page.locator('[data-testid="excalidraw-editor-host"][data-status="ready"]'),
   ).toHaveCount(1, { timeout: 20000 });

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * 素材库链路（excalidraw-editor-4 1.7 / A-7.1 A-7.2 A-7.3）。
@@ -86,9 +87,7 @@ async function openFile(page: Page, filePath: string) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
@@ -169,7 +168,7 @@ test("编辑态跨页签保持：切到素材库浏览器页签再切回仍是�
     if (board) store.switchTab(board.id);
   });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+  await expect(page.getByTestId("excalidraw-readonly-host")).toHaveCount(0);
   await expect(
     page.locator(".excalidraw canvas.interactive").first(),
   ).toBeVisible();

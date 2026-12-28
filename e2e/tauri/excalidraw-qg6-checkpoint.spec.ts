@@ -1,4 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  clickMenuEdit,
+  expectMenuEditPresent,
+  menuEditItem,
+  openExcalidrawMainMenu,
+} from "../helpers/excalidraw-menu-edit";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 
@@ -180,7 +186,7 @@ async function openFile(page: Page, filePath: string) {
     ).__biaoyue_openFile__?.(p, "", p.split("/").pop() ?? p);
   }, filePath);
   await page.waitForTimeout(400);
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
+  await expectMenuEditPresent(page);
 }
 
 async function setTheme(page: Page, value: string) {
@@ -196,9 +202,7 @@ async function setTheme(page: Page, value: string) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   await expect(
     page.locator(".excalidraw-editor-canvas .excalidraw canvas.interactive").first(),
   ).toBeVisible({ timeout: 20000 });
@@ -682,9 +686,9 @@ test("QG-6 集成 checkpoint：12 个用户可见能力面（#3259 / A-11.1）",
     }, disk);
     await openFile(page, "/Users/test/dazuka-first.excalidraw");
     await waitPreviewReady(page);
-    const entry = page.getByTestId("excalidraw-edit-entry");
+    const menu = await openExcalidrawMainMenu(page);
     const t0 = Date.now();
-    await entry.click();
+    await menuEditItem(menu).click();
     // 预加载已就绪时点击即 ready；否则先出现 loading 反馈再 ready。
     const sawLoading = await page
       .locator('[data-testid="excalidraw-editor-host"][data-status="loading"]')

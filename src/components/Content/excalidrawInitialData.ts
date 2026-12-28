@@ -311,6 +311,8 @@ export type ExcalidrawElementData = Record<string, unknown>;
 /** 官方引擎模块的最小面（只读视图与编辑态共用同一 chunk 加载器）。 */
 export interface ExcalidrawModule {
   Excalidraw: ComponentType<ComponentProps<typeof import("@excalidraw/excalidraw").Excalidraw>>;
+  /** 官方主菜单（只读视图自定义菜单项用；0.18.1 导出，type-only 引用不拉 chunk）。 */
+  MainMenu: typeof import("@excalidraw/excalidraw").MainMenu;
   serializeAsJSON: (
     elements: readonly ExcalidrawElementData[],
     appState: Record<string, unknown>,

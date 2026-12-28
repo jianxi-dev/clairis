@@ -1,4 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  clickMenuEdit,
+  expectMenuEditAbsent,
+  expectMenuEditPresent,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * 裸 `.md` 的 Obsidian Excalidraw 内容识别为白板（excalidraw-editor-2 1.3 / D4）。
@@ -138,9 +143,7 @@ async function seedDisk(page: Page, text: string) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 15000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
@@ -197,7 +200,7 @@ test("裸 .md 白板：识别 → 预览 → 编辑 → 保存往返，块外字
   });
   const viewer = page.getByTestId("excalidraw-viewer").last();
   await expect(viewer).not.toContainText("正文段落（块外，应逐字节保留）");
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
+  await expectMenuEditPresent(page);
 
   const canvas = await enterEdit(page);
   await expect(host(page)).toHaveAttribute("data-dirty", "false");
@@ -245,7 +248,7 @@ test("普通 .md：仍按 Markdown 预览，白板入口 = 0", async ({ page }) 
   const plain = "# 标题\n\n## Drawing\n\n普通正文，不是白板。\n";
   await openFileWithContent(page, "/Users/test/普通笔记.md", plain);
 
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+  await expect(page.getByTestId("main-menu-trigger")).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas")).toHaveCount(0);
   await expect(page.locator(".preview-content").first()).toContainText("普通正文");
 });
@@ -262,7 +265,7 @@ test("locked 裸 .md 白板：只读提示、无编辑入口", async ({ page }) 
   await expect(page.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
   });
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+  await expectMenuEditAbsent(page);
   await expect(page.getByTestId("excalidraw-readonly-reason")).toContainText(
     "锁定",
   );
@@ -282,7 +285,7 @@ test("缺块 / 损坏的裸 .md：可读错误态、无白屏", async ({ page })
   await expect(page.getByTestId("excalidraw-viewer").last()).toContainText(
     "Drawing",
   );
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+  await expect(page.getByTestId("main-menu-trigger")).toHaveCount(0);
 
   const corrupt =
     "---\nexcalidraw-plugin: parsed\n---\n\n## Drawing\n```compressed-json\n!!!不是-base64!!!\n```\n";
@@ -291,5 +294,5 @@ test("缺块 / 损坏的裸 .md：可读错误态、无白屏", async ({ page })
   await expect(page.getByTestId("excalidraw-viewer").last()).toContainText(
     "解码失败",
   );
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+  await expect(page.getByTestId("main-menu-trigger")).toHaveCount(0);
 });

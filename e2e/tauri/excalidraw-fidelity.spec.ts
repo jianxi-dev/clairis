@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * Excalidraw 数据保真与守卫（excalidraw-editor 1.3 / A-3.1）。
@@ -71,9 +72,7 @@ function host(page: Page) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   // 交互层是 interactive canvas；并断言其唯一，避免 keep-alive 累积的只读
   // 视图 canvas 被 .first() 误选（拖拽会画进只读视图）。
   const canvas = page.locator(".excalidraw canvas.interactive");
@@ -224,7 +223,7 @@ test("超限错误态可读、无白屏；5MB 白板可编辑保存（A-3.1）",
   const viewer = page.getByTestId("excalidraw-viewer");
   await expect(viewer).toHaveCount(1);
   await expect(viewer).toContainText("超过上限");
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+  await expect(page.getByTestId("main-menu-trigger")).toHaveCount(0);
   await expect(page.locator(".excalidraw canvas")).toHaveCount(0);
 
   // 5MB 白板：大负载放在顶层自定义字段（避免只读预览 / 编辑器文本换行卡死），

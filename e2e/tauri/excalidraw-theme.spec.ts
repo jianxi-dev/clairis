@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * 白板主题跟随（excalidraw-editor-3 1.1 / A-1.1..A-1.4）。
@@ -81,9 +82,7 @@ async function setTheme(page: Page, value: string) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   await expect(page.locator(".excalidraw canvas.interactive").first()).toBeVisible({
     timeout: 20000,
   });

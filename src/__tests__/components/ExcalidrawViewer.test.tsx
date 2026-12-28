@@ -156,16 +156,22 @@ describe("ExcalidrawViewer 官方只读预览", () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
-  it("有「编辑」入口（进入编辑链路保留）", async () => {
+  it("预览态无顶部独立编辑按钮（编辑入口已移入官方菜单）", async () => {
     invokeMock.mockResolvedValue(SCENE);
     const { container } = render(
       <ExcalidrawViewer filePath="/tmp/a.excalidraw" />,
     );
     await waitFor(() => {
       expect(
-        container.querySelector('[data-testid="excalidraw-edit-entry"]'),
+        container.querySelector('[data-testid="excalidraw-readonly-host"]'),
       ).not.toBeNull();
     });
+    expect(
+      container.querySelector(".excalidraw-edit-entry"),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-testid="excalidraw-edit-entry"]'),
+    ).toBeNull();
   });
 
   it("只读视图走 excalidraw-readonly 作用域（全幅样式挂载点）", async () => {

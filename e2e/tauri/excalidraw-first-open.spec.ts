@@ -1,4 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  clickMenuEdit,
+  expectMenuEditPresent,
+  menuEditItem,
+  openExcalidrawMainMenu,
+} from "../helpers/excalidraw-menu-edit";
 import { readFileSync } from "node:fs";
 
 /**
@@ -44,10 +50,10 @@ async function waitPreviewReady(page: Page) {
 
 /** 进入编辑并计时：返回点击到宿主 ready 的毫秒数。 */
 async function enterEditTimed(page: Page): Promise<number> {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
+  const menu = await openExcalidrawMainMenu(page);
+  await expect(menuEditItem(menu)).toHaveCount(1);
   const t0 = Date.now();
-  await entry.click();
+  await menuEditItem(menu).click();
   await expect(
     page.locator('[data-testid="excalidraw-editor-host"][data-status="ready"]'),
   ).toHaveCount(1, { timeout: 20000 });
@@ -145,10 +151,10 @@ test("首开真实 dazuka：点编辑有即时加载反馈 + 阈值内 ready + �
   await waitPreviewReady(page);
 
   // 点击后立即可见加载反馈（不卡死）：宿主先以 loading 态出现，再转 ready。
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
+  const menu = await openExcalidrawMainMenu(page);
+  await expect(menuEditItem(menu)).toHaveCount(1);
   const t0 = Date.now();
-  await entry.click();
+  await menuEditItem(menu).click();
   // 预加载已就绪时点击即 ready；否则先出现 loading 反馈再 ready。两者都接受，
   // 但 ready 必须在阈值内（不卡死、不需二次点击）。
   const sawLoading = await page
@@ -240,9 +246,7 @@ test("冷动态 import（预加载被延迟）：点击即见加载反馈，不�
   await openFile(page, "/Users/test/dazuka-cold.excalidraw");
   await waitPreviewReady(page);
 
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   // 点击后立即可见加载反馈（不等宿主 chunk）。
   await expect(page.getByTestId("excalidraw-edit-starting")).toHaveCount(1, {
     timeout: 2000,
@@ -272,12 +276,11 @@ test("动态加载失败给可读错误（A-7.1）", async ({ page }) => {
   await openFile(page, "/Users/test/dazuka-fail.excalidraw");
   await waitPreviewReady(page);
 
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await entry.click();
+  await clickMenuEdit(page);
   // 失败给出可读错误（不白屏、不静默、不卡死）。
   const err = page.getByTestId("excalidraw-edit-error");
   await expect(err).toHaveCount(1, { timeout: 10000 });
   await expect(err).not.toHaveText("");
-  // 仍可重试：错误出现后再点编辑不崩。
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
+  // 仍可重试：错误出现后菜单「编辑」项仍在，再点不崩。
+  await expectMenuEditPresent(page);
 });

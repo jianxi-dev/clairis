@@ -542,16 +542,7 @@ export default function ExcalidrawViewer({
             >
               正在加载编辑引擎…
             </span>
-          ) : (
-            <button
-              type="button"
-              className="excalidraw-edit-entry"
-              data-testid="excalidraw-edit-entry"
-              onClick={startEditing}
-            >
-              编辑
-            </button>
-          )}
+          ) : null}
           {editorError ? (
             <span
               data-testid="excalidraw-edit-error"
@@ -576,6 +567,11 @@ export default function ExcalidrawViewer({
               scene={scene}
               theme={resolvedTheme}
               className="excalidraw-readonly-fill"
+              menuEntry={
+                readonlyReason
+                  ? undefined
+                  : { label: "编辑", icon: "pencil", onSelect: startEditing }
+              }
               onApi={(api) => {
                 readonlyZoomRef.current = api;
               }}

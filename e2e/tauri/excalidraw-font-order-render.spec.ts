@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { clickMenuEdit } from "../helpers/excalidraw-menu-edit";
 
 /**
  * 字体选择器中文名优先排序 + 本地中文字体真实渲染 / 保存回显
@@ -150,9 +151,7 @@ function installProbe(page: Page) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   const canvas = page.locator(".excalidraw canvas.interactive");
   await expect(canvas.first()).toBeVisible({ timeout: 20000 });
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
@@ -344,7 +343,7 @@ test("字体选择器中文名优先；本地中文字体真实渲染并保存�
   );
   await page.getByTestId("excalidraw-exit-edit").click();
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
-  await page.getByTestId("excalidraw-edit-entry").click();
+  await clickMenuEdit(page);
   await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
   await page.waitForTimeout(800);
 

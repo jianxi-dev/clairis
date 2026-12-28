@@ -1,4 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  clickMenuEdit,
+  expectMenuEditPresent,
+} from "../helpers/excalidraw-menu-edit";
 
 /**
  * Excalidraw 手动保存闭环（excalidraw-editor 1.2 / A-2.1、A-2.2）。
@@ -65,9 +69,7 @@ function host(page: Page) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   // 交互层是 interactive canvas；并断言其唯一，避免 keep-alive 累积的只读
   // 视图 canvas 被 .first() 误选（拖拽会画进只读视图）。
   const canvas = page.locator(".excalidraw canvas.interactive");
@@ -173,7 +175,7 @@ test("⌘S 保存：元素 +1、调用数 1、跳过自动保存（A-2.1）", as
   await expect
     .poll(() => readCalls(page), { timeout: 3000 })
     .toBeGreaterThan(readsBefore);
-  await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(1);
+  await expectMenuEditPresent(page);
 });
 
 test("外部改写后保存：冲突提示、不覆盖、保留编辑态（A-2.2）", async ({

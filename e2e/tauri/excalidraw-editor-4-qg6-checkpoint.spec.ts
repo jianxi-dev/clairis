@@ -1,4 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  clickMenuEdit,
+  expectMenuEditPresent,
+} from "../helpers/excalidraw-menu-edit";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 
@@ -341,9 +345,7 @@ async function openFile(page: Page, filePath: string) {
     ).__biaoyue_openFile__?.(p, "", p.split("/").pop() ?? p);
   }, filePath);
   await page.waitForTimeout(400);
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await expect(entry).toBeVisible();
+  await expectMenuEditPresent(page);
 }
 
 async function closeAllTabs(page: Page) {
@@ -365,9 +367,7 @@ async function closeAllTabs(page: Page) {
 }
 
 async function enterEdit(page: Page) {
-  const entry = page.getByTestId("excalidraw-edit-entry");
-  await expect(entry).toHaveCount(1);
-  await entry.click();
+  await clickMenuEdit(page);
   await expect(
     page
       .locator(".excalidraw-editor-canvas .excalidraw canvas.interactive")
@@ -873,7 +873,7 @@ test("QG-6 集成 checkpoint：1.1–1.7 七项修正的 12 个用户可见能�
       if (board) store.switchTab(board.id);
     });
     await expect(page.getByTestId("excalidraw-editor-toolbar")).toHaveCount(1);
-    await expect(page.getByTestId("excalidraw-edit-entry")).toHaveCount(0);
+    await expect(page.getByTestId("excalidraw-readonly-host")).toHaveCount(0);
     const shotPath = await shot(page, "s10-cross-tab-keeps-edit");
     record({
       id: "S10",
