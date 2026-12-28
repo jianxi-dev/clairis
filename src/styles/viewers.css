@@ -1786,6 +1786,9 @@ html.warm .excalidraw {
   overflow: auto;
   padding: 0.25rem 0.35rem 0.25rem 0.15rem;
   scrollbar-width: thin;
+  /* 空白拖拽圈选不应触发浏览器原生文本选择（页码/页面文字被高亮）。 */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .pptx-thumbnail {
@@ -1810,8 +1813,8 @@ html.warm .excalidraw {
   background: var(--app-accent-soft);
 }
 
-/* 缩略图多选（pptx-pages-view 1.3）：选中态描边与 sorter 项一致（D4）。 */
-.pptx-thumbnail.is-selected {
+/* 缩略图多选（pptx-pages-view 1.3）：选中态描边只画在页面画布上，不框页码（#3365）。 */
+.pptx-thumbnail.is-selected .pptx-thumbnail-canvas {
   outline: 0.125rem solid var(--app-accent);
   outline-offset: 0.125rem;
 }
@@ -1931,7 +1934,8 @@ html.warm .excalidraw {
   font-weight: 650;
 }
 
-.pptx-sorter-item.is-selected {
+/* 选中态描边只画在页面画布上，不框顶部页码（#3365）。 */
+.pptx-sorter-item.is-selected .pptx-sorter-canvas {
   outline: 0.125rem solid var(--app-accent);
   outline-offset: 0.125rem;
 }
