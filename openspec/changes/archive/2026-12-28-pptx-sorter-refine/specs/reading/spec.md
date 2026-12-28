@@ -29,7 +29,7 @@ pptx 查看器 SHALL 提供工具条「幻灯片浏览」开关（按钮文案�
 - **WHEN** 用户单击第 2 页（选中 + 当前页），再无修饰键单击第 3 页
 - **THEN** 第 2 页选中时 SHALL 仅显示一条 accent 边框（outline 色 = `--app-accent`，且 border-color 不再叠加 accent）；第 3 页单击后 SHALL 成为唯一选中页（outline = accent）并切为当前页，第 2 页 outline SHALL NOT 为 accent（无残留）；当前页未选中时 SHALL 以页码高亮/底色标记且无 accent 边框
 
-#### Scenario: 多选四态与圈选
+#### Scenario: 多选四态与选中边框
 
 - **WHEN** 用户在页网格中单击第 2 页，再 Ctrl 点第 4 页，再 Shift 点第 6 页，再在空白处拖拽矩形覆盖第 3–5 页
 - **THEN** 选中数 SHALL 依次为 1 / 2 / 5（2–6 页）/ 3（3–5 页）；选中项边框线计算样式 SHALL 含 accent（outline 色 = `--app-accent`）；点击空白清除后选中数 SHALL = 0 且无 outline 残留
