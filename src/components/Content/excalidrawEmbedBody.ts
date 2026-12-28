@@ -3,8 +3,9 @@
  *
  * Markdown 内嵌白板有三个宿主：编辑态 CM6 widget（`fileEmbed.ts`）、预览态
  * （`PreviewView.tsx`）、容器显示态（`block-dom.ts`）。三者都要「读受控静态
- * 场景 → 挂官方只读视图 + 块内『编辑白板』入口」，且读失败出可读回退、不留
- * 空白白板块。把渲染与错误文案收在这里，避免三条链路各自漂移。
+ * 场景 → 挂官方只读视图」，编辑入口统一移入画布左上角官方主菜单第一项
+ * （1.3 / D3，带铅笔图标的「编辑」），读失败出可读回退、不留空白白板块。
+ * 把渲染与错误文案收在这里，避免三条链路各自漂移。
  */
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriEnv } from "../../utils/tauri";
@@ -12,6 +13,7 @@ import { isExcalidrawMarkdownContent } from "../../lib/excalidrawContent";
 import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
 import {
   mountExcalidrawReadonly,
+  type ExcalidrawReadonlyMenuEntry,
   type ExcalidrawReadonlyTheme,
 } from "./ExcalidrawReadonlyView";
 import {
@@ -23,7 +25,6 @@ import type { ExcalidrawScene } from "./excalidrawTypes";
 /** 内嵌白板宿主类名（编辑态 / 预览态 / 容器显示态共用同一套 CSS 词汇）。 */
 export const EXCALIDRAW_EMBED_CLASS = "cm-embed-excalidraw";
 export const EXCALIDRAW_EMBED_CANVAS_CLASS = "cm-embed-excalidraw-canvas";
-export const EXCALIDRAW_EMBED_EDIT_CLASS = "cm-embed-excalidraw-edit";
 /**
  * 预览态内部 canvas 的预览态类名（1.2 / A-2.1）。
  *
@@ -32,10 +33,9 @@ export const EXCALIDRAW_EMBED_EDIT_CLASS = "cm-embed-excalidraw-edit";
  */
 export const EXCALIDRAW_EMBED_PREVIEW_CANVAS_CLASS =
   "preview-embed-excalidraw-canvas";
-export const EXCALIDRAW_EMBED_EDIT_TESTID = "embed-excalidraw-edit";
 export const EXCALIDRAW_EMBED_TESTID = "embed-excalidraw";
 
-/** 「编辑白板」：打开该白板页签并进入编辑态（经 App 的打开链路）。 */
+/** 「编辑」：打开该白板页签并进入编辑态（经 App 的打开链路）。 */
 export function openExcalidrawForEdit(filePath: string): void {
   window.dispatchEvent(
     new CustomEvent("open-excalidraw-edit", {
@@ -57,8 +57,15 @@ function resolveTheme(): ExcalidrawReadonlyTheme {
 function mountEmbedReadonly(
   canvas: HTMLElement,
   scene: ExcalidrawScene,
+  menuEntry: ExcalidrawReadonlyMenuEntry,
 ): () => void {
-  let unmount = mountExcalidrawReadonly(canvas, scene, resolveTheme(), true);
+  let unmount = mountExcalidrawReadonly(
+    canvas,
+    scene,
+    resolveTheme(),
+    true,
+    menuEntry,
+  );
   let remounting = false;
   const unsubscribe = subscribeAppTheme(() => {
     if (remounting) return;
@@ -68,7 +75,13 @@ function mountEmbedReadonly(
       remounting = false;
       if (!canvas.isConnected) return;
       canvas.replaceChildren();
-      unmount = mountExcalidrawReadonly(canvas, scene, resolveTheme(), true);
+      unmount = mountExcalidrawReadonly(
+        canvas,
+        scene,
+        resolveTheme(),
+        true,
+        menuEntry,
+      );
     });
   });
   return () => {
@@ -156,18 +169,11 @@ export function renderExcalidrawEmbedBody(
           ? `${EXCALIDRAW_EMBED_CANVAS_CLASS} ${EXCALIDRAW_EMBED_PREVIEW_CANVAS_CLASS}`
           : EXCALIDRAW_EMBED_CANVAS_CLASS;
       host.appendChild(canvas);
-      const unmountTheme = mountEmbedReadonly(canvas, scene);
-      const entry = document.createElement("button");
-      entry.type = "button";
-      entry.className = EXCALIDRAW_EMBED_EDIT_CLASS;
-      entry.dataset.testid = EXCALIDRAW_EMBED_EDIT_TESTID;
-      entry.textContent = "编辑白板";
-      entry.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openExcalidrawForEdit(filePath);
+      const unmountTheme = mountEmbedReadonly(canvas, scene, {
+        label: "编辑",
+        icon: "pencil",
+        onSelect: () => openExcalidrawForEdit(filePath),
       });
-      host.appendChild(entry);
       body.replaceChild(host, loading);
       const observer = new MutationObserver(() => {
         if (!host.isConnected) {

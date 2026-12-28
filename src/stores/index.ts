@@ -534,7 +534,7 @@ interface AppStore {
     contentHeight: number,
   ) => void;
   setEmbedScrollPositions: (positions: Record<string, ScrollPosition>) => void;
-  /** 内嵌白板「编辑白板」请求：打开该路径页签并进入编辑态（excalidraw-editor 2.4）。 */
+  /** 内嵌白板「编辑」请求：打开该路径页签并进入编辑态（excalidraw-editor 2.4；1.3 入口移入官方菜单）。 */
   excalidrawEditRequest: string | null;
   requestExcalidrawEdit: (path: string) => void;
   consumeExcalidrawEditRequest: (path: string) => void;

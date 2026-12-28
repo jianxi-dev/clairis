@@ -1857,7 +1857,7 @@ html[data-pane-resizing] .cm-content * {
   text-align: center;
 }
 
-/* 内嵌官方只读白板（excalidraw-editor-2 1.1）：全幅 + 块内「编辑白板」入口。
+/* 内嵌官方只读白板（excalidraw-editor-2 1.1）：全幅；编辑入口在官方主菜单（1.3）。
  * 视觉数值取 design-system token，见 decisions.md 台账「Markdown 内嵌白板」。 */
 .cm-embed-excalidraw {
   display: flex;
@@ -1878,23 +1878,6 @@ html[data-pane-resizing] .cm-content * {
   inset: 0 !important;
   width: 100% !important;
   height: 100% !important;
-}
-
-.cm-embed-excalidraw-edit {
-  margin-top: var(--space-8);
-  height: var(--sf-ctrl-height);
-  padding: 0 var(--space-8);
-  border: 0.0625rem solid var(--app-border);
-  border-radius: var(--radius-8);
-  background: var(--app-surface);
-  color: var(--app-text-2);
-  font-size: var(--fs-12);
-  cursor: pointer;
-}
-
-.cm-embed-excalidraw-edit:hover {
-  background: var(--app-sunken);
-  color: var(--app-text);
 }
 
 /* 三态：
