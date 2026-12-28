@@ -274,6 +274,7 @@ const RUNTIME_INJECTED = [
  */
 const OPTIONAL_OVERRIDES = [
   "app-text-secondary",
+  "pptx-sorter-zoom",
   "art-border-radius",
   "art-theme",
   "art-tip-background",
