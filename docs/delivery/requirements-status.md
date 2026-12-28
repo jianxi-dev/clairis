@@ -2,7 +2,7 @@
 title: 需求实现状态总览
 type: delivery
 status: accepted
-last_updated: 2026-12-27
+last_updated: 2026-12-28
 source_of_truth: supporting
 ---
 
@@ -454,3 +454,4 @@ openspec status --change <name>   # 单个变更工件完成度
 - 插件统一调用契约（`plugin-invocation`，#3093）：10 张 change 票合并（PR #3106/#3107/#3114/#3124/#3128/#3129/#3130/#3131/#3139/#3143），+15 requirement（commands：CMD-1/CMD-2 MODIFIED + ADDED「⌘P 全局命令面板」；extensions：EXT-V2-1/2/3 与 CP-4 MODIFIED（schema v4 开放 commands/skills、slash/selection 贡献与 scope）+ ADDED「插件命令与技能调用契约」；navigation：B-3 统一文件面板升级为命令面板 / 扩展管理补贡献清单与试用与入口摘要 / 快捷键家族补插件键位规则；ai-entry：边栏会话模型 MODIFIED（`/` 技能目录）+ ADDED「插件技能调用」；application-shell：G-13 与圆角语法 MODIFIED），统一 InvocationRegistry（内置 102 命令 + 插件命令聚合、冲突裁决、卸载即撤销）与共享确认卡；已归档 `openspec/changes/archive/2026-12-22-plugin-invocation`
 - Excalidraw 真机复测修正（`excalidraw-editor-4`，#3289）：8/8 票交付（1.1–1.7 修正 + 2.1 全量汇验；合并票 #3317/#3319/#3321/#3327/#3328，2.1 文档票 #3330 待合并），主规格 reading 同步 4 条 requirement（excalidraw 导出：预览态菜单隐藏「保存到...」；excalidraw 编辑菜单与素材库：addLibrary 深链拦截导入 + 「...」菜单本地文件选择导入 + 编辑会话跨页签保持；excalidraw 字体与本地字体：中文名优先排序 + 本地中文字体真实渲染回显 + 手绘字体离线打包生效 + 独立「小赖字体」项移除 + 字体分类按钮中文提示；excalidraw 编辑会话与保存：保存按钮保持原宽不抖动 + 椭圆/菱形双击文字垂直居中）；真机待确认项见 `docs/delivery/excalidraw-editor-4-real-device-checklist.md`；已归档 `openspec/changes/archive/2026-12-27-excalidraw-editor-4`
 - PPTX 只读查看器页面浏览体验增强（`pptx-pages-view`，#3302）：5/5 票交付（1.1–1.4 修正 + 2.1 汇验；合并票 #3304/#3305/#3306/#3307/#3308，2.1 文档票 #3338），主规格 reading 同步 3 条新增 requirement（pptx 查看器页面宽度自适应：去 1200px 列宽上限 + 960px 基准 + 窄窗格自动等比缩放；pptx 幻灯片浏览视图与多选：页网格 + p14:sectionLst 分区标题 + 单击/Ctrl/Shift/圈选 + 选中边框 + 双击返回 + 缩略图栏共享选中集；pptx 多选复制页内容：⌘C/复制按钮按页序复制所选页全部可读文本 + 未选不劫持 + 空文本提示）；#5 发送到 AI 窗口按用户「后续考虑」暂缓；真机待确认项见 `docs/delivery/pptx-pages-view-real-device-checklist.md`；已归档 `openspec/changes/archive/2026-12-28-pptx-pages-view`
+- 内嵌白板真机修正（`excalidraw-editor-5`，#3303）：5/5 票（1.1–1.4 + 2.1），主规格 reading 同步（Markdown 内嵌白板 requirement 更新：编辑态 fit-to-width 居中 + resize 重适配 + 手动缩放不强制 / 预览态正常显示图形 / 编辑白板打开适配居中 / 主题跟随亮暗暖实时刷新）；1.1 #3312（PR #3332）/ 1.2 #3313（PR #3334）/ 1.3 #3314（PR #3335）/ 1.4 #3315（PR #3347）已合并，2.1 全量汇验 + 真机清单 + QG-6 checkpoint（PR #3348 已合并）；真机 WKWebView 下内嵌白板 fit / 高度链路 / 主题实时刷新需真机确认；已归档 `openspec/changes/archive/2026-12-28-excalidraw-editor-5`
