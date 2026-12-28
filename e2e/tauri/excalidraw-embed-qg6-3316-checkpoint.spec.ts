@@ -21,7 +21,7 @@ import { execFileSync } from "node:child_process";
  * - S4 预览内嵌显示图形（1.2）
  * - S5 预览内嵌宽幅非窄条（1.2）
  * - S6 预览内嵌 fit 居中（1.2）
- * - S7 「编辑白板」打开居中（1.3）
+ * - S7 内嵌官方菜单「编辑」打开居中（1.3）
  * - S8 直接打开编辑同口径基线（1.3）
  * - S9 亮色主题内嵌正确（1.4）
  * - S10 暖色跟随（官方 light + 暖背景）（1.4）
@@ -654,11 +654,11 @@ test("QG-6 集成 checkpoint：1.1–1.4 四项修正的 12 个用户可见能�
     });
   }
 
-  // ---- S7：「编辑白板」打开居中（1.3）----
+  // ---- S7：内嵌官方菜单第一项「编辑」打开居中（1.3）----
   {
     const host = page.locator(".preview-embed-excalidraw");
     await expect(host).toHaveCount(1);
-    await host.getByTestId("embed-excalidraw-edit").click();
+    await clickMenuEdit(page, host);
     await waitForEditorReady(page);
     const embedState = await readEditorAppState(page);
     expect(embedState).not.toBeNull();
@@ -675,9 +675,9 @@ test("QG-6 集成 checkpoint：1.1–1.4 四项修正的 12 个用户可见能�
     expect(ok).toBe(true);
     record({
       id: "S7",
-      capability: "「编辑白板」打开居中（1.3）",
+      capability: "内嵌官方菜单「编辑」打开居中（1.3）",
       status: "pass",
-      detail: `预览点「编辑白板」进入编辑：内容中心偏移 dx=${(m.contentCx - m.canvasCx).toFixed(1)}px dy=${(m.contentCy - m.canvasCy).toFixed(1)}px（≤5%），全部图形在可视区`,
+      detail: `预览内嵌菜单第一项「编辑」进入编辑：内容中心偏移 dx=${(m.contentCx - m.canvasCx).toFixed(1)}px dy=${(m.contentCy - m.canvasCy).toFixed(1)}px（≤5%），全部图形在可视区`,
       screenshot: shotPath,
     });
   }

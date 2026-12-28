@@ -6,10 +6,11 @@ import {
 import { readFileSync } from "node:fs";
 
 /**
- * 「编辑白板」打开后内容默认适配居中（excalidraw-editor-5 1.3 / A-3.1）。
+ * 内嵌官方菜单第一项「编辑」打开后内容默认适配居中（excalidraw-editor-5 1.3 / A-3.1；
+ * 1.3 入口移入官方菜单）。
  *
  * 断言（功能语言）：
- * - 预览态内嵌白板点「编辑白板」打开目标文件进入编辑后，内容适配居中：
+ * - 预览态内嵌白板点内嵌官方菜单第一项「编辑」打开目标文件进入编辑后，内容适配居中：
  *   元素包围盒中心 ≈ 画布中心（偏移 ≤ 画布 5%），全部图形落在画布可视区内
  *   （不停在左上角小图）；
  * - 与直接打开该文件进入编辑的构图一致（同 zoom / 同内容中心）；
@@ -156,7 +157,7 @@ async function waitForEditorReady(page: Page) {
   await page.waitForTimeout(700);
 }
 
-test("预览态点「编辑白板」打开后内容适配居中，与直接进入编辑一致（A-3.1）", async ({
+test("预览态点内嵌官方菜单「编辑」打开后内容适配居中，与直接进入编辑一致（A-3.1）", async ({
   page,
 }) => {
   const consoleErrors: string[] = [];
@@ -174,14 +175,14 @@ test("预览态点「编辑白板」打开后内容适配居中，与直接进�
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
   await seedBoard(page, disk);
 
-  // 预览态内嵌白板 → 点「编辑白板」。
+  // 预览态内嵌白板 → 官方菜单第一项「编辑」。
   await openDoc(page, "preview");
   const host = page.locator(".preview-embed-excalidraw");
   await expect(host).toHaveCount(1);
   await expect(
     host.locator("canvas.excalidraw__canvas.interactive").first(),
   ).toBeVisible({ timeout: 15000 });
-  await host.getByTestId("embed-excalidraw-edit").click();
+  await clickMenuEdit(page, host);
   await waitForEditorReady(page);
 
   const embedState = await readEditorAppState(page);

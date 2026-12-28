@@ -716,7 +716,7 @@ function App() {
 
   // 隐藏态悬停浮层（rail-hover-overlay / 1.1）：浮层内打开文件经 window 事件
   // 进入 App 的 handleOpenPath（PaneTreeView 不持有 App 回调，同上「演示」）。
-  // 内嵌白板的「编辑白板」（excalidraw-editor 2.4）走同一入口，附带 edit 标记：
+  // 内嵌白板的「编辑」（excalidraw-editor 2.4；1.3 入口移入官方菜单）走同一入口，附带 edit 标记：
   // 打开页签后请求进入编辑态（由 ExcalidrawViewer 挂载时消费）。
   useEffect(() => {
     const onOpen = (e: Event) => {

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
   clickEditorMenuItem,
+  clickMenuEdit,
   expectMenuEditPresent,
 } from "../helpers/excalidraw-menu-edit";
 
@@ -9,7 +10,7 @@ import {
  *
  * 断言（功能语言）：
  * - `![白板](demo.excalidraw)` 的 md 打开：内嵌官方只读画布出现；
- * - 点「编辑白板」：编辑器画布出现；退出编辑后内嵌块无残留；
+ * - 内嵌官方菜单第一项「编辑」：编辑器画布出现；退出编辑后内嵌块无残留；
  * - `![白板](demo.excalidraw.md)` 同样内嵌渲染；
  * - 相对引用（含空格 / 中文 / 子目录）在编辑态与预览态都解析到文档目录并显示；
  * - 裸 `.md` 的 Obsidian 白板引用：按内容嗅探显示白板；普通 `.md` 仍内嵌文档；
@@ -183,8 +184,8 @@ test("内嵌 .excalidraw：官方只读白板出现、编辑入口打开页签�
   await expect(
     widget.locator(".excalidraw canvas").first(),
   ).toBeVisible({ timeout: 15000 });
-  // 点「编辑白板」→ 打开白板页签并进入编辑态（chunk 此时才加载）。
-  await widget.getByTestId("embed-excalidraw-edit").click();
+  // 内嵌官方菜单第一项「编辑」→ 打开白板页签并进入编辑态（chunk 此时才加载）。
+  await clickMenuEdit(page, widget);
   const host = page.getByTestId("excalidraw-editor-host");
   await expect(host.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
@@ -205,11 +206,11 @@ test("内嵌 .excalidraw：官方只读白板出现、编辑入口打开页签�
     page.locator('.cm-embed-widget[data-embed-kind="excalidraw"] .excalidraw-editor-host'),
   ).toHaveCount(0);
 
-  // 再点「编辑白板」（页签已存在）：仍进入编辑态，不重复加载 chunk 之外无残留。
-  await page
-    .locator('.cm-embed-widget[data-embed-kind="excalidraw"]')
-    .getByTestId("embed-excalidraw-edit")
-    .click();
+  // 再点内嵌菜单「编辑」（页签已存在）：仍进入编辑态，不重复加载 chunk 之外无残留。
+  await clickMenuEdit(
+    page,
+    page.locator('.cm-embed-widget[data-embed-kind="excalidraw"]'),
+  );
   await expect(host.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
   });
@@ -250,9 +251,9 @@ test("引用不存在的白板：可读回退、无空白白板块", async ({ pa
   await expect(widget).toHaveCount(1);
   await expect(widget.locator(".cm-embed-fallback")).toHaveCount(1);
   await expect(widget.locator(".cm-embed-fallback")).not.toHaveText("");
-  // 无空白白板块：没有只读画布，也没有「编辑白板」入口。
+  // 无空白白板块：没有只读画布，也没有内嵌官方菜单「编辑」入口。
   await expect(widget.locator(".excalidraw canvas")).toHaveCount(0);
-  await expect(widget.getByTestId("embed-excalidraw-edit")).toHaveCount(0);
+  await expect(widget.getByTestId("main-menu-trigger")).toHaveCount(0);
 });
 
 test("相对引用（含空格 / 中文 / 子目录）：编辑态与预览态都解析到文档目录", async ({
@@ -286,7 +287,7 @@ test("相对引用（含空格 / 中文 / 子目录）：编辑态与预览态�
   const previewHost = page.locator(".preview-embed-excalidraw");
   await expect(previewHost).toHaveCount(1);
   await expect(previewHost.locator(".excalidraw canvas").first()).toBeAttached();
-  await expect(previewHost.getByTestId("embed-excalidraw-edit")).toHaveCount(1);
+  await expect(previewHost.getByTestId("main-menu-trigger")).toHaveCount(1);
 });
 
 test("裸 .md 白板引用：按内容嗅探显示白板；普通 .md 仍内嵌文档", async ({
@@ -315,7 +316,7 @@ test("裸 .md 白板引用：按内容嗅探显示白板；普通 .md 仍内嵌�
   const widget = page.locator('.cm-embed-widget[data-embed-kind="md"]');
   await expect(widget).toHaveCount(1);
   await expect(widget.locator(".excalidraw canvas").first()).toBeAttached();
-  await expect(widget.getByTestId("embed-excalidraw-edit")).toHaveCount(1);
+  await expect(widget.getByTestId("main-menu-trigger")).toHaveCount(1);
 
   // 预览态：裸 .md 白板 → 内嵌官方只读画布（画布已挂载；官方引擎按容器
   // 尺寸计算画布高度，headless 下可能为 0，故断言画布存在 + 编辑入口）。
@@ -323,7 +324,7 @@ test("裸 .md 白板引用：按内容嗅探显示白板；普通 .md 仍内嵌�
   const previewHost = page.locator(".preview-embed-excalidraw");
   await expect(previewHost).toHaveCount(1);
   await expect(previewHost.locator(".excalidraw canvas").first()).toBeAttached();
-  await expect(previewHost.getByTestId("embed-excalidraw-edit")).toHaveCount(1);
+  await expect(previewHost.getByTestId("main-menu-trigger")).toHaveCount(1);
 
   // 普通 .md：仍内嵌 Markdown 文档（标题可见），不出白板。
   await openDoc(page, "![笔记](note.md)\n", "edit");
@@ -382,9 +383,9 @@ test("引用未登记的路径：可读回退（不回落默认场景）", async
   const fallback = widget.locator(".cm-embed-fallback");
   await expect(fallback).toHaveCount(1);
   await expect(fallback).toContainText("无法读取");
-  // 不回落默认场景：无画布、无编辑入口。
+  // 不回落默认场景：无画布、无内嵌官方菜单「编辑」入口。
   await expect(widget.locator(".excalidraw canvas")).toHaveCount(0);
-  await expect(widget.getByTestId("embed-excalidraw-edit")).toHaveCount(0);
+  await expect(widget.getByTestId("main-menu-trigger")).toHaveCount(0);
 });
 
 test("行内代码里的白板语法：渲染为代码文本，不解析内嵌（#3255 / A-5.1）", async ({
@@ -426,7 +427,7 @@ test("独占段白板引用：无显式宽度默认全宽 + 编辑入口 + 相�
   await expect(widget.locator(".excalidraw canvas").first()).toBeVisible({
     timeout: 15000,
   });
-  await expect(widget.getByTestId("embed-excalidraw-edit")).toHaveCount(1);
+  await expect(widget.getByTestId("main-menu-trigger")).toHaveCount(1);
 
   // 全宽：widget 与 frame 宽度 ≈ 正文纸宽（>50%，且不为窄条）。
   const widths = await page.evaluate(() => {

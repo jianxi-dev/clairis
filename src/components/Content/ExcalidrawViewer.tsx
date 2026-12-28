@@ -365,7 +365,7 @@ export default function ExcalidrawViewer({
     }
   }, [filePath, sessionKey]);
 
-  // 内嵌白板的「编辑白板」请求（excalidraw-editor 2.4）：打开本路径页签后自动
+  // 内嵌白板的「编辑」请求（excalidraw-editor 2.4；1.3 入口移入官方菜单）：打开本路径页签后自动
   // 进入编辑态。订阅 store 瞬态（页签已挂载时也能收到），消费后即清，避免切回
   // 页签重复触发。
   const editRequest = useStore((s) => s.excalidrawEditRequest);

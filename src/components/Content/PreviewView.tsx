@@ -637,8 +637,8 @@ function isBareMarkdownPath(path: string): boolean {
 
 /**
  * 预览态内嵌白板（excalidraw-editor-2 1.1；1.7 收口到共享渲染）：读受控静态
- * 场景 → 挂官方只读视图（与页签预览、编辑态内嵌同一组件）+ 块内「编辑白板」
- * 入口。读不到出可读回退，不留空白白板块。
+ * 场景 → 挂官方只读视图（与页签预览、编辑态内嵌同一组件）；编辑入口在官方
+ * 主菜单第一项（1.3 / D3）。读不到出可读回退，不留空白白板块。
  */
 async function hydratePreviewExcalidrawEmbeds(
   root: HTMLElement,
