@@ -1,0 +1,91 @@
+{
+  "change": "pptx-sorter-refine",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "浏览态缩放（备选 A：独立记忆）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "浏览态缩放生效",
+          "kind": "exact",
+          "assert": "浏览态点击工具条 + 一次：页网格网格项列宽 ≈ 11.25rem × zoom（计算样式 grid-template-columns 解析值含放大倍数），缩略图随比例缩放，页码字号不变；放大后网格按窗格宽自动换行",
+          "source": "输入对账 #1;decision D1"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "独立记忆与 ⌘0 复位",
+          "kind": "state-machine",
+          "assert": "浏览态 zoom 调至 1.5 → 切阅读态（阅读 zoom 不变）→ 回浏览态（zoom 仍 1.5）；⌘0 在当前视图复位 100%（浏览态列宽 = 基准，阅读态画布 = 960px）",
+          "source": "输入对账 #1;decision D1"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "Esc 退出与文案互换",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "Esc 退出 + 文案互换",
+          "kind": "state-machine",
+          "assert": "浏览态：按钮文案 = 「阅读视图」；按 Escape → 页网格节点数 = 0、选中数保留、按钮文案 = 「幻灯片浏览」；演示全屏打开时 Escape 退出演示（浏览态 Esc 不抢）",
+          "source": "输入对账 #2;decision D2"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "分组标题",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "分组标题小一档",
+          "kind": "exact",
+          "assert": "分组标题计算样式 font-size = 11px（引用 `ledger:pptx 幻灯片浏览分组标题字号与整组选择`）",
+          "source": "输入对账 #3;decision D3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "点击分组选整组",
+          "kind": "state-machine",
+          "assert": "点击分组标题：该组全部页 selected（计数 = 该组页数 + 其他已选数，如组 3 页 + 已选 1 页 → 计数 4），重复点击不取消（计数不变），修饰键忽略；无分区平铺态无分组标题",
+          "source": "输入对账 #4;decision D3"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "单边框与单击替换（缺陷）",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "单边框语义",
+          "kind": "state-machine",
+          "assert": "单击第 2 页：第 2 页 outline = `--app-accent` 且 border-color ≠ accent（无第二条边框）；当前页未选中时无 outline、页码高亮/底色标记；缩略图栏同规则",
+          "source": "输入对账 #5;decision D4"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "单击替换无残留",
+          "kind": "state-machine",
+          "assert": "第 2 页选中后无修饰键单击第 3 页：第 3 页 outline = accent、为当前页；第 2 页 outline ≠ accent（无残留）；点空白清除后全部页 outline ≠ accent",
+          "source": "输入对账 #6;decision D4"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "汇验与真机清单",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "全量汇验与真机清单",
+          "kind": "exact",
+          "assert": "e2e 全绿（新增用例 ≥ 6 条）；QG-5 独立探针通过；真机清单 `.artifacts/pptx-sorter-refine/real-device-checklist.md` 存在、非空且含「需真机确认」",
+          "source": "输入对账 #1–#6;decision D1–D4"
+        }
+      ]
+    }
+  ]
+}
