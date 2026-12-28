@@ -1504,6 +1504,107 @@ test.describe("pptx 复制选中页内容（pptx-pages-view 1.4）", () => {
     expect(zoomed.indexFontSize).toBe(base.indexFontSize);
   });
 
+  test("浏览态页网格不横向溢出窗格：100% / 83% / 121% 均按容器宽向下取整", async ({
+    page,
+  }) => {
+    // #3363：1280×900 下旧实现（width: max-content）让 auto-fill 取 ceil 列数，
+    // 网格比窗格宽，最右列被裁。回归断言三档缩放下都不溢出。
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await bootSorter(page);
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter-item")).toHaveCount(6);
+
+    fs.mkdirSync(".artifacts/3363", { recursive: true });
+    const measure = () =>
+      page.evaluate(() => {
+        const sorter = document.querySelector(
+          '[data-testid="pptx-sorter"]',
+        ) as HTMLElement;
+        const grid = document.querySelector(".pptx-sorter-grid") as HTMLElement;
+        const items = Array.from(
+          document.querySelectorAll(
+            '[data-testid="pptx-sorter-item"]',
+          ) as NodeListOf<HTMLElement>,
+        );
+        const sorterRect = sorter.getBoundingClientRect();
+        const gridRect = grid.getBoundingClientRect();
+        const cols = getComputedStyle(grid).gridTemplateColumns.split(" ");
+        return {
+          clientWidth: sorter.clientWidth,
+          scrollWidth: sorter.scrollWidth,
+          sorterRight: sorterRect.right,
+          gridRight: gridRect.right,
+          gridWidth: gridRect.width,
+          columnWidth: parseFloat(cols[0]),
+          columnCount: cols.length,
+          maxItemRight: Math.max(
+            ...items.map((el) => el.getBoundingClientRect().right),
+          ),
+          zoomVar: Number(
+            (
+              document.querySelector(
+                '[data-testid="pptx-sorter"]',
+              ) as HTMLElement
+            ).style.getPropertyValue("--pptx-sorter-zoom"),
+          ),
+        };
+      });
+
+    const assertFits = (
+      label: string,
+      m: Awaited<ReturnType<typeof measure>>,
+    ) => {
+      // 网格不宽于窗格内容盒（无横向溢出）。
+      expect(
+        m.scrollWidth,
+        `${label}: scrollWidth ${m.scrollWidth} > clientWidth ${m.clientWidth}`,
+      ).toBeLessThanOrEqual(m.clientWidth);
+      // 最右一列的右缘不越过窗格右缘（容差 1px 抗亚像素舍入）。
+      expect(
+        m.maxItemRight,
+        `${label}: 最右列右缘 ${m.maxItemRight} 越过窗格右缘 ${m.sorterRight}`,
+      ).toBeLessThanOrEqual(m.sorterRight + 1);
+      expect(
+        m.gridRight,
+        `${label}: 网格右缘 ${m.gridRight} 越过窗格右缘 ${m.sorterRight}`,
+      ).toBeLessThanOrEqual(m.sorterRight + 1);
+    };
+
+    // 100%：列宽 = 11.25rem × 16 = 180px。
+    const at100 = await measure();
+    await page.screenshot({ path: ".artifacts/3363/fit-100.png" });
+    console.log("PROBE_3363 fit-100 " + JSON.stringify(at100));
+    expect(at100.columnWidth).toBeCloseTo(180, 1);
+    assertFits("100%", at100);
+
+    // 连点 − 两次到 83%（1 / 1.1²）：列数应按容器宽向下取整，不溢出。
+    await page.getByTestId("viewer-zoom-out").click();
+    await page.getByTestId("viewer-zoom-out").click();
+    await expect(page.getByTestId("viewer-zoom-value")).toHaveText("83%");
+    await page.waitForTimeout(150);
+    const at83 = await measure();
+    await page.screenshot({ path: ".artifacts/3363/fit-83.png" });
+    console.log("PROBE_3363 fit-83 " + JSON.stringify(at83));
+    expect(at83.zoomVar).toBeCloseTo(1 / 1.21, 6);
+    expect(at83.columnWidth).toBeCloseTo(at100.columnWidth / 1.21, 1);
+    assertFits("83%", at83);
+
+    // 连点 + 两次回到 121%：列宽等比放大，仍不溢出。
+    await page.getByTestId("viewer-zoom-in").click();
+    await page.getByTestId("viewer-zoom-in").click();
+    await page.getByTestId("viewer-zoom-in").click();
+    await page.getByTestId("viewer-zoom-in").click();
+    await expect(page.getByTestId("viewer-zoom-value")).toHaveText("121%");
+    await page.waitForTimeout(150);
+    const at121 = await measure();
+    await page.screenshot({ path: ".artifacts/3363/fit-121.png" });
+    console.log("PROBE_3363 fit-121 " + JSON.stringify(at121));
+    expect(at121.zoomVar).toBeCloseTo(1.21, 6);
+    expect(at121.columnWidth).toBeCloseTo(at100.columnWidth * 1.21, 1);
+    assertFits("121%", at121);
+  });
+
   test("浏览态 ⌘0 复位列宽到基准 11.25rem", async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await bootSorter(page);
