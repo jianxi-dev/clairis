@@ -1017,8 +1017,19 @@ function App() {
 
       // ? 键：注册表 chord 是 `?`，但 Shift+/ 的事件 chord 是 `⇧/`；
       // 与非 meta/alt 的问号键语义一致，单独识别（既有行为）。
+      // excalidraw 编辑态例外（1.4 / D4）：官方引擎自己处理 ? 打开帮助弹窗
+      // （toggleShortcuts），这里拦截会抢成应用快捷键总览、画布快捷键失效。
       const questionKey = e.key === "?" || (e.key === "/" && e.shiftKey);
-      if (questionKey && !meta && !e.altKey && !isEditableTarget(e.target)) {
+      const inExcalidrawEditor =
+        e.target instanceof Element &&
+        e.target.closest('[data-testid="excalidraw-editor-host"]');
+      if (
+        questionKey &&
+        !meta &&
+        !e.altKey &&
+        !isEditableTarget(e.target) &&
+        !inExcalidrawEditor
+      ) {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
         return;

@@ -1341,6 +1341,18 @@
   font-size: var(--fs-12);
 }
 
+/* 隐藏右下角官方帮助按钮（excalidraw-editor-6 1.4 / D4）：官方 HelpButton
+ * （button.help-icon，由 Footer 渲染在 .layer-ui__wrapper__footer-right）在
+ * 页签预览 / 编辑态 / MD 编辑态内嵌 / 预览态内嵌四类视图都不再显示。作用域
+ * 限定官方 .excalidraw 根内，不误伤其他视图；display:none 不占位、无残留
+ * 空白、不改画布布局。官方 CSS 由 loadExcalidraw() 动态注入（排在本文件之后），
+ * 同优先级会被官方 display:flex 覆盖，故用 .excalidraw.excalidraw 提高特异性
+ * （0,2,1 > 0,2,0）。官方菜单「帮助」项（MainMenu.DefaultItems.Help）与
+ * 快捷键 ? 仍开帮助弹窗，机制不删。 */
+.excalidraw.excalidraw .help-icon {
+  display: none;
+}
+
 /* 暖色主题官方 UI 覆盖（excalidraw-editor-3 1.1 / D1）：官方 .excalidraw 的
  * 岛屿 / 按钮 / 图标填充等 CSS 变量只由 light / dark 驱动，暖色（html.warm，
  * 官方 theme 仍映射 light）会落回纯白。这里把同一批变量指向应用暖色 token，
