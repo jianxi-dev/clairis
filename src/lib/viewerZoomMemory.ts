@@ -7,6 +7,7 @@
  */
 const viewerZoomMemory = new Map<string, number>();
 const drawioScaleMemory = new Map<string, number>();
+const sorterZoomMemory = new Map<string, number>();
 
 export function getViewerZoomMemory(key?: string | null): number | undefined {
   if (!key) return undefined;
@@ -34,9 +35,24 @@ export function setDrawioScaleMemory(
   drawioScaleMemory.set(key, scale);
 }
 
+// 与阅读态 viewerZoomMemory 各自独立，互不覆写。
+export function getViewerSorterZoomMemory(key?: string | null): number | undefined {
+  if (!key) return undefined;
+  return sorterZoomMemory.get(key);
+}
+
+export function setViewerSorterZoomMemory(
+  key: string | null | undefined,
+  zoom: number,
+): void {
+  if (!key || !Number.isFinite(zoom)) return;
+  sorterZoomMemory.set(key, zoom);
+}
+
 /** 页签关闭时清理，重新打开同一文件不继承旧缩放。 */
 export function clearViewerSessionMemory(key?: string | null): void {
   if (!key) return;
   viewerZoomMemory.delete(key);
+  sorterZoomMemory.delete(key);
   drawioScaleMemory.delete(key);
 }

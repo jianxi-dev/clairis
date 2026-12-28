@@ -13,7 +13,16 @@ import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import { useStore } from "../../stores";
 import { createWindowFullscreenGuard } from "../../lib/fullscreenReconcile";
-import { ViewerZoomBar, useViewerZoom } from "./ViewerZoom";
+import {
+  ViewerZoomBar,
+  clampViewerZoom,
+  useViewerZoom,
+  VIEWER_ZOOM_STEP,
+} from "./ViewerZoom";
+import {
+  getViewerSorterZoomMemory,
+  setViewerSorterZoomMemory,
+} from "../../lib/viewerZoomMemory";
 import {
   buildPptxRenderTree,
   type PptxRenderLine,
@@ -2633,8 +2642,117 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
     typeof createWindowFullscreenGuard
   > | null>(null);
   const enteredFullscreenRef = useRef(false);
-  const { zoom, zoomIn, zoomOut, reset, attachContainer } =
-    useViewerZoom(sessionKey);
+  const {
+    zoom: readingZoom,
+    zoomIn: readingZoomIn,
+    zoomOut: readingZoomOut,
+    reset: readingReset,
+    attachContainer,
+  } = useViewerZoom(sessionKey);
+
+  const [sorterZoom, setSorterZoomState] = useState(() =>
+    clampViewerZoom(getViewerSorterZoomMemory(sessionKey) ?? 1),
+  );
+  const sorterZoomRef = useRef(sorterZoom);
+  const gestureBaseRef = useRef(1);
+  const sorterKeyRef = useRef(sessionKey);
+
+  useEffect(() => {
+    sorterZoomRef.current = sorterZoom;
+  }, [sorterZoom]);
+
+  useEffect(() => {
+    if (sorterKeyRef.current === sessionKey) return;
+    sorterKeyRef.current = sessionKey;
+    const next = clampViewerZoom(
+      getViewerSorterZoomMemory(sessionKey) ?? 1,
+    );
+    sorterZoomRef.current = next;
+    setSorterZoomState(next);
+  }, [sessionKey]);
+
+  const setSorterZoom = useCallback(
+    (updater: number | ((prev: number) => number)) => {
+      const prev = sorterZoomRef.current;
+      const next = clampViewerZoom(
+        typeof updater === "function" ? updater(prev) : updater,
+      );
+      sorterZoomRef.current = next;
+      setSorterZoomState(next);
+      setViewerSorterZoomMemory(sessionKey, next);
+    },
+    [sessionKey],
+  );
+
+  const sorterZoomIn = useCallback(
+    () => setSorterZoom((prev) => prev * VIEWER_ZOOM_STEP),
+    [setSorterZoom],
+  );
+  const sorterZoomOut = useCallback(
+    () => setSorterZoom((prev) => prev / VIEWER_ZOOM_STEP),
+    [setSorterZoom],
+  );
+  const sorterZoomReset = useCallback(() => setSorterZoom(1), [setSorterZoom]);
+
+  const zoom = sorter ? sorterZoom : readingZoom;
+  const zoomIn = sorter ? sorterZoomIn : readingZoomIn;
+  const zoomOut = sorter ? sorterZoomOut : readingZoomOut;
+  const resetZoom = sorter ? sorterZoomReset : readingReset;
+
+  useEffect(() => {
+    if (!sorter) return;
+    const onScale = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail as
+        | number
+        | { delta?: number; paneId?: string };
+      const delta = typeof detail === "number" ? detail : detail?.delta;
+      const paneId = typeof detail === "number" ? undefined : detail?.paneId;
+      if (paneId !== undefined) {
+        const paneEl = sorterRef.current?.closest("[data-pane-id]");
+        if (!paneEl || paneEl.getAttribute("data-pane-id") !== paneId) return;
+      }
+      if (delta === undefined || !Number.isFinite(delta)) return;
+      setSorterZoom((prev) =>
+        delta === 0
+          ? 1
+          : prev * (delta > 0 ? VIEWER_ZOOM_STEP : 1 / VIEWER_ZOOM_STEP),
+      );
+    };
+    window.addEventListener("preview-scale", onScale);
+    return () => window.removeEventListener("preview-scale", onScale);
+  }, [sorter, setSorterZoom]);
+
+  const attachSorterContainer = useCallback(
+    (node: HTMLElement | null) => {
+      sorterRef.current = node as HTMLDivElement | null;
+      if (!node) return () => {};
+      const onWheel = (event: WheelEvent) => {
+        if (!event.ctrlKey && !event.metaKey) return;
+        event.preventDefault();
+        setSorterZoom((prev) =>
+          prev * (event.deltaY < 0 ? VIEWER_ZOOM_STEP : 1 / VIEWER_ZOOM_STEP),
+        );
+      };
+      node.addEventListener("wheel", onWheel, { passive: false });
+      const onGestureStart = () => {
+        gestureBaseRef.current = sorterZoomRef.current;
+      };
+      const onGestureChange = (event: Event) => {
+        const scale = (event as unknown as { scale?: number }).scale;
+        if (scale) {
+          setSorterZoom(clampViewerZoom(gestureBaseRef.current * scale));
+        }
+      };
+      node.addEventListener("gesturestart", onGestureStart);
+      node.addEventListener("gesturechange", onGestureChange);
+      return () => {
+        node.removeEventListener("wheel", onWheel);
+        node.removeEventListener("gesturestart", onGestureStart);
+        node.removeEventListener("gesturechange", onGestureChange);
+      };
+    },
+    [setSorterZoom],
+  );
 
   const structuredCount = useMemo(
     () => slides.filter(hasStructuredSlide).length,
@@ -3297,7 +3415,7 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
             zoom={zoom}
             onZoomIn={zoomIn}
             onZoomOut={zoomOut}
-            onReset={reset}
+            onReset={resetZoom}
             leading={
               <>
                 <button
@@ -3459,8 +3577,12 @@ export default function PptxViewer({ filePath, sessionKey }: PptxViewerProps) {
           <div
             className="pptx-sorter"
             data-testid="pptx-sorter"
-            ref={sorterRef}
+            ref={(node) => {
+              sorterRef.current = node as HTMLDivElement | null;
+              attachSorterContainer(node);
+            }}
             data-marquee-root
+            style={{ "--pptx-sorter-zoom": sorterZoom } as CSSProperties}
           >
             {sorterGroups.map((group, gi) => (
               <section className="pptx-sorter-group" key={gi}>

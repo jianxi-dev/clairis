@@ -1107,6 +1107,174 @@ test.describe("pptx 复制选中页内容（pptx-pages-view 1.4）", () => {
     );
   });
 
+  test("浏览态缩放：工具条 + 放大列宽与缩略图，页码字号不变", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter-item")).toHaveCount(6);
+
+    const gridMetrics = () =>
+      page.evaluate(() => {
+        const grid = document.querySelector(".pptx-sorter-grid") as HTMLElement;
+        const item = document.querySelector(
+          '[data-testid="pptx-sorter-item"]',
+        ) as HTMLElement;
+        const canvas = document.querySelector(
+          '[data-testid="pptx-sorter-item"] .pptx-sorter-canvas',
+        ) as HTMLElement;
+        const index = document.querySelector(
+          '[data-testid="pptx-sorter-item"] .pptx-sorter-index',
+        ) as HTMLElement;
+        const cols = getComputedStyle(grid).gridTemplateColumns.split(" ");
+        return {
+          columnWidth: parseFloat(cols[0]),
+          itemWidth: item.getBoundingClientRect().width,
+          canvasWidth: canvas.getBoundingClientRect().width,
+          indexFontSize: getComputedStyle(index).fontSize,
+          zoomVar: Number(
+            (
+              document.querySelector(
+                '[data-testid="pptx-sorter"]',
+              ) as HTMLElement
+            ).style.getPropertyValue("--pptx-sorter-zoom"),
+          ),
+        };
+      });
+
+    const base = await gridMetrics();
+    await page.screenshot({ path: ".artifacts/3341/zoom-base.png" });
+    console.log("PROBE_3341 zoom-base " + JSON.stringify(base));
+    // 基准列宽 = 11.25rem × 16 = 180px。
+    expect(base.columnWidth).toBeCloseTo(180, 1);
+    expect(base.zoomVar).toBe(1);
+
+    // 连点 + 到 121%（1.1²），列宽与缩略图等比放大。
+    await page.getByTestId("viewer-zoom-in").click();
+    await page.getByTestId("viewer-zoom-in").click();
+    await expect(page.getByTestId("viewer-zoom-value")).toHaveText("121%");
+    await page.waitForTimeout(150);
+    const zoomed = await gridMetrics();
+    await page.screenshot({ path: ".artifacts/3341/zoom-125.png" });
+    console.log("PROBE_3341 zoom-121 " + JSON.stringify(zoomed));
+    expect(zoomed.zoomVar).toBeCloseTo(1.21, 6);
+    expect(zoomed.columnWidth).toBeCloseTo(base.columnWidth * 1.21, 1);
+    expect(zoomed.itemWidth).toBeCloseTo(base.itemWidth * 1.21, 1);
+    // 缩略图随列宽等比放大（含固定 0.25rem 内边距与 0.0625rem 边框）。
+    expect(zoomed.canvasWidth).toBeGreaterThan(base.canvasWidth * 1.2);
+    expect(zoomed.canvasWidth).toBeLessThan(base.canvasWidth * 1.25);
+    // 页码字号不缩放。
+    expect(zoomed.indexFontSize).toBe(base.indexFontSize);
+  });
+
+  test("浏览态 ⌘0 复位列宽到基准 11.25rem", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await page.getByTestId("viewer-zoom-in").click();
+    await page.getByTestId("viewer-zoom-in").click();
+    await expect(page.getByTestId("viewer-zoom-value")).toHaveText("121%");
+    await page.waitForTimeout(150);
+
+    await page.evaluate(() => {
+      const paneEl = document.querySelector("[data-pane-id]");
+      const paneId = paneEl?.getAttribute("data-pane-id") ?? "main";
+      window.dispatchEvent(
+        new CustomEvent("preview-scale", { detail: { delta: 0, paneId } }),
+      );
+    });
+    await expect(page.getByTestId("viewer-zoom-value")).toHaveText("100%");
+    await page.waitForTimeout(150);
+
+    const reset = await page.evaluate(() => {
+      const grid = document.querySelector(".pptx-sorter-grid") as HTMLElement;
+      const cols = getComputedStyle(grid).gridTemplateColumns.split(" ");
+      return {
+        columnWidth: parseFloat(cols[0]),
+        zoomVar: Number(
+          (
+            document.querySelector(
+              '[data-testid="pptx-sorter"]',
+            ) as HTMLElement
+          ).style.getPropertyValue("--pptx-sorter-zoom"),
+        ),
+      };
+    });
+    await page.screenshot({ path: ".artifacts/3341/zoom-reset.png" });
+    console.log("PROBE_3341 zoom-reset " + JSON.stringify(reset));
+    expect(reset.zoomVar).toBe(1);
+    expect(reset.columnWidth).toBeCloseTo(180, 1);
+  });
+
+  test("浏览态与阅读态各自记忆缩放：互不覆写，退出再进入保留", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bootSorter(page);
+
+    const canvasWidth = () =>
+      page.evaluate(() => {
+        const canvas = document.querySelector(
+          '[data-slide-index="0"] .pptx-slide-canvas',
+        ) as HTMLElement;
+        return canvas.getBoundingClientRect().width;
+      });
+    const sorterVar = async () =>
+      Number(
+        await page.evaluate(
+          () =>
+            (
+              document.querySelector(
+                '[data-testid="pptx-sorter"]',
+              ) as HTMLElement
+            ).style.getPropertyValue("--pptx-sorter-zoom"),
+        ),
+      );
+
+    // 阅读态基准 960px。
+    await expect
+      .poll(async () => canvasWidth(), { timeout: 3000 })
+      .toBeCloseTo(BASE_SLIDE_WIDTH, 0);
+
+    // 浏览态放大到 121%（两次 +）。
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await page.getByTestId("viewer-zoom-in").click();
+    await page.getByTestId("viewer-zoom-in").click();
+    await expect(page.getByTestId("viewer-zoom-value")).toHaveText("121%");
+    await page.waitForTimeout(150);
+    expect(await sorterVar()).toBeCloseTo(1.21, 6);
+
+    // 切回阅读态：画布仍 960px（未被浏览态操作覆写）。
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(0);
+    await expect
+      .poll(async () => canvasWidth(), { timeout: 3000 })
+      .toBeCloseTo(BASE_SLIDE_WIDTH, 0);
+    await page.screenshot({ path: ".artifacts/3341/reading-isolated.png" });
+    console.log(
+      "PROBE_3341 reading-isolated " +
+        JSON.stringify({ canvasWidth: await canvasWidth() }),
+    );
+
+    // 再进浏览：缩放保留 121%。
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(1);
+    await page.waitForTimeout(150);
+    expect(await sorterVar()).toBeCloseTo(1.21, 6);
+    await page.screenshot({ path: ".artifacts/3341/zoom-memory.png" });
+    console.log(
+      "PROBE_3341 zoom-memory " +
+        JSON.stringify({ zoomVar: await sorterVar() }),
+    );
+
+    // 退出浏览后页网格无残留。
+    await page.getByTestId("pptx-sorter-toggle").click();
+    await expect(page.getByTestId("pptx-sorter")).toHaveCount(0);
+  });
+
   test("未选中不劫持 ⌘C + 无文本提示", async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await bootCopy(page);
