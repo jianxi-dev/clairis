@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "outline-jump-inflight",
+      "screenshot": ".artifacts/3382/state-outline-jump-inflight.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-29T15:58:17Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "scroll-bottom-inflight",
+      "screenshot": ".artifacts/3382/state-scroll-bottom-inflight.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-29T15:58:17Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "numbering-scoped",
+      "screenshot": ".artifacts/3375/state-numbering.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-29T15:58:17Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "outline-numbered",
+      "screenshot": ".artifacts/3375/state-outline-numbered.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-29T15:58:17Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}

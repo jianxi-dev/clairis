@@ -173,6 +173,35 @@ function sliceIndexAtOffset(
   return slices[slices.length - 1].index;
 }
 
+/**
+ * 某片在 body 内容坐标中的顶部偏移（#3382）：按布局高度累加其前的片高，
+ * 缺失布局项按 0 处理（与 sliceIndexAtOffset 的几何一致）。
+ */
+function sliceOffset(layout: Map<number, number>, index: number): number {
+  let top = 0;
+  for (let i = 0; i < index; i += 1) {
+    top += layout.get(i) ?? 0;
+  }
+  return top;
+}
+
+/** blockKey → 所属片号（#3382）：pending 清理与放弃挂载判定共用同一几何。 */
+function sliceIndexForKey(
+  manifest: DocxStreamManifest | null,
+  units: DocxStructureUnit[],
+  key: string,
+): number | null {
+  if (!manifest) return null;
+  const unit = units.find((u) => u.blockKey === key);
+  if (!unit) return null;
+  const slice = manifest.slices.find(
+    (s) =>
+      unit.blockIndex >= s.blockIndexStart &&
+      unit.blockIndex < s.blockIndexStart + s.blockCount,
+  );
+  return slice?.index ?? null;
+}
+
 /** body 内容相对 scroller 内容顶部的偏移（scroller === body 时为 0）。 */
 function bodyOffsetInScroller(
   scroller: HTMLElement,
@@ -550,15 +579,16 @@ export default function DocxViewer({
           if (!Number.isInteger(index)) continue;
           const isPlaceholder = el.classList.contains("docx-slice-placeholder");
           if (isPlaceholder) {
+            // 占位进入视口只重挂「窗口内」的片；窗口由布局高度 onScroll /
+            // 大纲跳转驱动，IO 不得反抢窗口（#3382：旧占位回调曾把窗口拉回旧
+            // 位置并 cancel 掉刚排队的远片，导致大纲点击无反应）。
             if (
               entry.isIntersecting &&
               !mountedRef.current.has(index) &&
               !sliceFailedRef.current.has(index)
             ) {
               const window = virtualWindowRef.current;
-              if (window && (index < window.start || index > window.end)) {
-                reconcileVirtualWindow(index);
-              } else {
+              if (window && index >= window.start && index <= window.end) {
                 remountSlice(index);
               }
             }
@@ -579,7 +609,7 @@ export default function DocxViewer({
       observer.disconnect();
       sliceObserverRef.current = null;
     };
-  }, [filePath, reconcileVirtualWindow, remountSlice, unmountSlice]);
+  }, [filePath, remountSlice, unmountSlice]);
 
   const mountSlice = useCallback(
     async (index: number) => {
@@ -611,10 +641,7 @@ export default function DocxViewer({
         const maxScroll = scroller.scrollHeight - scroller.clientHeight;
         const atBottom = maxScroll - prevScrollTop <= 2;
         const bodyTop = bodyOffsetInScroller(scroller, container);
-        let sliceTop = 0;
-        for (let i = 0; i < index; i += 1) {
-          sliceTop += sliceLayoutRef.current.get(i) ?? 0;
-        }
+        const sliceTop = sliceOffset(sliceLayoutRef.current, index);
         const aboveViewport =
           sliceTop + oldHeight <= prevScrollTop - bodyTop + 1;
         host = document.createElement("div");
@@ -637,6 +664,30 @@ export default function DocxViewer({
         );
         if (token !== renderToken.current) {
           host.remove();
+          return;
+        }
+        // 过期挂载放弃（#3382）：切窗口时旧片可能已在途，渲染完成后其目标
+        // 已被 cancel。此时不得插进新窗口 DOM（保留占位、不记高度、不消费
+        // pending），否则 pumpSliceQueue 的 .then 仍会续排，但目标片早已出队。
+        const win = virtualWindowRef.current;
+        if (
+          win !== null &&
+          manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT &&
+          (index < win.start || index > win.end)
+        ) {
+          host.remove();
+          // 放弃的片若正是 pending 大纲目标 / 仍在重挂队列，一并清掉，
+          // 避免后续挂载被陈旧目标拖住（与 catch 分支同一判定）。
+          const pendingKey = pendingOutlineKeyRef.current;
+          if (
+            pendingKey &&
+            sliceIndexForKey(manifestRef.current, unitsRef.current, pendingKey) ===
+              index
+          ) {
+            pendingOutlineKeyRef.current = null;
+          }
+          const remountAt = remountQueueRef.current.indexOf(index);
+          if (remountAt >= 0) remountQueueRef.current.splice(remountAt, 1);
           return;
         }
         mountedRef.current.add(index);
@@ -663,20 +714,13 @@ export default function DocxViewer({
         sliceObserverRef.current?.observe(host);
         // 大纲跳转等待本片挂载：挂载完成后滚到目标锚点。
         const pendingKey = pendingOutlineKeyRef.current;
-        if (pendingKey) {
-          const pendingUnit = unitsRef.current.find(
-            (u) => u.blockKey === pendingKey,
-          );
-          const pendingSlice = manifestRef.current?.slices.find(
-            (s) =>
-              pendingUnit &&
-              pendingUnit.blockIndex >= s.blockIndexStart &&
-              pendingUnit.blockIndex < s.blockIndexStart + s.blockCount,
-          );
-          if (pendingSlice?.index === index) {
-            pendingOutlineKeyRef.current = null;
-            scrollToOutlineKeyRef.current(pendingKey);
-          }
+        if (
+          pendingKey &&
+          sliceIndexForKey(manifestRef.current, unitsRef.current, pendingKey) ===
+            index
+        ) {
+          pendingOutlineKeyRef.current = null;
+          scrollToOutlineKeyRef.current(pendingKey);
         }
       } catch (e: unknown) {
         // 渲染到一半失败：移除半成品片容器，避免空白 / 残缺区块残留。
@@ -685,18 +729,12 @@ export default function DocxViewer({
         sliceFailedRef.current.add(index);
         // 目标片渲染失败：清掉指向该片的 pending，避免大纲跳转卡死。
         const pendingKey = pendingOutlineKeyRef.current;
-        if (pendingKey) {
-          const pendingUnit = unitsRef.current.find(
-            (u) => u.blockKey === pendingKey,
-          );
-          const pendingSlice = manifestRef.current?.slices.find(
-            (s) =>
-              pendingUnit &&
-              pendingUnit.blockIndex >= s.blockIndexStart &&
-              pendingUnit.blockIndex < s.blockIndexStart + s.blockCount,
-          );
-          if (pendingSlice?.index === index)
-            pendingOutlineKeyRef.current = null;
+        if (
+          pendingKey &&
+          sliceIndexForKey(manifestRef.current, unitsRef.current, pendingKey) ===
+            index
+        ) {
+          pendingOutlineKeyRef.current = null;
         }
         log.warn("DocxViewer", `渲染 docx 分片 ${index} 失败，跳过该片`, e);
       } finally {
@@ -1195,16 +1233,33 @@ export default function DocxViewer({
     const target = Array.from(
       container.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
     ).find((node) => node.getAttribute("data-biaoyue-anchor") === key);
-    if (!target) return;
-    // 即时滚动（无 smooth）：平滑会沿途触发 onScroll 逐片挂载 / 卸载（#3375）。
-    if (typeof target.scrollIntoView === "function") {
-      target.scrollIntoView({ block: "start" });
+    if (target) {
+      // 即时滚动（无 smooth）：平滑会沿途触发 onScroll 逐片挂载 / 卸载（#3375）。
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block: "start" });
+        return;
+      }
+      // jsdom 无 scrollIntoView：按 scroller/rect 手动兜底。
+      const scroller = scrollAncestorOf(container);
+      scroller.scrollTop +=
+        target.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top;
       return;
     }
-    // jsdom 无 scrollIntoView：按 scroller/rect 手动兜底。
+    // 锚点缺失（目标片未挂载）：按 units + manifest 回退到该片顶部（#3382）。
+    const manifest = manifestRef.current;
+    const unit = unitsRef.current.find((u) => u.blockKey === key);
+    if (!manifest || !unit) return;
+    const slice = manifest.slices.find(
+      (s) =>
+        unit.blockIndex >= s.blockIndexStart &&
+        unit.blockIndex < s.blockIndexStart + s.blockCount,
+    );
+    if (!slice) return;
     const scroller = scrollAncestorOf(container);
-    scroller.scrollTop +=
-      target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const bodyTop = bodyOffsetInScroller(scroller, container);
+    const top = bodyTop + sliceOffset(sliceLayoutRef.current, slice.index);
+    scroller.scrollTop = Math.max(0, top);
   }, []);
   const scrollToOutlineKeyRef = useRef<(key: string) => void>(() => {});
   useEffect(() => {
@@ -1264,8 +1319,13 @@ export default function DocxViewer({
         }
         return;
       }
-      // 目标片未挂载：先把虚拟窗口切到目标片（直接挂载，不再逐波加载），
-      // 再优先挂载该片；挂载完成后滚到锚点（#3375）。
+      // 目标片未挂载：先滚到目标片顶部（立即响应，显示目标区域占位），再切
+      // 窗口并优先挂载该片；挂载完成后滚到锚点（#3375 / #3382）。顺序关键：
+      // 先滚再 reconcile，避免滚动事件反向取消刚排队的目标片。
+      const scroller = scrollAncestorOf(container);
+      const bodyTop = bodyOffsetInScroller(scroller, container);
+      const top = bodyTop + sliceOffset(sliceLayoutRef.current, sliceIndex);
+      scroller.scrollTop = Math.max(0, top);
       reconcileVirtualWindow(sliceIndex);
       pendingOutlineKeyRef.current = entry.key;
       remountSlice(sliceIndex);

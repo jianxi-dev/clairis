@@ -402,6 +402,157 @@ describe("DocxViewer 视口虚拟化导航（#3375）", () => {
     ).not.toBeNull();
   }, 15000);
 
+  it("初始片挂载在途时点远片大纲：旧占位 IO 触发不得反抢窗口、不得取消目标（#3382）", async () => {
+    MockIntersectionObserver.instances.length = 0;
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+    const farManifest = manifestFor(
+      Array.from({ length: 12 }, (_, i) => ({
+        index: i,
+        blockCount: i === 8 ? 14 : 3,
+        blockIndexStart: i === 8 ? 24 : i * 3,
+      })),
+    );
+    const farUnits: DocxStructureUnit[] = Array.from(
+      { length: 14 },
+      (_, i) => ({
+        kind: i === 0 ? "heading" : "paragraph",
+        headingPath: ["远章"],
+        blockIndex: 24 + i,
+        contentHash: `b${24 + i}`,
+        blockKey:
+          i === 0
+            ? "heading:远章:24:b24"
+            : `paragraph:远章:${24 + i}:b${24 + i}`,
+        ...(i === 0 ? { heading: { level: 1, runs: [{ text: "远章" }] } } : {}),
+      }),
+    );
+    // 片 1 挂载在途（测试手动放行），其余片立即返回。
+    let releaseSlice1: () => void = () => {};
+    const slice1Gate = new Promise<void>((resolve) => {
+      releaseSlice1 = resolve;
+    });
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(farManifest),
+      docx_stream_slice: (args) => {
+        if (args?.index === 1)
+          return slice1Gate.then(() => fixtureBytes.slice().buffer);
+        return Promise.resolve(fixtureBytes.slice().buffer);
+      },
+      read_docx_structure_document: () => Promise.resolve(farUnits),
+    });
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement["scrollIntoView"];
+
+    const { container } = render(<DocxViewer filePath="/tmp/nav-race.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="docx-outline-item"]'),
+      ).toHaveLength(1);
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    const scroller = body!;
+    stubScroller(scroller, 12 * 768, 1000);
+    // 触发片 1 挂载（在途）。
+    await waitFor(() => {
+      expect(
+        container.querySelector('.docx-slice-placeholder[data-slice="1"]'),
+      ).not.toBeNull();
+    });
+
+    const target = container.querySelector<HTMLElement>(
+      '[data-testid="docx-outline-item"]',
+    )!;
+    target.click();
+    await new Promise((r) => setTimeout(r, 100));
+
+    // 点击后立即预滚到目标片顶部（#3382 立即响应）：片 8 占位顶 = 8×768，
+    // 在 stub 几何下可设置成功（clamp 后仍 > 0）。
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+    // 片 1 挂载仍在途（未放行）：其占位必须保留，不得提前卸载。
+    expect(
+      container.querySelector('.docx-slice-placeholder[data-slice="1"]'),
+    ).not.toBeNull();
+
+    // 旧片 1 的占位被卸载后若进入视口，IO 回调触发：窗口外占位必须被忽略，
+    // 不得把窗口反抢回片 1、不得取消目标片 8。
+    const placeholder1 = container.querySelector<HTMLElement>(
+      '.docx-slice-placeholder[data-slice="1"]',
+    );
+    if (placeholder1) {
+      MockIntersectionObserver.instances[0]?.trigger(placeholder1, true);
+    }
+    // 放行在途的片 1：旧片完成后 pumpSliceQueue 必须继续调度新窗口队列。
+    releaseSlice1?.();
+    await new Promise((r) => setTimeout(r, 300));
+    await waitFor(
+      () => {
+        expect(
+          container.querySelector('.docx-slice[data-slice="8"]'),
+        ).not.toBeNull();
+      },
+      { timeout: 6000 },
+    );
+    expect(scrollIntoView).toHaveBeenCalled();
+  }, 15000);
+
+  it("窗口内占位进入视口触发重挂（#3375 既有契约）", async () => {
+    MockIntersectionObserver.instances.length = 0;
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+    mockTwelveSlices();
+    const { container } = render(<DocxViewer filePath="/tmp/nav-io2.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body");
+    stubScroller(body!, 12 * 768, 1000);
+    await waitForSlice(container, 1);
+    const observer = MockIntersectionObserver.instances[0];
+    // 滚到片 4：窗口 [3,5]，片 2 卸载为占位。
+    scrollToRatio(body!, 0.4);
+    await waitForSlice(container, 4);
+    const placeholder2 = container.querySelector<HTMLElement>(
+      '.docx-slice-placeholder[data-slice="2"]',
+    );
+    expect(placeholder2).not.toBeNull();
+    // 窗口收敛后片 2 已在窗口外；滚回片 1 附近使窗口覆盖片 2 后，占位重挂。
+    scrollToRatio(body!, 0.1);
+    await waitForSlice(container, 2);
+    expect(
+      container.querySelector('.docx-slice-placeholder[data-slice="2"]'),
+    ).toBeNull();
+    expect(observer.targets.size).toBeGreaterThan(0);
+  }, 15000);
+
+  it("窗口外占位进入视口不反抢窗口、不重挂（#3382）", async () => {
+    MockIntersectionObserver.instances.length = 0;
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+    mockTwelveSlices();
+    const { container } = render(<DocxViewer filePath="/tmp/nav-io.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitForSlice(container, 1);
+    const observer = MockIntersectionObserver.instances[0];
+    // 初始窗口 [0,1]：片 2 在窗口外。
+    const placeholder2 = container.querySelector<HTMLElement>(
+      '.docx-slice-placeholder[data-slice="2"]',
+    );
+    expect(placeholder2).not.toBeNull();
+    observer.trigger(placeholder2!, true);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    expect(
+      container.querySelector('.docx-slice-placeholder[data-slice="2"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('.docx-slice[data-slice="0"]'),
+    ).not.toBeNull();
+  }, 15000);
+
   it("视口窗口收敛：滚到中部挂载 center±1、卸载窗口外片、片 0 常驻", async () => {
     mockTwelveSlices();
     const { container } = render(<DocxViewer filePath="/tmp/nav-win.docx" />);
