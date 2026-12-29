@@ -345,6 +345,15 @@
   max-width: 100%;
 }
 
+/* 视口虚拟化占位（docx-viewport-virtualization D1）：卸载片的原位高度占位，
+ * 高度由内联 style 写入实测/估算值；无内容、无背景，只保留滚动条几何。 */
+.docx-slice-placeholder {
+  width: 100%;
+  max-width: 100%;
+  min-height: 0;
+  background: transparent;
+}
+
 .docx-body section.docx {
   /* 纸张不撑破视口：超宽内容由外层滚动容器横向滚动。
    * 页面宽度跟随页面宽度滑块（--type-measure，由状态栏滑块 / 设置页驱动）：
