@@ -1,0 +1,28 @@
+{
+  "task": "3376",
+  "states": [
+    {
+      "state": "01-未分配态",
+      "assertion": "passed",
+      "probe": "设置→快捷键插件命令段：插件命令行显示「未分配」（无默认键位行）"
+    },
+    {
+      "state": "02-已绑定态",
+      "assertion": "passed",
+      "probe": "「打开演示面板」分配 ⌘J 保存成功，该行 kbd 显示 ⌘J"
+    },
+    {
+      "state": "03-同键冲突预检",
+      "assertion": "passed",
+      "probe": "「技能演示」填 ⌘J 保存 → 提示「快捷键 ⌘J 已被「打开演示面板」占用」，不调用后端 save_surface_override"
+    },
+    {
+      "state": "04-后端拒绝可读文案",
+      "assertion": "passed",
+      "probe": "后端 AppError 对象（{Validation:{message}}）拒绝时显示可读冲突文案，节点文本不是 [object Object]"
+    }
+  ],
+  "recorded_at": "2026-12-29T22:05:00Z",
+  "runner": "atlas@plugin-verify",
+  "evidence": "npx vitest run src/__tests__/components/PluginCommandShortcuts.test.tsx → 4 passed"
+}
