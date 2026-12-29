@@ -239,7 +239,9 @@ test("展开详情：未声明类型不出现在清单中", async ({ page }) => 
   ).toEqual(["精简菜单"]);
 });
 
-test("host 试用：经统一注册表执行 1 次（设置场景出现）", async ({ page }) => {
+test("host 试用：先关设置（解除覆盖层遮挡）再经统一注册表执行 1 次", async ({
+  page,
+}) => {
   await boot(page);
   await importV4Package(page, "demo-pack", V4_FULL_MANIFEST);
   await openSettingsExtensions(page);
@@ -253,11 +255,14 @@ test("host 试用：经统一注册表执行 1 次（设置场景出现）", asy
   );
   await expect(hostTry.first()).toBeVisible();
   await hostTry.first().click();
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
   // open-grid 的执行体由 QuickOpen 常驻 mount 注册（与 ⌘P/键位同源）。
   await expect(page.locator('[data-testid="grid"]')).toBeVisible();
 });
 
-test("skill 试用：右侧栏打开且 pendingSkill 非空", async ({ page }) => {
+test("skill 试用：先关设置 → 右侧栏打开且 pendingSkill 非空", async ({
+  page,
+}) => {
   await boot(page);
   await importV4Package(page, "demo-pack", V4_FULL_MANIFEST);
   await openSettingsExtensions(page);
@@ -272,6 +277,7 @@ test("skill 试用：右侧栏打开且 pendingSkill 非空", async ({ page }) =
   await expect(skillTry.first()).toBeVisible();
   await skillTry.first().click();
 
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
   await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
   const pending = await page.evaluate(
     () =>
@@ -312,6 +318,7 @@ test("skill 试用（命令槽）：commands 组 skill 条目渲染试用并打�
   await expect(commandsSkillTry).toHaveCount(1);
   await commandsSkillTry.click();
 
+  await expect(page.locator('[data-testid="settings-scene"]')).toHaveCount(0);
   await expect(page.locator("[data-agent-sidebar]")).toBeVisible();
   const pending = await page.evaluate(
     () =>
