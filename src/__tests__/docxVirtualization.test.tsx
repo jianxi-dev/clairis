@@ -487,7 +487,7 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
     expect(style0!.textContent).toContain("docx-num-1-0 0");
   }, 15000);
 
-  it("IntersectionObserver：占位进入视口附近触发窗口收敛并重挂", async () => {
+  it("IntersectionObserver：窗口外占位进入视口不反抢窗口（#3382）", async () => {
     MockIntersectionObserver.instances.length = 0;
     vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
     mockTwelveSlices();
@@ -505,12 +505,16 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
     expect(placeholder2).not.toBeNull();
     expect(observer.targets.has(placeholder2!)).toBe(true);
 
+    // 初始窗口 [0,1]：片 2 在窗口外。占位进入视口不再反抢窗口（#3382）。
     observer.trigger(placeholder2!, true);
-    await waitForSlice(container, 2);
-    await waitForSlice(container, 3);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
     expect(
       container.querySelector('.docx-slice-placeholder[data-slice="2"]'),
-    ).toBeNull();
+    ).not.toBeNull();
+    expect(
+      container.querySelector('.docx-slice[data-slice="0"]'),
+    ).not.toBeNull();
   }, 15000);
 });
 

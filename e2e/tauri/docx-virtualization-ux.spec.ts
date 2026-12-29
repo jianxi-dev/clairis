@@ -18,7 +18,9 @@ import { buildCrossSliceNumberingSlices } from "../helpers/cross-slice-numbering
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = path.resolve(process.cwd(), ".artifacts/3375");
+const ART_3382 = path.resolve(process.cwd(), ".artifacts/3382");
 mkdirSync(ART, { recursive: true });
+mkdirSync(ART_3382, { recursive: true });
 
 async function bootWith(page: Page, content: string) {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -87,9 +89,7 @@ function isAtBottom(page: Page) {
     let cur: HTMLElement | null = body?.parentElement ?? null;
     while (cur) {
       if (/(auto|scroll)/.test(getComputedStyle(cur).overflowY)) {
-        return (
-          cur.scrollHeight - cur.scrollTop - cur.clientHeight <= 2
-        );
+        return cur.scrollHeight - cur.scrollTop - cur.clientHeight <= 2;
       }
       cur = cur.parentElement;
     }
@@ -249,11 +249,13 @@ test("编号作用域：多片同挂时片 0 编号不被后挂片覆盖 + 大�
   // 片作用域 style：片 5 / 片 0 各有自己的 counter style，且不含 :root。
   const sliceStyles = await content.evaluate((el) => {
     const pick = (n: string) => {
-      const host = el.querySelector<HTMLElement>(`.docx-slice[data-slice="${n}"]`);
+      const host = el.querySelector<HTMLElement>(
+        `.docx-slice[data-slice="${n}"]`,
+      );
       const style = host?.querySelector<HTMLStyleElement>(
         "style[data-docx-counter]",
       );
-      return style ? style.textContent ?? "" : null;
+      return style ? (style.textContent ?? "") : null;
     };
     return { slice5: pick("5"), slice0: pick("0") };
   });
@@ -327,12 +329,8 @@ test("大纲直跳：直达目标片不逐波加载，目标片保持挂载", as
     blockIndex: 24 + i,
     contentHash: `b${24 + i}`,
     blockKey:
-      i === 0
-        ? "heading:远章:24:b24"
-        : `paragraph:远章:${24 + i}:b${24 + i}`,
-    ...(i === 0
-      ? { heading: { level: 1, runs: [{ text: "远章" }] } }
-      : {}),
+      i === 0 ? "heading:远章:24:b24" : `paragraph:远章:${24 + i}:b${24 + i}`,
+    ...(i === 0 ? { heading: { level: 1, runs: [{ text: "远章" }] } } : {}),
   }));
 
   await bootWith(
@@ -388,4 +386,159 @@ test("大纲直跳：直达目标片不逐波加载，目标片保持挂载", as
   expect(anchorInView).toBe(true);
   await expect(content.locator(".docx-error")).toHaveCount(0);
   await page.screenshot({ path: path.join(ART, "state-outline-jump.png") });
+});
+
+test("初始片挂载中点击远片大纲仍直达（#3382 IO 竞态）", async ({ page }) => {
+  // 12 片：片 8 = 14 块（与内置 fixture DOM 顶层块数一致，锚点才能对位），
+  // 其余片 3 块；heading「远章」blockIndex 24 → 片 8。
+  const manifest = Array.from({ length: 12 }, (_, i) => ({
+    index: i,
+    blockCount: i === 8 ? 14 : 3,
+    blockIndexStart: i === 8 ? 24 : i * 3,
+  }));
+  const units = Array.from({ length: 14 }, (_, i) => ({
+    kind: i === 0 ? "heading" : "paragraph",
+    headingPath: ["远章"],
+    blockIndex: 24 + i,
+    contentHash: `b${24 + i}`,
+    blockKey:
+      i === 0 ? "heading:远章:24:b24" : `paragraph:远章:${24 + i}:b${24 + i}`,
+    ...(i === 0 ? { heading: { level: 1, runs: [{ text: "远章" }] } } : {}),
+  }));
+
+  await bootWith(
+    page,
+    `window.__biaoyue_docx_stream_manifest_override__ = ${JSON.stringify(manifest)};` +
+      // 片 1+ 每片延迟 900ms：初始片 1 挂载在途时点击大纲（复现 #3382 竞态）。
+      `window.__biaoyue_docx_stream_slice_delay_ms__ = 900;` +
+      `window.__biaoyue_docx_structure__ = ${JSON.stringify(units)};`,
+  );
+  await openDocx(page, "/Users/test/virt-outline-jump-inflight.docx");
+
+  const content = page.getByTestId("docx-viewer-content");
+  const outlineItem = content.locator('[data-testid="docx-outline-item"]');
+  await expect(outlineItem).toHaveCount(1, { timeout: 15000 });
+  await expect(content).toContainText("Sample Fidelity Document", {
+    timeout: 20000,
+  });
+
+  // 片 1 挂载在途（延迟 900ms）时立即点击远片大纲：竞态前提是点击瞬间
+  // 片 1 的 invoke 尚未 resolve，故断言其占位仍在（未挂载完成）。
+  await expect(
+    content.locator('.docx-slice-placeholder[data-slice="1"]'),
+  ).toHaveCount(1);
+  await outlineItem.click();
+
+  // 目标片 8 必须挂载（修复前：旧片在途 → 目标被 cancel，永不挂载）。
+  await expect(content.locator('.docx-slice[data-slice="8"]')).toHaveCount(1, {
+    timeout: 5000,
+  });
+  // 锚点存在且落在滚动视口内。
+  const anchorInView = await page.evaluate(() => {
+    const body = document.querySelector<HTMLElement>(".docx-body");
+    let scroller: HTMLElement | null = body?.parentElement ?? null;
+    while (scroller) {
+      if (/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) break;
+      scroller = scroller.parentElement;
+    }
+    const anchor = document.querySelector<HTMLElement>(
+      '[data-biaoyue-anchor="heading:远章:24:b24"]',
+    );
+    if (!scroller || !anchor) return false;
+    const a = anchor.getBoundingClientRect();
+    const s = scroller.getBoundingClientRect();
+    const overlaps = a.bottom >= s.top && a.top <= s.bottom;
+    const inside = a.top >= s.top && a.top <= s.bottom;
+    return overlaps || inside;
+  });
+  expect(anchorInView).toBe(true);
+  // 不逐波加载：中间片仍是占位。
+  await expect(content.locator('.docx-slice[data-slice="4"]')).toHaveCount(0);
+  await expect(content.locator('.docx-slice[data-slice="5"]')).toHaveCount(0);
+  // 目标片保持挂载（旧占位 IO 回调不得反抢窗口）。
+  await page.waitForTimeout(500);
+  await expect(content.locator('.docx-slice[data-slice="8"]')).toHaveCount(1);
+  await expect(content.locator(".docx-error")).toHaveCount(0);
+  await page.screenshot({
+    path: path.join(ART_3382, "state-outline-jump-inflight.png"),
+  });
+});
+
+test("初始片挂载中一次滚到底仍挂载最后片并贴底 + 占位非透明（#3382）", async ({
+  page,
+}) => {
+  const slices = await buildCrossSliceNumberingSlices({ fillerChars: 2000 });
+  const manifest = Array.from({ length: 12 }, (_, i) => ({
+    index: i,
+    blockCount: 3,
+    blockIndexStart: i * 3,
+  }));
+
+  await bootWith(
+    page,
+    `window.__biaoyue_docx_stream_manifest_override__ = ${JSON.stringify(manifest)};` +
+      `window.__biaoyue_docx_stream_slice_bytes__ = ${JSON.stringify({
+        0: slices.slice1Base64,
+        1: slices.slice1Base64,
+      })};` +
+      // 片 1+ 每片延迟 900ms：初始片 1 挂载在途时滚到底（复现 #3382 竞态）。
+      `window.__biaoyue_docx_stream_slice_delay_ms__ = 900;` +
+      `window.__biaoyue_docx_structure__ = [];`,
+  );
+  await openDocx(page, "/Users/test/virt-bottom-inflight.docx");
+
+  const content = page.getByTestId("docx-viewer-content");
+  await expect(content).toContainText("Next Chapter", { timeout: 20000 });
+
+  // 挂载前读占位底色：必须是纸面（修复前 transparent → 透出深色 app-bg 黑屏）。
+  const placeholderBg = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>(".docx-slice-placeholder");
+    if (!el) return null;
+    return getComputedStyle(el).backgroundColor;
+  });
+  expect(placeholderBg).not.toBeNull();
+  expect(placeholderBg).not.toBe("rgba(0, 0, 0, 0)");
+  expect(placeholderBg).not.toBe("transparent");
+
+  // 深色主题下占位同样非透明（否则深色 app 背景透出黑屏）。
+  const darkPlaceholderBg = await page.evaluate(() => {
+    const root = document.documentElement;
+    root.classList.add("dark");
+    const el = document.querySelector<HTMLElement>(".docx-slice-placeholder");
+    const bg = el ? getComputedStyle(el).backgroundColor : null;
+    root.classList.remove("dark");
+    return bg;
+  });
+  expect(darkPlaceholderBg).not.toBeNull();
+  expect(darkPlaceholderBg).not.toBe("rgba(0, 0, 0, 0)");
+  expect(darkPlaceholderBg).not.toBe("transparent");
+
+  // 片 1 仍在挂载途中时一次滚到底。
+  const scrolled = await scrollDocxToBottom(page);
+  expect(scrolled.found).toBe(true);
+
+  // 最后一片必须挂载（修复前：当前视口片无法挂载，占位透明 → 全黑屏）。
+  await expect(content.locator('[data-slice="11"]')).toHaveCount(1, {
+    timeout: 5000,
+  });
+  await expect(
+    content.locator('.docx-slice-placeholder[data-slice="11"]'),
+  ).toHaveCount(0, { timeout: 5000 });
+
+  await page.waitForTimeout(800);
+  expect(await isAtBottom(page)).toBe(true);
+  // 挂载后再读一次占位底色（仍有其它未挂载占位）。
+  const placeholderBgAfter = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>(".docx-slice-placeholder");
+    if (!el) return null;
+    return getComputedStyle(el).backgroundColor;
+  });
+  if (placeholderBgAfter !== null) {
+    expect(placeholderBgAfter).not.toBe("rgba(0, 0, 0, 0)");
+    expect(placeholderBgAfter).not.toBe("transparent");
+  }
+  await expect(content.locator(".docx-error")).toHaveCount(0);
+  await page.screenshot({
+    path: path.join(ART_3382, "state-scroll-bottom-inflight.png"),
+  });
 });
