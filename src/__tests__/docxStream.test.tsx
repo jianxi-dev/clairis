@@ -15,7 +15,6 @@ import DocxViewer, { __docxTestHooks } from "../components/Content/DocxViewer";
 import {
   __resetDocxOutlineCountersForTests,
   renderDocxSlice,
-  sliceIndexAtScrollRatio,
   type DocxStreamManifest,
   type DocxStructureUnit,
 } from "../lib/docxRender";
@@ -239,24 +238,6 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(
       structure.length,
     );
-  });
-
-  it("sliceIndexAtScrollRatio：按累计块比例估算片序号", () => {
-    const manifest = manifestFor([
-      { index: 0, blockCount: 3, blockIndexStart: 0 },
-      { index: 1, blockCount: 3, blockIndexStart: 3 },
-      { index: 2, blockCount: 3, blockIndexStart: 6 },
-      { index: 3, blockCount: 3, blockIndexStart: 9 },
-      { index: 4, blockCount: 3, blockIndexStart: 12 },
-    ]);
-    expect(sliceIndexAtScrollRatio(manifest, 0)).toBe(0);
-    expect(sliceIndexAtScrollRatio(manifest, 0.19)).toBe(0);
-    expect(sliceIndexAtScrollRatio(manifest, 0.2)).toBe(1);
-    expect(sliceIndexAtScrollRatio(manifest, 0.4)).toBe(2);
-    expect(sliceIndexAtScrollRatio(manifest, 0.5)).toBe(2);
-    expect(sliceIndexAtScrollRatio(manifest, 0.99)).toBe(4);
-    expect(sliceIndexAtScrollRatio(manifest, 1)).toBe(4);
-    expect(sliceIndexAtScrollRatio(manifestFor([]), 0.5)).toBe(0);
   });
 
   it("renderDocxSlice：片容器渲染 + data-slice 补回 + 锚点按片区间对位", async () => {

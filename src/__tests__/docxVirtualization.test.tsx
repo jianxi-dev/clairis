@@ -107,7 +107,11 @@ function installRequestIdleCallback(): void {
 }
 
 /** 让 .docx-body 成为可滚动祖先（jsdom 无布局，滚动几何全靠测试注入）。 */
-function stubScroller(body: HTMLElement, scrollHeight: number, clientHeight: number) {
+function stubScroller(
+  body: HTMLElement,
+  scrollHeight: number,
+  clientHeight: number,
+) {
   Object.defineProperty(body, "scrollHeight", {
     value: scrollHeight,
     configurable: true,
@@ -214,7 +218,9 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
 
   it("大纲由 units 派生：跨未挂载片仍显示全部标题（D3 / P1-3）", async () => {
     mockTwelveSlices();
-    const { container } = render(<DocxViewer filePath="/tmp/virt-outline.docx" />);
+    const { container } = render(
+      <DocxViewer filePath="/tmp/virt-outline.docx" />,
+    );
     await waitFor(() => {
       expect(container.textContent).toContain("Sample Fidelity Document");
     });
@@ -251,13 +257,13 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
     scrollToRatio(scroller, 0.4);
     await waitForSlice(container, 4);
     await waitFor(() => {
-      expect(
-        container.querySelector('.docx-slice[data-slice="2"]'),
-      ).toBeNull();
+      expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
     });
     // 「Table and merges」blockIndex 6 → 片 2（未挂载）。
     const target = Array.from(
-      container.querySelectorAll<HTMLElement>('[data-testid="docx-outline-item"]'),
+      container.querySelectorAll<HTMLElement>(
+        '[data-testid="docx-outline-item"]',
+      ),
     ).find((el) => el.textContent === "Table and merges");
     expect(target).not.toBeNull();
     target!.click();
@@ -300,9 +306,9 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
     expect(
       container.querySelector('.docx-slice[data-slice="0"]'),
     ).not.toBeNull();
-    expect(
-      container.querySelectorAll(".docx-slice[data-slice]").length,
-    ).toBe(4);
+    expect(container.querySelectorAll(".docx-slice[data-slice]").length).toBe(
+      4,
+    );
   });
 
   it("占位高度来自实测值", async () => {
@@ -335,7 +341,8 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
     });
     const body = container.querySelector<HTMLElement>(".docx-body");
     const scroller = body!;
-    stubScroller(scroller, 8000, 1000);
+    // 12 片 × 实测 1200 = 布局总高 14400，与 mock 的实测高度一致
+    stubScroller(scroller, 12 * 1200, 1000);
     await waitForSlice(container, 1);
 
     scrollToRatio(scroller, 0.4);
@@ -381,9 +388,7 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
       container.querySelector('.docx-slice-placeholder[data-slice="1"]'),
     ).toBeNull();
     expect(
-      container
-        .querySelector('.docx-slice[data-slice="1"]')
-        ?.textContent,
+      container.querySelector('.docx-slice[data-slice="1"]')?.textContent,
     ).toContain("Sample Fidelity Document");
     // 窗口外旧片被卸载为占位。
     await waitFor(
@@ -394,7 +399,9 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
       },
       { timeout: 4000 },
     );
-    expect(container.querySelector('.docx-slice[data-slice="0"]')).not.toBeNull();
+    expect(
+      container.querySelector('.docx-slice[data-slice="0"]'),
+    ).not.toBeNull();
   }, 15000);
 
   it("1-2 片文档：窗口覆盖全部，无卸载", async () => {
@@ -434,19 +441,21 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
               index: 0,
               blockCount: 3,
               blockIndexStart: 0,
-              counterOffsets: { "1": 0 },
+              counterOffsets: { "1-0": 0 },
             },
             {
               index: 1,
               blockCount: 3,
               blockIndexStart: 3,
-              counterOffsets: { "1": 3, "2": 0 },
+              counterOffsets: { "1-0": 3, "2-0": 0 },
             },
           ]),
         ),
       docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
     });
-    const { container } = render(<DocxViewer filePath="/tmp/virt-counter.docx" />);
+    const { container } = render(
+      <DocxViewer filePath="/tmp/virt-counter.docx" />,
+    );
     await waitFor(() => {
       expect(container.textContent).toContain("Sample Fidelity Document");
     });
@@ -458,14 +467,14 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
       '.docx-slice[data-slice="1"]',
     );
     expect(slice1).not.toBeNull();
-    const style = slice1!.querySelector<HTMLStyleElement>("style[data-docx-counter]");
+    const style = slice1!.querySelector<HTMLStyleElement>(
+      "style[data-docx-counter]",
+    );
     expect(style).not.toBeNull();
-    expect(style!.textContent).toContain(
-      "counter-reset: docx-num-1-0 3 !important",
-    );
-    expect(style!.textContent).toContain(
-      "counter-reset: docx-num-2-0 0 !important",
-    );
+    expect(style!.textContent).toContain('.docx-slice[data-slice="1"]');
+    expect(style!.textContent).toContain("docx-num-1-0 3");
+    expect(style!.textContent).toContain("docx-num-2-0 0");
+    expect(style!.textContent).not.toContain(":root");
     // 片 0 也带 counterOffsets（起始 0）：注入对应 reset。
     const slice0 = container.querySelector<HTMLElement>(
       '.docx-slice[data-slice="0"]',
@@ -474,9 +483,8 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
       "style[data-docx-counter]",
     );
     expect(style0).not.toBeNull();
-    expect(style0!.textContent).toContain(
-      "counter-reset: docx-num-1-0 0 !important",
-    );
+    expect(style0!.textContent).toContain('.docx-slice[data-slice="0"]');
+    expect(style0!.textContent).toContain("docx-num-1-0 0");
   }, 15000);
 
   it("IntersectionObserver：占位进入视口附近触发窗口收敛并重挂", async () => {
@@ -511,6 +519,7 @@ describe("buildOutlineFromUnits（D3 / P1-3）", () => {
     text: string,
     level: number,
     blockIndex: number,
+    number?: string,
   ): DocxStructureUnit {
     return {
       kind: "heading",
@@ -518,7 +527,7 @@ describe("buildOutlineFromUnits（D3 / P1-3）", () => {
       blockIndex,
       contentHash: `h-${blockIndex}`,
       blockKey: `heading:${text}:${blockIndex}:h-${blockIndex}`,
-      heading: { level, runs: [{ text }] },
+      heading: { level, runs: [{ text }], number },
     };
   }
 
@@ -600,6 +609,19 @@ describe("buildOutlineFromUnits（D3 / P1-3）", () => {
   it("空 units 返回空大纲", () => {
     expect(buildOutlineFromUnits([])).toEqual([]);
   });
+
+  it("heading.number 非空时前缀编号；无 number / 空白 number 保持纯文本", () => {
+    const entries = buildOutlineFromUnits([
+      headingUnit("小节", 2, 0, "1.1"),
+      headingUnit("无编号", 2, 1),
+      headingUnit("空白编号", 2, 2, "   "),
+    ]);
+    expect(entries.map((e) => e.text)).toEqual([
+      "1.1 小节",
+      "无编号",
+      "空白编号",
+    ]);
+  });
 });
 
 describe("markDocxHeadingNodes（D3 / P1-3）", () => {
@@ -642,8 +664,8 @@ describe("markDocxHeadingNodes（D3 / P1-3）", () => {
     ).toBe("true");
     expect(body.hasAttribute("data-docx-outline-key")).toBe(false);
     expect(body.hasAttribute("data-docx-heading")).toBe(false);
-    expect(
-      body.querySelector("span")!.hasAttribute("data-docx-heading"),
-    ).toBe(false);
+    expect(body.querySelector("span")!.hasAttribute("data-docx-heading")).toBe(
+      false,
+    );
   });
 });
