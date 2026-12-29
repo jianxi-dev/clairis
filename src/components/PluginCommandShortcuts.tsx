@@ -5,6 +5,41 @@ import type { KeybindingSpec } from "../lib/dataSurfaces/loader";
 import { useCommandCatalogStore } from "../stores/commandCatalog";
 import Icon from "./Icon";
 
+/**
+ * 把 Tauri invoke rejection 归一为可读中文文案：`AppError` 是 externally-tagged
+ * 序列化枚举（`{ Validation: { message } }`），直接 `String(e)` 只会得到
+ * `[object Object]`；同时兼容纯字符串 / Error / JSON 字符串。
+ */
+export function shortcutErrorMessage(
+  raw: unknown,
+  fallback = "保存快捷键失败，请重试",
+): string {
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    if (text) {
+      if (text.startsWith("{")) {
+        try {
+          return shortcutErrorMessage(JSON.parse(text), fallback);
+        } catch {
+          /* */
+        }
+      }
+      return text;
+    }
+  }
+  if (raw instanceof Error && raw.message) return raw.message;
+  if (raw && typeof raw === "object") {
+    const rec = raw as Record<string, unknown>;
+    const validation = rec.Validation;
+    if (validation && typeof validation === "object") {
+      const message = (validation as Record<string, unknown>).message;
+      if (typeof message === "string" && message) return message;
+    }
+    if (typeof rec.message === "string" && rec.message) return rec.message;
+  }
+  return fallback;
+}
+
 interface PluginRow {
   command: string;
   label: string;
@@ -94,6 +129,13 @@ export default function PluginCommandShortcuts() {
       setError("请输入快捷键");
       return;
     }
+    const clash = rows.find(
+      (row) => row.command !== command && row.keys === chord,
+    );
+    if (clash) {
+      setError(`快捷键 ${chord} 已被「${clash.label}」占用`);
+      return;
+    }
     const items = buildOverrideItems(
       command,
       chord,
@@ -102,7 +144,7 @@ export default function PluginCommandShortcuts() {
     try {
       await invoke("save_surface_override", { id: "keybindings", items });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(shortcutErrorMessage(e));
       return;
     }
     setEditing(null);
@@ -115,7 +157,7 @@ export default function PluginCommandShortcuts() {
     try {
       await invoke("save_surface_override", { id: "keybindings", items });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(shortcutErrorMessage(e));
       return;
     }
     await refresh();
