@@ -386,11 +386,12 @@ describe("SettingsView", () => {
     expect(empty.textContent).toContain("无声明贡献");
   });
 
-  it("扩展区：host 试用经统一注册表执行 1 次", async () => {
+  it("扩展区：host 试用先关设置再经统一注册表执行 1 次", async () => {
     const spy = vi.spyOn(
       await import("../../lib/commands/registry"),
       "executeCommand",
     );
+    const onClose = vi.fn();
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "list_extension_packages")
         return [
@@ -401,14 +402,14 @@ describe("SettingsView", () => {
                 id: "plugin:demo:open",
                 label: "打开演示",
                 execution: "host",
-                hostCommand: "open-settings",
+                hostCommand: "open-grid",
               },
             ],
           },
         ];
       return null;
     });
-    render(<SettingsView onClose={() => {}} />);
+    render(<SettingsView onClose={onClose} />);
     fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
 
     const row = await screen.findByTestId("extension-row");
@@ -416,13 +417,16 @@ describe("SettingsView", () => {
     const tryBtn = await screen.findByTestId("extension-contribution-try");
     expect(tryBtn.getAttribute("data-contribution-try")).toBe("host");
     fireEvent.click(tryBtn);
-    expect(spy).toHaveBeenCalledWith("open-settings", {});
+    // 结果被设置覆盖层（z-50）遮挡：试用必须先关设置，结果才可见。
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith("open-grid", {});
     expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
   });
 
-  it("扩展区：skill 试用打开右侧栏并进入技能回合", async () => {
+  it("扩展区：skill 试用先关设置再打开右侧栏并进入技能回合", async () => {
     const { useAiEntryStore } = await import("../../hooks/useAiEntry");
+    const onClose = vi.fn();
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "list_extension_packages")
         return [
@@ -434,7 +438,7 @@ describe("SettingsView", () => {
         ];
       return null;
     });
-    render(<SettingsView onClose={() => {}} />);
+    render(<SettingsView onClose={onClose} />);
     fireEvent.click(screen.getAllByTestId("settings-nav-item")[7]);
 
     const row = await screen.findByTestId("extension-row");
@@ -442,6 +446,7 @@ describe("SettingsView", () => {
     const tryBtn = await screen.findByTestId("extension-contribution-try");
     expect(tryBtn.getAttribute("data-contribution-try")).toBe("skill");
     fireEvent.click(tryBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
     expect(useAiEntryStore.getState().agentSidebarOpen).toBe(true);
     expect(useAiEntryStore.getState().pendingSkill?.name).toBe("演示技能");
   });

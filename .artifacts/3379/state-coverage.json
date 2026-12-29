@@ -1,0 +1,28 @@
+{
+  "task": "3379",
+  "states": [
+    {
+      "state": "01-settings-extension-contributions",
+      "assertion": "passed",
+      "probe": "设置→扩展→预览：已启用贡献清单可见，每条带试用按钮"
+    },
+    {
+      "state": "02-host-try-closes-settings",
+      "assertion": "passed",
+      "probe": "点 host「试用」→ 设置覆盖层关闭（settings-scene 计数 0）→ 执行 open-grid → 网格概览场景可见"
+    },
+    {
+      "state": "03-skill-try-closes-settings",
+      "assertion": "passed",
+      "probe": "点 skill「试用」→ 设置覆盖层关闭 → 右侧 Agent 边栏可见且 pendingSkill 非空"
+    },
+    {
+      "state": "04-summary-card-visible-after-import",
+      "assertion": "passed",
+      "probe": "导入/重新导入含贡献包 → 入口摘要卡出现在视野内（scrollIntoView），关闭后消失、无残留"
+    }
+  ],
+  "recorded_at": "2026-12-29T22:45:00Z",
+  "runner": "atlas@plugin-verify",
+  "evidence": "PW_DEV_PORT=1437 npx playwright test e2e/plugin-settings-center.spec.ts → 7 passed；npx vitest run src/__tests__/components/SettingsView.test.tsx → 37 passed"
+}

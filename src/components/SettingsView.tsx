@@ -455,10 +455,12 @@ function aliasTypeLabel(type: FrontmatterType): string {
 
 function ExtensionsSection({
   tauriEnv,
+  onClose,
   dropActive,
   setDropActive,
 }: {
   tauriEnv: boolean;
+  onClose: () => void;
   dropActive: boolean;
   setDropActive: (next: boolean) => void;
 }) {
@@ -477,6 +479,10 @@ function ExtensionsSection({
     name: string;
     items: ContributionSummaryItem[];
   } | null>(null);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (summary) summaryRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [summary]);
 
   const refresh = useCallback(async () => {
     if (!tauriEnv) return;
@@ -671,6 +677,7 @@ function ExtensionsSection({
   };
 
   const tryContribution = (pkg: ExtensionPackage, tr: ContributionTry) => {
+    onClose();
     if (tr.kind === "host") {
       executeCommand(tr.hostCommand, {});
       return;
@@ -969,6 +976,7 @@ function ExtensionsSection({
         )}
         {summary && (
           <div
+            ref={summaryRef}
             data-testid="extension-entry-summary"
             className="mt-2 rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2"
           >
@@ -4977,6 +4985,7 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
           {active === "extensions" && (
             <ExtensionsSection
               tauriEnv={tauriEnv}
+              onClose={onClose}
               dropActive={dropActive}
               setDropActive={setDropActive}
             />
