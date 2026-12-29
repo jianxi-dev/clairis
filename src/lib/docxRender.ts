@@ -39,6 +39,12 @@ export interface DocxStreamSliceInfo {
   index: number;
   blockCount: number;
   blockIndexStart: number;
+  /**
+   * 每片自动编号列表的起始计数偏移（D2 / P1-2），与 Rust
+   * `DocxStreamSlice::counter_offsets` camelCase 对齐。key = numId，
+   * value = 该片之前该 numId 的累计列表项数。无编号列表的片省略。
+   */
+  counterOffsets?: Record<string, number>;
 }
 
 export interface DocxStreamManifest {
@@ -566,7 +572,77 @@ export function headingNumber(node: HTMLElement): string {
   return text.trim();
 }
 
-/** 从渲染后的 DOM + Rust 结构单元构建大纲，并给标题节点打定位 key。 */
+/**
+ * 从 Rust 结构单元直接构建大纲（D3 / P1-3）。
+ *
+ * 视口虚拟化后 DOM 只挂载窗口内的 ~3 片，全量扫描会漏掉未挂载片的标题。
+ * 结构层 `units` 是全文档的完整序列，这里纯数据派生大纲，不触碰 DOM：
+ * - 只取 `kind === "heading"` 且 runs 文本非空的单元；
+ * - `key` 用 `blockKey`（与 `data-biaoyue-anchor` 一致，供跳转定位）；
+ * - `blockIndex` 供调用方判断标题落在哪一片。
+ *
+ * 编号（`::before` counter）需要 DOM 才能读，units 不含编号信息，故此处
+ * 只返回标题纯文本。TODO(P1-3)：如需大纲显示编号，由 Rust 结构层补编号字段。
+ */
+export function buildOutlineFromUnits(
+  units: DocxStructureUnit[],
+): Array<{ key: string; level: number; text: string; blockIndex: number }> {
+  return units
+    .filter((u) => u.kind === "heading")
+    .map((u) => ({
+      key: u.blockKey,
+      level: Math.max(1, Math.min(6, u.heading?.level ?? 1)),
+      text: (u.heading?.runs ?? [])
+        .map((r) => r.text ?? "")
+        .join("")
+        .trim(),
+      blockIndex: u.blockIndex,
+    }))
+    .filter((e) => e.text.length > 0);
+}
+
+/**
+ * 给已挂载的标题节点打定位 key + 标题色标记（D3 / P1-3）。
+ *
+ * `buildDocxOutline` 把 `data-docx-outline-key` / `data-docx-heading` 写在
+ * DOM 扫描里；units 驱动的大纲不再扫描 DOM，但这两个属性仍被 CSS 使用
+ * （scroll-margin / 标题色 token）与 e2e 断言（#3006）。这里按锚点对齐补写：
+ * 节点 `data-biaoyue-anchor` 的值即 `blockKey`，命中 heading 单元即标记。
+ * 幂等，可重复调用（片挂载 / 结构晚到补锚点后各跑一次）。
+ */
+export function markDocxHeadingNodes(
+  container: HTMLElement,
+  units: DocxStructureUnit[],
+): void {
+  const headingKeys = new Set(
+    units
+      .filter((u) => u.kind === "heading")
+      .map((u) => u.blockKey),
+  );
+  if (headingKeys.size === 0) return;
+  const nodes = Array.from(
+    container.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
+  );
+  for (const node of nodes) {
+    const key = node.getAttribute("data-biaoyue-anchor");
+    if (!key || !headingKeys.has(key)) continue;
+    node.setAttribute("data-docx-outline-key", key);
+    node.setAttribute("data-docx-heading", "true");
+    for (const run of node.querySelectorAll("*")) {
+      if (run instanceof HTMLElement && run.style.color) {
+        run.setAttribute("data-docx-heading", "true");
+      }
+    }
+  }
+}
+
+/**
+ * 从渲染后的 DOM + Rust 结构单元构建大纲，并给标题节点打定位 key。
+ *
+ * @deprecated 全量 DOM 扫描：视口虚拟化后只挂载窗口内 ~3 片，会漏未挂载片的
+ * 标题，且每片挂载都全量重扫。新代码请用 `buildOutlineFromUnits`（纯数据）+
+ * `markDocxHeadingNodes`（按锚点补标记）。仅回退全量渲染路径仍在使用。
+ */
 export function buildDocxOutline(
   container: HTMLElement,
   units: DocxStructureUnit[],
@@ -711,6 +787,7 @@ export async function renderDocxSlice(
   styleContainer: HTMLElement,
   sliceUnits: DocxStructureUnit[],
   sliceIndex: number,
+  counterOffsets?: Record<string, number>,
 ): Promise<number> {
   const anchors = await renderDocxToContainer(
     bytes,
@@ -719,7 +796,40 @@ export async function renderDocxSlice(
     sliceUnits,
   );
   container.setAttribute("data-slice", String(sliceIndex));
+  applySliceCounterOffsets(container, counterOffsets);
+  // 渲染时结构单元已就绪：锚点已在 renderDocxToContainer 内写好，这里补标题
+  // 定位 key + 标题色标记（D3 / P1-3，供 CSS scroll-margin / 标题 token）。
+  markDocxHeadingNodes(container, sliceUnits);
   return anchors;
+}
+
+/**
+ * 写每片编号起始偏移（D2 / P1-2）。
+ *
+ * docx-preview（`inWrapper:false`）把 `counter-reset` 写在 `:root`，跨片编号靠
+ * DOM 顺序串联；视口虚拟化卸载远片后链断裂，编号从 1 重启。这里给片容器写一条
+ * 作用域化的 `counter-reset`（`!important` 覆盖 docx-preview 的 `:root` 规则），
+ * 使每片独立恢复正确起始计数。counter 名与 docx-preview 一致：`docx-num-{id}-{lvl}`。
+ */
+export function applySliceCounterOffsets(
+  container: HTMLElement,
+  counterOffsets?: Record<string, number>,
+): void {
+  if (!counterOffsets) return;
+  const entries = Object.entries(counterOffsets);
+  if (entries.length === 0) return;
+  const styleId = `docx-slice-counter-${container.getAttribute("data-slice") ?? "0"}`;
+  if (container.querySelector(`style[data-docx-counter="${styleId}"]`)) return;
+  const style = document.createElement("style");
+  style.setAttribute("data-docx-counter", styleId);
+  const rules = entries
+    .map(
+      ([numId, offset]) =>
+        `:root { counter-reset: docx-num-${numId}-0 ${offset} !important; }`,
+    )
+    .join("\n");
+  style.textContent = rules;
+  container.appendChild(style);
 }
 
 /**

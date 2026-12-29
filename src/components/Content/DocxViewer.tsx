@@ -5,9 +5,13 @@ import { log } from "../../utils/log";
 import {
   applyDocxAnchors,
   applyDocxTableInfo,
+  applySliceCounterOffsets,
   buildDocxOutline,
+  buildOutlineFromUnits,
+  markDocxHeadingNodes,
   renderDocxSlice,
   renderDocxToContainer,
+  sliceIndexAtScrollRatio,
   unitsForSlice,
   type DocxOutlineEntry,
   type DocxStreamManifest,
@@ -83,12 +87,16 @@ function insertSliceHost(
   host: HTMLElement,
   index: number,
 ): void {
+  // 真实片与占位节点都参与排序：重挂时 host 插到同片占位节点之前，
+  // 挂载成功后再移除占位，避免窗口收缩 / 重排时顺序错位。
   const slices = Array.from(
-    container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+    container.querySelectorAll<HTMLElement>(
+      ".docx-slice[data-slice], .docx-slice-placeholder[data-slice]",
+    ),
   );
   for (const el of slices) {
     const n = Number(el.getAttribute("data-slice"));
-    if (Number.isInteger(n) && n > index) {
+    if (Number.isInteger(n) && n >= index) {
       container.insertBefore(host, el);
       return;
     }
@@ -110,6 +118,54 @@ function scheduleIdle(callback: () => void): () => void {
   const handle = setTimeout(callback, SLICE_IDLE_YIELD_MS);
   return () => clearTimeout(handle);
 }
+
+/** 窗口半径：视口中心片 ±1 片（D1）。 */
+const VIRTUAL_WINDOW_RADIUS = 1;
+
+/** 小文档阈值：片数不超过此值时窗口覆盖全部片，不卸载（D1 edge case）。 */
+const VIRTUAL_WINDOW_FULL_LIMIT = 8;
+
+/** 由视口中心片算出窗口 `[start, end]`（含端点，夹到 manifest 边界）。 */
+function virtualWindowAround(
+  center: number,
+  sliceCount: number,
+): { start: number; end: number } {
+  if (sliceCount <= 0) return { start: 0, end: -1 };
+  const maxIndex = sliceCount - 1;
+  if (sliceCount <= VIRTUAL_WINDOW_FULL_LIMIT) {
+    return { start: 0, end: maxIndex };
+  }
+  const start = Math.max(0, Math.min(center - VIRTUAL_WINDOW_RADIUS, maxIndex));
+  const end = Math.max(start, Math.min(center + VIRTUAL_WINDOW_RADIUS, maxIndex));
+  return { start, end };
+}
+
+/**
+ * 估算未挂载片高度（D1）：优先用该片实测值；无实测时用已挂载片的
+ * 平均块高（总实测高度 / 总块数）乘该片块数；无任何实测时回退 1 屏高。
+ */
+function estimateSliceHeight(
+  heights: Map<number, number>,
+  manifest: DocxStreamManifest,
+  slice: DocxStreamSliceInfo,
+  fallbackHeight: number,
+): number {
+  const measured = heights.get(slice.index);
+  if (measured !== undefined && measured > 0) return measured;
+  let totalHeight = 0;
+  let totalBlocks = 0;
+  for (const candidate of manifest.slices) {
+    const height = heights.get(candidate.index);
+    if (height === undefined || height <= 0) continue;
+    totalHeight += height;
+    totalBlocks += Math.max(1, candidate.blockCount);
+  }
+  if (totalBlocks === 0 || totalHeight <= 0) return fallbackHeight;
+  const avgBlockHeight = totalHeight / totalBlocks;
+  const blocks = Math.max(1, slice.blockCount);
+  return Math.max(1, Math.round(blocks * avgBlockHeight));
+}
+
 
 // 会话级只读缓存（#2947）：同一文件二次打开跳过字节 + 结构两次 IPC，
 // 直接进渲染。按路径 FIFO 限 4 条，关页签 / 重启即失效。
@@ -158,6 +214,8 @@ export default function DocxViewer({
   const [outline, setOutline] = useState<DocxOutlineEntry[]>([]);
   const [showOutline, setShowOutline] = useState(true);
   const [activeOutlineKey, setActiveOutlineKey] = useState<string | null>(null);
+  /** 大纲跳转等待挂载的目标块 key（挂载完成后消费并滚动）。 */
+  const pendingOutlineKeyRef = useRef<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const styleRef = useRef<HTMLDivElement | null>(null);
   const pendingBytes = useRef<Uint8Array | null>(null);
@@ -181,6 +239,18 @@ export default function DocxViewer({
   const activationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 滚动命中的视口片：插到队首并标优先，绕过交互暂停立即挂载（#3203；#3201 曾改为同受门禁）。 */
   const prioritySliceRef = useRef<number | null>(null);
+  // ── 视口虚拟化窗口（docx-viewport-virtualization D1）──────────────────────
+  // 窗口 `[start, end]`（含端点）内的片保留真实 DOM；窗口外的片卸载为占位。
+  // 窗口大小 ±1 片（共 3 片），以视口中心片为基准。
+  const virtualWindowRef = useRef<{ start: number; end: number } | null>(null);
+  /** 片实测高度（卸载后写占位，重挂后高度不跳）。 */
+  const sliceHeightsRef = useRef<Map<number, number>>(new Map());
+  /** 占位 DOM 节点（用于 IntersectionObserver 检测重挂时机）。 */
+  const placeholderRefs = useRef<Map<number, HTMLElement>>(new Map());
+  /** 已卸载、等待重挂的片（滚动到占位附近时优先挂载）。 */
+  const remountQueueRef = useRef<number[]>([]);
+  /** 已挂载片的 IntersectionObserver（rootMargin 200%，提前 2 屏触发）。 */
+  const sliceObserverRef = useRef<IntersectionObserver | null>(null);
   /** 结构单元（锚点/表格版面/大纲）晚到时就地补齐已挂载片；由 backfillStructure 同步。 */
   const backfillStructureRef = useRef<() => void>(() => {});
   const { zoom, zoomIn, zoomOut, reset, attachContainer } =
@@ -196,35 +266,21 @@ export default function DocxViewer({
   // 片 0 首帧渲染 + 启动后续片渐现（viewer-stream-open #3088，1.2）。
   // 渲染任务串行排在 renderChain 上：路径切换时旧任务先收尾并清理自己的 DOM，
   // 新任务随后才落盘，避免并发渲染互相覆盖。
-  const rebuildOutline = useCallback((container: HTMLElement) => {
+  // 大纲由 Rust 结构层 units 纯数据派生（D3 / P1-3）：不扫描 DOM，故不受
+  // 视口虚拟化卸载影响，始终覆盖全文档标题。units 就绪 / 变化时重算。
+  const rebuildOutline = useCallback(() => {
     try {
-      setOutline(buildDocxOutline(container, unitsRef.current));
+      setOutline(
+        buildOutlineFromUnits(unitsRef.current).map((e) => ({
+          key: e.key,
+          level: e.level,
+          text: e.text,
+        })),
+      );
     } catch (e: unknown) {
       log.warn("DocxViewer", "构建 docx 大纲失败", e);
       setOutline([]);
     }
-  }, []);
-
-  // #3201：每挂一片都同步 rebuildOutline 会全量重扫容器（19 万节点下数千个
-  // <p> textContent 读取），片挂载后主线程卡顿累积。改为合并延迟调度：同一时刻
-  // 只留一个待处理重建，排到空闲窗口执行；路径切换 / 卸载时取消。
-  const outlineRebuildPendingRef = useRef(false);
-  const outlineRebuildCancelRef = useRef<(() => void) | null>(null);
-  const scheduleOutlineRebuild = useCallback(() => {
-    if (outlineRebuildPendingRef.current) return;
-    outlineRebuildPendingRef.current = true;
-    outlineRebuildCancelRef.current = scheduleIdle(() => {
-      outlineRebuildCancelRef.current = null;
-      outlineRebuildPendingRef.current = false;
-      const container = containerRef.current;
-      if (!container) return;
-      rebuildOutline(container);
-    });
-  }, [rebuildOutline]);
-  const cancelOutlineRebuild = useCallback(() => {
-    outlineRebuildCancelRef.current?.();
-    outlineRebuildCancelRef.current = null;
-    outlineRebuildPendingRef.current = false;
   }, []);
 
   // 把已就绪的结构单元应用到某一片（锚点 + 表格版面）；units 未就绪时无操作。
@@ -238,6 +294,7 @@ export default function DocxViewer({
       const sliceUnits = unitsForSlice(units, slice);
       applyDocxTableInfo(el, sliceUnits);
       applyDocxAnchors(el, sliceUnits);
+      markDocxHeadingNodes(el, sliceUnits);
     },
     [],
   );
@@ -261,12 +318,203 @@ export default function DocxViewer({
       if (!el) continue;
       applyUnitsToSliceElement(el, slice.index);
     }
-    scheduleOutlineRebuild();
-  }, [applyUnitsToSliceElement, scheduleOutlineRebuild]);
+    rebuildOutline();
+  }, [applyUnitsToSliceElement, rebuildOutline]);
 
   useEffect(() => {
     backfillStructureRef.current = backfillStructure;
   }, [backfillStructure]);
+
+  const recordSliceHeight = useCallback((el: HTMLElement, index: number) => {
+    const height = el.getBoundingClientRect().height;
+    if (height > 0) sliceHeightsRef.current.set(index, height);
+  }, []);
+
+  const observePlaceholder = useCallback((placeholder: HTMLElement) => {
+    sliceObserverRef.current?.observe(placeholder);
+  }, []);
+
+  const makeSlicePlaceholder = useCallback(
+    (index: number): HTMLElement | null => {
+      const manifest = manifestRef.current;
+      const slice = manifest?.slices[index];
+      if (!slice) return null;
+      const fallback =
+        typeof window !== "undefined" ? Math.round(window.innerHeight) : 800;
+      const measured = sliceHeightsRef.current.get(index);
+      const height =
+        measured !== undefined && measured > 0
+          ? measured
+          : estimateSliceHeight(
+              sliceHeightsRef.current,
+              manifest,
+              slice,
+              fallback,
+            );
+      const placeholder = document.createElement("div");
+      placeholder.className = "docx-slice-placeholder";
+      placeholder.setAttribute("data-slice", String(index));
+      placeholder.style.height = `${Math.max(1, Math.round(height))}px`;
+      placeholderRefs.current.set(index, placeholder);
+      return placeholder;
+    },
+    [],
+  );
+
+  // 大文档给窗口外每一片先建高度占位，整篇高度与滚动比例从首帧起就稳定。
+  const ensureVirtualPlaceholders = useCallback(() => {
+    const container = containerRef.current;
+    const manifest = manifestRef.current;
+    if (!container || !manifest) return;
+    if (manifest.slices.length <= VIRTUAL_WINDOW_FULL_LIMIT) return;
+    for (const slice of manifest.slices) {
+      if (slice.index === 0) continue;
+      if (mountedRef.current.has(slice.index)) continue;
+      if (sliceFailedRef.current.has(slice.index)) continue;
+      if (placeholderRefs.current.has(slice.index)) continue;
+      if (container.querySelector(`.docx-slice[data-slice="${slice.index}"]`)) {
+        continue;
+      }
+      const placeholder = makeSlicePlaceholder(slice.index);
+      if (!placeholder) continue;
+      insertSliceHost(container, placeholder, slice.index);
+      observePlaceholder(placeholder);
+    }
+  }, [makeSlicePlaceholder, observePlaceholder]);
+
+  const cancelQueuedSlice = useCallback((index: number) => {
+    const queue = sliceQueueRef.current;
+    const at = queue.indexOf(index);
+    if (at >= 0) queue.splice(at, 1);
+    if (prioritySliceRef.current === index) prioritySliceRef.current = null;
+  }, []);
+
+  // 片 0 是首帧锚点，常驻；其余片卸载为已测 / 估算高度占位（D1）。
+  const unmountSlice = useCallback(
+    (index: number) => {
+      if (index === 0) return;
+      const container = containerRef.current;
+      if (!container) return;
+      cancelQueuedSlice(index);
+      const host = container.querySelector<HTMLElement>(
+        `.docx-slice[data-slice="${index}"]`,
+      );
+      if (!host) {
+        mountedRef.current.delete(index);
+        return;
+      }
+      sliceObserverRef.current?.unobserve(host);
+      const placeholder = makeSlicePlaceholder(index);
+      if (placeholder) {
+        host.replaceWith(placeholder);
+        observePlaceholder(placeholder);
+      } else {
+        host.remove();
+      }
+      mountedRef.current.delete(index);
+      if (!remountQueueRef.current.includes(index)) {
+        remountQueueRef.current.push(index);
+      }
+    },
+    [cancelQueuedSlice, makeSlicePlaceholder, observePlaceholder],
+  );
+
+  // 占位保留到真实 DOM 渲染成功后才移除，避免挂载期间高度塌陷 / 滚动跳动。
+  const remountSlice = useCallback((index: number) => {
+    if (index === 0) return;
+    if (mountedRef.current.has(index)) return;
+    if (sliceFailedRef.current.has(index)) return;
+    const queue = sliceQueueRef.current;
+    const at = queue.indexOf(index);
+    if (at >= 0) queue.splice(at, 1);
+    queue.unshift(index);
+    prioritySliceRef.current = index;
+    pumpSliceQueueRef.current();
+  }, []);
+
+  // 窗口管理：按视口中心片收敛到 ±1，窗口外卸载、窗口内缺的按距视口远近入队（D1）。
+  const reconcileVirtualWindow = useCallback(
+    (center: number) => {
+      const manifest = manifestRef.current;
+      if (!manifest || manifest.slices.length <= 1) return;
+      if (!mountedRef.current.has(0)) return;
+      if (renderToken.current === 0) return;
+      const target = virtualWindowAround(center, manifest.slices.length);
+      virtualWindowRef.current = target;
+      for (const slice of manifest.slices) {
+        const inWindow =
+          slice.index >= target.start && slice.index <= target.end;
+        if (inWindow) continue;
+        cancelQueuedSlice(slice.index);
+        if (mountedRef.current.has(slice.index)) {
+          unmountSlice(slice.index);
+        }
+      }
+      // 小文档沿用既有逐片预取；大文档只挂当前窗口内的片。
+      if (manifest.slices.length <= VIRTUAL_WINDOW_FULL_LIMIT) return;
+      const missing: number[] = [];
+      for (let i = target.start; i <= target.end; i += 1) {
+        if (mountedRef.current.has(i)) continue;
+        if (sliceFailedRef.current.has(i)) continue;
+        if (sliceQueueRef.current.includes(i)) continue;
+        missing.push(i);
+      }
+      if (missing.length === 0) return;
+      missing.sort((a, b) => {
+        const da = Math.abs(a - center);
+        const db = Math.abs(b - center);
+        return da - db || a - b;
+      });
+      for (const i of missing) sliceQueueRef.current.push(i);
+      prioritySliceRef.current = missing[0];
+      pumpSliceQueueRef.current();
+    },
+    [cancelQueuedSlice, unmountSlice],
+  );
+
+  // 观察已挂载片：离开视口超过窗口 → 卸载；占位进入 → 按窗口优先重挂。
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const el = entry.target as HTMLElement;
+          const index = Number(el.getAttribute("data-slice"));
+          if (!Number.isInteger(index)) continue;
+          const isPlaceholder = el.classList.contains(
+            "docx-slice-placeholder",
+          );
+          if (isPlaceholder) {
+            if (
+              entry.isIntersecting &&
+              !mountedRef.current.has(index) &&
+              !sliceFailedRef.current.has(index)
+            ) {
+              const window = virtualWindowRef.current;
+              if (window && (index < window.start || index > window.end)) {
+                reconcileVirtualWindow(index);
+              } else {
+                remountSlice(index);
+              }
+            }
+          } else if (!entry.isIntersecting) {
+            const window = virtualWindowRef.current;
+            // 窗口未初始化（尚未滚动收敛）时不卸载：否则打开时视口外的片
+            // 会被 IO 立刻卸载，窗口永远建立不起来。
+            if (window === null) continue;
+            const outside = index < window.start || index > window.end;
+            if (outside) unmountSlice(index);
+          }
+        }
+      },
+      { root: null, rootMargin: "200% 0px" },
+    );
+    sliceObserverRef.current = observer;
+    return () => {
+      observer.disconnect();
+      sliceObserverRef.current = null;
+    };
+  }, [filePath, reconcileVirtualWindow, remountSlice, unmountSlice]);
 
   const mountSlice = useCallback(
     async (index: number) => {
@@ -301,15 +549,49 @@ export default function DocxViewer({
         }
         const sliceStyleHost =
           index === 0 ? styleContainer : sliceStyleHostRef.current;
-        await renderDocxSlice(bytes, host, sliceStyleHost, sliceUnits, index);
+        await renderDocxSlice(
+          bytes,
+          host,
+          sliceStyleHost,
+          sliceUnits,
+          index,
+          slice.counterOffsets,
+        );
         if (token !== renderToken.current) {
           host.remove();
           return;
         }
         mountedRef.current.add(index);
+        recordSliceHeight(host, index);
+        const placeholder = placeholderRefs.current.get(index);
+        if (placeholder) {
+          sliceObserverRef.current?.unobserve(placeholder);
+          placeholder.remove();
+          placeholderRefs.current.delete(index);
+        }
+        const remountAt = remountQueueRef.current.indexOf(index);
+        if (remountAt >= 0) remountQueueRef.current.splice(remountAt, 1);
         // 仅当渲染时结构单元尚未就绪、渲染完成时已到达，才补锚点/表格版面。
         if (!renderedWithUnits && host) applyUnitsToSliceElement(host, index);
-        scheduleOutlineRebuild();
+        sliceObserverRef.current?.observe(host);
+        // 大纲跳转等待本片挂载：挂载完成后滚到目标锚点。
+        const pendingKey = pendingOutlineKeyRef.current;
+        if (pendingKey) {
+          const pendingUnit = unitsRef.current.find(
+            (u) => u.blockKey === pendingKey,
+          );
+          const pendingSlice = manifestRef.current?.slices.find(
+            (s) =>
+              pendingUnit &&
+              pendingUnit.blockIndex >= s.blockIndexStart &&
+              pendingUnit.blockIndex <
+                s.blockIndexStart + s.blockCount,
+          );
+          if (pendingSlice?.index === index) {
+            pendingOutlineKeyRef.current = null;
+            scrollToOutlineKeyRef.current(pendingKey);
+          }
+        }
       } catch (e: unknown) {
         // 渲染到一半失败：移除半成品片容器，避免空白 / 残缺区块残留。
         host?.remove();
@@ -322,7 +604,7 @@ export default function DocxViewer({
         if (token === renderToken.current) sliceMountingRef.current = false;
       }
     },
-    [applyUnitsToSliceElement, filePath, scheduleOutlineRebuild],
+    [applyUnitsToSliceElement, filePath, recordSliceHeight],
   );
 
   const pumpSliceQueueRef = useRef<() => void>(() => {});
@@ -363,12 +645,14 @@ export default function DocxViewer({
         sliceFailedRef.current.has(next)
       ) {
         const manifest = manifestRef.current;
-        if (manifest) {
+        if (manifest && manifest.slices.length <= VIRTUAL_WINDOW_FULL_LIMIT) {
           const nextUnmounted = manifest.slices.find(
             (s) =>
               s.index !== 0 &&
               !mountedRef.current.has(s.index) &&
-              !sliceFailedRef.current.has(s.index),
+              !sliceFailedRef.current.has(s.index) &&
+              !remountQueueRef.current.includes(s.index) &&
+              !sliceQueueRef.current.includes(s.index),
           );
           if (nextUnmounted) sliceQueueRef.current.push(nextUnmounted.index);
         }
@@ -390,6 +674,9 @@ export default function DocxViewer({
     if (!activeRef.current) return;
     const manifest = manifestRef.current;
     if (!manifest || manifest.slices.length <= 1) return;
+    // 视口虚拟化：大文档只挂当前窗口（由 reconcileVirtualWindow 驱动），
+    // 不顺序预取窗口外片，避免破坏 ±1 窗口不变量。
+    if (manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT) return;
     const mounted = mountedRef.current;
     const nextUnmounted = manifest.slices.find(
       (s) =>
@@ -417,8 +704,7 @@ export default function DocxViewer({
       clearTimeout(activationTimerRef.current);
       activationTimerRef.current = null;
     }
-    cancelOutlineRebuild();
-  }, [cancelOutlineRebuild]);
+  }, []);
 
   // 活动态切换（keep-alive 隐藏 / 显示）：隐藏立即取消后续分片调度（在途片完成
   // 后也不再续排，见 pumpSliceQueue）；重新可见时预取下一片（#3156/#3203）。
@@ -484,7 +770,18 @@ export default function DocxViewer({
         // data-slice，避免 1.2 调度把全量容器误判为片 0。
         if (isSlice) {
           container.setAttribute("data-slice", "0");
+          const slice0 = manifestRef.current?.slices[0];
+          if (slice0?.counterOffsets) {
+            applySliceCounterOffsets(container, slice0.counterOffsets);
+          }
           mountedRef.current.add(0);
+          recordSliceHeight(container, 0);
+          sliceObserverRef.current?.observe(container);
+          const manifest = manifestRef.current;
+          if (manifest && manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT) {
+            ensureVirtualPlaceholders();
+            reconcileVirtualWindow(0);
+          }
         }
       } catch (e: unknown) {
         if (token !== renderToken.current) return;
@@ -499,12 +796,35 @@ export default function DocxViewer({
       }
       if (isSlice && !renderHadUnits && unitsRef.current.length > 0) {
         applyUnitsToSliceElement(container, 0);
+      } else if (isSlice && renderHadUnits) {
+        // 首帧渲染时 units 已就绪：锚点已在 renderDocxToContainer 内写好，
+        // 这里补标题定位 key + 标题色标记（D3 / P1-3）。
+        markDocxHeadingNodes(container, unitsForRender);
       }
-      rebuildOutline(container);
+      // 回退全量路径仍走 DOM 扫描（buildDocxOutline 打 data-docx-heading /
+      // 编号）；流式路径 units 可能未就绪，先出空大纲，units 到达后由
+      // backfillStructure 重算。
+      if (isSlice) {
+        rebuildOutline();
+      } else {
+        try {
+          setOutline(buildDocxOutline(container, unitsRef.current));
+        } catch (e: unknown) {
+          log.warn("DocxViewer", "构建 docx 大纲失败", e);
+          setOutline([]);
+        }
+      }
       if (isSlice) startSliceProgression();
     });
     renderChain.current = task;
-  }, [applyUnitsToSliceElement, rebuildOutline, startSliceProgression]);
+  }, [
+    applyUnitsToSliceElement,
+    ensureVirtualPlaceholders,
+    reconcileVirtualWindow,
+    rebuildOutline,
+    recordSliceHeight,
+    startSliceProgression,
+  ]);
 
   // 第一阶段：取字节 + 结构（只读命令，无副作用）。容器此时可能尚未挂载
   // （error 态不渲染内容容器），故结果先入 ref，容器就位后由 renderTick 触发第二阶段。
@@ -522,6 +842,10 @@ export default function DocxViewer({
     manifestRef.current = null;
     mountedRef.current = new Set();
     sliceFailedRef.current = new Set();
+    virtualWindowRef.current = null;
+    sliceHeightsRef.current = new Map();
+    placeholderRefs.current = new Map();
+    remountQueueRef.current = [];
     cancelSliceProgression();
 
     if (!filePath) {
@@ -612,9 +936,9 @@ export default function DocxViewer({
         slice0UnitsRef.current = null;
         manifestRef.current = null;
         cacheDocx(filePath, { bytes, units: nextUnits, manifest: null });
-        pendingBytes.current = bytes;
-        setRenderTick((t) => t + 1);
-        return;
+          pendingBytes.current = bytes;
+          setRenderTick((t) => t + 1);
+          return;
       }
 
       // 流式路径：片 0 立即渲染（slice0UnitsRef 先置空数组=片模式、暂不锚点）；
@@ -687,6 +1011,15 @@ export default function DocxViewer({
       if (renderToken.current === 0) return;
       // 片 0 首帧尚未完成时只暂停，不抢首帧渲染；首帧完成后再按视口补片。
       if (!mountedRef.current.has(0)) return;
+      // 视口虚拟化（D1）：按滚动比例估算视口中心片，收敛 ±1 窗口。
+      const ratio =
+        scroller.scrollHeight > scroller.clientHeight
+          ? scroller.scrollTop /
+            (scroller.scrollHeight - scroller.clientHeight)
+          : 0;
+      const center = sliceIndexAtScrollRatio(manifest, ratio);
+      reconcileVirtualWindow(center);
+      if (manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT) return;
       // #3179：未挂载片没有高度，不能用「已挂载高度比例 × 全文档块数」估算目标
       //（滚一点就跳到尾部片、中间永远不挂 → 空白）。改为：距底部一定屏高内
       // 就优先挂下一个未挂载片（按文档顺序），持续滚动逐片补齐，避免跳号与空白。
@@ -696,10 +1029,13 @@ export default function DocxViewer({
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
         Math.max(200, Math.round(scroller.clientHeight * 0.6));
       if (!nearBottom) return;
+      // 虚拟化（D1）：已卸载待重挂的片（remountQueue）不算「下一个未挂载片」，
+      // 否则 #3203 会把刚卸载的窗口外片立刻挂回来，窗口永远收敛不了。
       const next = manifest.slices.find(
         (s) =>
           !mountedRef.current.has(s.index) &&
-          !sliceFailedRef.current.has(s.index),
+          !sliceFailedRef.current.has(s.index) &&
+          !remountQueueRef.current.includes(s.index),
       );
       if (!next) return;
       const target = next.index;
@@ -736,23 +1072,73 @@ export default function DocxViewer({
       document.removeEventListener("touchstart", pause, docOpts);
       if (resumeTimer) clearTimeout(resumeTimer);
     };
-  }, [renderTick, filePath]);
+  }, [renderTick, filePath, reconcileVirtualWindow]);
 
-  const jumpToOutline = useCallback((entry: DocxOutlineEntry) => {
+  // 点击大纲跳转（D3 / P1-3）：目标标题所在片可能已卸载（视口虚拟化），
+  // 此时 DOM 无节点。先按 blockIndex 定位片号并优先挂载，挂载后再滚到锚点。
+  const scrollToOutlineKey = useCallback((key: string) => {
     const container = containerRef.current;
     if (!container) return;
-    const nodes = Array.from(
-      container.querySelectorAll<HTMLElement>("[data-docx-outline-key]"),
-    );
-    const target = nodes.find(
-      (node) => node.getAttribute("data-docx-outline-key") === entry.key,
-    );
+    const target = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
+    ).find((node) => node.getAttribute("data-biaoyue-anchor") === key);
     if (!target) return;
-    setActiveOutlineKey(entry.key);
     if (typeof target.scrollIntoView === "function") {
       target.scrollIntoView({ block: "start", behavior: "smooth" });
     }
   }, []);
+  const scrollToOutlineKeyRef = useRef<(key: string) => void>(() => {});
+  useEffect(() => {
+    scrollToOutlineKeyRef.current = scrollToOutlineKey;
+  }, [scrollToOutlineKey]);
+
+  const jumpToOutline = useCallback(
+    (entry: DocxOutlineEntry) => {
+      const container = containerRef.current;
+      if (!container) return;
+      setActiveOutlineKey(entry.key);
+      const manifest = manifestRef.current;
+      const units = unitsRef.current;
+      const mounted = mountedRef.current;
+      // 目标块落在哪一片：优先用 units 的 blockIndex 区间；units 未就绪时
+      // 回退到已挂载 DOM 的直接查找（小文档 / 回退路径）。
+      const unit = units.find((u) => u.blockKey === entry.key);
+      let sliceIndex: number | null = null;
+      if (manifest && unit) {
+        const slice = manifest.slices.find(
+          (s) =>
+            unit.blockIndex >= s.blockIndexStart &&
+            unit.blockIndex < s.blockIndexStart + s.blockCount,
+        );
+        sliceIndex = slice?.index ?? null;
+      }
+      const target =
+        sliceIndex === null
+          ? Array.from(
+              container.querySelectorAll<HTMLElement>(
+                "[data-biaoyue-anchor]",
+              ),
+            ).find(
+              (node) => node.getAttribute("data-biaoyue-anchor") === entry.key,
+            )
+          : Array.from(
+              container.querySelectorAll<HTMLElement>(
+                `.docx-slice[data-slice="${sliceIndex}"] [data-biaoyue-anchor]`,
+              ),
+            ).find(
+              (node) => node.getAttribute("data-biaoyue-anchor") === entry.key,
+            );
+      if (target) {
+        scrollToOutlineKey(entry.key);
+        return;
+      }
+      // 目标片未挂载：优先挂载该片，挂载完成后滚到锚点。
+      if (sliceIndex === null || mounted.has(sliceIndex)) return;
+      pendingOutlineKeyRef.current = entry.key;
+      remountSlice(sliceIndex);
+    },
+    [remountSlice, scrollToOutlineKey],
+  );
 
   const stateText = error ? error : !filePath ? "无法预览：文件路径缺失" : null;
 

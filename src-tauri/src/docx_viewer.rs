@@ -7,6 +7,7 @@
 //! （`src-tauri/src/extension_packages.rs:1685`）：拒绝对路径 / `..` 穿越 /
 //! symlink 条目，条目数 / 单文件 / 总字节三条上限防 zip bomb。
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -756,10 +757,12 @@ pub async fn read_docx_structure_document(
 /// 点击/切页签不再被后台全量挂载拖住）。
 pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 512_000;
 
-/// 首片累计原始 XML 字节上限（#3118）：首帧只负责尽快把首屏画出来，首片从
-/// 3MB 缩到 600KB，减少 Rust 片 zip 组装与前端 docx-preview 首帧渲染量；
-/// 其余片仍按 `DOCX_STREAM_SLICE_BYTES` 预算。
-pub(crate) const DOCX_STREAM_FIRST_SLICE_BYTES: u64 = 600_000;
+/// 首片累计原始 XML 字节上限（#3118：3MB → 600KB；#3369：600KB → 300KB）：
+/// 首帧只负责尽快把首屏画出来，缩小首片减少 Rust 片 zip 组装与前端
+/// docx-preview 首帧渲染量。#3369 针对 WKWebView 33MB docx 首帧未稳定
+/// ≤1.5s（A-1.1），把首片再减半以降低首帧解析/渲染成本；其余片仍按
+/// `DOCX_STREAM_SLICE_BYTES` 预算。
+pub(crate) const DOCX_STREAM_FIRST_SLICE_BYTES: u64 = 300_000;
 
 /// 片 zip 内单个媒体条目大小上限（与 `MAX_ZIP_FILE_BYTES` 同口径，防 zip bomb）。
 pub(crate) const DOCX_STREAM_MEDIA_MAX_BYTES: u64 = MAX_ZIP_FILE_BYTES;
@@ -778,6 +781,16 @@ pub struct DocxStreamSlice {
     pub block_count: u32,
     /// 本片首个块在全文档的 0-based 全局块序号（与结构层 `blockIndex` 对齐）。
     pub block_index_start: u32,
+    /// 每片自动编号列表的起始计数偏移（D2 / P1-2）。
+    ///
+    /// key = `numId`（`w:numPr > w:numId`），value = 该 numId 在本片之前的
+    /// 累计列表项数（即本片首个该项的 0-based 起始计数）。视口虚拟化卸载远片后
+    /// DOM 顺序断裂，docx-preview 写在 `:root` 的 `counter-reset` 链失效，编号会从
+    /// 1 重启；前端据此每片写显式 `counter-reset` 偏移恢复跨片连续。
+    ///
+    /// serde 序列化为 JSON 对象（键为字符串）。空片（无编号列表）为空对象。
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub counter_offsets: HashMap<u32, u32>,
 }
 
 /// 切片清单：轻量元数据（<10KB），不含任何大字节。
@@ -809,7 +822,49 @@ pub fn scan_docx_stream_manifest(xml: &str) -> Result<DocxStreamManifest, AppErr
     Ok(manifest_from_blocks(xml, &blocks))
 }
 
+/// 单个顶层块内引用的 `numId` 集合（D2 / P1-2）。
+///
+/// 匹配 `<w:numId w:val="N"/>`（OOXML 数字列表编号属性），同块内重复引用只计一次。
+fn num_ids_in_block(xml: &str, block: &TopLevelBlock) -> Vec<u32> {
+    let bytes = xml.as_bytes();
+    let mut ids: Vec<u32> = Vec::new();
+    let mut i = block.start;
+    while i + 9 <= block.end {
+        let Some(rel) = bytes[i..block.end].iter().position(|&b| b == b'<') else {
+            break;
+        };
+        let pos = i + rel;
+        if !bytes[pos..block.end].starts_with(b"<w:numId ") {
+            i = pos + 1;
+            continue;
+        }
+        let Some(gt_rel) = bytes[pos..block.end].iter().position(|&b| b == b'>') else {
+            break;
+        };
+        let tag_end = pos + gt_rel;
+        if let Some(val) = parse_attr_u32(&xml[pos + 1..tag_end], "w:val") {
+            if !ids.contains(&val) {
+                ids.push(val);
+            }
+        }
+        i = tag_end + 1;
+    }
+    ids
+}
+
+fn parse_attr_u32(tag: &str, attr: &str) -> Option<u32> {
+    let needle = format!("{attr}=\"");
+    let at = tag.find(&needle)? + needle.len();
+    let rest = &tag[at..];
+    let quote = rest.find('"')?;
+    rest[..quote].parse::<u32>().ok()
+}
+
 fn manifest_from_blocks(xml: &str, blocks: &[TopLevelBlock]) -> DocxStreamManifest {
+    // D2 / P1-2：片 k 的 counter_offsets = 进入片 k 时各 numId 的累计项数。
+    let mut running: HashMap<u32, u32> = HashMap::new();
+    let mut block_cursor = 0usize;
+
     let mut slices: Vec<DocxStreamSlice> = Vec::new();
     let mut iter = blocks.iter().peekable();
     while let Some(first) = iter.next() {
@@ -832,10 +887,20 @@ fn manifest_from_blocks(xml: &str, blocks: &[TopLevelBlock]) -> DocxStreamManife
             block_count += 1;
             iter.next();
         }
+        // block_index 与 blocks 数组下标同口径（scan_top_level_blocks 顺序 push）。
+        let slice_end_block = (block_index_start as usize + block_count as usize).min(blocks.len());
+        let counter_offsets = running.clone();
+        for block in &blocks[block_cursor..slice_end_block] {
+            for id in num_ids_in_block(xml, block) {
+                *running.entry(id).or_insert(0) += 1;
+            }
+        }
+        block_cursor = slice_end_block;
         slices.push(DocxStreamSlice {
             index,
             block_count,
             block_index_start,
+            counter_offsets,
         });
     }
 
@@ -1643,6 +1708,7 @@ pub fn read_docx_stream_slice(
             index,
             block_count: count,
             block_index_start: start,
+            counter_offsets: HashMap::new(),
         },
         _ => doc
             .manifest
@@ -3968,7 +4034,8 @@ mod tests {
 
     #[test]
     fn stream_manifest_first_slice_uses_smaller_budget() {
-        // #3118：首片按 600KB 预算（首开首帧更快）；#3203：其余片按 512KB。
+        // #3118：首片预算小于后续片（首开首帧更快）；#3369：首片 600KB → 300KB
+        // （WKWebView 33MB 首帧 A-1.1 调优）；其余片按 512KB（#3203）。
         let mut body = String::from("<w:document><w:body>");
         for i in 0..40 {
             body.push_str(&format!(
@@ -3980,8 +4047,8 @@ mod tests {
         let manifest = scan_docx_stream_manifest(&body).expect("切片扫描");
         assert!(manifest.slices.len() > 1, "40 个大段应切成多片");
         assert_eq!(
-            manifest.slices[0].block_count, 2,
-            "首片 600KB 预算：200KB/201KB 两段已 401KB，第三段 202KB 会超预算"
+            manifest.slices[0].block_count, 1,
+            "首片 300KB 预算：首段 200KB 已占满，第二段 201KB 会超预算"
         );
         assert_eq!(
             manifest.slices[1].block_count, 2,
@@ -3989,6 +4056,67 @@ mod tests {
         );
         let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
         assert_eq!(total, 40);
+        // D2 / P1-2：无编号列表的片 counter_offsets 为空（serde 省略）。
+        assert!(
+            manifest.slices.iter().all(|s| s.counter_offsets.is_empty()),
+            "纯文本段不应产生 counter_offsets"
+        );
+    }
+
+    #[test]
+    fn manifest_counter_offsets() {
+        // D2 / P1-2：编号列表跨片时，片 k 的 counter_offsets = 片 k 之前的累计项数。
+        let mut body = String::from(
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>",
+        );
+        // 片 0：3 个 numId=1 的列表项（每段 ~120KB，凑满首片 300KB 预算）。
+        for _ in 0..3 {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>甲{}</w:t></w:r></w:p>",
+                "甲".repeat(120_000)
+            ));
+        }
+        // 片 1：2 个 numId=1 的列表项 + 1 个 numId=2 的列表项。
+        for _ in 0..2 {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>乙{}</w:t></w:r></w:p>",
+                "乙".repeat(120_000)
+            ));
+        }
+        body.push_str(
+            "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr></w:pPr><w:r><w:t>丙</w:t></w:r></w:p>",
+        );
+        body.push_str("</w:body></w:document>");
+        let manifest = scan_docx_stream_manifest(&body).expect("切片扫描");
+        assert!(manifest.slices.len() >= 2, "应切成多片");
+        // 片 0 无前置项：numId=1 起始计数 0（空片省略该键，故用 `unwrap_or(&0)`）。
+        assert_eq!(
+            manifest.slices[0].counter_offsets.get(&1).unwrap_or(&0),
+            &0,
+            "片 0 首个 numId=1 项起始计数 0"
+        );
+        // 片 1 进入时累计 = 片 0 的 1 项。
+        assert_eq!(
+            manifest.slices[1].counter_offsets.get(&1),
+            Some(&1),
+            "片 1 的 numId=1 起始计数 = 片 0 的 1 项"
+        );
+        // 片 3 进入时累计 = 前 3 片各 1 项 = 3。
+        assert_eq!(
+            manifest.slices[3].counter_offsets.get(&1),
+            Some(&3),
+            "片 3 的 numId=1 起始计数 = 前 3 项累计"
+        );
+        // 片 4 首次出现 numId=2，起始计数 0（空片省略该键）。
+        assert_eq!(
+            manifest.slices[4].counter_offsets.get(&2).unwrap_or(&0),
+            &0,
+            "片 4 首次出现 numId=2，起始计数 0"
+        );
+        // 序列化为 camelCase JSON 对象（键为字符串）；空偏移省略键。
+        let json = serde_json::to_value(&manifest.slices[4]).expect("序列化");
+        assert_eq!(json["counterOffsets"]["1"], 4);
+        assert!(json["counterOffsets"].get("2").is_none());
     }
 
     #[test]
