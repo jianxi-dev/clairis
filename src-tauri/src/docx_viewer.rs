@@ -7,7 +7,7 @@
 //! （`src-tauri/src/extension_packages.rs:1685`）：拒绝对路径 / `..` 穿越 /
 //! symlink 条目，条目数 / 单文件 / 总字节三条上限防 zip bomb。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -23,6 +23,8 @@ use crate::errors::AppError;
 const DOCUMENT_ENTRY: &str = "word/document.xml";
 /// docx 样式表条目名：数字 `pStyle` 经此解析为样式名（OOXML 固定路径）。
 const STYLES_ENTRY: &str = "word/styles.xml";
+/// docx 编号表条目名：自动编号（numId/abstractNum/lvlText）来源（OOXML 固定路径）。
+const NUMBERING_ENTRY: &str = "word/numbering.xml";
 /// 宏工程条目：出现即视为含宏文档，拒绝（零执行铁律）。
 const VBA_PROJECT_ENTRY: &str = "word/vbaProject.bin";
 
@@ -600,6 +602,10 @@ pub enum DocxStructureBody {
     Heading {
         level: u8,
         runs: Vec<DocRun>,
+        /// 自动编号字面量（如 `1.1`），由流式扫描按 docx-preview CSS counter 语义算出；
+        /// 无编号时省略。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        number: Option<String>,
     },
     #[serde(rename = "rows")]
     Table(Vec<Vec<DocxCellUnit>>),
@@ -682,10 +688,10 @@ fn parse_document_structure_full(
 
 /// 组合：从 docx 路径受限解包 `word/document.xml` 并解析为结构单元。
 pub fn read_docx_structure(path: &Path) -> Result<Vec<DocxStructureUnit>, AppError> {
-    // 复用流式缓存的已解压 XML（仅省掉重复解压；结构解析仍独立进行）。
-    let xml = match load_stream_doc(path) {
-        Ok(doc) => doc.xml.as_ref().clone(),
-        Err(_) => extract_docx_document_xml(path)?,
+    // 复用流式缓存的已解压 XML 与编号扫描（仅省掉重复解压；结构解析仍独立进行）。
+    let (xml, block_numbers) = match load_stream_doc(path) {
+        Ok(doc) => (doc.xml.as_ref().clone(), Some(doc.block_numbers.clone())),
+        Err(_) => (extract_docx_document_xml(path)?, None),
     };
     let style_xml = extract_docx_styles(path);
     let names = style_xml
@@ -693,18 +699,25 @@ pub fn read_docx_structure(path: &Path) -> Result<Vec<DocxStructureUnit>, AppErr
         .map(parse_style_names)
         .unwrap_or_default();
     let table_styles = style_xml.as_deref().map(parse_table_styles);
-    parse_document_structure_full(&xml, &names, table_styles.as_ref())
+    let mut units = parse_document_structure_full(&xml, &names, table_styles.as_ref())?;
+    if let Some(numbers) = block_numbers {
+        for unit in units.iter_mut() {
+            if let DocxStructureBody::Heading { number: slot, .. } = &mut unit.body {
+                *slot = numbers.get(unit.block_index as usize).cloned().flatten();
+            }
+        }
+    }
+    Ok(units)
 }
 
-/// 受限读取 `word/styles.xml`；缺失 / 超限 / 损坏一律返回 None
-/// （不失败：样式只是增强信息，字面量 `Heading1` 仍可识别）。
-fn extract_docx_styles(path: &Path) -> Option<String> {
+/// 受限读取 zip 内指定 XML 条目；缺失 / 超限 / 损坏一律返回 None（不失败：增强信息）。
+fn extract_docx_xml_entry(path: &Path, entry_name: &str) -> Option<String> {
     let file = std::fs::File::open(path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
     if archive.len() > MAX_ZIP_ENTRIES {
         return None;
     }
-    let mut entry = archive.by_name(STYLES_ENTRY).ok()?;
+    let mut entry = archive.by_name(entry_name).ok()?;
     let declared = entry.size();
     if declared > MAX_ZIP_FILE_BYTES || declared > MAX_ZIP_TOTAL_BYTES {
         return None;
@@ -720,6 +733,17 @@ fn extract_docx_styles(path: &Path) -> Option<String> {
         return None;
     }
     Some(buf)
+}
+
+/// 受限读取 `word/styles.xml`；缺失 / 超限 / 损坏一律返回 None
+/// （不失败：样式只是增强信息，字面量 `Heading1` 仍可识别）。
+fn extract_docx_styles(path: &Path) -> Option<String> {
+    extract_docx_xml_entry(path, STYLES_ENTRY)
+}
+
+/// 受限读取 `word/numbering.xml`；缺失 / 超限 / 损坏一律返回 None（无编号定义时走兜底）。
+fn extract_docx_numbering(path: &Path) -> Option<String> {
+    extract_docx_xml_entry(path, NUMBERING_ENTRY)
 }
 
 /// 只读查看入口（format-fidelity-a 票 2.1）：从 docx 路径受限解包并解析为结构单元，
@@ -781,16 +805,19 @@ pub struct DocxStreamSlice {
     pub block_count: u32,
     /// 本片首个块在全文档的 0-based 全局块序号（与结构层 `blockIndex` 对齐）。
     pub block_index_start: u32,
-    /// 每片自动编号列表的起始计数偏移（D2 / P1-2）。
+    /// 每片自动编号的起始计数偏移（D2 / P1-2 / #3375）。
     ///
-    /// key = `numId`（`w:numPr > w:numId`），value = 该 numId 在本片之前的
-    /// 累计列表项数（即本片首个该项的 0-based 起始计数）。视口虚拟化卸载远片后
-    /// DOM 顺序断裂，docx-preview 写在 `:root` 的 `counter-reset` 链失效，编号会从
-    /// 1 重启；前端据此每片写显式 `counter-reset` 偏移恢复跨片连续。
+    /// key = `"{numId}-{lvl}"`，value = 进入本片第一个块**之前**该 counter 的当前值
+    /// （即前端 `counter-reset` 的值）。视口虚拟化卸载远片后 DOM 顺序断裂，
+    /// docx-preview 写在 `:root` 的 `counter-reset` 链失效，编号会从 1 重启；
+    /// 前端据此每片写显式 `counter-reset` 偏移恢复跨片连续。
     ///
-    /// serde 序列化为 JSON 对象（键为字符串）。空片（无编号列表）为空对象。
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub counter_offsets: HashMap<u32, u32>,
+    /// 编号定义存在时每片包含**全部已定义** counter（含初值 `start-1`），保证每片
+    /// 作用域 reset 完整；无编号定义兜底模式只含已出现且非零的 counter。
+    ///
+    /// serde 序列化为 JSON 对象（键为字符串）。空片（无编号）为空对象。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub counter_offsets: BTreeMap<String, i64>,
 }
 
 /// 切片清单：轻量元数据（<10KB），不含任何大字节。
@@ -819,52 +846,806 @@ struct TopLevelBlock {
 
 pub fn scan_docx_stream_manifest(xml: &str) -> Result<DocxStreamManifest, AppError> {
     let blocks = scan_top_level_blocks(xml)?;
-    Ok(manifest_from_blocks(xml, &blocks))
+    let (slice_block_ranges, mut slices) = plan_slices(&blocks);
+    let (slice_offsets, _) =
+        scan_numbering_for_slices(xml, &blocks, &slice_block_ranges, &DocxNumbering::default());
+    for (slice, offsets) in slices.iter_mut().zip(slice_offsets) {
+        slice.counter_offsets = offsets;
+    }
+    Ok(DocxStreamManifest {
+        total_xml_bytes: xml.len() as u64,
+        slices,
+    })
 }
 
-/// 单个顶层块内引用的 `numId` 集合（D2 / P1-2）。
-///
-/// 匹配 `<w:numId w:val="N"/>`（OOXML 数字列表编号属性），同块内重复引用只计一次。
-fn num_ids_in_block(xml: &str, block: &TopLevelBlock) -> Vec<u32> {
-    let bytes = xml.as_bytes();
-    let mut ids: Vec<u32> = Vec::new();
-    let mut i = block.start;
-    while i + 9 <= block.end {
-        let Some(rel) = bytes[i..block.end].iter().position(|&b| b == b'<') else {
-            break;
-        };
-        let pos = i + rel;
-        if !bytes[pos..block.end].starts_with(b"<w:numId ") {
-            i = pos + 1;
-            continue;
-        }
-        let Some(gt_rel) = bytes[pos..block.end].iter().position(|&b| b == b'>') else {
-            break;
-        };
-        let tag_end = pos + gt_rel;
-        if let Some(val) = parse_attr_u32(&xml[pos + 1..tag_end], "w:val") {
-            if !ids.contains(&val) {
-                ids.push(val);
+/// 单个编号级别定义（镜像 docx-preview `Level`）。
+#[derive(Debug, Clone, Default)]
+struct NumberingLevel {
+    start: i64,
+    num_fmt: String,
+    lvl_text: String,
+    p_style: Option<String>,
+}
+
+/// abstractNumId → 各级定义（ilvl → Level）。
+#[derive(Debug, Clone, Default)]
+struct AbstractNumbering {
+    levels: HashMap<u32, NumberingLevel>,
+}
+
+/// 文档编号模型：numId → abstractNum 各级 + 样式编号继承 + 样式→级别覆盖。
+#[derive(Debug, Clone, Default)]
+struct DocxNumbering {
+    /// numId → abstractNum（按 `<w:num>` 文档顺序）。
+    nums: Vec<(u32, AbstractNumbering)>,
+    /// styleId(lowercase) → 有效 numPr（basedOn 链合并后）：`(numId, ilvl)`，
+    /// ilvl 缺失为 `None`（docx-preview `docx-num-id-undefined`，不产 counter）。
+    style_numpr: HashMap<String, (u32, Option<u32>)>,
+    /// styleId(lowercase) → ilvl（numbering 级 `w:pStyle` 链接，后者覆盖前者）。
+    style_levels: HashMap<String, u32>,
+}
+
+impl DocxNumbering {
+    /// 是否存在任何编号定义（无定义时走兜底模式）。
+    fn is_empty(&self) -> bool {
+        self.nums.is_empty() && self.style_numpr.is_empty() && self.style_levels.is_empty()
+    }
+
+    /// 取 numId 对应 abstractNum 的某级定义。
+    fn level(&self, num_id: u32, ilvl: u32) -> Option<&NumberingLevel> {
+        self.nums
+            .iter()
+            .find(|(id, _)| *id == num_id)
+            .and_then(|(_, abs)| abs.levels.get(&ilvl))
+    }
+
+    /// 该 (numId, ilvl) 是否产生 counter（级别存在且 lvlText 非空）。
+    fn has_counter(&self, num_id: u32, ilvl: u32) -> bool {
+        self.level(num_id, ilvl)
+            .map(|l| !l.lvl_text.is_empty())
+            .unwrap_or(false)
+    }
+
+    /// 枚举全部已定义 (numId, ilvl) counter（按 numId 文档顺序、ilvl 升序）。
+    fn defined_counters(&self) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        for (num_id, abs) in &self.nums {
+            let mut ilvls: Vec<u32> = abs
+                .levels
+                .iter()
+                .filter(|(_, l)| !l.lvl_text.is_empty())
+                .map(|(i, _)| *i)
+                .collect();
+            ilvls.sort_unstable();
+            for ilvl in ilvls {
+                out.push((*num_id, ilvl));
             }
         }
-        i = tag_end + 1;
+        out
     }
-    ids
 }
 
-fn parse_attr_u32(tag: &str, attr: &str) -> Option<u32> {
-    let needle = format!("{attr}=\"");
-    let at = tag.find(&needle)? + needle.len();
-    let rest = &tag[at..];
-    let quote = rest.find('"')?;
-    rest[..quote].parse::<u32>().ok()
+/// 解析 `word/numbering.xml`：先收 abstractNum 各级，再按 `<w:num>` 文档顺序关联。
+/// 忽略 `w:lvlOverride`（docx-preview 亦忽略）。畸形条目跳过，不 panic。
+fn parse_docx_numbering(numbering_xml: &str) -> DocxNumbering {
+    use quick_xml::events::Event;
+
+    let mut abstracts: HashMap<u32, AbstractNumbering> = HashMap::new();
+    let mut num_order: Vec<(u32, u32)> = Vec::new();
+    // (pStyle, ilvl) 按文档顺序记录，供「后者覆盖前者」。
+    let mut style_level_order: Vec<(String, u32)> = Vec::new();
+
+    let mut reader = quick_xml::Reader::from_str(numbering_xml);
+    reader.config_mut().trim_text(false);
+
+    let mut cur_abstract: Option<u32> = None;
+    let mut cur_num: Option<u32> = None;
+    let mut cur_ilvl: Option<u32> = None;
+    let mut cur_level = NumberingLevel::default();
+    let mut in_lvl = false;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"abstractNum" => {
+                    cur_abstract = attr_value(e.attributes(), "abstractNumId")
+                        .and_then(|v| v.trim().parse::<u32>().ok());
+                }
+                b"num" => {
+                    cur_num = attr_value(e.attributes(), "numId")
+                        .and_then(|v| v.trim().parse::<u32>().ok());
+                }
+                b"abstractNumId" => {
+                    if let (Some(num_id), Some(abs_id)) = (
+                        cur_num,
+                        attr_value(e.attributes(), "val")
+                            .and_then(|v| v.trim().parse::<u32>().ok()),
+                    ) {
+                        num_order.push((num_id, abs_id));
+                    }
+                }
+                b"lvl" => {
+                    in_lvl = true;
+                    cur_ilvl = attr_value(e.attributes(), "ilvl")
+                        .and_then(|v| v.trim().parse::<u32>().ok());
+                    cur_level = NumberingLevel {
+                        start: 1,
+                        num_fmt: "decimal".into(),
+                        lvl_text: String::new(),
+                        p_style: None,
+                    };
+                }
+                b"start" if in_lvl => {
+                    if let Some(v) =
+                        attr_value(e.attributes(), "val").and_then(|v| v.trim().parse::<i64>().ok())
+                    {
+                        cur_level.start = v;
+                    }
+                }
+                b"numFmt" if in_lvl => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        cur_level.num_fmt = v.trim().to_ascii_lowercase();
+                    }
+                }
+                b"lvlText" if in_lvl => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        cur_level.lvl_text = v;
+                    }
+                }
+                b"pStyle" if in_lvl => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        cur_level.p_style = Some(v.trim().to_ascii_lowercase());
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                b"abstractNumId" => {
+                    if let (Some(num_id), Some(abs_id)) = (
+                        cur_num,
+                        attr_value(e.attributes(), "val")
+                            .and_then(|v| v.trim().parse::<u32>().ok()),
+                    ) {
+                        num_order.push((num_id, abs_id));
+                    }
+                }
+                b"start" if in_lvl => {
+                    if let Some(v) =
+                        attr_value(e.attributes(), "val").and_then(|v| v.trim().parse::<i64>().ok())
+                    {
+                        cur_level.start = v;
+                    }
+                }
+                b"numFmt" if in_lvl => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        cur_level.num_fmt = v.trim().to_ascii_lowercase();
+                    }
+                }
+                b"lvlText" if in_lvl => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        cur_level.lvl_text = v;
+                    }
+                }
+                b"pStyle" if in_lvl => {
+                    if let Some(v) = attr_value(e.attributes(), "val") {
+                        cur_level.p_style = Some(v.trim().to_ascii_lowercase());
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::End(e)) => match e.local_name().as_ref() {
+                b"lvl" => {
+                    if let (Some(abs_id), Some(ilvl)) = (cur_abstract, cur_ilvl) {
+                        if let Some(ps) = cur_level.p_style.clone() {
+                            style_level_order.push((ps, ilvl));
+                        }
+                        if !cur_level.lvl_text.is_empty() {
+                            abstracts
+                                .entry(abs_id)
+                                .or_default()
+                                .levels
+                                .insert(ilvl, cur_level.clone());
+                        }
+                    }
+                    in_lvl = false;
+                    cur_ilvl = None;
+                }
+                b"num" => {
+                    cur_num = None;
+                }
+                b"abstractNum" => cur_abstract = None,
+                _ => {}
+            },
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+
+    let mut seen = HashMap::new();
+    let mut nums = Vec::new();
+    for (num_id, abs_id) in num_order {
+        if seen.contains_key(&num_id) {
+            continue;
+        }
+        seen.insert(num_id, ());
+        nums.push((num_id, abstracts.get(&abs_id).cloned().unwrap_or_default()));
+    }
+
+    // 样式→级别链接按文档顺序「后者覆盖前者」。
+    let mut style_levels = HashMap::new();
+    for (ps, ilvl) in style_level_order {
+        style_levels.insert(ps, ilvl);
+    }
+
+    DocxNumbering {
+        nums,
+        style_numpr: HashMap::new(),
+        style_levels,
+    }
 }
 
-fn manifest_from_blocks(xml: &str, blocks: &[TopLevelBlock]) -> DocxStreamManifest {
-    // D2 / P1-2：片 k 的 counter_offsets = 进入片 k 时各 numId 的累计项数。
-    let mut running: HashMap<u32, u32> = HashMap::new();
-    let mut block_cursor = 0usize;
+/// 解析 `word/styles.xml` 的样式编号：styleId → 有效 numPr（basedOn 链逐字段合并）。
+/// 镜像 docx-preview `mergeDeep(derived, base)`：祖先存在的字段覆盖派生字段。
+fn parse_style_numbering(styles_xml: &str, numbering: &mut DocxNumbering) {
+    use quick_xml::events::Event;
 
+    #[derive(Default, Clone)]
+    struct StyleDef {
+        based_on: Option<String>,
+        num_id: Option<u32>,
+        ilvl: Option<u32>,
+    }
+
+    let mut defs: HashMap<String, StyleDef> = HashMap::new();
+    let mut reader = quick_xml::Reader::from_str(styles_xml);
+    reader.config_mut().trim_text(false);
+
+    let mut cur: Option<String> = None;
+    let mut def = StyleDef::default();
+    let mut in_num_pr = false;
+
+    macro_rules! finish {
+        () => {
+            if let Some(key) = &cur {
+                defs.insert(key.clone(), def.clone());
+            }
+        };
+    }
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"style" => {
+                    cur = style_id_key(&e);
+                    def = StyleDef::default();
+                    in_num_pr = false;
+                }
+                b"basedOn" => {
+                    def.based_on =
+                        attr_value(e.attributes(), "val").map(|v| v.trim().to_ascii_lowercase());
+                }
+                b"numPr" => in_num_pr = true,
+                b"numId" if in_num_pr => {
+                    def.num_id = attr_value(e.attributes(), "val")
+                        .and_then(|v| v.trim().parse::<u32>().ok());
+                }
+                b"ilvl" if in_num_pr => {
+                    def.ilvl = attr_value(e.attributes(), "val")
+                        .and_then(|v| v.trim().parse::<u32>().ok());
+                }
+                _ => {}
+            },
+            Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                b"basedOn" => {
+                    def.based_on =
+                        attr_value(e.attributes(), "val").map(|v| v.trim().to_ascii_lowercase());
+                }
+                b"numPr" => in_num_pr = true,
+                b"numId" if in_num_pr => {
+                    def.num_id = attr_value(e.attributes(), "val")
+                        .and_then(|v| v.trim().parse::<u32>().ok());
+                }
+                b"ilvl" if in_num_pr => {
+                    def.ilvl = attr_value(e.attributes(), "val")
+                        .and_then(|v| v.trim().parse::<u32>().ok());
+                }
+                _ => {}
+            },
+            Ok(Event::End(e)) => {
+                if e.local_name().as_ref() == b"style" {
+                    finish!();
+                    cur = None;
+                }
+                if e.local_name().as_ref() == b"numPr" {
+                    in_num_pr = false;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    finish!();
+
+    fn merge(defs: &HashMap<String, StyleDef>, key: &str, seen: &mut Vec<String>) -> StyleDef {
+        if seen.contains(&key.to_string()) {
+            return StyleDef::default();
+        }
+        seen.push(key.to_string());
+        let own = defs.get(key).cloned().unwrap_or_default();
+        let base = own
+            .based_on
+            .as_deref()
+            .map(|b| merge(defs, b, seen))
+            .unwrap_or_default();
+        StyleDef {
+            based_on: own.based_on.clone(),
+            num_id: base.num_id.or(own.num_id),
+            ilvl: base.ilvl.or(own.ilvl),
+        }
+    }
+
+    for key in defs.keys().cloned().collect::<Vec<_>>() {
+        let merged = merge(&defs, &key, &mut Vec::new());
+        if let Some(num_id) = merged.num_id {
+            numbering.style_numpr.insert(key, (num_id, merged.ilvl));
+        }
+    }
+}
+
+/// 段落有效编号（镜像 docx-preview `renderParagraph` + `prodessNumberings`）：
+/// 只要段落有直接 `w:numPr`（即使空）就走直接路径——numId 与 ilvl 须同时解析
+/// 才有有效编号，否则无编号（不回退样式）；无直接 numPr 才经 pStyle 查样式编号。
+fn resolve_paragraph_number(
+    direct_num_id: Option<u32>,
+    direct_ilvl: Option<u32>,
+    has_num_pr: bool,
+    p_style: Option<&str>,
+    numbering: &DocxNumbering,
+) -> Option<(u32, u32)> {
+    if has_num_pr {
+        return match (direct_num_id, direct_ilvl) {
+            (Some(num_id), Some(ilvl)) => Some((num_id, ilvl)),
+            _ => None,
+        };
+    }
+    let style_key = p_style.map(|s| s.trim().to_ascii_lowercase())?;
+    let (num_id, merged_ilvl) = *numbering.style_numpr.get(&style_key)?;
+    let ilvl = numbering
+        .style_levels
+        .get(&style_key)
+        .copied()
+        .or(merged_ilvl)?;
+    Some((num_id, ilvl))
+}
+
+/// 把 counter 值按 numFmt 格式化（镜像 docx-preview `LevelFormat`）。
+fn format_counter(value: i64, num_fmt: &str) -> String {
+    match num_fmt {
+        "decimal" | "none" | "" => value.to_string(),
+        "decimalZero" => {
+            if (1..=9).contains(&value) {
+                format!("0{value}")
+            } else {
+                value.to_string()
+            }
+        }
+        "lowerLetter" => letter(value, false),
+        "upperLetter" => letter(value, true),
+        "lowerRoman" => roman(value, false),
+        "upperRoman" => roman(value, true),
+        "chineseCounting" => chinese(value, false),
+        "chineseCountingThousand" => chinese(value, true),
+        "chineseLegalSimplified" => chinese_legal(value),
+        "ideographDigital" => ideograph_digital(value),
+        "japaneseCounting" => chinese(value, false),
+        "japaneseDigitalTenThousand" => chinese(value, true),
+        _ => value.to_string(),
+    }
+}
+
+fn letter(mut value: i64, upper: bool) -> String {
+    if value <= 0 {
+        return value.to_string();
+    }
+    let mut s = String::new();
+    while value > 0 {
+        let rem = ((value - 1) % 26) as u8;
+        s.insert(0, (b'a' + rem) as char);
+        value = (value - 1) / 26;
+    }
+    if upper {
+        s.to_ascii_uppercase()
+    } else {
+        s
+    }
+}
+
+fn roman(mut value: i64, upper: bool) -> String {
+    if value <= 0 {
+        return value.to_string();
+    }
+    let table: [(i64, &str); 13] = [
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut s = String::new();
+    for (n, sym) in table {
+        while value >= n {
+            s.push_str(sym);
+            value -= n;
+        }
+    }
+    if upper {
+        s
+    } else {
+        s.to_ascii_lowercase()
+    }
+}
+
+const CHINESE_DIGITS: [&str; 10] = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+
+fn chinese(mut value: i64, _thousand: bool) -> String {
+    if value <= 0 {
+        return value.to_string();
+    }
+    let units = ["", "十", "百", "千"];
+    let mut groups = Vec::new();
+    while value > 0 {
+        groups.push((value % 10000) as u32);
+        value /= 10000;
+    }
+    let mut out = String::new();
+    for (gi, &group) in groups.iter().enumerate().rev() {
+        if group == 0 {
+            continue;
+        }
+        let mut part = String::new();
+        let mut zero = false;
+        // ui 与 10^ui 对齐：单位从千到个，避免 10^0 位配到「千」。
+        for (ui, unit) in units.iter().enumerate().rev() {
+            let digit = (group / 10u32.pow(ui as u32)) % 10;
+            if digit == 0 {
+                zero = !part.is_empty();
+            } else {
+                if zero {
+                    part.push_str(CHINESE_DIGITS[0]);
+                    zero = false;
+                }
+                // CSS simp-chinese-informal：10..=19 的十位省略前导「一」（十 / 十一 / 十二）。
+                if !(ui == 1 && digit == 1 && group < 20) {
+                    part.push_str(CHINESE_DIGITS[digit as usize]);
+                }
+                part.push_str(unit);
+            }
+        }
+        out.push_str(&part);
+        if gi > 0 {
+            out.push('万');
+        }
+    }
+    out
+}
+
+fn chinese_legal(value: i64) -> String {
+    if value <= 0 {
+        return value.to_string();
+    }
+    let legal = ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"];
+    value
+        .to_string()
+        .chars()
+        .filter_map(|c| c.to_digit(10))
+        .map(|d| legal[d as usize])
+        .collect()
+}
+
+fn ideograph_digital(value: i64) -> String {
+    if value <= 0 {
+        return value.to_string();
+    }
+    value
+        .to_string()
+        .chars()
+        .filter_map(|c| c.to_digit(10))
+        .map(|d| CHINESE_DIGITS[d as usize])
+        .collect()
+}
+
+/// 展开 lvlText：`%1`..`%9` 替换为对应级别 counter（缺失按 0），按当前级 numFmt 格式化。
+fn expand_lvl_text(
+    lvl_text: &str,
+    num_id: u32,
+    ilvl: u32,
+    counters: &HashMap<(u32, u32), i64>,
+    numbering: &DocxNumbering,
+) -> String {
+    let num_fmt = numbering
+        .level(num_id, ilvl)
+        .map(|l| l.num_fmt.as_str())
+        .unwrap_or("decimal");
+    let mut out = String::new();
+    let mut rest = lvl_text;
+    while let Some(idx) = rest.find('%') {
+        out.push_str(&rest[..idx]);
+        let tail = &rest[idx + 1..];
+        let digit = tail.chars().next().and_then(|c| c.to_digit(10));
+        match digit {
+            Some(d) if (1..=9).contains(&d) => {
+                let key = (num_id, (d - 1) as u32);
+                let v = counters.get(&key).copied().unwrap_or(0);
+                out.push_str(&format_counter(v, num_fmt));
+                rest = &tail[1..];
+            }
+            _ => {
+                out.push('%');
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+/// 单个顶层块内段落编号事件（按文档顺序）。
+#[derive(Debug, Clone, Copy)]
+struct NumberingHit {
+    num_id: u32,
+    ilvl: u32,
+    /// 是否块顶层 `w:p`（`p_depth == 1`，即弹出时判定）：只有顶层块参与显示编号。
+    top_level: bool,
+}
+
+/// 扫描单个顶层块 XML 内所有 `w:p` 的编号（含表格单元格内嵌套段落）。
+fn scan_block_numbering(block_xml: &str, numbering: &DocxNumbering) -> Vec<NumberingHit> {
+    use quick_xml::events::Event;
+
+    let mut hits = Vec::new();
+    let mut reader = quick_xml::Reader::from_str(block_xml);
+    reader.config_mut().trim_text(false);
+
+    // 每个 open `w:p` 的编号上下文（嵌套 p 用栈隔离）。
+    struct PCtx {
+        num_id: Option<u32>,
+        ilvl: Option<u32>,
+        has_num_pr: bool,
+        style: Option<String>,
+        in_ppr: bool,
+        in_num_pr: bool,
+    }
+    let mut stack: Vec<PCtx> = Vec::new();
+    let mut p_depth = 0usize;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"p" => {
+                    p_depth += 1;
+                    stack.push(PCtx {
+                        num_id: None,
+                        ilvl: None,
+                        has_num_pr: false,
+                        style: None,
+                        in_ppr: false,
+                        in_num_pr: false,
+                    });
+                }
+                b"pPr" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        ctx.in_ppr = true;
+                    }
+                }
+                b"numPr" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        ctx.in_num_pr = true;
+                        ctx.has_num_pr = true;
+                    }
+                }
+                b"numId" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        if ctx.in_num_pr {
+                            ctx.num_id = attr_value(e.attributes(), "val")
+                                .and_then(|v| v.trim().parse::<u32>().ok());
+                        }
+                    }
+                }
+                b"ilvl" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        if ctx.in_num_pr {
+                            ctx.ilvl = attr_value(e.attributes(), "val")
+                                .and_then(|v| v.trim().parse::<u32>().ok());
+                        }
+                    }
+                }
+                b"pStyle" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        if ctx.in_ppr {
+                            ctx.style = attr_value(e.attributes(), "val");
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                b"numPr" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        ctx.in_num_pr = true;
+                        ctx.has_num_pr = true;
+                    }
+                }
+                b"numId" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        if ctx.in_num_pr {
+                            ctx.num_id = attr_value(e.attributes(), "val")
+                                .and_then(|v| v.trim().parse::<u32>().ok());
+                        }
+                    }
+                }
+                b"ilvl" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        if ctx.in_num_pr {
+                            ctx.ilvl = attr_value(e.attributes(), "val")
+                                .and_then(|v| v.trim().parse::<u32>().ok());
+                        }
+                    }
+                }
+                b"pStyle" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        if ctx.in_ppr {
+                            ctx.style = attr_value(e.attributes(), "val");
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::End(e)) => match e.local_name().as_ref() {
+                b"p" => {
+                    let top_level = p_depth == 1;
+                    let hit = stack.pop().and_then(|ctx| {
+                        resolve_paragraph_number(
+                            ctx.num_id,
+                            ctx.ilvl,
+                            ctx.has_num_pr,
+                            ctx.style.as_deref(),
+                            numbering,
+                        )
+                        .map(|(num_id, ilvl)| NumberingHit {
+                            num_id,
+                            ilvl,
+                            top_level,
+                        })
+                    });
+                    p_depth = p_depth.saturating_sub(1);
+                    if let Some(h) = hit {
+                        hits.push(h);
+                    }
+                }
+                b"pPr" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        ctx.in_ppr = false;
+                        ctx.in_num_pr = false;
+                    }
+                }
+                b"numPr" => {
+                    if let Some(ctx) = stack.last_mut() {
+                        ctx.in_num_pr = false;
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    hits
+}
+
+/// 扫描全文明号状态：返回每片进入时的 counter 快照与每个顶层块的显示编号。
+struct NumberingScan {
+    /// 每片进入时的 counter 快照（key `"{numId}-{lvl}"`）。
+    slice_offsets: Vec<BTreeMap<String, i64>>,
+    /// 每个顶层块的显示编号（按块序号对齐；无编号 None）。
+    block_numbers: Vec<Option<String>>,
+}
+
+/// 按文档顺序扫描编号，产出每片 counter 快照与顶层块显示编号。
+///
+/// 编号定义存在时：所有已定义 counter 初值 = `start - 1`，每片快照含全部已定义 counter。
+/// 无编号定义时走兜底：状态为空 map，遇到有效直接 numPr 才自增（无 next-level reset）。
+fn scan_document_numbering(
+    xml: &str,
+    blocks: &[TopLevelBlock],
+    slice_block_ranges: &[(usize, usize)],
+    numbering: &DocxNumbering,
+) -> NumberingScan {
+    let defined = numbering.defined_counters();
+    let mut counters: HashMap<(u32, u32), i64> = HashMap::new();
+    if !numbering.is_empty() {
+        for &(num_id, ilvl) in &defined {
+            let start = numbering.level(num_id, ilvl).map(|l| l.start).unwrap_or(1);
+            counters.insert((num_id, ilvl), start - 1);
+        }
+    }
+
+    let snapshot = |counters: &HashMap<(u32, u32), i64>| -> BTreeMap<String, i64> {
+        if numbering.is_empty() {
+            counters
+                .iter()
+                .filter(|(_, &v)| v != 0)
+                .map(|(&(num_id, ilvl), &v)| (format!("{num_id}-{ilvl}"), v))
+                .collect()
+        } else {
+            defined
+                .iter()
+                .map(|&(num_id, ilvl)| {
+                    (
+                        format!("{num_id}-{ilvl}"),
+                        counters.get(&(num_id, ilvl)).copied().unwrap_or(0),
+                    )
+                })
+                .collect()
+        }
+    };
+
+    let mut slice_offsets = Vec::with_capacity(slice_block_ranges.len());
+    let mut block_numbers: Vec<Option<String>> = Vec::with_capacity(blocks.len());
+
+    for &(start_block, end_block) in slice_block_ranges {
+        slice_offsets.push(snapshot(&counters));
+        for block in &blocks[start_block..end_block] {
+            let block_xml = &xml[block.start..block.end];
+            let hits = scan_block_numbering(block_xml, numbering);
+            let mut display = None;
+            for hit in hits {
+                if !numbering.is_empty() && !numbering.has_counter(hit.num_id, hit.ilvl) {
+                    continue;
+                }
+                *counters.entry((hit.num_id, hit.ilvl)).or_insert(0) += 1;
+                if !numbering.is_empty() {
+                    let next = hit.ilvl + 1;
+                    if numbering.has_counter(hit.num_id, next) {
+                        let start = numbering
+                            .level(hit.num_id, next)
+                            .map(|l| l.start)
+                            .unwrap_or(1);
+                        counters.insert((hit.num_id, next), start - 1);
+                    }
+                }
+                if hit.top_level && display.is_none() {
+                    if let Some(level) = numbering.level(hit.num_id, hit.ilvl) {
+                        display = Some(expand_lvl_text(
+                            &level.lvl_text,
+                            hit.num_id,
+                            hit.ilvl,
+                            &counters,
+                            numbering,
+                        ));
+                    }
+                }
+            }
+            block_numbers.push(display.filter(|s| !s.is_empty()));
+        }
+    }
+
+    NumberingScan {
+        slice_offsets,
+        block_numbers,
+    }
+}
+
+/// 切片区间 + 片元数据（未填 counter_offsets）：切片只按累计原始字节，与编号无关。
+fn plan_slices(blocks: &[TopLevelBlock]) -> (Vec<(usize, usize)>, Vec<DocxStreamSlice>) {
+    let mut slice_block_ranges: Vec<(usize, usize)> = Vec::new();
     let mut slices: Vec<DocxStreamSlice> = Vec::new();
     let mut iter = blocks.iter().peekable();
     while let Some(first) = iter.next() {
@@ -887,27 +1668,28 @@ fn manifest_from_blocks(xml: &str, blocks: &[TopLevelBlock]) -> DocxStreamManife
             block_count += 1;
             iter.next();
         }
-        // block_index 与 blocks 数组下标同口径（scan_top_level_blocks 顺序 push）。
         let slice_end_block = (block_index_start as usize + block_count as usize).min(blocks.len());
-        let counter_offsets = running.clone();
-        for block in &blocks[block_cursor..slice_end_block] {
-            for id in num_ids_in_block(xml, block) {
-                *running.entry(id).or_insert(0) += 1;
-            }
-        }
-        block_cursor = slice_end_block;
+        slice_block_ranges.push((block_index_start as usize, slice_end_block));
         slices.push(DocxStreamSlice {
             index,
             block_count,
             block_index_start,
-            counter_offsets,
+            counter_offsets: BTreeMap::new(),
         });
     }
+    (slice_block_ranges, slices)
+}
 
-    DocxStreamManifest {
-        total_xml_bytes: xml.len() as u64,
-        slices,
-    }
+/// 一次编号扫描同时产出切片 counter 偏移与每个顶层块的显示编号，
+/// 供 manifest 与结构层 `block_numbers` 共用（避免对同一 XML 扫两遍）。
+fn scan_numbering_for_slices(
+    xml: &str,
+    blocks: &[TopLevelBlock],
+    slice_block_ranges: &[(usize, usize)],
+    numbering: &DocxNumbering,
+) -> (Vec<BTreeMap<String, i64>>, Vec<Option<String>>) {
+    let scan = scan_document_numbering(xml, blocks, slice_block_ranges, numbering);
+    (scan.slice_offsets, scan.block_numbers)
 }
 
 /// 受限读取 zip 内指定条目为字节（条目名安全校验 + 大小上限）。
@@ -1632,6 +2414,8 @@ struct StreamDocCacheEntry {
     xml: Arc<String>,
     blocks: Arc<Vec<TopLevelBlock>>,
     manifest: DocxStreamManifest,
+    /// 每个顶层块的显示编号（按块序号对齐；无编号 None），供结构层 heading.number。
+    block_numbers: Arc<Vec<Option<String>>>,
     /// 文档最终 sectPr（#3179：缓存，避免每片重新扫描 45.7MB XML）。
     final_sect_pr: Option<String>,
     /// 原文档根开标签（含全部 xmlns / mc:Ignorable）。
@@ -1667,7 +2451,23 @@ fn load_stream_doc(path: &Path) -> Result<StreamDocCacheEntry, AppError> {
     }
     let xml = Arc::new(extract_docx_document_xml(path)?);
     let blocks = Arc::new(scan_top_level_blocks(&xml)?);
-    let manifest = manifest_from_blocks(&xml, &blocks);
+    let mut numbering = extract_docx_numbering(path)
+        .map(|raw| parse_docx_numbering(&raw))
+        .unwrap_or_default();
+    if let Some(styles_xml) = extract_docx_styles(path) {
+        parse_style_numbering(&styles_xml, &mut numbering);
+    }
+    let (slice_block_ranges, mut slices) = plan_slices(&blocks);
+    let (slice_offsets, block_numbers) =
+        scan_numbering_for_slices(&xml, &blocks, &slice_block_ranges, &numbering);
+    for (slice, offsets) in slices.iter_mut().zip(slice_offsets) {
+        slice.counter_offsets = offsets;
+    }
+    let manifest = DocxStreamManifest {
+        total_xml_bytes: xml.len() as u64,
+        slices,
+    };
+    let block_numbers = Arc::new(block_numbers);
     let (p, mtime, len) = key.unwrap_or_else(|| (path.to_string_lossy().into_owned(), 0, 0));
     let final_sect_pr = extract_final_sect_pr(&xml);
     let document_open_tag = extract_document_open_tag(&xml);
@@ -1678,6 +2478,7 @@ fn load_stream_doc(path: &Path) -> Result<StreamDocCacheEntry, AppError> {
         xml,
         blocks,
         manifest,
+        block_numbers,
         final_sect_pr,
         document_open_tag,
     };
@@ -1708,7 +2509,7 @@ pub fn read_docx_stream_slice(
             index,
             block_count: count,
             block_index_start: start,
-            counter_offsets: HashMap::new(),
+            counter_offsets: BTreeMap::new(),
         },
         _ => doc
             .manifest
@@ -2022,9 +2823,11 @@ fn scan_body_structure(
                                 DocBlock::Paragraph { align, runs } => {
                                     DocxStructureBody::Paragraph { align, runs }
                                 }
-                                DocBlock::Heading { level, runs } => {
-                                    DocxStructureBody::Heading { level, runs }
-                                }
+                                DocBlock::Heading { level, runs } => DocxStructureBody::Heading {
+                                    level,
+                                    runs,
+                                    number: None,
+                                },
                                 DocBlock::List { ordered, items } => {
                                     // 结构层列表折叠为单段（编号层级由视觉层恢复）。
                                     let runs = items
@@ -3183,14 +3986,18 @@ mod tests {
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
         for i in 0..2500 {
-            zip.start_file(format!("ppt/tags/tag{i}.xml"), options).unwrap();
+            zip.start_file(format!("ppt/tags/tag{i}.xml"), options)
+                .unwrap();
             zip.write_all(b"<tag/>").unwrap();
         }
         zip.start_file(DOCUMENT_ENTRY, options).unwrap();
         zip.write_all(b"<w:document/>").unwrap();
         zip.finish().unwrap();
 
-        assert!(extract_docx_document_xml(&path).is_ok(), "2500 条目应被接受");
+        assert!(
+            extract_docx_document_xml(&path).is_ok(),
+            "2500 条目应被接受"
+        );
     }
 
     #[test]
@@ -4089,34 +4896,286 @@ mod tests {
         body.push_str("</w:body></w:document>");
         let manifest = scan_docx_stream_manifest(&body).expect("切片扫描");
         assert!(manifest.slices.len() >= 2, "应切成多片");
-        // 片 0 无前置项：numId=1 起始计数 0（空片省略该键，故用 `unwrap_or(&0)`）。
+        // 片 0 无前置项：numId=1/lvl=0 起始计数 0（空片省略该键，故用 `unwrap_or(&0)`）。
         assert_eq!(
-            manifest.slices[0].counter_offsets.get(&1).unwrap_or(&0),
-            &0,
+            manifest.slices[0]
+                .counter_offsets
+                .get("1-0")
+                .copied()
+                .unwrap_or(0),
+            0,
             "片 0 首个 numId=1 项起始计数 0"
         );
         // 片 1 进入时累计 = 片 0 的 1 项。
         assert_eq!(
-            manifest.slices[1].counter_offsets.get(&1),
-            Some(&1),
+            manifest.slices[1].counter_offsets.get("1-0").copied(),
+            Some(1),
             "片 1 的 numId=1 起始计数 = 片 0 的 1 项"
         );
         // 片 3 进入时累计 = 前 3 片各 1 项 = 3。
         assert_eq!(
-            manifest.slices[3].counter_offsets.get(&1),
-            Some(&3),
+            manifest.slices[3].counter_offsets.get("1-0").copied(),
+            Some(3),
             "片 3 的 numId=1 起始计数 = 前 3 项累计"
         );
         // 片 4 首次出现 numId=2，起始计数 0（空片省略该键）。
         assert_eq!(
-            manifest.slices[4].counter_offsets.get(&2).unwrap_or(&0),
-            &0,
+            manifest.slices[4]
+                .counter_offsets
+                .get("2-0")
+                .copied()
+                .unwrap_or(0),
+            0,
             "片 4 首次出现 numId=2，起始计数 0"
         );
-        // 序列化为 camelCase JSON 对象（键为字符串）；空偏移省略键。
+        // 序列化为 camelCase JSON 对象（键 `"{numId}-{lvl}"`）；空偏移省略键。
         let json = serde_json::to_value(&manifest.slices[4]).expect("序列化");
-        assert_eq!(json["counterOffsets"]["1"], 4);
-        assert!(json["counterOffsets"].get("2").is_none());
+        assert_eq!(json["counterOffsets"]["1-0"], 4);
+        assert!(json["counterOffsets"].get("2-0").is_none());
+    }
+
+    /// 构造含 `word/document.xml` + `word/styles.xml` + `word/numbering.xml` 的最小 docx。
+    fn build_docx_full(path: &Path, document: &str, styles: Option<&str>, numbering: Option<&str>) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file(DOCUMENT_ENTRY, options).unwrap();
+        zip.write_all(document.as_bytes()).unwrap();
+        if let Some(styles) = styles {
+            zip.start_file(STYLES_ENTRY, options).unwrap();
+            zip.write_all(styles.as_bytes()).unwrap();
+        }
+        if let Some(numbering) = numbering {
+            zip.start_file(NUMBERING_ENTRY, options).unwrap();
+            zip.write_all(numbering.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    /// 三级标题编号定义：numId=1 → abstractNum 0，lvlText `%1` / `%1.%2` / `%1.%2.%3`，
+    /// 三级 `w:pStyle` 分别链接样式 `3` / `4` / `5`（镜像 33MB 详设 docx 结构）。
+    const HEADING_NUMBERING_XML: &str = r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:abstractNum w:abstractNumId="0">
+            <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1"/><w:pStyle w:val="3"/></w:lvl>
+            <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2"/><w:pStyle w:val="4"/></w:lvl>
+            <w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2.%3"/><w:pStyle w:val="5"/></w:lvl>
+        </w:abstractNum>
+        <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+    </w:numbering>"#;
+
+    /// 样式 3/4/5 名为 heading 1/2/3，各自 `numPr` 直接给出 numId=1 + ilvl（0/1/2）。
+    const HEADING_STYLES_XML: &str = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:style w:type="paragraph" w:styleId="3"><w:name w:val="heading 1"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:style>
+        <w:style w:type="paragraph" w:styleId="4"><w:name w:val="heading 2"/><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:style>
+        <w:style w:type="paragraph" w:styleId="5"><w:name w:val="heading 3"/><w:numPr><w:ilvl w:val="2"/><w:numId w:val="1"/></w:numPr></w:style>
+    </w:styles>"#;
+
+    fn heading_numbering_document() -> String {
+        let mut body = String::from(
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>",
+        );
+        for (style, text) in [
+            ("3", "第一章"),
+            ("4", "1.1 节"),
+            ("5", "1.1.1 节"),
+            ("4", "1.2 节"),
+            ("3", "第二章"),
+            ("4", "2.1 节"),
+        ] {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"
+            ));
+        }
+        body.push_str("</w:body></w:document>");
+        body
+    }
+
+    #[test]
+    fn format_counter_chinese_counting_pairs_digit_with_unit() {
+        // CSS `simp-chinese-informal`（docx-preview chineseCounting 映射）：
+        // 位与单位正确配对，10..=19 输出「十 / 十一 / 十二」无前导「一」。
+        let cases: &[(i64, &str)] = &[
+            (1, "一"),
+            (10, "十"),
+            (12, "十二"),
+            (20, "二十"),
+            (21, "二十一"),
+            (100, "一百"),
+            (101, "一百零一"),
+            (1000, "一千"),
+            (1001, "一千零一"),
+        ];
+        for &(value, expected) in cases {
+            assert_eq!(
+                format_counter(value, "chineseCounting"),
+                expected,
+                "chineseCounting({value}) 应为 {expected}"
+            );
+        }
+        // chineseCountingThousand 与 chineseCounting 同映射（docx-preview 均为 simp-chinese-informal）。
+        assert_eq!(format_counter(1, "chineseCountingThousand"), "一");
+    }
+
+    #[test]
+    fn numbering_scan_resolves_style_inherited_multilevel_counters() {
+        // 段落只带 pStyle（无直接 numPr），编号能力经 styles.xml numPr 继承，
+        // 级别经 numbering.xml 的 pStyle 链接解析（镜像 docx-preview prodessNumberings）。
+        let dir = temp_dir("3375-numbering");
+        let path = dir.path().join("headings.docx");
+        build_docx_full(
+            &path,
+            &heading_numbering_document(),
+            Some(HEADING_STYLES_XML),
+            Some(HEADING_NUMBERING_XML),
+        );
+
+        let manifest = read_docx_stream_manifest(&path).expect("切片清单");
+        let slice0 = manifest.slices.first().expect("至少一片");
+        // 编号定义存在：每片都带全部已定义 counter 的初值（start-1 = 0）。
+        assert_eq!(slice0.counter_offsets.get("1-0").copied(), Some(0));
+        assert_eq!(slice0.counter_offsets.get("1-1").copied(), Some(0));
+        assert_eq!(slice0.counter_offsets.get("1-2").copied(), Some(0));
+
+        let units = read_docx_structure(&path).expect("结构解析");
+        let numbers: Vec<String> = units
+            .iter()
+            .filter_map(|u| match &u.body {
+                DocxStructureBody::Heading { number, .. } => number.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            numbers,
+            vec![
+                "1".to_string(),
+                "1.1".to_string(),
+                "1.1.1".to_string(),
+                "1.2".to_string(),
+                "2".to_string(),
+                "2.1".to_string(),
+            ],
+            "样式继承多级标题应按 docx-preview CSS counter 语义编号"
+        );
+    }
+
+    #[test]
+    fn numbering_counters_reset_next_level_after_item() {
+        // level 0 项后，level 1 从 1 重新开始（docx-preview counter-set 语义）。
+        let dir = temp_dir("3375-reset");
+        let path = dir.path().join("reset.docx");
+        let mut body = String::from(
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>",
+        );
+        for (style, text) in [
+            ("3", "甲"),
+            ("4", "甲一"),
+            ("4", "甲二"),
+            ("3", "乙"),
+            ("4", "乙一"),
+        ] {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"
+            ));
+        }
+        body.push_str("</w:body></w:document>");
+        build_docx_full(
+            &path,
+            &body,
+            Some(HEADING_STYLES_XML),
+            Some(HEADING_NUMBERING_XML),
+        );
+
+        let units = read_docx_structure(&path).expect("结构解析");
+        let numbers: Vec<String> = units
+            .iter()
+            .filter_map(|u| match &u.body {
+                DocxStructureBody::Heading { number, .. } => number.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(numbers, vec!["1", "1.1", "1.2", "2", "2.1"]);
+    }
+
+    #[test]
+    fn numbering_based_on_inherits_num_pr_from_ancestor() {
+        // 派生样式只带 pStyle 名，编号能力经 basedOn 链继承（祖先 numPr 覆盖派生字段）。
+        let dir = temp_dir("3375-basedon");
+        let path = dir.path().join("basedon.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:pPr><w:pStyle w:val="4"/></w:pPr><w:r><w:t>继承节</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:style w:type="paragraph" w:styleId="3"><w:name w:val="heading 1"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:style>
+            <w:style w:type="paragraph" w:styleId="4"><w:name w:val="heading 2"/><w:basedOn w:val="3"/><w:pPr><w:ilvl w:val="1"/></w:pPr></w:style>
+        </w:styles>"#;
+        build_docx_full(&path, document, Some(styles), Some(HEADING_NUMBERING_XML));
+        let mut nn = parse_docx_numbering(HEADING_NUMBERING_XML);
+        parse_style_numbering(styles, &mut nn);
+
+        let units = read_docx_structure(&path).expect("结构解析");
+        match &units[0].body {
+            DocxStructureBody::Heading { number, .. } => {
+                assert_eq!(
+                    number.as_deref(),
+                    Some("0.1"),
+                    "basedOn 继承 numId，pStyle 覆盖 ilvl"
+                );
+            }
+            other => panic!("应为标题，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn numbering_manifest_carries_all_defined_counters_across_slices() {
+        // 编号定义存在时，每片都带全部已定义 counter（含初值），保证前端每片作用域 reset 完整。
+        let dir = temp_dir("3375-slices");
+        let path = dir.path().join("slices.docx");
+        let mut body = String::from(
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>",
+        );
+        // 4 个大标题段（每段 ~120KB）：首片 300KB 只装 1 段，后续片各装 1 段，
+        // 末片装剩余 1 段 + 1 个二级标题，验证跨片累计。
+        for _ in 0..4 {
+            body.push_str(&format!(
+                "<w:p><w:pPr><w:pStyle w:val=\"3\"/></w:pPr><w:r><w:t>甲{}</w:t></w:r></w:p>",
+                "甲".repeat(120_000)
+            ));
+        }
+        body.push_str("<w:p><w:pPr><w:pStyle w:val=\"4\"/></w:pPr><w:r><w:t>乙</w:t></w:r></w:p>");
+        body.push_str("</w:body></w:document>");
+        build_docx_full(
+            &path,
+            &body,
+            Some(HEADING_STYLES_XML),
+            Some(HEADING_NUMBERING_XML),
+        );
+
+        let manifest = read_docx_stream_manifest(&path).expect("切片清单");
+        assert!(manifest.slices.len() >= 2, "应切成多片");
+        for slice in &manifest.slices {
+            for key in ["1-0", "1-1", "1-2"] {
+                assert!(
+                    slice.counter_offsets.contains_key(key),
+                    "片 {} 应含已定义 counter {key}：{:?}",
+                    slice.index,
+                    slice.counter_offsets
+                );
+            }
+        }
+        // 片 0 初值全 0；片 1 进入时 level0 已累计 1（首片只装 1 段）。
+        assert_eq!(
+            manifest.slices[0].counter_offsets.get("1-0").copied(),
+            Some(0)
+        );
+        assert_eq!(
+            manifest.slices[1].counter_offsets.get("1-0").copied(),
+            Some(1)
+        );
+        assert_eq!(
+            manifest.slices[1].counter_offsets.get("1-1").copied(),
+            Some(0)
+        );
     }
 
     #[test]
@@ -4372,13 +5431,13 @@ mod tests {
         assert_eq!(units[0].kind, DocxStructureKind::Heading);
         assert!(matches!(
             &units[0].body,
-            DocxStructureBody::Heading { level: 1, runs } if runs[0].text == "一级标题"
+            DocxStructureBody::Heading { level: 1, runs, .. } if runs[0].text == "一级标题"
         ));
         assert_eq!(units[0].heading_path, vec!["一级标题"]);
         assert_eq!(units[1].kind, DocxStructureKind::Heading);
         assert!(matches!(
             &units[1].body,
-            DocxStructureBody::Heading { level: 2, runs } if runs[0].text == "1.1 二级标题"
+            DocxStructureBody::Heading { level: 2, runs, .. } if runs[0].text == "1.1 二级标题"
         ));
         assert_eq!(units[1].heading_path, vec!["一级标题", "1.1 二级标题"]);
         assert_eq!(units[2].kind, DocxStructureKind::Paragraph);
@@ -4411,5 +5470,96 @@ mod tests {
             }
             other => panic!("应为段落，got {other:?}"),
         }
+    }
+
+    #[test]
+    fn numbering_style_without_ilvl_produces_no_number() {
+        // 样式 numPr 只有 numId、无 ilvl，且 numbering 级无 pStyle 链接：
+        // docx-preview 视为 `docx-num-id-undefined`，不产 counter 规则 → 标题无编号。
+        let dir = temp_dir("3375-style-no-ilvl");
+        let path = dir.path().join("style_no_ilvl.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:pPr><w:pStyle w:val="3"/></w:pPr><w:r><w:t>标题</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        // 样式 3 名为 heading 1，numPr 只给 numId（缺 ilvl）；numbering 级无 pStyle。
+        let styles = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:style w:type="paragraph" w:styleId="3"><w:name w:val="heading 1"/><w:numPr><w:numId w:val="1"/></w:numPr></w:style>
+        </w:styles>"#;
+        let numbering = r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:abstractNum w:abstractNumId="0">
+                <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1"/></w:lvl>
+            </w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+        </w:numbering>"#;
+        build_docx_full(&path, document, Some(styles), Some(numbering));
+
+        let units = read_docx_structure(&path).expect("结构解析");
+        match &units[0].body {
+            DocxStructureBody::Heading { number, .. } => {
+                assert_eq!(*number, None, "样式缺 ilvl 不得产编号");
+            }
+            other => panic!("应为标题，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn numbering_direct_num_pr_without_ilvl_suppresses_style_number() {
+        // 段落带直接 numPr 但只有 numId（缺 ilvl），且 pStyle 指向有编号的标题样式：
+        // 直接 numPr 存在即走直接路径，缺 ilvl → 无编号，不得回退样式编号。
+        let dir = temp_dir("3375-direct-no-ilvl");
+        let path = dir.path().join("direct_no_ilvl.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:pPr><w:pStyle w:val="3"/><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>标题</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        build_docx_full(
+            &path,
+            document,
+            Some(HEADING_STYLES_XML),
+            Some(HEADING_NUMBERING_XML),
+        );
+
+        let units = read_docx_structure(&path).expect("结构解析");
+        match &units[0].body {
+            DocxStructureBody::Heading { number, .. } => {
+                assert_eq!(*number, None, "直接 numPr 缺 ilvl 应抑制样式编号，不回退");
+            }
+            other => panic!("应为标题，got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn structure_heading_number_aligns_by_block_index() {
+        // 结构层跳过空表（无 w:tr）时，block_index 与切片块序号不再逐位对齐；
+        // 编号须按 unit.block_index 取，而非按 units 位置 zip。
+        let dir = temp_dir("3375-align");
+        let path = dir.path().join("align.docx");
+        let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+            <w:p><w:pPr><w:pStyle w:val="3"/></w:pPr><w:r><w:t>甲</w:t></w:r></w:p>
+            <w:tbl><w:tblPr><w:tblStyle w:val="a"/></w:tblPr></w:tbl>
+            <w:p><w:pPr><w:pStyle w:val="3"/></w:pPr><w:r><w:t>乙</w:t></w:r></w:p>
+        </w:body></w:document>"#;
+        build_docx_full(
+            &path,
+            document,
+            Some(HEADING_STYLES_XML),
+            Some(HEADING_NUMBERING_XML),
+        );
+
+        let units = read_docx_structure(&path).expect("结构解析");
+        assert_eq!(units.len(), 2, "空表不计块，应只有 2 个结构单元");
+        assert_eq!(units[0].block_index, 0);
+        assert_eq!(units[1].block_index, 1, "空表不占块序号");
+        let numbers: Vec<Option<String>> = units
+            .iter()
+            .filter_map(|u| match &u.body {
+                DocxStructureBody::Heading { number, .. } => Some(number.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            numbers,
+            vec![Some("1".to_string()), Some("2".to_string())],
+            "编号应按块序号对位（空表不占位）"
+        );
     }
 }

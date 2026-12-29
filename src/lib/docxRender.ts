@@ -77,6 +77,8 @@ export interface DocxStructureUnit {
   heading?: {
     level: number;
     runs: Array<{ text: string; bold?: boolean; italic?: boolean }>;
+    /** 自动编号字面量（如 "1.1"），由 Rust 结构层补；无编号时省略。 */
+    number?: string;
   };
   /** 表格版面信息（仅 `kind === "table"` 时存在，#3042 起由 Rust 结构层产出）。 */
   table?: DocxTableInfo;
@@ -581,23 +583,28 @@ export function headingNumber(node: HTMLElement): string {
  * - `key` 用 `blockKey`（与 `data-biaoyue-anchor` 一致，供跳转定位）；
  * - `blockIndex` 供调用方判断标题落在哪一片。
  *
- * 编号（`::before` counter）需要 DOM 才能读，units 不含编号信息，故此处
- * 只返回标题纯文本。TODO(P1-3)：如需大纲显示编号，由 Rust 结构层补编号字段。
+ * 编号优先取结构层 `heading.number`（Rust 下发的自动编号字面量，如 "1.1"），
+ * 拼成 `${number} ${plainText}`；无 number 时保持纯文本。旧 `::before` counter
+ * 方案需 DOM 才能读，视口虚拟化下不适用。
  */
 export function buildOutlineFromUnits(
   units: DocxStructureUnit[],
 ): Array<{ key: string; level: number; text: string; blockIndex: number }> {
   return units
     .filter((u) => u.kind === "heading")
-    .map((u) => ({
-      key: u.blockKey,
-      level: Math.max(1, Math.min(6, u.heading?.level ?? 1)),
-      text: (u.heading?.runs ?? [])
+    .map((u) => {
+      const plainText = (u.heading?.runs ?? [])
         .map((r) => r.text ?? "")
         .join("")
-        .trim(),
-      blockIndex: u.blockIndex,
-    }))
+        .trim();
+      const number = u.heading?.number?.trim() ?? "";
+      return {
+        key: u.blockKey,
+        level: Math.max(1, Math.min(6, u.heading?.level ?? 1)),
+        text: number ? `${number} ${plainText}` : plainText,
+        blockIndex: u.blockIndex,
+      };
+    })
     .filter((e) => e.text.length > 0);
 }
 
@@ -807,9 +814,10 @@ export async function renderDocxSlice(
  * 写每片编号起始偏移（D2 / P1-2）。
  *
  * docx-preview（`inWrapper:false`）把 `counter-reset` 写在 `:root`，跨片编号靠
- * DOM 顺序串联；视口虚拟化卸载远片后链断裂，编号从 1 重启。这里给片容器写一条
- * 作用域化的 `counter-reset`（`!important` 覆盖 docx-preview 的 `:root` 规则），
- * 使每片独立恢复正确起始计数。counter 名与 docx-preview 一致：`docx-num-{id}-{lvl}`。
+ * DOM 顺序串联；视口虚拟化卸载远片后链断裂，编号从 1 重启。这里改为按片作用域：
+ * 给片容器写 `.docx-slice[data-slice="${slice}"] { counter-reset: ... }`，在该容器
+ * 子树内创建同名 counter 并遮蔽根级 counter，使每片独立恢复正确起始计数。
+ * counter 名与 docx-preview 一致：`docx-num-{numId}-{lvl}`；key 为 `"{numId}-{lvl}"`。
  */
 export function applySliceCounterOffsets(
   container: HTMLElement,
@@ -818,42 +826,14 @@ export function applySliceCounterOffsets(
   if (!counterOffsets) return;
   const entries = Object.entries(counterOffsets);
   if (entries.length === 0) return;
-  const styleId = `docx-slice-counter-${container.getAttribute("data-slice") ?? "0"}`;
+  const slice = container.getAttribute("data-slice") ?? "0";
+  const styleId = `docx-slice-counter-${slice}`;
   if (container.querySelector(`style[data-docx-counter="${styleId}"]`)) return;
   const style = document.createElement("style");
   style.setAttribute("data-docx-counter", styleId);
-  const rules = entries
-    .map(
-      ([numId, offset]) =>
-        `:root { counter-reset: docx-num-${numId}-0 ${offset} !important; }`,
-    )
-    .join("\n");
-  style.textContent = rules;
+  const resets = entries
+    .map(([key, offset]) => `docx-num-${key} ${Math.trunc(offset)}`)
+    .join(" ");
+  style.textContent = `.docx-slice[data-slice="${slice}"] { counter-reset: ${resets}; }`;
   container.appendChild(style);
-}
-
-/**
- * 按累计块数比例估算某滚动比例落在哪一片（viewer-stream-open #3088 滚动补片）。
- *
- * manifest 只带每片 `blockIndexStart / blockCount`，不带字节数；这里用
- * 「片块数 / 总块数」近似片在文档纵向的占比（块大小差异大时是近似，足以决定
- * 优先挂载哪一片）。返回片序号；manifest 为空返回 0。
- */
-export function sliceIndexAtScrollRatio(
-  manifest: DocxStreamManifest,
-  ratio: number,
-): number {
-  const slices = manifest.slices;
-  if (slices.length === 0) return 0;
-  const totalBlocks = slices.reduce((sum, s) => sum + s.blockCount, 0);
-  if (totalBlocks <= 0) return 0;
-  const clamped = Math.min(1, Math.max(0, ratio));
-  const target = clamped * totalBlocks;
-  let acc = 0;
-  for (const slice of slices) {
-    const next = acc + slice.blockCount;
-    if (target < next) return slice.index;
-    acc = next;
-  }
-  return slices[slices.length - 1].index;
 }

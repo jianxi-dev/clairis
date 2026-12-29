@@ -11,7 +11,6 @@ import {
   markDocxHeadingNodes,
   renderDocxSlice,
   renderDocxToContainer,
-  sliceIndexAtScrollRatio,
   unitsForSlice,
   type DocxOutlineEntry,
   type DocxStreamManifest,
@@ -125,19 +124,64 @@ const VIRTUAL_WINDOW_RADIUS = 1;
 /** 小文档阈值：片数不超过此值时窗口覆盖全部片，不卸载（D1 edge case）。 */
 const VIRTUAL_WINDOW_FULL_LIMIT = 8;
 
-/** 由视口中心片算出窗口 `[start, end]`（含端点，夹到 manifest 边界）。 */
+/**
+ * 由视口中心片 + 视口覆盖片算出窗口 `[start, end]`（含端点，夹到 manifest 边界）。
+ *
+ * 常规视口落在单片内时与旧 `[center-1, center+1]` 一致；视口跨多片（大视口 /
+ * 缩放）时按 first/last 撑开，保证视口内片不卸载。
+ */
 function virtualWindowAround(
   center: number,
   sliceCount: number,
+  first?: number,
+  last?: number,
 ): { start: number; end: number } {
   if (sliceCount <= 0) return { start: 0, end: -1 };
   const maxIndex = sliceCount - 1;
   if (sliceCount <= VIRTUAL_WINDOW_FULL_LIMIT) {
     return { start: 0, end: maxIndex };
   }
-  const start = Math.max(0, Math.min(center - VIRTUAL_WINDOW_RADIUS, maxIndex));
-  const end = Math.max(start, Math.min(center + VIRTUAL_WINDOW_RADIUS, maxIndex));
-  return { start, end };
+  const c = Math.max(0, Math.min(center, maxIndex));
+  const lo = first === undefined ? c : Math.max(0, Math.min(first, maxIndex));
+  const hi = last === undefined ? c : Math.max(0, Math.min(last, maxIndex));
+  const start = Math.max(0, Math.min(c - VIRTUAL_WINDOW_RADIUS, lo));
+  const end = Math.max(start, Math.max(c + VIRTUAL_WINDOW_RADIUS, hi));
+  return { start, end: Math.min(end, maxIndex) };
+}
+
+/**
+ * 布局高度 → 片号：按 manifest 顺序累加每片当前布局高度（`sliceLayoutRef` 优先，
+ * 无条目回退估算 / 整屏高），找包含 offset 的片；超出返回最后一片。
+ * 与 DOM 滚动几何一致，替代按块数比例估算（#3375）。
+ */
+function sliceIndexAtOffset(
+  manifest: DocxStreamManifest,
+  layout: Map<number, number>,
+  offset: number,
+  fallbackHeight: number,
+): number {
+  const slices = manifest.slices;
+  if (slices.length === 0) return 0;
+  let acc = 0;
+  for (const slice of slices) {
+    const h = layout.get(slice.index) ?? 0;
+    const height =
+      h > 0 ? h : estimateSliceHeight(layout, manifest, slice, fallbackHeight);
+    if (offset < acc + height) return slice.index;
+    acc += height;
+  }
+  return slices[slices.length - 1].index;
+}
+
+/** body 内容相对 scroller 内容顶部的偏移（scroller === body 时为 0）。 */
+function bodyOffsetInScroller(
+  scroller: HTMLElement,
+  body: HTMLElement,
+): number {
+  if (scroller === body) return 0;
+  const bodyTop = body.getBoundingClientRect().top;
+  const scrollerTop = scroller.getBoundingClientRect().top;
+  return Math.max(0, bodyTop - scrollerTop + scroller.scrollTop);
 }
 
 /**
@@ -165,7 +209,6 @@ function estimateSliceHeight(
   const blocks = Math.max(1, slice.blockCount);
   return Math.max(1, Math.round(blocks * avgBlockHeight));
 }
-
 
 // 会话级只读缓存（#2947）：同一文件二次打开跳过字节 + 结构两次 IPC，
 // 直接进渲染。按路径 FIFO 限 4 条，关页签 / 重启即失效。
@@ -245,6 +288,11 @@ export default function DocxViewer({
   const virtualWindowRef = useRef<{ start: number; end: number } | null>(null);
   /** 片实测高度（卸载后写占位，重挂后高度不跳）。 */
   const sliceHeightsRef = useRef<Map<number, number>>(new Map());
+  /**
+   * 每片当前在布局中的高度（已挂载=实测；占位=占位高度），与 DOM 滚动几何一致。
+   * 视口窗口按它映射（#3375），避免占位→实测高度变化把用户推离底部。
+   */
+  const sliceLayoutRef = useRef<Map<number, number>>(new Map());
   /** 占位 DOM 节点（用于 IntersectionObserver 检测重挂时机）。 */
   const placeholderRefs = useRef<Map<number, HTMLElement>>(new Map());
   /** 已卸载、等待重挂的片（滚动到占位附近时优先挂载）。 */
@@ -327,7 +375,10 @@ export default function DocxViewer({
 
   const recordSliceHeight = useCallback((el: HTMLElement, index: number) => {
     const height = el.getBoundingClientRect().height;
-    if (height > 0) sliceHeightsRef.current.set(index, height);
+    if (height > 0) {
+      sliceHeightsRef.current.set(index, height);
+      sliceLayoutRef.current.set(index, height);
+    }
   }, []);
 
   const observePlaceholder = useCallback((placeholder: HTMLElement) => {
@@ -342,19 +393,24 @@ export default function DocxViewer({
       const fallback =
         typeof window !== "undefined" ? Math.round(window.innerHeight) : 800;
       const measured = sliceHeightsRef.current.get(index);
+      const prior = sliceLayoutRef.current.get(index);
       const height =
         measured !== undefined && measured > 0
           ? measured
-          : estimateSliceHeight(
-              sliceHeightsRef.current,
-              manifest,
-              slice,
-              fallback,
-            );
+          : prior !== undefined && prior > 0
+            ? prior
+            : estimateSliceHeight(
+                sliceHeightsRef.current,
+                manifest,
+                slice,
+                fallback,
+              );
+      const rounded = Math.max(1, Math.round(height));
+      sliceLayoutRef.current.set(index, rounded);
       const placeholder = document.createElement("div");
       placeholder.className = "docx-slice-placeholder";
       placeholder.setAttribute("data-slice", String(index));
-      placeholder.style.height = `${Math.max(1, Math.round(height))}px`;
+      placeholder.style.height = `${rounded}px`;
       placeholderRefs.current.set(index, placeholder);
       return placeholder;
     },
@@ -404,6 +460,12 @@ export default function DocxViewer({
         return;
       }
       sliceObserverRef.current?.unobserve(host);
+      // 卸载前记录实测高度：占位高度 = 实测（delta 0），重挂不跳。
+      const hostHeight = host.getBoundingClientRect().height;
+      if (hostHeight > 0) {
+        sliceHeightsRef.current.set(index, hostHeight);
+        sliceLayoutRef.current.set(index, hostHeight);
+      }
       const placeholder = makeSlicePlaceholder(index);
       if (placeholder) {
         host.replaceWith(placeholder);
@@ -434,12 +496,17 @@ export default function DocxViewer({
 
   // 窗口管理：按视口中心片收敛到 ±1，窗口外卸载、窗口内缺的按距视口远近入队（D1）。
   const reconcileVirtualWindow = useCallback(
-    (center: number) => {
+    (center: number, first?: number, last?: number) => {
       const manifest = manifestRef.current;
       if (!manifest || manifest.slices.length <= 1) return;
       if (!mountedRef.current.has(0)) return;
       if (renderToken.current === 0) return;
-      const target = virtualWindowAround(center, manifest.slices.length);
+      const target = virtualWindowAround(
+        center,
+        manifest.slices.length,
+        first,
+        last,
+      );
       virtualWindowRef.current = target;
       for (const slice of manifest.slices) {
         const inWindow =
@@ -481,9 +548,7 @@ export default function DocxViewer({
           const el = entry.target as HTMLElement;
           const index = Number(el.getAttribute("data-slice"));
           if (!Number.isInteger(index)) continue;
-          const isPlaceholder = el.classList.contains(
-            "docx-slice-placeholder",
-          );
+          const isPlaceholder = el.classList.contains("docx-slice-placeholder");
           if (isPlaceholder) {
             if (
               entry.isIntersecting &&
@@ -539,6 +604,19 @@ export default function DocxViewer({
         });
         if (token !== renderToken.current) return;
         bytes = new Uint8Array(buffer);
+        // 补偿前置：占位高度、滚动状态、片相对视口位置（#3375）。
+        const oldHeight = sliceLayoutRef.current.get(index) ?? 0;
+        const scroller = scrollAncestorOf(container);
+        const prevScrollTop = scroller.scrollTop;
+        const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+        const atBottom = maxScroll - prevScrollTop <= 2;
+        const bodyTop = bodyOffsetInScroller(scroller, container);
+        let sliceTop = 0;
+        for (let i = 0; i < index; i += 1) {
+          sliceTop += sliceLayoutRef.current.get(i) ?? 0;
+        }
+        const aboveViewport =
+          sliceTop + oldHeight <= prevScrollTop - bodyTop + 1;
         host = document.createElement("div");
         host.className = "docx-slice";
         insertSliceHost(container, host, index);
@@ -569,6 +647,15 @@ export default function DocxViewer({
           placeholder.remove();
           placeholderRefs.current.delete(index);
         }
+        // 占位 → 实测高度变化时补偿滚动：贴底或片在视口上方才动，
+        // 否则用户正在看的位置会被高度差推走（#3375）。
+        if (token === renderToken.current) {
+          const newHeight = sliceLayoutRef.current.get(index) ?? 0;
+          const delta = newHeight - oldHeight;
+          if (delta !== 0 && (atBottom || aboveViewport)) {
+            scroller.scrollTop = Math.max(0, prevScrollTop + delta);
+          }
+        }
         const remountAt = remountQueueRef.current.indexOf(index);
         if (remountAt >= 0) remountQueueRef.current.splice(remountAt, 1);
         // 仅当渲染时结构单元尚未就绪、渲染完成时已到达，才补锚点/表格版面。
@@ -584,8 +671,7 @@ export default function DocxViewer({
             (s) =>
               pendingUnit &&
               pendingUnit.blockIndex >= s.blockIndexStart &&
-              pendingUnit.blockIndex <
-                s.blockIndexStart + s.blockCount,
+              pendingUnit.blockIndex < s.blockIndexStart + s.blockCount,
           );
           if (pendingSlice?.index === index) {
             pendingOutlineKeyRef.current = null;
@@ -597,6 +683,21 @@ export default function DocxViewer({
         host?.remove();
         if (token !== renderToken.current) return;
         sliceFailedRef.current.add(index);
+        // 目标片渲染失败：清掉指向该片的 pending，避免大纲跳转卡死。
+        const pendingKey = pendingOutlineKeyRef.current;
+        if (pendingKey) {
+          const pendingUnit = unitsRef.current.find(
+            (u) => u.blockKey === pendingKey,
+          );
+          const pendingSlice = manifestRef.current?.slices.find(
+            (s) =>
+              pendingUnit &&
+              pendingUnit.blockIndex >= s.blockIndexStart &&
+              pendingUnit.blockIndex < s.blockIndexStart + s.blockCount,
+          );
+          if (pendingSlice?.index === index)
+            pendingOutlineKeyRef.current = null;
+        }
         log.warn("DocxViewer", `渲染 docx 分片 ${index} 失败，跳过该片`, e);
       } finally {
         bytes = null;
@@ -730,9 +831,7 @@ export default function DocxViewer({
       if (!activeRef.current) return;
       if (sliceQueueRef.current.some((i) => !mountedRef.current.has(i))) {
         idleCancelRef.current?.();
-        idleCancelRef.current = scheduleIdle(() =>
-          pumpSliceQueueRef.current(),
-        );
+        idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
       } else {
         startSliceProgression();
       }
@@ -844,6 +943,7 @@ export default function DocxViewer({
     sliceFailedRef.current = new Set();
     virtualWindowRef.current = null;
     sliceHeightsRef.current = new Map();
+    sliceLayoutRef.current = new Map();
     placeholderRefs.current = new Map();
     remountQueueRef.current = [];
     cancelSliceProgression();
@@ -936,9 +1036,9 @@ export default function DocxViewer({
         slice0UnitsRef.current = null;
         manifestRef.current = null;
         cacheDocx(filePath, { bytes, units: nextUnits, manifest: null });
-          pendingBytes.current = bytes;
-          setRenderTick((t) => t + 1);
-          return;
+        pendingBytes.current = bytes;
+        setRenderTick((t) => t + 1);
+        return;
       }
 
       // 流式路径：片 0 立即渲染（slice0UnitsRef 先置空数组=片模式、暂不锚点）；
@@ -1011,14 +1111,27 @@ export default function DocxViewer({
       if (renderToken.current === 0) return;
       // 片 0 首帧尚未完成时只暂停，不抢首帧渲染；首帧完成后再按视口补片。
       if (!mountedRef.current.has(0)) return;
-      // 视口虚拟化（D1）：按滚动比例估算视口中心片，收敛 ±1 窗口。
-      const ratio =
-        scroller.scrollHeight > scroller.clientHeight
-          ? scroller.scrollTop /
-            (scroller.scrollHeight - scroller.clientHeight)
-          : 0;
-      const center = sliceIndexAtScrollRatio(manifest, ratio);
-      reconcileVirtualWindow(center);
+      // 视口虚拟化（D1）：按布局高度把视口几何映射到片号，收敛 ±1 窗口。
+      const fallback =
+        typeof window !== "undefined" ? Math.round(window.innerHeight) : 800;
+      const bodyTop = bodyOffsetInScroller(scroller, body);
+      const viewportTop = Math.max(0, scroller.scrollTop - bodyTop);
+      const viewportBottom = viewportTop + scroller.clientHeight;
+      const layout = sliceLayoutRef.current;
+      const first = sliceIndexAtOffset(manifest, layout, viewportTop, fallback);
+      const last = sliceIndexAtOffset(
+        manifest,
+        layout,
+        Math.max(viewportTop, viewportBottom - 1),
+        fallback,
+      );
+      const center = sliceIndexAtOffset(
+        manifest,
+        layout,
+        viewportTop + scroller.clientHeight / 2,
+        fallback,
+      );
+      reconcileVirtualWindow(center, first, last);
       if (manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT) return;
       // #3179：未挂载片没有高度，不能用「已挂载高度比例 × 全文档块数」估算目标
       //（滚一点就跳到尾部片、中间永远不挂 → 空白）。改为：距底部一定屏高内
@@ -1083,9 +1196,15 @@ export default function DocxViewer({
       container.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
     ).find((node) => node.getAttribute("data-biaoyue-anchor") === key);
     if (!target) return;
+    // 即时滚动（无 smooth）：平滑会沿途触发 onScroll 逐片挂载 / 卸载（#3375）。
     if (typeof target.scrollIntoView === "function") {
-      target.scrollIntoView({ block: "start", behavior: "smooth" });
+      target.scrollIntoView({ block: "start" });
+      return;
     }
+    // jsdom 无 scrollIntoView：按 scroller/rect 手动兜底。
+    const scroller = scrollAncestorOf(container);
+    scroller.scrollTop +=
+      target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   }, []);
   const scrollToOutlineKeyRef = useRef<(key: string) => void>(() => {});
   useEffect(() => {
@@ -1115,9 +1234,7 @@ export default function DocxViewer({
       const target =
         sliceIndex === null
           ? Array.from(
-              container.querySelectorAll<HTMLElement>(
-                "[data-biaoyue-anchor]",
-              ),
+              container.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
             ).find(
               (node) => node.getAttribute("data-biaoyue-anchor") === entry.key,
             )
@@ -1132,12 +1249,33 @@ export default function DocxViewer({
         scrollToOutlineKey(entry.key);
         return;
       }
-      // 目标片未挂载：优先挂载该片，挂载完成后滚到锚点。
-      if (sliceIndex === null || mounted.has(sliceIndex)) return;
+      if (sliceIndex === null) return;
+      // 目标片已挂载但锚点暂未找到：补 units 后立即滚动。
+      if (mounted.has(sliceIndex)) {
+        const host =
+          sliceIndex === 0
+            ? container
+            : container.querySelector<HTMLElement>(
+                `.docx-slice[data-slice="${sliceIndex}"]`,
+              );
+        if (host) {
+          applyUnitsToSliceElement(host, sliceIndex);
+          scrollToOutlineKey(entry.key);
+        }
+        return;
+      }
+      // 目标片未挂载：先把虚拟窗口切到目标片（直接挂载，不再逐波加载），
+      // 再优先挂载该片；挂载完成后滚到锚点（#3375）。
+      reconcileVirtualWindow(sliceIndex);
       pendingOutlineKeyRef.current = entry.key;
       remountSlice(sliceIndex);
     },
-    [remountSlice, scrollToOutlineKey],
+    [
+      applyUnitsToSliceElement,
+      reconcileVirtualWindow,
+      remountSlice,
+      scrollToOutlineKey,
+    ],
   );
 
   const stateText = error ? error : !filePath ? "无法预览：文件路径缺失" : null;
