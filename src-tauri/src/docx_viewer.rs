@@ -706,8 +706,99 @@ pub fn read_docx_structure(path: &Path) -> Result<Vec<DocxStructureUnit>, AppErr
                 *slot = numbers.get(unit.block_index as usize).cloned().flatten();
             }
         }
+        repair_heading_numbers(&mut units);
     }
     Ok(units)
+}
+
+/// 拆分标题编号点分段（如 `21.2.4` → `["21","2","4"]`）。
+fn heading_number_components(number: &str) -> Vec<&str> {
+    number.split('.').collect()
+}
+
+/// 有效编号判定：组件数 == 标题级别，且无空组件、无 `0` 组件。
+fn heading_number_is_valid(number: &str, level: u8) -> bool {
+    let comps = heading_number_components(number);
+    comps.len() == level as usize && comps.iter().all(|c| *c != "0" && !c.is_empty())
+}
+
+/// 标题层级帧：`number` 为 `None` 表示该标题无编号（不参与父链）。
+struct HeadingFrame {
+    level: u8,
+    number: Option<String>,
+    /// 本帧作为父节点时，各子级别的下一个序号（key = 子级别）。
+    child_seq: HashMap<u32, u32>,
+}
+
+fn next_child_seq(stack: &mut [HeadingFrame], parent_index: usize, level: u8) -> u32 {
+    let seq = stack[parent_index]
+        .child_seq
+        .entry(level as u32)
+        .or_insert(0);
+    *seq += 1;
+    *seq
+}
+
+/// 修复畸形标题编号（#3419）。
+///
+/// 畸形判定：编号含 `0` 组件，或组件数 != 标题级别。修复用最近的、级别更小的
+/// 有编号祖先作父节点：子序号按 `父编号 + 级别` 递增（父节点变化时重置为 1），
+/// 编号 = `父编号.子序号`（如 `21.2.4` + `0.0.29` → `21.2.4.1`，下一个 →
+/// `21.2.4.2`；父节点变为 `21.2.5` → `21.2.5.1`）。有效编号原样保留；
+/// `number` 为 `None` 的标题保持 `None`（不补编号），但仍入栈，使其后更深层级的
+/// 畸形编号不会错误挂到更高的祖先上。
+fn repair_heading_numbers(units: &mut [DocxStructureUnit]) {
+    let mut stack: Vec<HeadingFrame> = Vec::new();
+    for unit in units.iter_mut() {
+        let DocxStructureBody::Heading { level, number, .. } = &mut unit.body else {
+            continue;
+        };
+        while stack.last().is_some_and(|f| f.level >= *level) {
+            stack.pop();
+        }
+        let raw = number.clone();
+        let parent_index = stack
+            .iter()
+            .rposition(|f| f.number.is_some() && f.level < *level);
+        let repaired = match &raw {
+            Some(n) if heading_number_is_valid(n, *level) => Some(n.clone()),
+            Some(_) => match parent_index {
+                Some(index) => {
+                    let parent_number = stack[index].number.clone().unwrap();
+                    let seq = next_child_seq(&mut stack, index, *level);
+                    Some(format!("{parent_number}.{seq}"))
+                }
+                None => raw.clone(),
+            },
+            None => None,
+        };
+        // 有效标题也要在父帧登记自己的序号，使后续同父同级畸形编号递增。
+        // 仅当编号确实以父编号开头（`parent_number.`）时才登记末段数字，
+        // 避免把挂在更浅祖先下的、编号前缀不同的有效标题误计入该父的子序号。
+        if let Some(n) = raw
+            .as_deref()
+            .filter(|n| heading_number_is_valid(n, *level))
+        {
+            if let Some(index) = parent_index {
+                let parent_number = stack[index].number.clone().unwrap();
+                let prefix = format!("{parent_number}.");
+                if let Some(tail) = n.strip_prefix(&prefix).and_then(|s| s.rsplit('.').next()) {
+                    if let Ok(existing) = tail.parse::<u32>() {
+                        let slot = stack[index].child_seq.entry(*level as u32).or_insert(0);
+                        if existing > *slot {
+                            *slot = existing;
+                        }
+                    }
+                }
+            }
+        }
+        *number = repaired.clone();
+        stack.push(HeadingFrame {
+            level: *level,
+            number: repaired,
+            child_seq: HashMap::new(),
+        });
+    }
 }
 
 /// 受限读取 zip 内指定 XML 条目；缺失 / 超限 / 损坏一律返回 None（不失败：增强信息）。
@@ -5560,6 +5651,147 @@ mod tests {
             numbers,
             vec![Some("1".to_string()), Some("2".to_string())],
             "编号应按块序号对位（空表不占位）"
+        );
+    }
+
+    fn heading_unit(level: u8, number: Option<&str>) -> DocxStructureUnit {
+        DocxStructureUnit {
+            kind: DocxStructureKind::Heading,
+            heading_path: vec![],
+            block_index: 0,
+            content_hash: String::new(),
+            block_key: String::new(),
+            body: DocxStructureBody::Heading {
+                level,
+                runs: vec![DocRun::new("t", false, false)],
+                number: number.map(str::to_string),
+            },
+            table: None,
+        }
+    }
+
+    fn repaired_numbers(units: &mut [DocxStructureUnit]) -> Vec<Option<String>> {
+        repair_heading_numbers(units);
+        units
+            .iter()
+            .map(|u| match &u.body {
+                DocxStructureBody::Heading { number, .. } => number.clone(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn repair_heading_numbers_keeps_valid_and_repairs_zeros() {
+        // 有效编号原样保留；含 0 组件的第四层编号按父层级修复。
+        let mut units = vec![
+            heading_unit(2, Some("21.2")),
+            heading_unit(3, Some("21.2.4")),
+            heading_unit(4, Some("0.0.29")),
+            heading_unit(4, Some("0.0.30")),
+        ];
+        assert_eq!(
+            repaired_numbers(&mut units),
+            vec![
+                Some("21.2".to_string()),
+                Some("21.2.4".to_string()),
+                Some("21.2.4.1".to_string()),
+                Some("21.2.4.2".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn repair_heading_numbers_resets_sequence_on_parent_change() {
+        // 父编号变化时子序号重置为 1。
+        let mut units = vec![
+            heading_unit(2, Some("21.2")),
+            heading_unit(3, Some("21.2.4")),
+            heading_unit(4, Some("0.0.29")),
+            heading_unit(3, Some("21.2.5")),
+            heading_unit(4, Some("0.0.1")),
+        ];
+        assert_eq!(
+            repaired_numbers(&mut units),
+            vec![
+                Some("21.2".to_string()),
+                Some("21.2.4".to_string()),
+                Some("21.2.4.1".to_string()),
+                Some("21.2.5".to_string()),
+                Some("21.2.5.1".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn repair_heading_numbers_repairs_wrong_component_count() {
+        // 组件数 != 级别（3 组件的 level 4）同样按父层级修复。
+        let mut units = vec![
+            heading_unit(3, Some("21.2.4")),
+            heading_unit(4, Some("0.0.1")),
+        ];
+        assert_eq!(
+            repaired_numbers(&mut units),
+            vec![Some("21.2.4".to_string()), Some("21.2.4.1".to_string())]
+        );
+    }
+
+    #[test]
+    fn repair_heading_numbers_preserves_none() {
+        // number 为 None 的标题不补编号。
+        let mut units = vec![
+            heading_unit(3, Some("21.2.4")),
+            heading_unit(4, None),
+            heading_unit(4, Some("0.0.1")),
+        ];
+        assert_eq!(
+            repaired_numbers(&mut units),
+            vec![
+                Some("21.2.4".to_string()),
+                None,
+                Some("21.2.4.1".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn repair_heading_numbers_repairs_malformed_sibling_after_valid_same_level() {
+        // 同一 level-3 父下：有效 level-4 之后再来畸形 level-4，仍挂到该 level-3
+        // 父（最近的有编号祖先），而不是被有效 level-4 挡住。
+        let mut units = vec![
+            heading_unit(3, Some("21.2.4")),
+            heading_unit(4, Some("21.2.4.1")),
+            heading_unit(4, Some("0.0.29")),
+            heading_unit(4, Some("0.0.30")),
+        ];
+        assert_eq!(
+            repaired_numbers(&mut units),
+            vec![
+                Some("21.2.4".to_string()),
+                Some("21.2.4.1".to_string()),
+                Some("21.2.4.2".to_string()),
+                Some("21.2.4.3".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn repair_heading_numbers_repairs_deeper_level_under_repaired_parent() {
+        // 修复后的 level-4 成为后续更深层级（level-5）的父节点。
+        let mut units = vec![
+            heading_unit(3, Some("21.2.4")),
+            heading_unit(4, Some("0.0.29")),
+            heading_unit(5, Some("0.0.0.1")),
+            heading_unit(5, Some("0.0.0.2")),
+        ];
+        assert_eq!(
+            repaired_numbers(&mut units),
+            vec![
+                Some("21.2.4".to_string()),
+                Some("21.2.4.1".to_string()),
+                Some("21.2.4.1.1".to_string()),
+                Some("21.2.4.1.2".to_string()),
+            ]
         );
     }
 }
