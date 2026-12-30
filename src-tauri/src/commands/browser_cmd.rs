@@ -585,11 +585,18 @@ const LIBRARY_JS: &str = r#"(function(){
 })();
 "#;
 
+/// page 模式默认窗口块数（browser-read-paging D2：与宿主 12 块上限一致）。
+const EXTRACT_PAGE_DEFAULT_LIMIT: u32 = 12;
+/// page 模式单窗口块数上限（D2：防止单次窗口挤爆 7500 字节回复预算）。
+const EXTRACT_PAGE_MAX_LIMIT: u32 = 12;
+
 /// 只读提取器初始化脚本（browser-agent-evidence-6a D1/D2）：暴露
-/// `window.__biaoyueExtract.run(mode, requestId)`，经既有注入桥回传
+/// `window.__biaoyueExtract.run(mode, requestId, opts)`，经既有注入桥回传
 /// `extract` 消息（带 requestId 供宿主 pending 表关联）。只读 DOM，不点击/
 /// 不输入/不导航；selection 返回选区文本 + 视口矩形，page 返回 Readability
 /// 风格正文块 + 质量评分 + 缺口诊断；负载超限按字符边界截断并记 truncated。
+/// page 模式按 `opts.offset` / `opts.limit` 窗口回传（D2：guest 侧先切块，
+/// 避免长页被 64KB 桥上限截掉尾部块）。
 const EXTRACT_JS: &str = r#"(function(){
   if (window.__biaoyueExtract) return;
   var PAYLOAD_LIMIT = 60000;
@@ -706,7 +713,7 @@ const EXTRACT_JS: &str = r#"(function(){
     return gaps;
   }
 
-  function extractPage(requestId) {
+  function extractPage(requestId, opts) {
     var title = currentTitle();
     var url = currentUrl();
     var root = null;
@@ -802,9 +809,21 @@ const EXTRACT_JS: &str = r#"(function(){
     }
     quality = Math.round(Math.max(0, Math.min(1, quality)) * 100) / 100;
 
+    var total = blocks.length;
+    var requestOffset = 0;
+    try { requestOffset = Math.max(0, Math.floor(Number(opts && opts.offset) || 0)); } catch (e) {}
+    var pageLimit = 12;
+    try { if (opts && opts.limit != null) pageLimit = Math.max(1, Math.min(12, Math.floor(Number(opts.limit) || 12))); } catch (e) {}
+    var start = Math.min(requestOffset, total);
+    var windowBlocks = blocks.slice(start, start + pageLimit);
+    var gaps = collectGaps(blocks);
+    if (requestOffset >= total && requestOffset > 0) {
+      gaps.push('offset: 起始块 ' + requestOffset + ' 超过正文总数 ' + total);
+    }
     return {
       requestId: requestId, ok: true, mode: 'page', title: title, url: url,
-      blocks: blocks, quality: quality, gaps: collectGaps(blocks)
+      blocks: windowBlocks, totalBlocks: total, offset: start, limit: pageLimit,
+      returned: windowBlocks.length, quality: quality, gaps: gaps
     };
   }
 
@@ -853,12 +872,13 @@ const EXTRACT_JS: &str = r#"(function(){
     } catch (e) {}
   }
 
-  function run(mode, requestId) {
+  function run(mode, requestId, opts) {
     var id = String(requestId == null ? '' : requestId);
     var m = String(mode == null ? '' : mode);
+    var o = opts || {};
     try {
       if (m === 'selection') report(extractSelection(id));
-      else if (m === 'page') report(extractPage(id));
+      else if (m === 'page') report(extractPage(id, o));
       else report({ requestId: id, ok: false, error: 'invalid_mode' });
     } catch (e) {
       report({ requestId: id, ok: false, error: 'extract_failed' });
@@ -1197,14 +1217,24 @@ fn validate_extract_mode(mode: &str) -> Result<(), AppError> {
     }
 }
 
+/// 纯函数：page 模式窗口参数（D2）。`offset` 缺省 0；`limit` 缺省 12 并钳制
+/// 1..=12（selection 模式忽略窗口，恒为 `(0, EXTRACT_PAGE_DEFAULT_LIMIT)`）。
+fn page_window(offset: Option<u32>, limit: Option<u32>) -> (u32, u32) {
+    let off = offset.unwrap_or(0);
+    let lim = limit
+        .unwrap_or(EXTRACT_PAGE_DEFAULT_LIMIT)
+        .clamp(1, EXTRACT_PAGE_MAX_LIMIT);
+    (off, lim)
+}
+
 /// 纯函数：构造下发到 guest 的提取脚本。mode / requestId 经 JSON 编码为
-/// JS 字面量；提取器不可用（初始化脚本未注入）时经桥回传结构化错误，避免
-/// 宿主干等直至超时。
-fn build_extract_eval(mode: &str, request_id: &str) -> String {
+/// JS 字面量；page 模式额外透传 `opts={"offset":..,"limit":..}` 窗口（D2）。
+/// 提取器不可用（初始化脚本未注入）时经桥回传结构化错误，避免宿主干等直至超时。
+fn build_extract_eval(mode: &str, request_id: &str, offset: u32, limit: u32) -> String {
     let mode_lit = serde_json::to_string(mode).unwrap_or_else(|_| "\"\"".into());
     let id_lit = serde_json::to_string(request_id).unwrap_or_else(|_| "\"\"".into());
     format!(
-        "(function(){{var m={mode_lit};var id={id_lit};try{{if(window.__biaoyueExtract){{window.__biaoyueExtract.run(m,id);return;}}if(window.__biaoyueBridge){{window.__biaoyueBridge.post('extract',{{requestId:id,ok:false,error:\"extractor_unavailable\"}});}}}}catch(e){{try{{if(window.__biaoyueBridge){{window.__biaoyueBridge.post('extract',{{requestId:id,ok:false,error:\"extractor_error\"}});}}}}catch(e2){{}}}}}})();"
+        "(function(){{var m={mode_lit};var id={id_lit};var opts={{\"offset\":{offset},\"limit\":{limit}}};try{{if(window.__biaoyueExtract){{window.__biaoyueExtract.run(m,id,opts);return;}}if(window.__biaoyueBridge){{window.__biaoyueBridge.post('extract',{{requestId:id,ok:false,error:\"extractor_unavailable\"}});}}}}catch(e){{try{{if(window.__biaoyueBridge){{window.__biaoyueBridge.post('extract',{{requestId:id,ok:false,error:\"extractor_error\"}});}}}}catch(e2){{}}}}}})();"
     )
 }
 
@@ -2047,9 +2077,21 @@ const EXTRACT_TIMEOUT_SECS: u64 = 5;
 /// rect + 标题/URL；page 返回 Readability 风格正文块 + quality + gaps。
 /// mode 白名单校验与未知 tabId 校验均在任何 guest 脚本下发之前完成；负载
 /// 超 64KB 按 UTF-8 边界截断并记 `gaps=truncated`。
+/// page 模式经 `offset` / `limit` 窗口回传（D2：缺省 offset=0、limit=12，
+/// selection 忽略窗口）。
 #[tauri::command]
-pub async fn browser_extract(tab_id: String, mode: String) -> Result<serde_json::Value, AppError> {
+pub async fn browser_extract(
+    tab_id: String,
+    mode: String,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<serde_json::Value, AppError> {
     validate_extract_mode(&mode)?;
+    let (off, lim) = if mode == "page" {
+        page_window(offset, limit)
+    } else {
+        (0, EXTRACT_PAGE_DEFAULT_LIMIT)
+    };
     let webview = {
         let reg = registry().lock().unwrap();
         match reg.get(&tab_id) {
@@ -2074,7 +2116,7 @@ pub async fn browser_extract(tab_id: String, mode: String) -> Result<serde_json:
         .lock()
         .unwrap()
         .insert(request_id.clone(), tx);
-    let js = build_extract_eval(&mode, &request_id);
+    let js = build_extract_eval(&mode, &request_id, off, lim);
     if let Err(e) = webview.eval(&js) {
         extract_pending().lock().unwrap().remove(&request_id);
         return Err(AppError::Validation {
@@ -3425,13 +3467,43 @@ mod tests {
 
     #[test]
     fn extract_eval_escapes_mode_and_request_id() {
-        let js = build_extract_eval("selection", r#"id"quote\slash"#);
+        let js = build_extract_eval(
+            "selection",
+            r#"id"quote\slash"#,
+            0,
+            EXTRACT_PAGE_DEFAULT_LIMIT,
+        );
         assert!(js.contains("window.__biaoyueExtract"));
-        assert!(js.contains("__biaoyueExtract.run(m,id)"));
+        assert!(js.contains("__biaoyueExtract.run(m,id,opts)"));
         assert!(js.contains("extractor_unavailable"));
         assert!(js.contains(r#"var m="selection";"#));
         // JSON 编码后的 requestId 保留转义，不破坏脚本字符串
         assert!(js.contains(r#"var id="id\"quote\\slash";"#));
+    }
+
+    #[test]
+    fn extract_eval_page_透传窗口_offset_limit() {
+        let js = build_extract_eval("page", "extract-1", 10, 5);
+        assert!(js.contains(r#""offset":10"#), "got {js}");
+        assert!(js.contains(r#""limit":5"#), "got {js}");
+        assert!(js.contains("window.__biaoyueExtract.run"), "got {js}");
+    }
+
+    #[test]
+    fn extract_js_含窗口切片与分页字段() {
+        for key in ["totalBlocks", "windowBlocks", "returned"] {
+            assert!(EXTRACT_JS.contains(key), "EXTRACT_JS 缺 {key}");
+        }
+        assert!(EXTRACT_JS.contains("function run(mode, requestId, opts)"));
+        assert!(EXTRACT_JS.contains("extractPage(id, o)"));
+    }
+
+    #[test]
+    fn page_window_默认与钳制() {
+        assert_eq!(page_window(None, None), (0, 12));
+        assert_eq!(page_window(Some(10), Some(99)), (10, 12));
+        assert_eq!(page_window(Some(10), Some(0)), (10, 1));
+        assert_eq!(page_window(Some(3), Some(5)), (3, 5));
     }
 
     #[test]
