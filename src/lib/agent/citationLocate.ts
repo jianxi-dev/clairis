@@ -3,12 +3,25 @@ import { isBrowserKind, useStore } from "../../stores/index";
 import { browserFind } from "../browserHost";
 import { openSourceDocument } from "../openSourceDocument";
 
+/**
+ * #3407：窗口被遮挡/后台时 requestAnimationFrame 可能长期不回调，直接 await
+ * 会让定位永久悬挂并卡死后续 chip 点击；与 50ms 定时器竞速兜底。
+ */
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      resolve();
+    };
+    timer = setTimeout(done, 50);
     if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => resolve());
+      requestAnimationFrame(done);
     } else {
-      setTimeout(resolve, 0);
+      setTimeout(done, 0);
     }
   });
 }

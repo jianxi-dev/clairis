@@ -216,3 +216,33 @@ describe("locateCitation — 网页引用定位", () => {
     expect(browserFindMock).not.toHaveBeenCalled();
   });
 });
+
+describe("locateCitation — rAF 悬挂兜底（#3407）", () => {
+  it("requestAnimationFrame 永不回调时仍在超时内激活页签并返回", async () => {
+    const originalRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (() => 0) as typeof requestAnimationFrame;
+    try {
+      const t0 = useStore.getState().newBrowserTab("https://raf.example/a");
+      useStore.getState().newBrowserTab("https://raf.example/b");
+      expect(useStore.getState().activeTabId).not.toBe(t0);
+
+      const started = Date.now();
+      const ref = {
+        sourceId: "web",
+        docKey: "web:https://raf.example/a",
+        kind: "web",
+        title: "网页",
+        locator: { unitId: "sel" },
+        quote: "页面选中的证据文本",
+        revision: "sha256:" + "a".repeat(64),
+        capturedAt: "2026-01-01T00:00:00.000Z",
+      };
+      const ok = await locateCitation(ref);
+      expect(ok).toBe(true);
+      expect(useStore.getState().activeTabId).toBe(t0);
+      expect(Date.now() - started).toBeLessThan(1000);
+    } finally {
+      globalThis.requestAnimationFrame = originalRaf;
+    }
+  });
+});
