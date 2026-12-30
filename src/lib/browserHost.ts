@@ -317,6 +317,76 @@ export async function browserExtract(
   };
 }
 
+/** 浏览器页签缩放（#3401）：按 tab 记忆，0.5..=3.0，步长 0.1；delta=0 复位 1.0。 */
+export const BROWSER_ZOOM_MIN = 0.5;
+export const BROWSER_ZOOM_MAX = 3;
+export const BROWSER_ZOOM_STEP = 0.1;
+const browserZoomByTab = new Map<string, number>();
+const browserZoomListeners = new Set<(tabId: string, zoom: number) => void>();
+
+export function getBrowserZoom(tabId: string): number {
+  return browserZoomByTab.get(tabId) ?? 1;
+}
+
+export function onBrowserZoomChange(
+  listener: (tabId: string, zoom: number) => void,
+): () => void {
+  browserZoomListeners.add(listener);
+  return () => {
+    browserZoomListeners.delete(listener);
+  };
+}
+
+/** 纯函数：按步长推进缩放倍率，0 复位 1.0，钳制在 0.5..=3.0（两位小数）。 */
+export function applyBrowserZoomDelta(current: number, delta: number): number {
+  if (delta === 0) return 1;
+  const stepped = current + (delta > 0 ? BROWSER_ZOOM_STEP : -BROWSER_ZOOM_STEP);
+  return Math.round(
+    Math.min(BROWSER_ZOOM_MAX, Math.max(BROWSER_ZOOM_MIN, stepped)) * 100,
+  ) / 100;
+}
+
+export async function browserZoomStep(
+  tabId: string,
+  delta: number,
+): Promise<number> {
+  const next = applyBrowserZoomDelta(getBrowserZoom(tabId), delta);
+  browserZoomByTab.set(tabId, next);
+  for (const listener of browserZoomListeners) {
+    try {
+      listener(tabId, next);
+    } catch {
+      /* 监听器失败不影响其它订阅者 */
+    }
+  }
+  if (isTauriEnv()) {
+    try {
+      await invoke("browser_set_zoom", { tabId, zoom: next });
+    } catch (e) {
+      console.error("[browser] zoom dispatch failed", e);
+    }
+  }
+  return next;
+}
+
+/**
+ * 纯函数（#3401）：guest 选区 rect 是 webview 内 CSS 像素，宿主占位区是缩放后
+ * 的逻辑像素；页面缩放后按倍率换算，证据卡按钮才能继续贴合选区。
+ */
+export function scaleSelectionRect(
+  rect: BrowserExtractRect | null,
+  zoom: number,
+): BrowserExtractRect | null {
+  if (!rect) return null;
+  const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  return {
+    x: rect.x * z,
+    y: rect.y * z,
+    w: rect.w * z,
+    h: rect.h * z,
+  };
+}
+
 /** 页内查找指令下发（BR-14）：find=查询词 / goto=1 起始序号 / clear。 */
 export async function browserFind(
   tabId: string,

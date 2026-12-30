@@ -118,6 +118,11 @@ struct BrowserTabState {
     replaying: bool,
     /// 最近一次已知 bounds（逻辑像素，open/set_bounds 更新），休眠重建用。
     bounds: (f64, f64, f64, f64),
+    /// 页面缩放倍率（#3401）：0.5..=3.0，默认 1.0；休眠重建后重新应用。
+    zoom: f64,
+    /// 最近一次非空选区负载（#3406）：边栏输入框抢焦点清空选区后，读取选区
+    /// 可用它兜底（同 URL 才命中）。
+    last_selection: Option<serde_json::Value>,
 }
 
 /// 休眠动作判定（纯函数，可测）。
@@ -412,6 +417,8 @@ pub fn browser_open(
             dormant: false,
             replaying: false,
             bounds: (x, y, width, height),
+            zoom: BROWSER_ZOOM_DEFAULT,
+            last_selection: None,
         },
     );
     emit_state_for(&app, &tab_id, target.to_string(), String::new(), true);
@@ -962,6 +969,31 @@ const SELECTION_JS: &str = r#"(function(){
   document.addEventListener('selectionchange', schedule);
   window.addEventListener('mouseup', schedule);
   window.addEventListener('keyup', schedule);
+})();
+"#;
+
+/// 页签聚焦上报（#3405）：原生子 webview 内的点击不会产生宿主 DOM 事件，
+/// `focusedPaneId` 无法切换；guest 在指针按下 / 聚焦时经桥上报 `focus`，宿主
+/// 据此把所在窗格设为聚焦（当前页签口径）。300ms 节流防刷屏；只读事件通知，
+/// 不执行任何页面动作。
+const FOCUS_JS: &str = r#"(function(){
+  if (window.top !== window) return;
+  if (window.__biaoyueFocusHook) return;
+  window.__biaoyueFocusHook = true;
+  var last = 0;
+  function report() {
+    var now = Date.now();
+    if (now - last < 300) return;
+    last = now;
+    try {
+      if (window.__biaoyueBridge) {
+        window.__biaoyueBridge.post('focus', { url: String(location.href || '') });
+      }
+    } catch (e) {}
+  }
+  document.addEventListener('mousedown', report, true);
+  document.addEventListener('focusin', report, true);
+  window.addEventListener('focus', report);
 })();
 "#;
 
@@ -1654,6 +1686,23 @@ fn make_builder(
                                 msg.kind,
                                 msg.payload.to_string().len()
                             );
+                            // #3406：记住最近一次非空选区（清空选择的通知不覆盖），
+                            // 边栏输入框抢焦点导致 guest 选区消失时，读取选区可兜底。
+                            if msg.kind == "selection" {
+                                let text = msg
+                                    .payload
+                                    .get("text")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::trim)
+                                    .unwrap_or("");
+                                if !text.is_empty() {
+                                    if let Some(state) =
+                                        registry().lock().unwrap().get_mut(&tab_bridge)
+                                    {
+                                        state.last_selection = Some(msg.payload.clone());
+                                    }
+                                }
+                            }
                             // 'linkroute'（BR-16）：按策略就地分流，不走通用事件——
                             // current-tab 需在 Rust 侧 eval 跳转，无前端参与。
                             if msg.kind == "linkroute" {
@@ -1864,6 +1913,7 @@ fn make_builder(
         .initialization_script(EXTRACT_JS)
         .initialization_script(ACTION_JS)
         .initialization_script(SELECTION_JS)
+        .initialization_script(FOCUS_JS)
         .initialization_script(HISTORY_JS)
         .initialization_script(LIBRARY_JS);
 
@@ -2073,6 +2123,87 @@ pub fn browser_find(tab_id: String, action: String, arg: Option<String>) -> Resu
 /// 提取超时（与 design D1 对齐的 5 秒级预算）。
 const EXTRACT_TIMEOUT_SECS: u64 = 5;
 
+/// 浏览器页面缩放范围（#3401）：与前端 `BROWSER_ZOOM_MIN/MAX` 对齐。
+const BROWSER_ZOOM_MIN: f64 = 0.5;
+const BROWSER_ZOOM_MAX: f64 = 3.0;
+const BROWSER_ZOOM_DEFAULT: f64 = 1.0;
+
+fn clamp_zoom(zoom: f64) -> f64 {
+    if !zoom.is_finite() {
+        BROWSER_ZOOM_DEFAULT
+    } else {
+        zoom.clamp(BROWSER_ZOOM_MIN, BROWSER_ZOOM_MAX)
+    }
+}
+
+/// 设置浏览器子 webview 页面缩放（#3401）。未知页签返回结构化校验错误；
+/// 休眠页签只记倍率，重建（browser_show）时再应用。
+#[tauri::command]
+pub fn browser_set_zoom(tab_id: String, zoom: f64) -> Result<f64, AppError> {
+    let z = clamp_zoom(zoom);
+    let mut reg = registry().lock().unwrap();
+    let Some(state) = reg.get_mut(&tab_id) else {
+        return Err(AppError::Validation {
+            context: "browser_set_zoom".into(),
+            message: "未知浏览器页签".into(),
+        });
+    };
+    state.zoom = z;
+    if !state.dormant {
+        state
+            .webview
+            .set_zoom(z)
+            .map_err(|e| AppError::Validation {
+                context: "browser_set_zoom".into(),
+                message: format!("设置缩放失败: {e}"),
+            })?;
+    }
+    Ok(z)
+}
+
+/// #3406：guest 实时选区为空（`empty_selection`）时，用最近一次非空选区兜底——
+/// 仅当缓存与当前页 URL 相同才命中，避免跨页误用旧选区。
+fn selection_fallback_payload(
+    request_id: &str,
+    guest: &serde_json::Value,
+    cached: Option<&serde_json::Value>,
+) -> Option<serde_json::Value> {
+    let ok = guest.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    let err = guest.get("error").and_then(|v| v.as_str()).unwrap_or("");
+    if ok || err != "empty_selection" {
+        return None;
+    }
+    let cached = cached?;
+    let cached_text = cached.get("text").and_then(|v| v.as_str()).unwrap_or("");
+    if cached_text.trim().is_empty() {
+        return None;
+    }
+    let cached_url = cached.get("url").and_then(|v| v.as_str()).unwrap_or("");
+    let guest_url = guest.get("url").and_then(|v| v.as_str()).unwrap_or("");
+    if cached_url != guest_url {
+        return None;
+    }
+    let rect = cached
+        .get("rect")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({"x": 0, "y": 0, "w": 0, "h": 0}));
+    let title = cached
+        .get("title")
+        .cloned()
+        .or_else(|| guest.get("title").cloned())
+        .unwrap_or(serde_json::Value::String(String::new()));
+    Some(serde_json::json!({
+        "requestId": request_id,
+        "ok": true,
+        "mode": "selection",
+        "text": cached_text,
+        "rect": rect,
+        "title": title,
+        "url": cached_url,
+        "gaps": ["selection: 使用最近一次选区"]
+    }))
+}
+
 /// 只读提取命令（browser-agent-evidence-6a D1/D2）：selection 返回选区文本 +
 /// rect + 标题/URL；page 返回 Readability 风格正文块 + quality + gaps。
 /// mode 白名单校验与未知 tabId 校验均在任何 guest 脚本下发之前完成；负载
@@ -2131,6 +2262,18 @@ pub async fn browser_extract(
                     .get("error")
                     .and_then(|v| v.as_str())
                     .unwrap_or("unknown");
+                if mode == "selection" && err == "empty_selection" {
+                    let cached = registry()
+                        .lock()
+                        .unwrap()
+                        .get(&tab_id)
+                        .and_then(|s| s.last_selection.clone());
+                    if let Some(fallback) =
+                        selection_fallback_payload(&request_id, &payload, cached.as_ref())
+                    {
+                        return Ok(fit_extract_payload(fallback, BRIDGE_PAYLOAD_MAX));
+                    }
+                }
                 return Err(AppError::Validation {
                     context: "browser_extract".into(),
                     message: format!("提取失败: {err}"),
@@ -2659,6 +2802,9 @@ pub fn browser_show(app: AppHandle, tab_id: String, sink: Option<bool>) -> Resul
                     state.dormant = false;
                     state.suspended = false;
                     state.replaying = false;
+                    // #3401：休眠重建后的新 webview 重新应用已记住的页面缩放。
+                    let zoom = state.zoom;
+                    let _ = state.webview.set_zoom(zoom);
                 }
             }
             // 重建的 webview 由 add_child 直接可见（罕见路径，保持旧行为）；
@@ -3504,6 +3650,64 @@ mod tests {
         assert_eq!(page_window(Some(10), Some(99)), (10, 12));
         assert_eq!(page_window(Some(10), Some(0)), (10, 1));
         assert_eq!(page_window(Some(3), Some(5)), (3, 5));
+    }
+
+    #[test]
+    fn focus_js_含点击上报与节流() {
+        assert!(FOCUS_JS.contains("window.top !== window"));
+        assert!(FOCUS_JS.contains("post('focus'"));
+        assert!(FOCUS_JS.contains("addEventListener('mousedown'"));
+        assert!(FOCUS_JS.contains("now - last < 300"));
+    }
+
+    #[test]
+    fn clamp_zoom_范围与非法值() {
+        assert_eq!(clamp_zoom(0.1), BROWSER_ZOOM_MIN);
+        assert_eq!(clamp_zoom(9.0), BROWSER_ZOOM_MAX);
+        assert_eq!(clamp_zoom(f64::NAN), BROWSER_ZOOM_DEFAULT);
+        assert_eq!(clamp_zoom(f64::INFINITY), BROWSER_ZOOM_DEFAULT);
+        assert_eq!(clamp_zoom(1.25), 1.25);
+    }
+
+    #[test]
+    fn browser_set_zoom_未知页签返回校验错误() {
+        let err =
+            browser_set_zoom("missing-tab-3401".into(), 1.5).expect_err("未知页签应返回校验错误");
+        match err {
+            AppError::Validation { context, message } => {
+                assert_eq!(context, "browser_set_zoom");
+                assert!(message.contains("未知浏览器页签"), "message={message}");
+            }
+            other => panic!("expected Validation error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn selection_fallback_payload_同URL才兜底() {
+        let guest = serde_json::json!({
+            "requestId": "extract-1", "ok": false, "error": "empty_selection",
+            "url": "https://e.com/a", "title": "页"
+        });
+        let cached = serde_json::json!({
+            "text": "选中的文字", "rect": {"x": 1, "y": 2, "w": 3, "h": 4},
+            "title": "页", "url": "https://e.com/a"
+        });
+        let got =
+            selection_fallback_payload("extract-1", &guest, Some(&cached)).expect("同 URL 应兜底");
+        assert_eq!(got["ok"], true);
+        assert_eq!(got["mode"], "selection");
+        assert_eq!(got["text"], "选中的文字");
+        assert_eq!(got["rect"]["x"], 1);
+        assert!(got["gaps"][0].as_str().unwrap().contains("最近一次选区"));
+
+        let other_url = serde_json::json!({"text": "选中的文字", "url": "https://e.com/b"});
+        assert!(selection_fallback_payload("extract-1", &guest, Some(&other_url)).is_none());
+        let ok_guest =
+            serde_json::json!({"ok": true, "text": "实时选区", "url": "https://e.com/a"});
+        assert!(selection_fallback_payload("extract-1", &ok_guest, Some(&cached)).is_none());
+        assert!(selection_fallback_payload("extract-1", &guest, None).is_none());
+        let empty = serde_json::json!({"text": "  ", "url": "https://e.com/a"});
+        assert!(selection_fallback_payload("extract-1", &guest, Some(&empty)).is_none());
     }
 
     #[test]
