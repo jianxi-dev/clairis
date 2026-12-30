@@ -93,7 +93,7 @@ pub(crate) fn current_browser_context(scope: &SessionSourceScope, handle_id: &st
         ));
     }
     out.push_str(
-        "可调用 `browser_read`（tabId + mode）读取当前/已附加页签的选区或正文；可调用 `browser_action` 执行低风险动作（navigate / open / back / forward / reload / find / scroll）；点击 / 输入 / 下载（click / type / download）需用户在确认卡确认后才会执行，未确认前不得声称已执行。不得读取 cookie / 密码 / keyring，不得绕过登录 / CAPTCHA / 付费墙。",
+        "可调用 `browser_read`（tabId + mode）读取当前/已附加页签的选区或正文；可调用 `browser_action` 执行低风险动作（navigate / open / back / forward / reload / find / scroll）；点击 / 输入 / 下载（click / type / download）需用户在确认卡确认后才会执行，未确认前不得声称已执行。不得读取 cookie / 密码 / keyring，不得绕过登录 / CAPTCHA / 付费墙。只能读取上面列出的当前页签与已附加页签；用户点名未列出的浏览器页签时，明确告知该页签未附加、不可读取，并引导用户在右侧边栏「附加页签」后再试；不得用 `workspace_search` 或其它数据源的结果冒充该页签的内容。回答中的 `[[ev:<evidenceId>]]` 必须逐字复制本次工具结果里的 `evidenceId`，不得自行编造编号。",
     );
     if !handle_id.trim().is_empty() {
         out.push_str(
@@ -566,6 +566,11 @@ mod tests {
         assert!(ctx.contains("CAPTCHA"), "got {ctx}");
         assert!(ctx.contains("doc_outline"), "got {ctx}");
         assert!(ctx.contains("双来源引用"), "got {ctx}");
+        assert!(ctx.contains("未列出的浏览器页签"), "got {ctx}");
+        assert!(ctx.contains("未附加"), "got {ctx}");
+        assert!(ctx.contains("附加页签"), "got {ctx}");
+        assert!(ctx.contains("不得用 `workspace_search`"), "got {ctx}");
+        assert!(ctx.contains("不得自行编造编号"), "got {ctx}");
     }
 
     #[test]
