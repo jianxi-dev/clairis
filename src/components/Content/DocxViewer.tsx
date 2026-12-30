@@ -8,6 +8,7 @@ import {
   applySliceCounterOffsets,
   buildDocxOutline,
   buildOutlineFromUnits,
+  captureDocxStyleSnapshot,
   markDocxHeadingNodes,
   renderDocxSlice,
   renderDocxToContainer,
@@ -300,6 +301,10 @@ export default function DocxViewer({
   // 重写传入的 styleContainer；写到活动样式表会让已挂载的全部片做一次全量样式
   // 重算。各片 styles.xml / numbering / theme 一致，片 0 的样式已覆盖全部片。
   const sliceStyleHostRef = useRef<HTMLDivElement | null>(null);
+  // 片 0 样式快照（#3393 T2）：片 0 渲染后抓下 styleContainer 的 CSS 文本，片 1+
+  // 经 cachedStylesHtml 复用，跳过 docx-preview 每片 ~190KB CSS 重生成（#3374 P0）。
+  // 切文件（filePath 变化）时清空，避免跨文档复用。
+  const sliceStyleSnapshotRef = useRef<string | null>(null);
   const sliceQueueRef = useRef<number[]>([]);
   const sliceMountingRef = useRef(false);
   /** 已失败片不再重试（否则每次激活都重挂同一片，无限失败循环）。 */
@@ -661,6 +666,8 @@ export default function DocxViewer({
           sliceUnits,
           index,
           slice.counterOffsets,
+          // 片 1+ 复用片 0 样式快照（#3393 T2）：跳过 docx-preview 的 CSS 重生成。
+          index === 0 ? undefined : sliceStyleSnapshotRef.current ?? undefined,
         );
         if (token !== renderToken.current) {
           host.remove();
@@ -911,6 +918,10 @@ export default function DocxViewer({
           if (slice0?.counterOffsets) {
             applySliceCounterOffsets(container, slice0.counterOffsets);
           }
+          // 片 0 样式快照（#3393 T2）：抓下已写入 styleContainer 的 CSS 文本，
+          // 供片 1+ 经 cachedStylesHtml 复用，跳过每片 ~190KB CSS 重生成。
+          sliceStyleSnapshotRef.current =
+            captureDocxStyleSnapshot(styleContainer);
           mountedRef.current.add(0);
           recordSliceHeight(container, 0);
           sliceObserverRef.current?.observe(container);
@@ -972,6 +983,7 @@ export default function DocxViewer({
     pendingBytes.current = null;
     containerRef.current?.replaceChildren();
     styleRef.current?.replaceChildren();
+    sliceStyleSnapshotRef.current = null;
     setOutline([]);
     setActiveOutlineKey(null);
     unitsRef.current = [];

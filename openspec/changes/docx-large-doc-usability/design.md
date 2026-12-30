@@ -64,15 +64,19 @@ Oracle 架构评审（`docs/research/technical/2026-12-30-oracle-3374-docx-memor
 
 ### D3 样式复用的实现位置
 
-**现状**：`renderDocxSlice`（`src/lib/docxRender.ts`）每片调用 docx-preview `renderAsync`，后者每片都重跑 `renderStyles`（dist 2944/3994 行），重新解析 styles/numbering/theme 并重生成 ~190KB CSS，写进调用方传入的 `styleContainer`。片 1+ 传入的是离屏 `sliceStyleHostRef`，产物 WebKit 从不解析。
+**现状**：`renderDocxSlice`（`src/lib/docxRender.ts`）每片调用 docx-preview `renderAsync`，后者每片都重跑 `renderDefaultStyle` / `renderTheme` / `renderStyles` / `renderNumbering` / `renderFontTable`，重新解析 styles/numbering/theme 并重生成 ~190KB CSS，写进调用方传入的 `styleContainer`。片 1+ 传入的是离屏 `sliceStyleHostRef`，产物 WebKit 从不解析。
 
-**方案（推荐：前端 wrapper 前置判断，不 fork）**：
+**方案（采用：构建期磁盘补丁 + `cachedStylesHtml` 选项）**：
 
-- 在 `renderDocxSlice` 内对片 1+ 跳过 docx-preview 的样式生成：直接复用片 0 的样式产物。
-- 实现路径：片 0 渲染时把 `styleContainer` 内的 `<style>` 元素文本（或 styleContainer 的 `innerHTML`）快照到模块级/组件级变量；片 1+ 调 `renderAsync` 时传入一个「已含片 0 样式」的 styleContainer，并绕开 `renderStyles`。若 docx-preview 0.4.1 未提供「跳过 renderStyles」的公开选项，则在 wrapper 层对片 1+ 传入片 0 的 styleContainer 快照，并在 `renderAsync` 返回后把被清空的样式重新写回（或改用 `renderAsync` 的 `renderStyles` 选项 / 直接复用片 0 styleContainer 元素文本注入）。
-- **不 fork docx-preview**：wrapper 层解决，锁版本 0.4.1；docx-preview 内部结构变化时只需适配 wrapper（见 Risks）。
-
-**备选（暂不采用）**：fork/patch docx-preview 让 `renderAsync` 接受外部预生成样式。代价大、升级负担重，wrapper 能达成同样效果时不引入。
+- **为什么不能走 wrapper 前置判断**：docx-preview 0.4.1 的 `Options` 接口没有「跳过样式生成 / 复用外部样式」的公开开关——`renderAsync` 内部无条件执行上述 5 个 CSS 生成方法，样式产物在 `render()` 内同步生成并 `appendChild` 到 `styleContainer`。wrapper 层唯一能做的「复用」是：片 1+ 先清空 `styleContainer` 再调 `renderAsync`，然后在返回后把片 0 快照重新写回——但此时 ~190KB CSS **已经重新生成了一遍**，省不掉任何成本（只是把产物丢掉）。故 wrapper 路线无法达成 D3 的省量目标。
+- **采用磁盘补丁**：`scripts/docx-preview-patches.mjs` 在构建期改写 `node_modules/docx-preview/dist/docx-preview.mjs`，给 `HtmlRenderer.render` 增加 `cachedStylesHtml` 选项：
+  - 提供时跳过 `renderDefaultStyle` / `renderTheme` / `renderStyles` / `renderNumbering` / `renderFontTable`，改为注入单个 `<style>${cachedStylesHtml}</style>`；
+  - **仍保留** `processStyles`（构建 `styleMap`，正文 `findStyle` / 分节 pageBreak 依赖）与 `prodessNumberings`（写 `styleMap` 的 numbering level，正文编号类名依赖），故正文渲染（编号 / 表格 / 图片 / 分节）与片 0 完全一致；
+  - 调用方（`src/lib/docxRender.ts`）片 0 渲染后快照 `styleContainer` 内各 `<style>` 的文本（`captureDocxStyleSnapshot`），片 1+ 经 `cachedStylesHtml` 传入。
+- **补丁脚本契约**：版本锁 0.4.1；幂等（命中旧实现才改写）；`--check` 只读校验（旧实现残留 = 0、`cachedStylesHtml` 标记 ≥2、类型面含该选项），供 vite 插件与 CI 断言；`predev` / `prebuild` / `postinstall` 链上应用。
+- **类型面**：同步给 `docx-preview.d.ts` 的 `Options` 补 `cachedStylesHtml?: string`，供调用方类型检查。
+- **共享 node_modules caveat**：`node_modules` 是指向共享 checkout 的 symlink，补丁直接改写 `node_modules/docx-preview/dist/docx-preview.mjs`，对所有共用该 symlink 的 worktree 生效（与 `scripts/excalidraw-patches.mjs` 同一模式）。补丁幂等且版本锁死，其他 worktree 重跑 `predev` / `postinstall` 会得到同一结果。
+- **测试钉住补丁**：`docxStream.test.tsx` 的片 1+ 复用测试除「样式宿主内容 = 快照」外，另断言 `style1.querySelectorAll("style").length === 1`——未打补丁时 `cachedStylesHtml` 被忽略、走原路径写回多个 `<style>`（实测 3 个），该断言失败；仅断言内容相等会因重新生成的 CSS 与快照逐字节相同而假绿。
 
 **省量**：每片省掉 styles/numbering/theme 重解析 + ~190KB CSS 重生成与写入，直接削减「每次渲染的固定成本分量」（Oracle 3.4 D3-①）。
 
@@ -94,7 +98,7 @@ Oracle 架构评审（`docs/research/technical/2026-12-30-oracle-3374-docx-memor
 
 ## Risks / Trade-offs
 
-- **样式复用对 docx-preview 版本敏感**：片 1+ 复用片 0 样式依赖 docx-preview 0.4.1 的内部产物结构。锁版本 0.4.1（`package.json` 已锁）+ 单测快照片 0 样式文本，升级时先跑快照。
+- **样式复用对 docx-preview 版本敏感**：片 1+ 复用片 0 样式依赖 docx-preview 0.4.1 的内部产物结构。锁版本 0.4.1（`package.json` 已锁）+ 构建期补丁（`scripts/docx-preview-patches.mjs`，版本锁 + 幂等 + `--check`）+ 单测断言补丁在位（style 节点数 = 1），升级时先跑补丁校验与快照。
 - **HTML 缓存上限与内存权衡**：LRU ≤8 片 × 数百 KB ≈ 数 MB，抬高首帧稳态；上限为常量，若 release 基线吃紧可下调（不调配置面）。
 - **懒创建改变「后台预热」语义**：首次打开 overlay/history 有首开延迟，估 <200ms（WebviewWindowBuilder + WebContent spawn）；用户可感知但可接受，换来 -92MB baseline。
 - **滚动峰值护栏数值未定**：TBD 期间 spec 的滚动峰值条款为「不无界增长 + ≤1.2×」代理断言，release 基线测得后回填数值。

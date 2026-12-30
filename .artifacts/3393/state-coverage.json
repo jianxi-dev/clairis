@@ -1,0 +1,40 @@
+{
+  "states": [
+    {
+      "state": "slice1-style-reuse-green",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:25:00Z",
+      "runner": "deep-lane+orchestrator@MMBP",
+      "evidence": "npx vitest run docx 4 files: 79 passed; slice1 style host content === slice0 snapshot; style node count === 1 (patched path).",
+      "note": "T2 #3393 implementation verification"
+    },
+    {
+      "state": "patch-pins-structural",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:25:00Z",
+      "runner": "deep-lane+orchestrator@MMBP",
+      "evidence": "Structural assertion expect(style1.querySelectorAll('style')).toHaveLength(1) fails against unpatched docx-preview 0.4.1 (measured 3 style nodes, expected 1); unpatched-behavior test asserts style count > 1 for undefined snapshot.",
+      "note": "Spec hard finding fix"
+    },
+    {
+      "state": "patch-check-ci",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:25:00Z",
+      "runner": "deep-lane+orchestrator@MMBP",
+      "evidence": "node scripts/docx-preview-patches.mjs --check exit 0; .github/workflows/ci.yml verify + e2e-smoke jobs run --check after npm ci; YAML valid.",
+      "note": "CI guard"
+    },
+    {
+      "state": "openspec-reconciled",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:25:00Z",
+      "runner": "deep-lane+orchestrator@MMBP",
+      "evidence": "openspec validate docx-large-doc-usability valid; design D3 / tasks T2 / proposal reflect disk patch approach (cachedStylesHtml); tsc exit 0; eslint 0 errors.",
+      "note": "Spec judgment fix"
+    }
+  ]
+}
