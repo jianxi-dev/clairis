@@ -2,7 +2,7 @@
 
 ### Requirement: A-21 超大文档可用性
 
-超过 16MB 的 docx SHALL NOT 被直接拒绝；打开后首帧 SHALL 在 1.5 秒内呈现**全保真**内容（真实样式 / 表格 / 图片 / 编号，非简化快照；33MB / `document.xml` 45.7MB 量级）；滚动到任意未挂载区域 SHALL 在 2 秒内呈现该处全保真内容；挂载与卸载过程 SHALL NOT 产生超过 1 秒的主线程长任务（测量仪器：50ms tick-gap，仅统计 visible + focused 状态的间隔）；**首帧稳态内存** SHALL ≤512MB（打开后不滚动静置 10 秒，app 进程 + 全部 WKWebView WebContent 进程的 `phys_footprint` 之和，release 构建，每 0.5 秒采样）；**滚动过程内存** SHALL NOT 无界增长，全程滚动（片 0 → 第 101 片）后静置 30 秒的总 footprint SHALL 回落或稳定（不持续爬升）；**滚动采样峰值护栏**数值 TBD（release 基线测量后回填本 change，预期数百 MB 量级，非固定 512MB）；内存验收断言为「不触发系统内存压力导致 WebContent 崩溃/被杀」且「重复滚动两遍后第二遍峰值不显著高于第一遍（≤1.2×）」；切片扫描失败或首帧片（片 0）组装失败 SHALL 回退全量渲染路径（不拒绝、不白屏）；后续单片（片 1+）组装或渲染失败 SHALL 跳过该片并继续挂载其余片（不整页回退）。常规文件（≤10MB）首屏 SHALL 在 1.5 秒内可读。跨片编号列表编号 SHALL 连续（Rust manifest counter offset + 前端 `counter-reset`）。
+超过 16MB 的 docx SHALL NOT 被直接拒绝；打开后首帧 SHALL 在 1.5 秒内呈现**全保真**内容（真实样式 / 表格 / 图片 / 编号，非简化快照；33MB / `document.xml` 45.7MB 量级）；滚动到任意未挂载区域 SHALL 在 2 秒内呈现该处全保真内容；挂载与卸载过程 SHALL NOT 产生超过 1 秒的主线程长任务（测量仪器：50ms tick-gap，仅统计 visible + focused 状态的间隔）；**首帧稳态内存** SHALL ≤512MB（打开后不滚动静置 10 秒，app 进程 + 全部 WKWebView WebContent 进程的 `phys_footprint` 之和，release 构建，每 0.5 秒采样）；**滚动过程内存** SHALL NOT 无界增长，全程滚动（片 0 → 第 101 片）后静置 30 秒的总 footprint SHALL 回落或稳定（不持续爬升）；**滚动采样峰值护栏** SHALL ≤1.6GB（1600MB；33MB / 101 片 release 实测采样峰值 1412.2MB，第二遍 1429.9MB；测量口径：app + 本应用全部 WKWebView WebContent 进程 `phys_footprint` 之和，每 0.5 秒采样；T4 回填）；内存验收断言为「不触发系统内存压力导致 WebContent 崩溃/被杀」且「重复滚动两遍后第二遍峰值不显著高于第一遍（≤1.2×）」；切片扫描失败或首帧片（片 0）组装失败 SHALL 回退全量渲染路径（不拒绝、不白屏）；后续单片（片 1+）组装或渲染失败 SHALL 跳过该片并继续挂载其余片（不整页回退）。常规文件（≤10MB）首屏 SHALL 在 1.5 秒内可读。跨片编号列表编号 SHALL 连续（Rust manifest counter offset + 前端 `counter-reset`）。
 
 #### Scenario: 33MB docx 首帧全保真
 
