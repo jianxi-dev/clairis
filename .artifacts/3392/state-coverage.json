@@ -1,0 +1,40 @@
+{
+  "states": [
+    {
+      "state": "startup-without-overlay-history",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:20:00Z",
+      "runner": "deep-lane+oracle+orchestrator@MMBP",
+      "evidence": "cargo test --lib window_lazy: 5 passed; setup no longer creates overlay/browser-history; mock asserts app.webview_windows().len()==0 before first use; spec equality test asserts window sizes/labels/URLs identical to origin/main eager creation.",
+      "note": "T1 #3392 lazy creation baseline"
+    },
+    {
+      "state": "overlay-created-on-first-use-idempotent",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:20:00Z",
+      "runner": "deep-lane+oracle+orchestrator@MMBP",
+      "evidence": "window_lazy tests: get_or_create_overlay first creates, second returns same label/window, webview_windows len stays 1; get_or_create_history independent.",
+      "note": "T1 overlay/history first-use path"
+    },
+    {
+      "state": "history-created-on-first-shortcut",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:20:00Z",
+      "runner": "deep-lane+oracle+orchestrator@MMBP",
+      "evidence": "browser_show_history_window routes to get_or_create_history + apply_history_window_macos (idempotent); spec equality for history window (400x460, title, background 0xf7f7f6, Overlay title bar, collectionBehavior 1|1<<8).",
+      "note": "T1 ⌘Y history window"
+    },
+    {
+      "state": "full-rust-tsc-green",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:20:00Z",
+      "runner": "deep-lane+oracle+orchestrator@MMBP",
+      "evidence": "cargo test full 1455 passed; npx tsc --noEmit exit 0; dual-axis code-review Standards APPROVE / Spec APPROVE (0 hard); no bypass of helper found.",
+      "note": "T1 QG-5"
+    }
+  ]
+}

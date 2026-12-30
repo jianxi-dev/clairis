@@ -27,6 +27,7 @@ mod suggestion;
 mod surfaces;
 mod types;
 mod validation;
+mod window_lazy;
 mod xlsx_viewer;
 mod xmind_viewer;
 
@@ -302,19 +303,19 @@ pub fn run() {
             let _ = app.emit("preview-scale", delta);
         })
         .setup(|app| {
-            use tauri::webview::WebviewWindowBuilder;
             use tauri::Manager;
-            use tauri::WebviewUrl;
-
 
             // 窗口探针（仅 dev）：确认主窗口是否随 conf 创建成功（诊断
             // 「启动完成但无窗口」——零窗口 = conf 窗口未建成）。
+            // overlay / browser-history 已改为懒创建（window_lazy），setup 时
+            // 预期不存在；此处探针保留以观测首次使用后的创建时刻。
             #[cfg(debug_assertions)]
             {
                 eprintln!(
-                    "[window] setup: main window exists={} overlay exists={}",
+                    "[window] setup: main window exists={} overlay exists={} history exists={}",
                     app.get_window("main").is_some(),
-                    app.get_window("overlay").is_some()
+                    app.get_webview_window(window_lazy::OVERLAY_WINDOW_LABEL).is_some(),
+                    app.get_webview_window(window_lazy::HISTORY_WINDOW_LABEL).is_some()
                 );
                 // 主窗口生命周期监视：setup 时存在、5s 兜底时消失——抓销毁时刻。
                 let watch_handle = app.handle().clone();
@@ -323,127 +324,42 @@ pub fn run() {
                         std::thread::sleep(std::time::Duration::from_millis(200));
                         use tauri::Manager;
                         eprintln!(
-                            "[window] t+{}ms main={} overlay={}",
+                            "[window] t+{}ms main={} overlay={} history={}",
                             i * 200,
                             watch_handle.get_window("main").is_some(),
-                            watch_handle.get_window("overlay").is_some()
+                            watch_handle
+                                .get_webview_window(window_lazy::OVERLAY_WINDOW_LABEL)
+                                .is_some(),
+                            watch_handle
+                                .get_webview_window(window_lazy::HISTORY_WINDOW_LABEL)
+                                .is_some()
                         );
                     }
                 });
             }
 
-            // Create overlay window (hidden initially, no decorations, always on top)
-            let overlay = WebviewWindowBuilder::new(
-                app,
-                "overlay",
-                WebviewUrl::App("index.html?window=overlay".into()),
-            )
-            .title("")
-            .decorations(false)
-            .always_on_top(true)
-            .inner_size(420.0, 500.0)
-            .min_inner_size(320.0, 280.0)
-            .visible(false)
-            .skip_taskbar(true)
-            .build()
-            .expect("failed to create overlay window");
-
-            // 全局历史原生小窗（BR-8，browser-batch3-resources）：DOM 浮层会被
-            // 浏览器子 webview（原生层）盖住，⌘Y 对话框升级为独立窗口——独立
-            // NSWindow 恒在宿主子视图之上。隐藏创建，⌘Y 时定位到主窗口内容区
-            // 中央并显示（browser_show_history_window）。
-            let browser_history_window = WebviewWindowBuilder::new(
-                app,
-                "browser-history",
-                WebviewUrl::App("index.html?window=history".into()),
-            )
-            .title("全局历史")
-            // 与主窗口同款（Overlay 标题栏 + 隐藏标题）：系统圆角 + 可拖动，
-            // 规避无边框窗口无系统圆角的问题（WKWebView 跨进程合成层不吃
-            // 宿主 layer 裁剪，透明+layer 圆角方案实测失效）。
-            // title_bar_style / hidden_title 仅 macOS 提供（tauri cfg 门控）。
-            .decorations(true)
-            .inner_size(400.0, 460.0)
-            .min_inner_size(320.0, 360.0)
-            .visible(false)
-            .skip_taskbar(true)
-            .background_color(tauri::window::Color(0xf7, 0xf7, 0xf6, 255));
-
-            #[cfg(target_os = "macos")]
-            let browser_history_window = browser_history_window
-                .title_bar_style(tauri::TitleBarStyle::Overlay)
-                .hidden_title(true);
-
-            let browser_history_window = browser_history_window
-                .build()
-                .expect("failed to create browser-history window");
-
-            // 历史小窗随行全屏 Space（主窗口全屏时不脱离，BR-8 真机反馈）。
-            #[cfg(target_os = "macos")]
-            {
-                use cocoa::base::id;
-                use objc::sel;
-                use objc::sel_impl;
-                use raw_window_handle::HasWindowHandle;
-                if let Ok(handle) = browser_history_window.window_handle() {
-                    if let raw_window_handle::RawWindowHandle::AppKit(h) = handle.as_raw() {
-                        let ns_view: id = h.ns_view.as_ptr() as id;
-                        let ns_window: id = unsafe { objc::msg_send![ns_view, window] };
-                        if !ns_window.is_null() {
-                            unsafe {
-                                // CanJoinAllSpaces = 1<<0，FullScreenAuxiliary = 1<<8
-                                //（cocoa bitflags 常量未直接导出，按位值书写）。
-                                let behavior: i64 = 1 | (1 << 8);
-                                let _: () = objc::msg_send![
-                                    ns_window,
-                                    setCollectionBehavior: behavior
-                                ];
-                                #[cfg(debug_assertions)]
-                                {
-                                    let read_back: i64 =
-                                        objc::msg_send![ns_window, collectionBehavior];
-                                    eprintln!(
-                                        "[window] history collectionBehavior set={behavior:#x} read_back={read_back:#x}"
-                                    );
-                                }
-                                // Overlay 标题栏的交通灯按钮悬浮盖住搜索框，
-                                // 隐藏（关闭走 Esc/清空，拖动经标题栏保留）。
-                                for kind in [
-                                    cocoa::appkit::NSWindowButton::NSWindowCloseButton,
-                                    cocoa::appkit::NSWindowButton::NSWindowMiniaturizeButton,
-                                    cocoa::appkit::NSWindowButton::NSWindowZoomButton,
-                                ] {
-                                    let btn: id = objc::msg_send![
-                                        ns_window,
-                                        standardWindowButton: kind
-                                    ];
-                                    if !btn.is_null() {
-                                        let _: () = objc::msg_send![btn, setHidden: true];
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // overlay / browser-history 懒创建（T1，design D2）：见 `window_lazy`。
 
             // Register global shortcut Cmd+Shift+. to toggle overlay
             use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers};
-            let handle = app.handle().clone();
             let shortcut = tauri_plugin_global_shortcut::Shortcut::new(
                 Some(Modifiers::META | Modifiers::SHIFT),
                 Code::Period,
             );
             app.global_shortcut()
-                .on_shortcut(shortcut, move |_app, _shortcut, event| {
+                .on_shortcut(shortcut, move |app, _shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        if let Some(overlay) = handle.get_webview_window("overlay") {
-                            if overlay.is_visible().unwrap_or(false) {
-                                let _ = overlay.hide();
-                            } else {
-                                let _ = overlay.show();
-                                let _ = overlay.set_focus();
+                        // 懒创建：首次按下才建 overlay；创建失败只记日志不崩。
+                        match window_lazy::get_or_create_overlay(app) {
+                            Ok(overlay) => {
+                                if overlay.is_visible().unwrap_or(false) {
+                                    let _ = overlay.hide();
+                                } else {
+                                    let _ = overlay.show();
+                                    let _ = overlay.set_focus();
+                                }
                             }
+                            Err(e) => tracing::warn!(error = %e, "overlay 懒创建失败"),
                         }
                     }
                 })?;

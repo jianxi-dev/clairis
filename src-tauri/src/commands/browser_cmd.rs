@@ -2821,12 +2821,9 @@ fn show_history_window(app: &AppHandle) -> Result<(), AppError> {
         context: "browser_show_history_window".into(),
         message: "主窗口不存在".into(),
     })?;
-    let history =
-        app.get_webview_window("browser-history")
-            .ok_or_else(|| AppError::Validation {
-                context: "browser_show_history_window".into(),
-                message: "历史窗口不存在".into(),
-            })?;
+    // 懒创建（T1）：⌘Y 首次寻址时建 history 窗口，创建失败冒泡 AppError。
+    let history = crate::window_lazy::get_or_create_history(app)?;
+    crate::window_lazy::apply_history_window_macos(app);
     // 主窗口居中定位（物理像素直算；历史窗尺寸用逻辑默认 × 主窗 scale 近似）。
     let main_pos = main
         .outer_position()
