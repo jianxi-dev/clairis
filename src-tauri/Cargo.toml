@@ -9,6 +9,15 @@ edition = "2021"
 name = "biaoyue_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
+[features]
+# release 构建内嵌生产 dist：`custom-protocol` 是 Tauri 判定 dev/release 的开关，
+# 未启用时 `is_dev()` 恒为 true，`cargo build --release` 会去加载 `build.devUrl`
+# （localhost:1420）而非内嵌资产——「release」实际跑的是 dev server 的前端
+# （#3389）。列为 default 后 `cargo build --release` 直接产出独立可用的 release；
+# `tauri dev` 由 scripts/tauri-dev.sh 传 `--no-default-features` 关掉本特性。
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

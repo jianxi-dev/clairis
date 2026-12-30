@@ -1,0 +1,40 @@
+{
+  "states": [
+    {
+      "state": "release-devserver-rootcause",
+      "screenshot": "/tmp/perf-rel3-win.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T00:00:00Z",
+      "runner": "deep-lane-agent+orchestrator@MMBP",
+      "evidence": "RED: cargo build --release without custom-protocol yields is_dev()==true; release binary loads build.devUrl (localhost:1420) instead of embedded assets; isolation test with port 1420 idle showed 33MB docx half-failure (outline missing, contentHeight stuck 772->9455). Assertion: release binary must embed production dist.",
+      "note": "evidence source: deep-lane agent session + orchestrator verification, 2026-12-30"
+    },
+    {
+      "state": "release-embedded-assets",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T00:00:00Z",
+      "runner": "deep-lane-agent+orchestrator@MMBP",
+      "evidence": "GREEN: after fix (commit 0790778a), release binary is 47.6MB with 434 embedded assets (dist bundled); runs standalone with no dev server. Assertion: binary size 47.6MB + embedded asset count 434.",
+      "note": "evidence source: deep-lane agent session + orchestrator verification, 2026-12-30"
+    },
+    {
+      "state": "release-streaming-green",
+      "screenshot": "/tmp/full-3389green1.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T00:00:00Z",
+      "runner": "deep-lane-agent+orchestrator@MMBP",
+      "evidence": "GREEN: isolated HOME, port 1420 idle, release binary opens /private/tmp/perf-3091-big33d.docx, outline panel appears, scrolling traverses to chapter 7.5x, state.json contentHeight = 320891 (was 772). Assertion: contentHeight > 300000 and outline visible.",
+      "note": "evidence source: deep-lane agent session + orchestrator verification, 2026-12-30"
+    },
+    {
+      "state": "dev-path-unaffected",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T00:00:00Z",
+      "runner": "deep-lane-agent+orchestrator@MMBP",
+      "evidence": "dev smoke: vite dev server starts on VITE_DEV_PORT=1428 (curl 200), bash -n scripts/tauri-dev.sh syntax ok, tsc exit 0, vitest docx 4 files 77 passed, cargo check exit 0, cargo test docx 73 passed. Assertion: dev/HMR path unchanged.",
+      "note": "evidence source: deep-lane agent session + orchestrator verification, 2026-12-30"
+    }
+  ]
+}
