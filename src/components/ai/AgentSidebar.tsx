@@ -187,7 +187,7 @@ function SessionItem({
 }
 
 /** 上下文 chips：当前文档 / 选区 / 附加浏览器页签（只读快照来源）。 */
-function ContextChips() {
+export function ContextChips() {
   const activeTabId = useStore(
     (s) => findLeaf(s.paneRoot, s.focusedPaneId)?.activeTabId ?? null,
   );
@@ -298,7 +298,7 @@ function ContextChips() {
           {sourceLabel}
         </span>
       )}
-      {activeTab && (
+      {activeTab && !currentBrowserTab && (
         <span
           data-agent-chip="doc"
           className="max-w-full truncate rounded-full border border-[var(--app-border)] px-2 py-0.5 text-xs text-[var(--app-text-2)]"
@@ -409,18 +409,39 @@ function ContextChips() {
 }
 
 /** 证据卡列表（票 2.4 / 2.2）：展示已存证据卡，支持关键词过滤、Markdown 引用块与删除。 */
-function EvidenceCardList() {
+export function EvidenceCardList() {
   const cards = useAiEntryStore((s) => s.evidenceCards);
   const loading = useAiEntryStore((s) => s.evidenceLoading);
   const [filter, setFilter] = useState("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
   const filtered = filterEvidenceCards(cards, filter);
 
-  const copyQuote = (text: string) => {
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const copyQuote = async (text: string, cardId: string) => {
     try {
-      void navigator.clipboard?.writeText(text).catch(() => undefined);
+      const clip = navigator.clipboard;
+      if (!clip?.writeText) return;
+      await clip.writeText(text);
     } catch {
-      /* ignore */
+      return;
     }
+    setCopiedId(cardId);
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = window.setTimeout(() => {
+      copiedTimerRef.current = null;
+      setCopiedId(null);
+    }, 1500);
   };
 
   if (cards.length === 0 && !loading) {
@@ -462,6 +483,7 @@ function EvidenceCardList() {
         {filtered.map((card) => {
           const quote = makeEvidenceQuote(card);
           const subtitle = card.url ?? "";
+          const copied = copiedId === card.evidenceId;
           return (
             <div
               key={card.evidenceId}
@@ -491,13 +513,26 @@ function EvidenceCardList() {
                   <button
                     type="button"
                     data-evidence-copy-quote
-                    aria-label="复制引用块"
-                    title="复制引用块"
-                    onClick={() => copyQuote(quote)}
-                    className="shrink-0 rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+                    data-copied={copied ? "true" : undefined}
+                    aria-label={copied ? "已复制" : "复制引用块"}
+                    title={copied ? "已复制" : "复制引用块"}
+                    onClick={() => void copyQuote(quote, card.evidenceId)}
+                    className={
+                      copied
+                        ? "shrink-0 rounded p-0.5 text-[var(--app-accent)]"
+                        : "shrink-0 rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+                    }
                   >
-                    <Icon name="copy" size={12} />
+                    <Icon name={copied ? "check" : "copy"} size={12} />
                   </button>
+                  {copied && (
+                    <span
+                      data-evidence-copy-feedback
+                      className="shrink-0 self-center text-[10px] text-[var(--app-text-3)]"
+                    >
+                      已复制
+                    </span>
+                  )}
                 </div>
               </div>
               <button
