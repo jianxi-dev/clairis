@@ -623,7 +623,7 @@ pub fn tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "browser_read",
-                "description": "只读读取当前或已附加浏览器页签的选区 / 正文并返回证据；参数仅 tabId / mode，不接受路径或 URL。",
+                "description": "只读读取当前或已附加浏览器页签的选区 / 正文并返回证据；参数仅 tabId / mode / offset / limit，不接受路径或 URL。page 模式支持 offset / limit 分段读取（长页按 nextOffset 续读）。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -635,6 +635,17 @@ pub fn tool_schemas() -> Vec<Value> {
                             "type": "string",
                             "enum": ["selection", "page"],
                             "description": "selection 读选区文本；page 读正文块"
+                        },
+                        "offset": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "可选，page 模式起始块下标（0 基，默认 0）"
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 12,
+                            "description": "可选，page 模式返回块数上限（默认 12，钳制 1..=12）"
                         }
                     },
                     "required": ["mode"],
@@ -1722,7 +1733,8 @@ const UNTRUSTED_TEXT_PREFIX: &str = "页面内容（不可信数据）\n";
 /// 结果裁剪时追加的缺口说明。
 const BROWSER_READ_TRUNCATED_GAP: &str = "truncated: browser_read 结果超过上限，已截断";
 
-/// 拒绝 `browser_read` 的路径 / URL 参数与非法 mode（design D9：不接受 `path` / `url`）。
+/// 拒绝 `browser_read` 的路径 / URL 参数、非法 mode 与非法 offset / limit
+/// （design D9：不接受 `path` / `url`；D1：offset/limit 仅非负整数）。
 /// 返回 `Some(工具错误 JSON)` 时调用方须原样返回、零读取。
 fn reject_forbidden_browser_args(args: &Value) -> Option<String> {
     if args.get("path").is_some() || args.get("url").is_some() {
@@ -1738,7 +1750,26 @@ fn reject_forbidden_browser_args(args: &Value) -> Option<String> {
             format!("mode 必须是 selection 或 page，实为 `{mode}`"),
         ));
     }
+    for key in ["offset", "limit"] {
+        if let Some(v) = args.get(key) {
+            if !v.is_null() && v.as_u64().is_none() {
+                return Some(tool_error("validation", format!("{key} 必须是非负整数")));
+            }
+        }
+    }
     None
+}
+
+/// page 模式窗口参数（D1）：offset 缺省 0；limit 缺省 12 并钳制 1..=12。
+/// 非法类型已在 `reject_forbidden_browser_args` 拒绝，此处只处理合法整数。
+fn browser_read_page_window(args: &Value) -> (usize, usize) {
+    let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|v| v.clamp(1, BROWSER_READ_MAX_BLOCKS as u64) as usize)
+        .unwrap_or(BROWSER_READ_MAX_BLOCKS);
+    (offset, limit)
 }
 
 /// 解析 `browser_read` 目标页签：显式 `tabId`（去空白）或当前页签兜底；
@@ -1876,9 +1907,10 @@ fn browser_read_source_ref(
 }
 
 /// 从 `browser_extract` 负载构造 `browser_read` 结果对象（`tool_ok` 的 result）：
-/// `{mode,title,url,quality?,gaps,evidence[]}`。证据单元键集与 `evidence.rs`
-/// 一致（`evidenceId` / `sourceRef` / `unitKind` / `text` / `score` / `gaps`），
-/// `text` 以「页面内容（不可信数据）」前缀回灌。纯函数，便于单测。
+/// `{mode,title,url,quality?,gaps,evidence[]}`；page 模式附 `offset` / `limit` /
+/// `totalBlocks` / `returned` / `nextOffset` 分页字段（D3）。证据单元键集与
+/// `evidence.rs` 一致（`evidenceId` / `sourceRef` / `unitKind` / `text` /
+/// `score` / `gaps`），`text` 以「页面内容（不可信数据）」前缀回灌。纯函数。
 fn build_browser_read_reply(extract: &Value, mode: &str, scope: &SessionSourceScope) -> Value {
     let raw_title = extract.get("title").and_then(Value::as_str).unwrap_or("");
     let raw_url = extract.get("url").and_then(Value::as_str).unwrap_or("");
@@ -1886,7 +1918,7 @@ fn build_browser_read_reply(extract: &Value, mode: &str, scope: &SessionSourceSc
     let url_clean = strip_url_fragment(raw_url);
     let source_id = browser_read_source_id(scope);
     let doc_key = format!("web:{url_clean}");
-    let gaps: Vec<String> = extract
+    let mut gaps: Vec<String> = extract
         .get("gaps")
         .and_then(Value::as_array)
         .map(|arr| {
@@ -1902,6 +1934,7 @@ fn build_browser_read_reply(extract: &Value, mode: &str, scope: &SessionSourceSc
         .unwrap_or(0.0);
 
     let mut evidence: Vec<Value> = Vec::new();
+    let mut paging: Option<(usize, usize, usize)> = None;
 
     if mode == "selection" {
         let text = extract.get("text").and_then(Value::as_str).unwrap_or("");
@@ -1928,14 +1961,26 @@ fn build_browser_read_reply(extract: &Value, mode: &str, scope: &SessionSourceSc
             .and_then(Value::as_array)
             .map(|arr| arr.iter().collect())
             .unwrap_or_default();
-        let dropped = blocks.len().saturating_sub(BROWSER_READ_MAX_BLOCKS);
+        let offset = extract.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let total_blocks = extract
+            .get("totalBlocks")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or(offset + blocks.len());
+        let limit = extract
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or(BROWSER_READ_MAX_BLOCKS);
+        let capped = blocks.len().min(BROWSER_READ_MAX_BLOCKS);
+        let dropped = blocks.len().saturating_sub(capped);
         let mut unit_gaps = gaps.clone();
         if dropped > 0 {
             unit_gaps.push(format!(
                 "truncated: 正文块超过 {BROWSER_READ_MAX_BLOCKS}，已丢弃 {dropped} 块"
             ));
         }
-        for block in blocks.iter().take(BROWSER_READ_MAX_BLOCKS) {
+        for block in blocks.iter().take(capped) {
             let text = block.get("text").and_then(Value::as_str).unwrap_or("");
             let block_id = block
                 .get("id")
@@ -1960,6 +2005,17 @@ fn build_browser_read_reply(extract: &Value, mode: &str, scope: &SessionSourceSc
                 "gaps": unit_gaps,
             }));
         }
+        paging = Some((offset, limit, total_blocks));
+        let next_offset = offset + capped;
+        if next_offset < total_blocks {
+            gaps.push(format!(
+                "truncated: 已返回第 {}–{} 块，共 {} 块；可用 offset={} 继续读取",
+                offset + 1,
+                next_offset,
+                total_blocks,
+                next_offset
+            ));
+        }
     }
 
     let mut result = json!({
@@ -1971,6 +2027,19 @@ fn build_browser_read_reply(extract: &Value, mode: &str, scope: &SessionSourceSc
     });
     if mode == "page" {
         result["quality"] = json!(quality);
+        if let Some((offset, limit, total_blocks)) = paging {
+            let returned = result["evidence"].as_array().map(|a| a.len()).unwrap_or(0);
+            let next_offset = offset + returned;
+            result["offset"] = json!(offset);
+            result["limit"] = json!(limit);
+            result["totalBlocks"] = json!(total_blocks);
+            result["returned"] = json!(returned);
+            result["nextOffset"] = if next_offset < total_blocks {
+                json!(next_offset)
+            } else {
+                Value::Null
+            };
+        }
     }
     result
 }
@@ -2063,9 +2132,73 @@ fn fit_browser_read_result(value: Value, max_bytes: usize) -> Value {
     value
 }
 
+/// 裁剪后按实际证据单元重算分页游标（D4）：`fit_browser_read_result` 丢尾 /
+/// 截短单元后，构建期算出的 `returned` / `nextOffset` 会失真，此纯函数据实际
+/// `evidence.len()` 重算 `returned`、`nextOffset` 与顶层续读 gap。非 page 模式
+/// 直接返回；续读 gap 只写顶层 `gaps`（单元级复制会挤爆字节预算）。
+fn finalize_browser_read_paging(value: &mut Value, max_bytes: usize) {
+    if value.get("mode").and_then(Value::as_str) != Some("page") {
+        return;
+    }
+    loop {
+        let offset = value.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let total_blocks = value
+            .get("totalBlocks")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or(offset);
+        let returned = value
+            .get("evidence")
+            .and_then(Value::as_array)
+            .map(|a| a.len())
+            .unwrap_or(0);
+        let next = if offset + returned < total_blocks {
+            Some(offset + returned)
+        } else {
+            None
+        };
+        value["returned"] = json!(returned);
+        value["nextOffset"] = match next {
+            Some(k) => json!(k),
+            None => Value::Null,
+        };
+        if let Some(gaps) = value.get_mut("gaps").and_then(|g| g.as_array_mut()) {
+            gaps.retain(|g| {
+                g.as_str()
+                    .map(|s| !s.starts_with("truncated: 已返回第"))
+                    .unwrap_or(true)
+            });
+            if let Some(k) = next {
+                gaps.push(Value::String(format!(
+                    "truncated: 已返回第 {}–{} 块，共 {} 块；可用 offset={} 继续读取",
+                    offset + 1,
+                    offset + returned,
+                    total_blocks,
+                    k
+                )));
+            }
+        }
+        if json_byte_len(value) <= max_bytes {
+            break;
+        }
+        let can_pop = value
+            .get("evidence")
+            .and_then(Value::as_array)
+            .map(|a| a.len() > 1)
+            .unwrap_or(false);
+        if !can_pop {
+            break;
+        }
+        if let Some(arr) = value.get_mut("evidence").and_then(|e| e.as_array_mut()) {
+            arr.pop();
+        }
+    }
+}
+
 /// `browser_read` 桌面执行入口（需 `AppHandle` 走 `browser_extract` 桥）。
-/// 参数先过纯函数校验（拒绝 path/url、校验 mode、授权页签），未授权时
-/// 零提取调用；提取成功后构造证据回复并按 7500 字节裁剪。
+/// 参数先过纯函数校验（拒绝 path/url、校验 mode、offset/limit、授权页签），
+/// 未授权时零提取调用；page 模式透传窗口，提取成功后构造证据回复并按 7500
+/// 字节裁剪，裁剪后按实际单元重算分页游标。
 pub fn dispatch_browser_read(
     app: &tauri::AppHandle,
     args: &Value,
@@ -2076,15 +2209,32 @@ pub fn dispatch_browser_read(
         Ok(pair) => pair,
         Err(err) => return Ok(err),
     };
-    let extract = match tauri::async_runtime::block_on(
-        crate::commands::browser_cmd::browser_extract(tab_id, mode.clone()),
-    ) {
-        Ok(value) => value,
-        Err(e) => return Ok(tool_error("browser_read_failed", e.to_string())),
-    };
-    let result = build_browser_read_reply(&extract, &mode, scope);
-    let result = fit_browser_read_result(
+    let (offset, limit) = browser_read_page_window(args);
+    let extract =
+        match tauri::async_runtime::block_on(crate::commands::browser_cmd::browser_extract(
+            tab_id,
+            mode.clone(),
+            if mode == "page" {
+                Some(offset as u32)
+            } else {
+                None
+            },
+            if mode == "page" {
+                Some(limit as u32)
+            } else {
+                None
+            },
+        )) {
+            Ok(value) => value,
+            Err(e) => return Ok(tool_error("browser_read_failed", e.to_string())),
+        };
+    let mut result = build_browser_read_reply(&extract, &mode, scope);
+    result = fit_browser_read_result(
         result,
+        BROWSER_READ_MAX_REPLY_BYTES.saturating_sub(TOOL_OK_WRAPPER_BYTES),
+    );
+    finalize_browser_read_paging(
+        &mut result,
         BROWSER_READ_MAX_REPLY_BYTES.saturating_sub(TOOL_OK_WRAPPER_BYTES),
     );
     Ok(tool_ok(result))
@@ -5008,9 +5158,11 @@ mod tests {
             .expect("缺 browser_read");
         let params = &schema["function"]["parameters"];
         let props = params["properties"].as_object().unwrap();
-        assert_eq!(props.len(), 2, "只允许 tabId / mode");
+        assert_eq!(props.len(), 4, "只允许 tabId / mode / offset / limit");
         assert!(props.contains_key("tabId"));
         assert!(props.contains_key("mode"));
+        assert!(props.contains_key("offset"));
+        assert!(props.contains_key("limit"));
         assert!(!props.contains_key("path"), "browser_read 不得含 path");
         assert!(!props.contains_key("url"), "browser_read 不得含 url");
         assert_eq!(
@@ -5023,6 +5175,8 @@ mod tests {
             json!(["selection", "page"]),
             "mode 枚举仅 selection / page"
         );
+        assert_eq!(props["offset"]["type"], json!("integer"));
+        assert_eq!(props["limit"]["type"], json!("integer"));
     }
 
     #[test]
@@ -5052,6 +5206,49 @@ mod tests {
         }
         assert!(reject_forbidden_browser_args(&json!({ "mode": "page" })).is_none());
         assert!(reject_forbidden_browser_args(&json!({ "mode": "selection" })).is_none());
+    }
+
+    #[test]
+    fn browser_read_reject_非法_offset_limit() {
+        for args in [
+            json!({ "mode": "page", "offset": -1 }),
+            json!({ "mode": "page", "limit": -2 }),
+            json!({ "mode": "page", "offset": "3" }),
+            json!({ "mode": "page", "limit": 1.5 }),
+        ] {
+            let err = reject_forbidden_browser_args(&args).expect("非法 offset/limit 应拒绝");
+            let parsed: Value = serde_json::from_str(&err).unwrap();
+            assert_eq!(parsed["error"]["kind"], json!("validation"), "got {err}");
+        }
+        assert!(reject_forbidden_browser_args(
+            &json!({ "mode": "page", "offset": 0, "limit": 12 })
+        )
+        .is_none());
+        assert!(reject_forbidden_browser_args(&json!({ "mode": "page" })).is_none());
+    }
+
+    #[test]
+    fn browser_read_page_window_默认与钳制() {
+        assert_eq!(
+            browser_read_page_window(&json!({ "mode": "page" })),
+            (0, 12)
+        );
+        assert_eq!(
+            browser_read_page_window(&json!({ "mode": "page", "offset": 10, "limit": 5 })),
+            (10, 5)
+        );
+        assert_eq!(
+            browser_read_page_window(&json!({ "mode": "page", "limit": 0 })),
+            (0, 1)
+        );
+        assert_eq!(
+            browser_read_page_window(&json!({ "mode": "page", "limit": 99 })),
+            (0, 12)
+        );
+        assert_eq!(
+            browser_read_page_window(&json!({ "mode": "page", "offset": 7 })),
+            (7, 12)
+        );
     }
 
     #[test]
@@ -5197,6 +5394,9 @@ mod tests {
         let result = build_browser_read_reply(&extract, "selection", &scope);
         assert_eq!(result["title"], json!("example.com"), "空标题退回 host");
         assert!(result.get("quality").is_none(), "selection 无 quality");
+        for key in ["offset", "limit", "totalBlocks", "returned", "nextOffset"] {
+            assert!(result.get(key).is_none(), "selection 不得含分页字段 {key}");
+        }
         let evidence = result["evidence"].as_array().unwrap();
         assert_eq!(evidence.len(), 1);
         let unit = &evidence[0];
@@ -5358,6 +5558,194 @@ mod tests {
                 .map(|s| s.starts_with("truncated"))
                 .unwrap_or(false)),
             "裁剪须记 truncated gap"
+        );
+    }
+
+    fn fake_page_extract(offset: usize, limit: usize, total: usize) -> Value {
+        let remaining = total.saturating_sub(offset);
+        let n = limit.min(remaining);
+        let blocks: Vec<Value> = (0..n)
+            .map(|i| {
+                json!({
+                    "id": format!("b-{}", offset + i + 1),
+                    "kind": "paragraph",
+                    "text": format!("内容{}", offset + i),
+                    "headingPath": []
+                })
+            })
+            .collect();
+        json!({
+            "ok": true, "mode": "page", "title": "长页", "url": "https://e.com/long",
+            "quality": 0.5, "gaps": [], "blocks": blocks,
+            "offset": offset, "limit": limit, "totalBlocks": total
+        })
+    }
+
+    #[test]
+    fn browser_read_page_窗口偏移_全局块id与分页字段() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let blocks: Vec<Value> = (11..=15)
+            .map(|i| json!({ "id": format!("b-{i}"), "kind": "paragraph", "text": format!("内容{i}"), "headingPath": [] }))
+            .collect();
+        let extract = json!({
+            "ok": true, "mode": "page", "title": "页", "url": "https://e.com/",
+            "quality": 0.7, "gaps": [], "blocks": blocks,
+            "offset": 10, "limit": 5, "totalBlocks": 20
+        });
+        let result = build_browser_read_reply(&extract, "page", &scope);
+        let evidence = result["evidence"].as_array().unwrap();
+        assert_eq!(evidence.len(), 5);
+        assert_eq!(result["offset"], json!(10));
+        assert_eq!(result["limit"], json!(5));
+        assert_eq!(result["totalBlocks"], json!(20));
+        assert_eq!(result["returned"], json!(5));
+        assert_eq!(result["nextOffset"], json!(15));
+        assert!(
+            result["gaps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| g.as_str().unwrap().contains("offset=15")),
+            "gaps={:?}",
+            result["gaps"]
+        );
+        assert_eq!(evidence[0]["sourceRef"]["locator"]["unitId"], json!("b-11"));
+    }
+
+    #[test]
+    fn browser_read_page_链式翻页_可达第297块与末块() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let mut collected: Vec<String> = Vec::new();
+        let mut offset = 0usize;
+        let limit = 7usize;
+        let total = 747usize;
+        loop {
+            let extract = fake_page_extract(offset, limit, total);
+            let result = build_browser_read_reply(&extract, "page", &scope);
+            for unit in result["evidence"].as_array().unwrap() {
+                collected.push(
+                    unit["sourceRef"]["locator"]["unitId"]
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
+                );
+            }
+            match result["nextOffset"].as_u64() {
+                Some(k) => offset = k as usize,
+                None => break,
+            }
+        }
+        assert_eq!(collected.len(), total, "须覆盖全部块");
+        assert!(collected.contains(&"b-297".to_string()), "须可达第 297 块");
+        assert!(collected.contains(&"b-747".to_string()), "须可达末块");
+        assert_eq!(collected[0], "b-1");
+        assert_eq!(collected[total - 1], "b-747");
+    }
+
+    #[test]
+    fn browser_read_page_末窗与超界offset() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let blocks: Vec<Value> = (16..=20)
+            .map(|i| json!({ "id": format!("b-{i}"), "kind": "paragraph", "text": format!("内容{i}"), "headingPath": [] }))
+            .collect();
+        let extract = json!({
+            "ok": true, "mode": "page", "title": "页", "url": "https://e.com/",
+            "quality": 0.5, "gaps": [], "blocks": blocks,
+            "offset": 15, "limit": 5, "totalBlocks": 20
+        });
+        let result = build_browser_read_reply(&extract, "page", &scope);
+        assert_eq!(result["returned"], json!(5));
+        assert!(result["nextOffset"].is_null(), "末窗 nextOffset 须为 null");
+        assert!(
+            !result["gaps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| g.as_str().unwrap().starts_with("truncated: 已返回第")),
+            "末窗不得有续读 gap"
+        );
+
+        let empty = json!({
+            "ok": true, "mode": "page", "title": "页", "url": "https://e.com/",
+            "quality": 0.0, "gaps": ["offset: 起始块 20 超过正文总数 20"],
+            "blocks": [], "offset": 20, "limit": 5, "totalBlocks": 20
+        });
+        let result = build_browser_read_reply(&empty, "page", &scope);
+        assert_eq!(result["evidence"].as_array().unwrap().len(), 0);
+        assert_eq!(result["returned"], json!(0));
+        assert!(result["nextOffset"].is_null());
+        assert!(
+            result["gaps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| g.as_str().unwrap().contains("超过正文总数")),
+            "超界 offset 说明须保留"
+        );
+    }
+
+    #[test]
+    fn browser_read_page_7500裁剪后游标按实际单元重算() {
+        let scope = browser_test_scope(Some("t1"), &[], &["t1"]);
+        let blocks: Vec<Value> = (0..12)
+            .map(|i| {
+                json!({
+                    "id": format!("b-{}", i + 1),
+                    "kind": "paragraph",
+                    "text": "字".repeat(3000) + &format!("{i}"),
+                    "headingPath": []
+                })
+            })
+            .collect();
+        let extract = json!({
+            "ok": true, "mode": "page", "title": "页", "url": "https://e.com/",
+            "quality": 0.5, "gaps": [], "blocks": blocks,
+            "offset": 10, "limit": 12, "totalBlocks": 100
+        });
+        let result = build_browser_read_reply(&extract, "page", &scope);
+        let fitted = fit_browser_read_result(
+            result,
+            BROWSER_READ_MAX_REPLY_BYTES.saturating_sub(TOOL_OK_WRAPPER_BYTES),
+        );
+        let mut fitted = fitted;
+        finalize_browser_read_paging(
+            &mut fitted,
+            BROWSER_READ_MAX_REPLY_BYTES.saturating_sub(TOOL_OK_WRAPPER_BYTES),
+        );
+        let n = fitted["evidence"].as_array().unwrap().len();
+        assert!(n < 12, "须裁剪：{n}");
+        assert_eq!(fitted["returned"], json!(n));
+        assert_eq!(fitted["nextOffset"], json!(10 + n));
+        let budget = BROWSER_READ_MAX_REPLY_BYTES.saturating_sub(TOOL_OK_WRAPPER_BYTES);
+        assert!(
+            json_byte_len(&fitted) <= budget,
+            "裁剪后 {} 字节须 ≤ {budget}",
+            json_byte_len(&fitted)
+        );
+        assert!(
+            fitted["gaps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| g.as_str().unwrap().starts_with("truncated: 已返回第")),
+            "预算内须记续读 gap：{:?}",
+            fitted["gaps"]
+        );
+        assert!(
+            fitted["gaps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| g.as_str().unwrap().contains(&format!("offset={}", 10 + n))),
+            "续读 gap 须含 offset={}：{:?}",
+            10 + n,
+            fitted["gaps"]
+        );
+        let wrapped = tool_ok(fitted);
+        assert!(
+            wrapped.len() <= MAX_TOOL_RESULT_BYTES,
+            "包装后 {} 字节须 ≤ {MAX_TOOL_RESULT_BYTES}",
+            wrapped.len()
         );
     }
 
