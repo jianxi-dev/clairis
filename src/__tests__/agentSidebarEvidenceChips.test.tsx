@@ -145,6 +145,9 @@ describe("证据卡复制引用块反馈（#3402）", () => {
     expect(container.querySelector("[data-evidence-copy-feedback]")?.textContent).toBe(
       "已复制",
     );
+    const feedback = container.querySelector<HTMLElement>("[data-evidence-copy-feedback]");
+    expect(feedback?.style.position).toBe("absolute");
+    expect(getComputedStyle(feedback as Element).position).toBe("absolute");
 
     await waitFor(
       () => {

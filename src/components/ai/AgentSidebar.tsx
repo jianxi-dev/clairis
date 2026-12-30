@@ -510,29 +510,33 @@ export function EvidenceCardList() {
                   >
                     {quote}
                   </pre>
-                  <button
-                    type="button"
-                    data-evidence-copy-quote
-                    data-copied={copied ? "true" : undefined}
-                    aria-label={copied ? "已复制" : "复制引用块"}
-                    title={copied ? "已复制" : "复制引用块"}
-                    onClick={() => void copyQuote(quote, card.evidenceId)}
-                    className={
-                      copied
-                        ? "shrink-0 rounded p-0.5 text-[var(--app-accent)]"
-                        : "shrink-0 rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
-                    }
-                  >
-                    <Icon name={copied ? "check" : "copy"} size={12} />
-                  </button>
-                  {copied && (
-                    <span
-                      data-evidence-copy-feedback
-                      className="shrink-0 self-center text-[10px] text-[var(--app-text-3)]"
+                  <span className="relative shrink-0">
+                    <button
+                      type="button"
+                      data-evidence-copy-quote
+                      data-copied={copied ? "true" : undefined}
+                      aria-label={copied ? "已复制" : "复制引用块"}
+                      title={copied ? "已复制" : "复制引用块"}
+                      onClick={() => void copyQuote(quote, card.evidenceId)}
+                      className={
+                        copied
+                          ? "shrink-0 rounded p-0.5 text-[var(--app-accent)]"
+                          : "shrink-0 rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
+                      }
                     >
-                      已复制
-                    </span>
-                  )}
+                      <Icon name={copied ? "check" : "copy"} size={12} />
+                    </button>
+                    {copied && (
+                      <span
+                        data-evidence-copy-feedback
+                        role="status"
+                        style={{ position: "absolute", right: 0, top: "-1.25rem" }}
+                        className="pointer-events-none whitespace-nowrap rounded bg-[var(--app-sunken)] px-1 text-[10px] leading-4 text-[var(--app-text-2)]"
+                      >
+                        已复制
+                      </span>
+                    )}
+                  </span>
                 </div>
               </div>
               <button
