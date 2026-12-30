@@ -58,12 +58,13 @@ pub(crate) fn current_document_context(handle_id: &str) -> String {
 
 /// 当前浏览器上下文注入系统上下文（票 3.2 / design D3 / D9）：列出当前 +
 /// 已附加页签（tabId / 标题 / URL），并声明只读边界（无点击 / 输入 / 下载 /
-/// 导航工具）。无已授权页签时返回空串。`handle_id` 非空且存在已授权页签时，
+/// 导航工具）。无已授权页签时返回 open 指引（真机缺陷回修：空串让模型无从
+/// 得知应先 open）。`handle_id` 非空且存在已授权页签时，
 /// 追加「网页 ↔ 本地文档只读对照」提示（双来源引用）。
 pub(crate) fn current_browser_context(scope: &SessionSourceScope, handle_id: &str) -> String {
     let ids = crate::ai_agent::authorized_browser_tab_ids(&scope.browser);
     if ids.is_empty() || scope.browser.tabs.is_empty() {
-        return String::new();
+        return "\n\n## 当前浏览器上下文\n\n当前没有打开的浏览器页签（`browser_tabs` 返回空数组）。如需打开网页，请调用 `browser_action`（action = `open`，url = http(s) 网址）新开浏览器页签，之后再做 navigate / back / forward / find / scroll 等操作；`navigate` 需要已有当前页签。".to_string();
     }
     let active = scope
         .browser
@@ -568,14 +569,19 @@ mod tests {
     }
 
     #[test]
-    fn 无浏览器页签时当前浏览器上下文为空() {
+    fn 无浏览器页签时给出open指引而非空上下文() {
         let scope = SessionSourceScope::default();
-        assert!(current_browser_context(&scope, "doc-7").is_empty());
+        let ctx = current_browser_context(&scope, "doc-7");
+        assert!(ctx.contains("没有打开的浏览器页签"), "got {ctx}");
+        assert!(ctx.contains("browser_action"), "got {ctx}");
+        assert!(ctx.contains("`open`"), "got {ctx}");
+        assert!(ctx.contains("navigate"), "got {ctx}");
         let scope = SessionSourceScope {
             browser: browser_tool_scope(Some("t1".into()), None, None),
             ..SessionSourceScope::default()
         };
-        assert!(current_browser_context(&scope, "doc-7").is_empty());
+        let ctx = current_browser_context(&scope, "doc-7");
+        assert!(ctx.contains("`open`"), "got {ctx}");
     }
 
     #[test]
@@ -743,7 +749,10 @@ mod tests {
             "user 消息不动"
         );
         let stripped = messages[1].content.as_deref().unwrap();
-        assert!(!stripped.contains("[[ev"), "assistant 标记须剥除：{stripped}");
+        assert!(
+            !stripped.contains("[[ev"),
+            "assistant 标记须剥除：{stripped}"
+        );
         assert!(stripped.contains("上一轮结论") && stripped.contains("结束"));
         assert_eq!(
             messages[2].content.as_deref(),
@@ -757,12 +766,11 @@ mod tests {
         );
 
         // 经真实 LLM 入口（run_loop + ScriptedCompleter）后，模型侧捕获的历史消息无残留。
-        let completer = crate::ai_agent::ScriptedCompleter::new(vec![
-            crate::ai_agent::CompletionResponse {
+        let completer =
+            crate::ai_agent::ScriptedCompleter::new(vec![crate::ai_agent::CompletionResponse {
                 content: Some("好的".into()),
                 tool_calls: vec![],
-            },
-        ]);
+            }]);
         let base = std::env::temp_dir();
         let reply = run_loop_with_options(&completer, &base, messages, 4, LoopOptions::default())
             .await
@@ -770,10 +778,11 @@ mod tests {
         assert_eq!(reply.text, "好的");
         let captured = completer.last_messages();
         assert!(
-            !captured
-                .iter()
-                .filter(|m| m.role == "assistant")
-                .any(|m| m.content.as_deref().unwrap_or("").contains("[[ev")),
+            !captured.iter().filter(|m| m.role == "assistant").any(|m| m
+                .content
+                .as_deref()
+                .unwrap_or("")
+                .contains("[[ev")),
             "模型侧 assistant 历史不得含引用标记：{:?}",
             captured
                 .iter()

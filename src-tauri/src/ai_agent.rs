@@ -1665,17 +1665,15 @@ pub fn dispatch_browser_action(
         }
         "scroll" => {
             let tab = plan.tab_id.clone().unwrap_or_default();
-            tauri::async_runtime::block_on(
-                crate::commands::browser_cmd::browser_action_exec(
-                    tab,
-                    "scroll".into(),
-                    None,
-                    None,
-                    plan.direction.clone(),
-                    plan.amount,
-                    None,
-                ),
-            )
+            tauri::async_runtime::block_on(crate::commands::browser_cmd::browser_action_exec(
+                tab,
+                "scroll".into(),
+                None,
+                None,
+                plan.direction.clone(),
+                plan.amount,
+                None,
+            ))
             .map(|_| {
                 json!({
                     "action": "scroll",
@@ -1765,7 +1763,7 @@ fn resolve_browser_read_tab(args: &Value, scope: &SessionSourceScope) -> Result<
     let Some(tab_id) = tab_id else {
         return Err(tool_error(
             "browser_tab_required",
-            "缺少 tabId 且无当前浏览器页签",
+            "缺少 tabId 且无当前浏览器页签；如需打开网页请用 browser_action 的 open 动作新开页签",
         ));
     };
     if !authorized_browser_tab_ids(&scope.browser)
@@ -3328,7 +3326,9 @@ fn record_browser_task_step_hook(
     } else {
         None
     };
-    let url = url_override.as_deref().or(tab_summary.map(|t| t.url.as_str()));
+    let url = url_override
+        .as_deref()
+        .or(tab_summary.map(|t| t.url.as_str()));
     let tab_title = tab_summary.map(|t| t.title.as_str());
     let source_id = if scope.all_sources {
         None
@@ -3417,9 +3417,7 @@ fn parse_citations(
         // 回退查 `ev-{id}`；命中则按规范 id 记 citation，白名单校验不放宽（未知仍剥离）。
         let exact = whitelist.iter().find(|(eid, _)| eid == id);
         let shorthand = if exact.is_none() && !id.starts_with("ev-") {
-            whitelist
-                .iter()
-                .find(|(eid, _)| *eid == format!("ev-{id}"))
+            whitelist.iter().find(|(eid, _)| *eid == format!("ev-{id}"))
         } else {
             None
         };
@@ -4505,7 +4503,10 @@ mod tests {
         let (text, citations, warnings) =
             parse_citations("甲 [[ev-3]] 乙 [[ev:ev-7]] 丙 [[ev:3]]", &wl);
         assert_eq!(
-            citations.iter().map(|c| c.evidence_id.as_str()).collect::<Vec<_>>(),
+            citations
+                .iter()
+                .map(|c| c.evidence_id.as_str())
+                .collect::<Vec<_>>(),
             vec!["ev-3", "ev-7"],
             "去重保序：{text}"
         );
@@ -4572,7 +4573,8 @@ mod tests {
         );
 
         // 有合法引用时不触发 no-citation，invalid 仍只报一次。
-        let (text, citations, warnings) = parse_citations("答 [[ev:3]] 又 [[ev:77]] 又 [[ev:77]]", &wl);
+        let (text, citations, warnings) =
+            parse_citations("答 [[ev:3]] 又 [[ev:77]] 又 [[ev:77]]", &wl);
         assert_eq!(citations.len(), 1);
         assert_eq!(citations[0].evidence_id, "ev-3");
         assert_eq!(
@@ -4827,12 +4829,24 @@ mod tests {
             .as_object()
             .unwrap();
         assert_eq!(props.keys().filter(|k| *k == "path").count(), 0);
-        for key in ["action", "tabId", "url", "query", "direction", "amount", "selector", "text"] {
+        for key in [
+            "action",
+            "tabId",
+            "url",
+            "query",
+            "direction",
+            "amount",
+            "selector",
+            "text",
+        ] {
             assert!(props.contains_key(key), "browser_action 缺属性 {key}");
         }
         assert_eq!(
             props["action"]["enum"],
-            json!(["navigate", "open", "back", "forward", "reload", "find", "scroll", "click", "type", "download"])
+            json!([
+                "navigate", "open", "back", "forward", "reload", "find", "scroll", "click", "type",
+                "download"
+            ])
         );
     }
 
@@ -4881,15 +4895,17 @@ mod tests {
         assert_eq!(plan.tab_id.as_deref(), Some("t1"));
         assert_eq!(plan.direction.as_deref(), Some("up"));
         assert_eq!(plan.amount, Some(2000));
+        let plan = browser_action_plan(&json!({ "action": "scroll", "direction": "down" }), &scope)
+            .unwrap();
+        assert_eq!(plan.amount, Some(600));
         let plan = browser_action_plan(
-            &json!({ "action": "scroll", "direction": "down" }),
+            &json!({ "action": "open", "url": "https://example.com" }),
             &scope,
         )
         .unwrap();
-        assert_eq!(plan.amount, Some(600));
-        let plan = browser_action_plan(&json!({ "action": "open", "url": "https://example.com" }), &scope).unwrap();
         assert_eq!(plan.tab_id, None, "open 不需要既有页签");
-        let plan = browser_action_plan(&json!({ "action": "find", "query": "citrus" }), &scope).unwrap();
+        let plan =
+            browser_action_plan(&json!({ "action": "find", "query": "citrus" }), &scope).unwrap();
         assert_eq!(plan.query.as_deref(), Some("citrus"));
         let plan = browser_action_plan(
             &json!({ "action": "navigate", "url": "https://example.com", "tabId": "t2" }),
@@ -4908,7 +4924,11 @@ mod tests {
     #[test]
     fn browser_action_拒绝非http_url与未授权tabid_零调用() {
         let scope = browser_action_scope();
-        for bad in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x"] {
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,x",
+        ] {
             let err = browser_action_plan(&json!({ "action": "navigate", "url": bad }), &scope)
                 .unwrap_err();
             assert!(err.contains("\"ok\":false"), "got {err}");
@@ -4928,19 +4948,16 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("不接受 url"), "got {err}");
-        let plan = browser_action_plan(&json!({ "action": "click", "selector": "#buy" }), &scope)
-            .unwrap();
+        let plan =
+            browser_action_plan(&json!({ "action": "click", "selector": "#buy" }), &scope).unwrap();
         assert_eq!(plan.tier, "confirm");
     }
 
     #[test]
     fn browser_action_确认档仅返回确认提示且零执行() {
         let scope = browser_action_scope();
-        let plan = browser_action_plan(
-            &json!({ "action": "click", "selector": "#buy" }),
-            &scope,
-        )
-        .unwrap();
+        let plan =
+            browser_action_plan(&json!({ "action": "click", "selector": "#buy" }), &scope).unwrap();
         assert_eq!(plan.tier, "confirm");
         assert_eq!(plan.selector.as_deref(), Some("#buy"));
         let plan = browser_action_plan(
@@ -8641,9 +8658,15 @@ mod tests {
         let click = build_confirm_preview("click", "#buy", None, &probe);
         assert_eq!(click.target_text, "立即购买");
         assert_eq!(click.target_url, "https://example.com/checkout");
-        assert!(click.payload_summary.contains("立即购买"), "{}", click.payload_summary);
+        assert!(
+            click.payload_summary.contains("立即购买"),
+            "{}",
+            click.payload_summary
+        );
         assert!(click.payload_summary.contains("#buy"));
-        assert!(click.payload_summary.contains("https://example.com/checkout"));
+        assert!(click
+            .payload_summary
+            .contains("https://example.com/checkout"));
         assert!(click.fields.is_none());
 
         let probe_input = json!({
@@ -8654,7 +8677,13 @@ mod tests {
             "pageUrl": "https://example.com/page"
         });
         let field = build_confirm_preview("type", "#email", Some("me@example.com"), &probe_input);
-        assert!(field.payload_summary.contains("将向 #email（input）输入 14 字：me@example.com"), "{}", field.payload_summary);
+        assert!(
+            field
+                .payload_summary
+                .contains("将向 #email（input）输入 14 字：me@example.com"),
+            "{}",
+            field.payload_summary
+        );
         let fields = field.fields.unwrap();
         assert_eq!(fields[0]["selector"], json!("#email"));
         assert_eq!(fields[0]["fieldType"], json!("input"));
@@ -8662,13 +8691,22 @@ mod tests {
 
         let long_text = "a".repeat(30);
         let field = build_confirm_preview("type", "#bio", Some(&long_text), &probe_input);
-        assert!(field.payload_summary.contains("输入 30 字：aaaaaaaaaaaaaaaaaaaa"), "{}", field.payload_summary);
+        assert!(
+            field
+                .payload_summary
+                .contains("输入 30 字：aaaaaaaaaaaaaaaaaaaa"),
+            "{}",
+            field.payload_summary
+        );
         assert!(!field.payload_summary.contains(&long_text));
     }
 
     #[test]
     fn suggested_download_name_from_url() {
-        assert_eq!(suggested_download_name("https://example.com/a/b.xlsx"), "b.xlsx");
+        assert_eq!(
+            suggested_download_name("https://example.com/a/b.xlsx"),
+            "b.xlsx"
+        );
         assert_eq!(suggested_download_name("https://example.com/"), "download");
     }
     #[test]
@@ -8683,7 +8721,10 @@ mod tests {
                 .iter()
                 .filter(|n| n.to_lowercase().contains(forbidden))
                 .count();
-            assert_eq!(matches, 0, "工具名含 `{forbidden}` 的匹配数须为 0，实际 {matches}");
+            assert_eq!(
+                matches, 0,
+                "工具名含 `{forbidden}` 的匹配数须为 0，实际 {matches}"
+            );
         }
         // browser_action schema 无 path
         let schemas_all = tool_schemas();
