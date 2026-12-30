@@ -276,7 +276,13 @@ export default function AiConversation() {
     if (locatingRef.current) return;
     locatingRef.current = true;
     try {
-      const found = await locateCitation(citation.sourceRef);
+      // #3407：定位超时兜底——任何等待悬挂都不能让守卫永远卡 true。
+      const found = await Promise.race([
+        locateCitation(citation.sourceRef).catch(() => false),
+        new Promise<boolean>((resolve) => {
+          window.setTimeout(() => resolve(false), 2000);
+        }),
+      ]);
       setCitationNotice(found ? null : "未找到引用锚点，已回到文档顶部");
     } catch {
       setCitationNotice("未找到引用锚点，已回到文档顶部");
