@@ -37,7 +37,7 @@ Oracle 架构评审（归档于 `docs/research/technical/2026-12-30-oracle-3374-
 
 - 后端：`src-tauri/src/lib.rs`（overlay / browser-history 懒创建）、`src-tauri/src/commands/capture.rs` 与 `src-tauri/src/commands/browser_cmd.rs`（按需创建协议）。
 - 前端：`src/lib/docxRender.ts`（片 1+ 样式复用）、`src/components/Content/DocxViewer.tsx`（已访问片 HTML 缓存 + 锚点重放）。
-- 依赖：docx-preview 锁版本 0.4.1（样式复用依赖其内部结构，见 design D3 风险）。
+- 依赖：docx-preview 锁版本 0.4.1（样式复用经构建期磁盘补丁 `scripts/docx-preview-patches.mjs` 改其内部 `render`，版本锁 + 幂等 + `--check`，见 design D3 风险）。
 - 测试：`src/__tests__/docxStream.test.tsx`（样式复用 / HTML 缓存行为）、`e2e/tauri/docx-stream-slice.spec.ts`（A-1.4 口径改写）、release 基线探针（T4）。
 - 不影响：docx 非虚拟化的常规文件路径（≤10MB 仍走现有管线）；切片大小、虚拟化窗口、回退路径；数据面（无配置字段/主题/图标/菜单/轮盘/开关）。
 

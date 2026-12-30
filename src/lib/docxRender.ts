@@ -99,6 +99,24 @@ const RENDER_OPTIONS = {
   renderFooters: true,
 } as const;
 
+/**
+ * 快照 styleContainer 内全部 `<style>` 的 CSS 文本（片 0 → 片 1+ 复用，#3393 T2）。
+ *
+ * docx-preview 每片都重跑 renderDefaultStyle / renderTheme / renderStyles /
+ * renderNumbering / renderFontTable，重新生成 ~190KB CSS（含编号图片 data URL）。
+ * 片 1+ 的样式写进 detached host，WebKit 从不解析，纯浪费；这里把片 0 已生成的
+ * 纯 CSS 文本（各 `<style>` 的 textContent 拼接）快照下来，片 1+ 经
+ * `cachedStylesHtml` 选项注入，跳过重生成（补丁见 scripts/docx-preview-patches.mjs）。
+ *
+ * 只取 `<style>` 文本而非 styleContainer.innerHTML：后者含嵌套 `<style>` 标签，
+ * 注入到单个 `<style>` 的 textContent 会变成无效 CSS。
+ */
+export function captureDocxStyleSnapshot(styleContainer: HTMLElement): string {
+  return Array.from(styleContainer.querySelectorAll("style"))
+    .map((el) => el.textContent ?? "")
+    .join("\n");
+}
+
 /** DOMPurify 白名单标签：docx-preview 会产出的安全子集。 */
 const ALLOWED_TAGS = [
   "p",
@@ -761,13 +779,14 @@ export async function renderDocxToContainer(
   container: HTMLElement,
   styleContainer: HTMLElement,
   units: DocxStructureUnit[],
+  cachedStylesHtml?: string,
 ): Promise<number> {
   const docxPreview = await import("docx-preview");
   await docxPreview.renderAsync(
     bytes as unknown as Blob,
     container,
     styleContainer,
-    { ...RENDER_OPTIONS },
+    { ...RENDER_OPTIONS, ...(cachedStylesHtml ? { cachedStylesHtml } : {}) },
   );
   sanitizeDocxDom(container);
   applyDocxTableInfo(container, units);
@@ -795,12 +814,14 @@ export async function renderDocxSlice(
   sliceUnits: DocxStructureUnit[],
   sliceIndex: number,
   counterOffsets?: Record<string, number>,
+  cachedStylesHtml?: string,
 ): Promise<number> {
   const anchors = await renderDocxToContainer(
     bytes,
     container,
     styleContainer,
     sliceUnits,
+    cachedStylesHtml,
   );
   container.setAttribute("data-slice", String(sliceIndex));
   applySliceCounterOffsets(container, counterOffsets);

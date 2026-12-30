@@ -576,41 +576,36 @@ pub fn save_config_capture(capture_config: CaptureConfig) -> Result<(), AppError
 
 #[tauri::command]
 pub fn set_overlay_pinned(app: tauri::AppHandle, pinned: bool) -> Result<(), AppError> {
-    use tauri::Manager;
-    if let Some(window) = app.get_webview_window("overlay") {
-        window.set_always_on_top(pinned).map_err(|e| AppError::Io {
-            context: "set always on top".into(),
-            source: std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
-        })?;
-    }
+    // 懒创建（T1）：命令寻址 overlay 时若未建则建，创建失败冒泡 AppError。
+    let window = crate::window_lazy::get_or_create_overlay(&app)?;
+    window.set_always_on_top(pinned).map_err(|e| AppError::Io {
+        context: "set always on top".into(),
+        source: std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
+    })?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn show_overlay_window(app: tauri::AppHandle) -> Result<(), AppError> {
-    use tauri::Manager;
-    if let Some(window) = app.get_webview_window("overlay") {
-        window.show().map_err(|e| AppError::Io {
-            context: "show overlay".into(),
-            source: std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
-        })?;
-        window.set_focus().map_err(|e| AppError::Io {
-            context: "focus overlay".into(),
-            source: std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
-        })?;
-    }
+    let window = crate::window_lazy::get_or_create_overlay(&app)?;
+    window.show().map_err(|e| AppError::Io {
+        context: "show overlay".into(),
+        source: std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
+    })?;
+    window.set_focus().map_err(|e| AppError::Io {
+        context: "focus overlay".into(),
+        source: std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
+    })?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn hide_overlay_window(app: tauri::AppHandle) -> Result<(), AppError> {
-    use tauri::Manager;
-    if let Some(window) = app.get_webview_window("overlay") {
-        window.hide().map_err(|e| AppError::Io {
-            context: "hide overlay".into(),
-            source: std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
-        })?;
-    }
+    let window = crate::window_lazy::get_or_create_overlay(&app)?;
+    window.hide().map_err(|e| AppError::Io {
+        context: "hide overlay".into(),
+        source: std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
+    })?;
     Ok(())
 }
 
