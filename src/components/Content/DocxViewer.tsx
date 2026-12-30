@@ -276,40 +276,11 @@ export const __docxTestHooks = {
 const SLICE_HTML_CACHE_LIMIT = 8;
 
 interface SliceHtmlCacheEntry {
-  /** 净化 + 锚点 + 编号 offset + 标题标记 + 表格版面 + 增强后的最终 innerHTML。 */
+  /**
+   * 净化后的最终 innerHTML：锚点 / 标题标记 / 表格版面 / 主题色 / 编号 offset
+   * 均在净化之后写入，已序列化进 HTML，命中时直接重放即可，无需再补结构属性。
+   */
   html: string;
-  // 净化阶段被 ALLOW_DATA_ATTR:false 清掉的结构属性（锚点 / 标题标记 / 表格
-  // 版面 / 主题色）：命中缓存时按 DOM 顺序重放，不依赖 renderAsync，也不重新
-  // 净化（HTML 本身已是净化产物）。编号 offset 的 <style data-docx-counter>
-  // 是 renderDocxSlice 在净化后 append 的子节点，已含在 html 里，无需单独重放。
-  attrs: string;
-}
-
-// 遍历顺序即重放顺序：按 querySelectorAll("*") 的文档序逐元素记 data-*；
-// 空行表示该元素无 data-*。innerHTML 重放后 DOM 结构与快照时一致，顺序对位成立。
-function snapshotSliceHtml(host: HTMLElement): SliceHtmlCacheEntry {
-  const parts: string[] = [];
-  for (const el of host.querySelectorAll("*")) {
-    const names = el.getAttributeNames().filter((n) => n.startsWith("data-"));
-    const attrs = names.map((n) => `${n}="${el.getAttribute(n)}"`).join(" ");
-    parts.push(`${el.tagName}|${attrs}`);
-  }
-  return { html: host.innerHTML, attrs: parts.join("\n") };
-}
-
-function restoreSliceAttrs(host: HTMLElement, entry: SliceHtmlCacheEntry): void {
-  const lines = entry.attrs.length > 0 ? entry.attrs.split("\n") : [];
-  const nodes = Array.from(host.querySelectorAll("*"));
-  for (let i = 0; i < nodes.length && i < lines.length; i += 1) {
-    const line = lines[i];
-    if (line === "") continue;
-    const sep = line.indexOf("|");
-    if (sep < 0) continue;
-    if (line.slice(0, sep) !== nodes[i].tagName) continue;
-    for (const match of line.slice(sep + 1).matchAll(/([\w-]+)="([^"]*)"/g)) {
-      nodes[i].setAttribute(match[1], match[2]);
-    }
-  }
 }
 
 // 片内容指纹：块区间 + 每块 contentHash（Rust 结构层已算好的 sha256 短哈希）。
@@ -360,7 +331,7 @@ function cacheSliceHtml(
   // 缓存其 innerHTML，重放后会与首次不一致。这里先规范化一次，使缓存与重放
   // 处于同一 DOM 形态（幂等），保证命中恢复与首次渲染逐字节一致。
   host.innerHTML = host.innerHTML;
-  const entry = snapshotSliceHtml(host);
+  const entry: SliceHtmlCacheEntry = { html: host.innerHTML };
   const key = sliceHtmlCacheKey(filePath, index, hash);
   sliceHtmlCache.delete(key);
   sliceHtmlCache.set(key, entry);
@@ -615,7 +586,7 @@ export default function DocxViewer({
         remountQueueRef.current.push(index);
       }
     },
-    [cancelQueuedSlice, makeSlicePlaceholder, observePlaceholder],
+    [cancelQueuedSlice, filePath, makeSlicePlaceholder, observePlaceholder],
   );
 
   // 占位保留到真实 DOM 渲染成功后才移除，避免挂载期间高度塌陷 / 滚动跳动。
@@ -763,7 +734,6 @@ export default function DocxViewer({
         if (hit) {
           cached = hit;
           host.innerHTML = hit.html;
-          restoreSliceAttrs(host, hit);
           // data-slice 是片容器契约属性，常规路径由 renderDocxSlice 在净化后
           // 补回；缓存命中不跑渲染，必须显式补回，否则片容器无法被窗口 / 占位
           // 选择器识别（重挂会静默失效）。
@@ -839,7 +809,7 @@ export default function DocxViewer({
         }
         const remountAt = remountQueueRef.current.indexOf(index);
         if (remountAt >= 0) remountQueueRef.current.splice(remountAt, 1);
-        // 缓存命中：结构属性已从快照重放；仅当重放后仍缺锚点（老条目 / 块数
+        // 缓存命中：结构属性已随 innerHTML 重放；仅当仍缺锚点（老条目 / 块数
         // 不等）时回退到 units 直算，保证锚点一定在。
         if (cached) {
           if (host.querySelectorAll("[data-biaoyue-anchor]").length === 0) {
