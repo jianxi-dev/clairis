@@ -99,6 +99,14 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # custom-protocol 成为默认 Tauri feature 后，tauri::generate_context!()
+      # 编译期要求 frontendDist（../dist）存在；CI 不跑前端构建，补一个占位
+      # index.html 让 cargo 能编译。
+      - name: Placeholder frontend dist
+        run: |
+          mkdir -p dist
+          echo '<!doctype html><title>ci-placeholder</title>' > dist/index.html
+
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
