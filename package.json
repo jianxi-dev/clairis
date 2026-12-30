@@ -14,9 +14,9 @@
     "acl:check": "node scripts/check-app-acl.mjs --check",
     "acl:fix": "node scripts/check-app-acl.mjs --fix",
     "prepare": "husky",
-    "predev": "node scripts/excalidraw-patches.mjs",
-    "prebuild": "node scripts/excalidraw-patches.mjs",
-    "postinstall": "node scripts/excalidraw-patches.mjs"
+    "predev": "node scripts/excalidraw-patches.mjs && node scripts/docx-preview-patches.mjs",
+    "prebuild": "node scripts/excalidraw-patches.mjs && node scripts/docx-preview-patches.mjs",
+    "postinstall": "node scripts/excalidraw-patches.mjs && node scripts/docx-preview-patches.mjs"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",

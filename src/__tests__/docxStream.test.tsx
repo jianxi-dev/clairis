@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import DocxViewer, { __docxTestHooks } from "../components/Content/DocxViewer";
 import {
   __resetDocxOutlineCountersForTests,
+  captureDocxStyleSnapshot,
   renderDocxSlice,
   type DocxStreamManifest,
   type DocxStructureUnit,
@@ -1120,5 +1121,68 @@ describe("DocxViewer 首帧不等结构解析（#3116）", () => {
     expect(container.querySelector(".docx-error")).toBeNull();
     expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(0);
     warn.mockRestore();
+  });
+
+  it("片 1+ 复用片 0 样式快照：样式宿主内容 = 快照，不重跑 renderStyles（#3393 T2）", async () => {
+    // 片 0：抓快照；片 1：传入快照后渲染，样式宿主内容应等于快照（而非重新生成）。
+    const style0 = document.createElement("div");
+    const host0 = document.createElement("div");
+    document.body.append(host0, style0);
+    await renderDocxSlice(
+      fixtureBytes,
+      host0,
+      style0,
+      structure,
+      0,
+    );
+    const snapshot = captureDocxStyleSnapshot(style0);
+    expect(snapshot.length).toBeGreaterThan(0);
+    expect(snapshot).toContain("docx");
+
+    // 片 1：传入快照。补丁路径跳过 renderDefaultStyle/renderTheme/renderStyles/
+    // renderNumbering/renderFontTable，只注入快照 CSS。
+    const style1 = document.createElement("div");
+    const host1 = document.createElement("div");
+    document.body.append(host1, style1);
+    await renderDocxSlice(
+      fixtureBytes,
+      host1,
+      style1,
+      structure.slice(0, 3),
+      1,
+      undefined,
+      snapshot,
+    );
+    expect(captureDocxStyleSnapshot(style1)).toBe(snapshot);
+    // 结构性断言（钉住补丁）：补丁路径只注入 1 个 <style>（快照 CSS）；未打补丁
+    // 时 cachedStylesHtml 被忽略，走原路径写回 renderDefaultStyle + renderTheme +
+    // renderStyles + renderNumbering 的多个 <style>（实测 3 个）。仅断言「内容等于
+    // 快照」在 fixture 上会假绿（重新生成的 CSS 恰好与快照逐字节相同），故必须断言
+    // 节点数，才能让「补丁缺失」在自动化门禁里可见。
+    expect(style1.querySelectorAll("style")).toHaveLength(1);
+    // 正文仍正常渲染（锚点/段落存在），证明跳过的只是 CSS 重生成，不是正文。
+    expect(host1.querySelectorAll("p")).toHaveLength(
+      host0.querySelectorAll("p").length,
+    );
+    host0.remove();
+    style0.remove();
+    host1.remove();
+    style1.remove();
+  });
+
+  it("片 1+ 未传快照时保持原行为（重新生成 CSS，签名兼容）", async () => {
+    const style = document.createElement("div");
+    const host = document.createElement("div");
+    document.body.append(host, style);
+    await renderDocxSlice(fixtureBytes, host, style, structure.slice(0, 3), 1);
+    // 未传 cachedStylesHtml → 走原路径，样式宿主含重新生成的 CSS。
+    expect(captureDocxStyleSnapshot(style).length).toBeGreaterThan(0);
+    // 结构性断言（钉住「未传快照 = 原路径」）：原路径写回 renderDefaultStyle +
+    // renderStyles + renderNumbering 的多个 <style>（实测 3 个），与补丁路径的
+    // 单个 <style> 区分开；若将来 docx-preview 把样式合并成单个 <style>，此断言
+    // 会失败并提示重新评估。
+    expect(style.querySelectorAll("style").length).toBeGreaterThan(1);
+    host.remove();
+    style.remove();
   });
 });
