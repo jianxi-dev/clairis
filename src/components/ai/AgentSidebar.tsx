@@ -519,7 +519,7 @@ export function EvidenceCardList() {
                     onClick={() => void copyQuote(quote, card.evidenceId)}
                     className={
                       copied
-                        ? "shrink-0 rounded p-0.5 text-[var(--app-accent,#16a34a)]"
+                        ? "shrink-0 rounded p-0.5 text-[var(--app-accent)]"
                         : "shrink-0 rounded p-0.5 text-[var(--app-chrome-rest)] hover:bg-[var(--app-sunken)] hover:text-[var(--app-chrome-hover)]"
                     }
                   >
