@@ -262,7 +262,114 @@ export const __docxTestHooks = {
   clearCache: () => docxCache.clear(),
   getCacheEntry: (path: string): DocxCacheEntry | undefined =>
     docxCache.get(path),
+  /** 仅供测试观察 HTML 缓存状态（#3394 T3）。 */
+  getSliceHtmlCacheSize: () => sliceHtmlCache.size,
+  clearSliceHtmlCache: () => sliceHtmlCache.clear(),
 };
+
+// 分片净化 HTML 缓存（#3374 / #3394 T3，D4）：回滚重挂已访问片时跳过取字节 +
+// renderDocxSlice（renderAsync + DOMPurify 全量重跑），直接插回上次净化后的 HTML。
+// key = (filePath, sliceIndex, 片内块 contentHash 拼接)：filePath 是文档身份，
+// 缺它则两份内容恰好相同的文档会互相串用片产物（A 的片 1 HTML 被 B 命中）；
+// 片内块 hash 判定同一文档内片内容是否变化。上限 LRU 8 片（每片数百 KB，上界
+// 数 MB，计入首帧稳态预算，见 design D4 Risks）。
+const SLICE_HTML_CACHE_LIMIT = 8;
+
+interface SliceHtmlCacheEntry {
+  /** 净化 + 锚点 + 编号 offset + 标题标记 + 表格版面 + 增强后的最终 innerHTML。 */
+  html: string;
+  // 净化阶段被 ALLOW_DATA_ATTR:false 清掉的结构属性（锚点 / 标题标记 / 表格
+  // 版面 / 主题色）：命中缓存时按 DOM 顺序重放，不依赖 renderAsync，也不重新
+  // 净化（HTML 本身已是净化产物）。编号 offset 的 <style data-docx-counter>
+  // 是 renderDocxSlice 在净化后 append 的子节点，已含在 html 里，无需单独重放。
+  attrs: string;
+}
+
+// 遍历顺序即重放顺序：按 querySelectorAll("*") 的文档序逐元素记 data-*；
+// 空行表示该元素无 data-*。innerHTML 重放后 DOM 结构与快照时一致，顺序对位成立。
+function snapshotSliceHtml(host: HTMLElement): SliceHtmlCacheEntry {
+  const parts: string[] = [];
+  for (const el of host.querySelectorAll("*")) {
+    const names = el.getAttributeNames().filter((n) => n.startsWith("data-"));
+    const attrs = names.map((n) => `${n}="${el.getAttribute(n)}"`).join(" ");
+    parts.push(`${el.tagName}|${attrs}`);
+  }
+  return { html: host.innerHTML, attrs: parts.join("\n") };
+}
+
+function restoreSliceAttrs(host: HTMLElement, entry: SliceHtmlCacheEntry): void {
+  const lines = entry.attrs.length > 0 ? entry.attrs.split("\n") : [];
+  const nodes = Array.from(host.querySelectorAll("*"));
+  for (let i = 0; i < nodes.length && i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line === "") continue;
+    const sep = line.indexOf("|");
+    if (sep < 0) continue;
+    if (line.slice(0, sep) !== nodes[i].tagName) continue;
+    for (const match of line.slice(sep + 1).matchAll(/([\w-]+)="([^"]*)"/g)) {
+      nodes[i].setAttribute(match[1], match[2]);
+    }
+  }
+}
+
+// 片内容指纹：块区间 + 每块 contentHash（Rust 结构层已算好的 sha256 短哈希）。
+// 文档改动 → 块 hash 变 → miss；未改 → 命中。
+function sliceContentHash(units: DocxStructureUnit[], slice: DocxStreamSliceInfo): string {
+  const start = slice.blockIndexStart;
+  const end = start + slice.blockCount;
+  let out = `${slice.blockIndexStart}:${slice.blockCount}`;
+  for (const u of units) {
+    if (u.blockIndex < start || u.blockIndex >= end) continue;
+    out += `|${u.blockIndex}:${u.contentHash}`;
+  }
+  return out;
+}
+
+const sliceHtmlCache = new Map<string, SliceHtmlCacheEntry>();
+
+function sliceHtmlCacheKey(
+  filePath: string | null,
+  index: number,
+  hash: string,
+): string {
+  return `${filePath ?? ""}#${index}:${hash}`;
+}
+
+// 卸载的片进入「待重挂」状态，是缓存的主要服务对象：把它的条目移到 LRU 尾部，
+// 避免回滚重挂时已被后续片挤出（回滚命中是缓存的核心价值）。
+function touchSliceHtmlCache(filePath: string | null, index: number): void {
+  const prefix = `${filePath}#${index}:`;
+  const matched: Array<[string, SliceHtmlCacheEntry]> = [];
+  for (const [key, entry] of sliceHtmlCache) {
+    if (key.startsWith(prefix)) matched.push([key, entry]);
+  }
+  for (const [key, entry] of matched) {
+    sliceHtmlCache.delete(key);
+    sliceHtmlCache.set(key, entry);
+  }
+}
+
+function cacheSliceHtml(
+  filePath: string | null,
+  index: number,
+  hash: string,
+  host: HTMLElement,
+): void {
+  // innerHTML 重放经 HTML 解析器规范化（table 补 tbody / 非法嵌套重排）。首次
+  // 挂载的 DOM 是 docx-preview 直接 createElement 的产物（无 tbody），若直接
+  // 缓存其 innerHTML，重放后会与首次不一致。这里先规范化一次，使缓存与重放
+  // 处于同一 DOM 形态（幂等），保证命中恢复与首次渲染逐字节一致。
+  host.innerHTML = host.innerHTML;
+  const entry = snapshotSliceHtml(host);
+  const key = sliceHtmlCacheKey(filePath, index, hash);
+  sliceHtmlCache.delete(key);
+  sliceHtmlCache.set(key, entry);
+  while (sliceHtmlCache.size > SLICE_HTML_CACHE_LIMIT) {
+    const oldest = sliceHtmlCache.keys().next().value;
+    if (oldest === undefined) break;
+    sliceHtmlCache.delete(oldest);
+  }
+}
 
 function cacheDocx(path: string, entry: DocxCacheEntry): void {
   docxCache.delete(path);
@@ -503,6 +610,7 @@ export default function DocxViewer({
         host.remove();
       }
       mountedRef.current.delete(index);
+      touchSliceHtmlCache(filePath, index);
       if (!remountQueueRef.current.includes(index)) {
         remountQueueRef.current.push(index);
       }
@@ -556,7 +664,13 @@ export default function DocxViewer({
         missing.push(i);
       }
       if (missing.length === 0) return;
+      // 待重挂片（曾在缓存里、刚出窗）优先于从未挂载的新片：回滚时先恢复
+      // 已访问片，命中缓存后再挂新片，避免新片把待重挂片挤出 LRU 缓存。
+      const remounting = remountQueueRef.current;
       missing.sort((a, b) => {
+        const ra = remounting.includes(a) ? 0 : 1;
+        const rb = remounting.includes(b) ? 0 : 1;
+        if (ra !== rb) return ra - rb;
         const da = Math.abs(a - center);
         const db = Math.abs(b - center);
         return da - db || a - b;
@@ -625,15 +739,10 @@ export default function DocxViewer({
       sliceMountingRef.current = true;
       let bytes: Uint8Array | null = null;
       let host: HTMLElement | null = null;
+      // 命中缓存时不再取字节 / 不渲染，只插回缓存 HTML 并重放结构属性；后续
+      // 挂载 bookkeeping（高度 / 占位 / 滚动补偿 / pending）与常规路径一致。
+      let cached: SliceHtmlCacheEntry | null = null;
       try {
-        const buffer = await invoke<ArrayBuffer>("docx_stream_slice", {
-          path: filePath,
-          index,
-          blockIndexStart: slice.blockIndexStart,
-          blockCount: slice.blockCount,
-        });
-        if (token !== renderToken.current) return;
-        bytes = new Uint8Array(buffer);
         // 补偿前置：占位高度、滚动状态、片相对视口位置（#3375）。
         const oldHeight = sliceLayoutRef.current.get(index) ?? 0;
         const scroller = scrollAncestorOf(container);
@@ -649,22 +758,43 @@ export default function DocxViewer({
         insertSliceHost(container, host, index);
         const sliceUnits = unitsForSlice(unitsRef.current, slice);
         const renderedWithUnits = sliceUnits.length > 0;
-        if (!sliceStyleHostRef.current) {
-          sliceStyleHostRef.current = document.createElement("div");
-        }
-        const sliceStyleHost =
-          index === 0 ? styleContainer : sliceStyleHostRef.current;
-        await renderDocxSlice(
-          bytes,
-          host,
-          sliceStyleHost,
-          sliceUnits,
-          index,
-          slice.counterOffsets,
-        );
-        if (token !== renderToken.current) {
-          host.remove();
-          return;
+        const hash = sliceContentHash(unitsRef.current, slice);
+        const hit = sliceHtmlCache.get(sliceHtmlCacheKey(filePath, index, hash));
+        if (hit) {
+          cached = hit;
+          host.innerHTML = hit.html;
+          restoreSliceAttrs(host, hit);
+          // data-slice 是片容器契约属性，常规路径由 renderDocxSlice 在净化后
+          // 补回；缓存命中不跑渲染，必须显式补回，否则片容器无法被窗口 / 占位
+          // 选择器识别（重挂会静默失效）。
+          host.setAttribute("data-slice", String(index));
+        } else {
+          const buffer = await invoke<ArrayBuffer>("docx_stream_slice", {
+            path: filePath,
+            index,
+            blockIndexStart: slice.blockIndexStart,
+            blockCount: slice.blockCount,
+          });
+          if (token !== renderToken.current) return;
+          bytes = new Uint8Array(buffer);
+          if (!sliceStyleHostRef.current) {
+            sliceStyleHostRef.current = document.createElement("div");
+          }
+          const sliceStyleHost =
+            index === 0 ? styleContainer : sliceStyleHostRef.current;
+          await renderDocxSlice(
+            bytes,
+            host,
+            sliceStyleHost,
+            sliceUnits,
+            index,
+            slice.counterOffsets,
+          );
+          if (token !== renderToken.current) {
+            host.remove();
+            return;
+          }
+          cacheSliceHtml(filePath, index, hash, host);
         }
         // 过期挂载放弃（#3382）：切窗口时旧片可能已在途，渲染完成后其目标
         // 已被 cancel。此时不得插进新窗口 DOM（保留占位、不记高度、不消费
@@ -709,8 +839,16 @@ export default function DocxViewer({
         }
         const remountAt = remountQueueRef.current.indexOf(index);
         if (remountAt >= 0) remountQueueRef.current.splice(remountAt, 1);
-        // 仅当渲染时结构单元尚未就绪、渲染完成时已到达，才补锚点/表格版面。
-        if (!renderedWithUnits && host) applyUnitsToSliceElement(host, index);
+        // 缓存命中：结构属性已从快照重放；仅当重放后仍缺锚点（老条目 / 块数
+        // 不等）时回退到 units 直算，保证锚点一定在。
+        if (cached) {
+          if (host.querySelectorAll("[data-biaoyue-anchor]").length === 0) {
+            applyUnitsToSliceElement(host, index);
+          }
+        } else if (!renderedWithUnits && host) {
+          // 仅当渲染时结构单元尚未就绪、渲染完成时已到达，才补锚点/表格版面。
+          applyUnitsToSliceElement(host, index);
+        }
         sliceObserverRef.current?.observe(host);
         // 大纲跳转等待本片挂载：挂载完成后滚到目标锚点。
         const pendingKey = pendingOutlineKeyRef.current;
@@ -984,6 +1122,7 @@ export default function DocxViewer({
     sliceLayoutRef.current = new Map();
     placeholderRefs.current = new Map();
     remountQueueRef.current = [];
+    sliceHtmlCache.clear();
     cancelSliceProgression();
 
     if (!filePath) {

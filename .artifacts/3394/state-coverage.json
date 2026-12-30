@@ -1,0 +1,40 @@
+{
+  "states": [
+    {
+      "state": "cache-hit-remount",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:30:00Z",
+      "runner": "deep-lane+orchestrator@MMBP",
+      "evidence": "docxSliceHtmlCache.test: remount after unmount hits cache — sliceInvokeCount(1) unchanged, body HTML and data-slice restored, anchors preserved.",
+      "note": "T3 #3394 回滚重挂命中缓存"
+    },
+    {
+      "state": "lru-evict-8",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:30:00Z",
+      "runner": "deep-lane+orchestrator@MMBP",
+      "evidence": "LRU test: mounting 12 slices keeps cache size at 8 (SLICE_HTML_CACHE_LIMIT).",
+      "note": "T3 LRU 上限"
+    },
+    {
+      "state": "file-switch-clear",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:30:00Z",
+      "runner": "deep-lane+orchestrator@MMBP",
+      "evidence": "file-switch test: new file remount refetches slice bytes; cache key includes filePath + content hash; cross-doc same-content test asserts no reuse of old document slice HTML.",
+      "note": "T3 切文件清空 + 跨文档隔离"
+    },
+    {
+      "state": "docx-tests-tsc-green",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T11:30:00Z",
+      "runner": "deep-lane+orchestrator@MMBP",
+      "evidence": "5 docx test files 83 passed (including docxVirtualization + docxVirtualizationNavigation + docxStream + components/DocxViewer); npx tsc --noEmit exit 0.",
+      "note": "T3 自动化全绿"
+    }
+  ]
+}
