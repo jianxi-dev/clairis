@@ -686,13 +686,25 @@ const EXTRACT_JS: &str = r#"(function(){
         }
       }
     } catch (e) {}
-    if (!text) {
-      return { requestId: requestId, ok: false, error: 'empty_selection', title: title, url: url };
+    if (text) {
+      var live = { text: text, rect: rect, title: title, url: url };
+      window.__biaoyueLastSelection = live;
+      return {
+        requestId: requestId, ok: true, mode: 'selection', text: text,
+        rect: rect, title: title, url: url, gaps: []
+      };
     }
-    return {
-      requestId: requestId, ok: true, mode: 'selection', text: text,
-      rect: rect, title: title, url: url, gaps: []
-    };
+    var cached = null;
+    try { cached = window.__biaoyueLastSelection; } catch (e) { cached = null; }
+    if (cached && safeTrim(String(cached.text || '')) && cached.url === url) {
+      var cr = cached.rect || { x: 0, y: 0, w: 0, h: 0 };
+      return {
+        requestId: requestId, ok: true, mode: 'selection', text: String(cached.text),
+        rect: cr, title: String(cached.title == null ? title : cached.title), url: url,
+        gaps: ['selection: 使用最近一次选区']
+      };
+    }
+    return { requestId: requestId, ok: false, error: 'empty_selection', title: title, url: url };
   }
 
   function collectGaps(blocks) {
@@ -909,6 +921,7 @@ const SELECTION_JS: &str = r#"(function(){
   var TRUNCATED_MARKER = '…[truncated]';
   var lastText = null;
   var lastUrl = null;
+  var lastNonEmpty = null;
   var timer = null;
   function safeTrim(s) {
     return String(s == null ? '' : s).replace(/^\s+|\s+$/g, '');
@@ -948,6 +961,18 @@ const SELECTION_JS: &str = r#"(function(){
     timer = null;
     var url = currentUrl();
     var res = readSelection();
+    var focused = true;
+    try { focused = !!document.hasFocus(); } catch (e) { focused = true; }
+    if (!res.text) {
+      // 失焦（点击边栏输入框）导致的选区清空：保留最近一次有效选区，不广播清空
+      if (!focused && lastNonEmpty) return;
+      // 页面内主动清空：广播空选区并清掉缓存
+      lastNonEmpty = null;
+      window.__biaoyueLastSelection = null;
+    } else {
+      lastNonEmpty = { text: res.text, rect: res.rect, title: currentTitle(), url: url };
+      window.__biaoyueLastSelection = lastNonEmpty;
+    }
     if (res.text === lastText && url === lastUrl) return;
     lastText = res.text;
     lastUrl = url;
@@ -969,6 +994,8 @@ const SELECTION_JS: &str = r#"(function(){
   document.addEventListener('selectionchange', schedule);
   window.addEventListener('mouseup', schedule);
   window.addEventListener('keyup', schedule);
+  window.addEventListener('blur', schedule);
+  window.addEventListener('focus', schedule);
 })();
 "#;
 
@@ -3928,6 +3955,22 @@ mod tests {
                 "BRIDGE_JS 不得含 {forbidden}"
             );
         }
+    }
+
+    #[test]
+    fn selection_js_含最近选区缓存与失焦保留() {
+        assert!(SELECTION_JS.contains("__biaoyueLastSelection"));
+        assert!(SELECTION_JS.contains("document.hasFocus"));
+        assert!(SELECTION_JS.contains("!focused && lastNonEmpty"));
+        assert!(SELECTION_JS.contains("addEventListener('blur'"));
+        assert!(SELECTION_JS.contains("addEventListener('focus'"));
+    }
+
+    #[test]
+    fn extract_js_选区兜底最近选区() {
+        assert!(EXTRACT_JS.contains("__biaoyueLastSelection"));
+        assert!(EXTRACT_JS.contains("使用最近一次选区"));
+        assert!(EXTRACT_JS.contains("error: 'empty_selection'"));
     }
 
     #[test]
