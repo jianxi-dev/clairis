@@ -1111,7 +1111,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
               borderRadius: "var(--radius-8)",
               border: "1px solid var(--app-border)",
               background: "var(--app-surface)",
-              color: saveError ? "#b91c1c" : "var(--app-text)",
+              color: saveError ? "var(--app-danger)" : "var(--app-text)",
               fontSize: "var(--fs-12)",
               boxShadow: "var(--shadow-panel)",
               cursor: "pointer",
