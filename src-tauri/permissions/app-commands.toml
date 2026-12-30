@@ -120,6 +120,7 @@ commands.allow = [
   "browser_forward",
   "browser_reload",
   "browser_set_bounds",
+  "browser_set_zoom",
   "browser_hide",
   "browser_show",
   "browser_close",

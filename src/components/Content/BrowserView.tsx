@@ -34,6 +34,7 @@ import {
   dispatchBridgeMessage,
   displayAddress,
   ensureBrowser,
+  getBrowserZoom,
   hasBrowserWebview,
   hideBrowser,
   inlineCompletion,
@@ -41,7 +42,9 @@ import {
   matchHistorySuggestions,
   matchingOpenTab,
   onBridgeMessage,
+  onBrowserZoomChange,
   parseAddress,
+  scaleSelectionRect,
   searchUrl,
   showBrowser,
   setSinkPopupExempt,
@@ -65,6 +68,7 @@ import {
   makeUniqueEvidenceId,
   makeWebPageEvidence,
 } from "../../lib/agent/evidence";
+import { focusBrowserTabFromBridge } from "../../lib/browserTabFocus";
 import { routeAddLibrary } from "./excalidrawLibraryBridge";
 import BrowserSettingsPanel from "../BrowserSettingsPanel";
 import Icon from "../Icon";
@@ -409,6 +413,8 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
   if (pageSelection !== null && pageSelection.tabId !== tabId) {
     setPageSelection(null);
   }
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [pageZoom, setPageZoom] = useState(() => getBrowserZoom(tabId));
   const evidenceSaveBtnRef = useRef<HTMLButtonElement>(null);
   const selectionVisible =
     pageSelection !== null && pageSelection.text.trim() !== "";
@@ -417,6 +423,21 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
     evidenceSaveBtnRef,
     selectionVisible,
   );
+
+  useEffect(() => {
+    setPageZoom(getBrowserZoom(tabId));
+    return onBrowserZoomChange((id, zoom) => {
+      if (id === tabId) setPageZoom(zoom);
+    });
+  }, [tabId]);
+
+  // #3405：原生子 webview 点击不上报宿主 DOM 事件，靠 guest focus 桥更新当前页签。
+  useEffect(() => {
+    const off = onBridgeMessage("focus", (msg) => {
+      focusBrowserTabFromBridge(msg.tabId, tabId);
+    });
+    return off;
+  }, [tabId]);
 
   useEffect(() => {
     const off = onBridgeMessage("selection", (msg) => {
@@ -430,6 +451,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       const text = typeof payload?.text === "string" ? payload.text : "";
       if (!text) {
         setPageSelection(null);
+        setSaveError(null);
         return;
       }
       const rawRect = payload?.rect as Partial<BrowserExtractRect> | null;
@@ -441,6 +463,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
             h: Number(rawRect.h) || 0,
           }
         : null;
+      setSaveError(null);
       setPageSelection({
         tabId,
         text,
@@ -475,17 +498,27 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
       sourceId,
       extraction: "selection",
     });
-    void ai.saveEvidenceCard(card).then(() => setPageSelection(null));
+    setSaveError(null);
+    void ai
+      .saveEvidenceCard(card)
+      .then(() => setPageSelection(null))
+      .catch((e) => {
+        console.error("[browser] save evidence card failed", e);
+        setSaveError("保存失败，点击重试");
+      });
   }, [pageSelection]);
 
-  const selectionRect = pageSelection?.rect ?? null;
+  const scaledSelectionRect = scaleSelectionRect(
+    pageSelection?.rect ?? null,
+    pageZoom,
+  );
   const evidenceSaveStyle = selectionVisible
     ? {
         position: "absolute" as const,
-        left: `${Math.max(0, selectionRect?.x ?? 0)}px`,
+        left: `${Math.max(0, scaledSelectionRect?.x ?? 0)}px`,
         top: `${Math.max(
           0,
-          (selectionRect?.y ?? 0) + (selectionRect?.h ?? 0) + 8,
+          (scaledSelectionRect?.y ?? 0) + (scaledSelectionRect?.h ?? 0) + 8,
         )}px`,
         zIndex: 2,
       }
@@ -1068,6 +1101,7 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
             type="button"
             data-browser-evidence-save
             onClick={savePageSelection}
+            data-evidence-save-error={saveError ? "true" : undefined}
             style={{
               ...evidenceSaveStyle,
               display: "inline-flex",
@@ -1077,13 +1111,13 @@ export default function BrowserView({ tabId, active }: BrowserViewProps) {
               borderRadius: "var(--radius-8)",
               border: "1px solid var(--app-border)",
               background: "var(--app-surface)",
-              color: "var(--app-text)",
+              color: saveError ? "var(--app-danger)" : "var(--app-text)",
               fontSize: "var(--fs-12)",
               boxShadow: "var(--shadow-panel)",
               cursor: "pointer",
             }}
           >
-            存为证据卡
+            {saveError ?? "存为证据卡"}
           </button>
         )}
       </div>

@@ -12,7 +12,7 @@ import { defaultSaveName } from "./lib/pathName";
 import { getFileInfo } from "./lib/fileInfo";
 import { withManagedDatesForSave } from "./lib/managedDatesOnSave";
 import { isBrowserKind, isReadonlyPreviewKind } from "./stores/index";
-import { closeBrowser } from "./lib/browserHost";
+import { browserZoomStep, closeBrowser } from "./lib/browserHost";
 import { useEditorStore } from "./stores/editorStore";
 import { useCaptureOverlayStore } from "./stores/captureOverlay";
 import { useDocPropertyPanelStore } from "./stores/docPropertyPanel";
@@ -754,6 +754,12 @@ function App() {
       const tab = useStore.getState().activeTabId
         ? useStore.getState().tabs[useStore.getState().activeTabId!]
         : null;
+
+      // #3401：浏览器页签缩放落到子 webview（browser_set_zoom），不改全局字号。
+      if (tab?.fileKind === "browser") {
+        void browserZoomStep(tab.id, delta);
+        return;
+      }
 
       // PDF 缩放由查看器自带控件/缩放菜单处理（T5 实测可用）；App 层不干预，
       // 避免 preview-scale 事件无人消费、或误落字号分支改动全局字号。
