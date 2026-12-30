@@ -14,7 +14,10 @@ export default defineConfig({
     include: [`${projectRoot}/src/__tests__/**/*.test.{ts,tsx}`],
     coverage: {
       provider: "v8",
-      reporter: ["text", "lcov", "html"],
+      // CI 只保留 text 报告器：lcov/html 生成在 ubuntu + node 24 上于覆盖率
+      // 表输出后静默 exit 1（#3387，#3383 起 verify 持续红）；CI 无 lcov/html
+      // 消费者。本地保留三报告器，待上游 vitest 修复后恢复。
+      reporter: process.env.CI ? ["text"] : ["text", "lcov", "html"],
       reportsDirectory: `${projectRoot}/coverage`,
       include: ["src/**/*.{ts,tsx}"],
       exclude: [
