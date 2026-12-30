@@ -720,8 +720,9 @@ function App() {
   // 打开页签后请求进入编辑态（由 ExcalidrawViewer 挂载时消费）。
   useEffect(() => {
     const onOpen = (e: Event) => {
-      const detail = (e as CustomEvent<string | { path: string; edit?: boolean }>)
-        .detail;
+      const detail = (
+        e as CustomEvent<string | { path: string; edit?: boolean }>
+      ).detail;
       if (typeof detail === "string") {
         void handleOpenPath(detail);
         return;
@@ -901,18 +902,27 @@ function App() {
   // browser://action-open → 前端新建浏览器页签。
   useEffect(() => {
     if (!isTauri) return;
+    // StrictMode 双挂载：cleanup 可能先于 listen() resolve，未 disposed 守卫会
+    // 泄漏一个监听器导致单次事件开两个相同页签（真机验出，票 4.1 后修）。
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     listen("browser://action-open", (e) => {
+      if (disposed) return;
       const payload = e.payload as { url?: string } | null;
       const url = typeof payload?.url === "string" ? payload.url.trim() : "";
       if (!url) return;
       useStore.getState().newBrowserTab(url);
     })
       .then((un) => {
+        if (disposed) {
+          un();
+          return;
+        }
         unlisten = un;
       })
       .catch(() => {});
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, []);

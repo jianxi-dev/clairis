@@ -501,8 +501,32 @@ const HISTORY_JS: &str = r#"(function(){
     queue('replace');
     return r;
   };
-  window.addEventListener('popstate', function() { queue('pop'); });
-  window.addEventListener('hashchange', function() { queue('pop'); });
+  // 锚点链接（href 以 # 开头的 <a>）与 history.back/forward 都触发 popstate +
+  // hashchange（WebKit 先 popstate 后 hashchange），无法按事件类型区分方向。
+  // 改为点击时记录锚点目标 URL：事件落地 URL 命中目标 = push（入后退栈、
+  // 截断 forward），否则 pop。两个事件各消费一次判定，后到者经 queue 合并
+  // 规则保持 push；1s 超时清目标，防陈旧目标串味。
+  var anchorTarget = null;
+  var anchorTimer = null;
+  document.addEventListener('click', function(e) {
+    if (e.defaultPrevented || e.button !== 0) return;
+    var t = e.target;
+    var a = t && t.closest ? t.closest('a[href]') : null;
+    if (!a) return;
+    var href = a.getAttribute('href') || '';
+    if (href.charAt(0) !== '#') return;
+    try { anchorTarget = String(a.href); } catch (err) { anchorTarget = null; }
+    if (anchorTimer !== null) clearTimeout(anchorTimer);
+    anchorTimer = setTimeout(function() { anchorTarget = null; anchorTimer = null; }, 1000);
+  });
+  function navKind() {
+    var hit = anchorTarget !== null && location.href === anchorTarget;
+    anchorTarget = null;
+    if (anchorTimer !== null) { clearTimeout(anchorTimer); anchorTimer = null; }
+    return hit ? 'push' : 'pop';
+  }
+  window.addEventListener('popstate', function() { queue(navKind()); });
+  window.addEventListener('hashchange', function() { queue(navKind()); });
 })();
 "#;
 
@@ -920,7 +944,6 @@ const SELECTION_JS: &str = r#"(function(){
   window.addEventListener('keyup', schedule);
 })();
 "#;
-
 
 /// 动作桥超时（与提取桥对齐的 5 秒级预算）。
 const ACTION_TIMEOUT_SECS: u64 = 5;
@@ -2196,7 +2219,12 @@ pub async fn browser_action_probe(
             message: "selector 不能为空".into(),
         });
     }
-    run_action(&tab_id, "probe", serde_json::json!({ "selector": selector })).await
+    run_action(
+        &tab_id,
+        "probe",
+        serde_json::json!({ "selector": selector }),
+    )
+    .await
 }
 
 /// 动作执行（browser-agent-actions-6b D2）：click / type / scroll / find 经
@@ -3576,10 +3604,7 @@ mod tests {
 
     #[test]
     fn extract_js_与_selection_js_不含越权能力() {
-        for (name, js) in [
-            ("EXTRACT_JS", EXTRACT_JS),
-            ("SELECTION_JS", SELECTION_JS),
-        ] {
+        for (name, js) in [("EXTRACT_JS", EXTRACT_JS), ("SELECTION_JS", SELECTION_JS)] {
             for forbidden in [
                 "cookie",
                 "localStorage",
@@ -3625,7 +3650,10 @@ mod tests {
             "indexedDB",
             "keyring",
         ] {
-            assert!(!BRIDGE_JS.contains(forbidden), "BRIDGE_JS 不得含 {forbidden}");
+            assert!(
+                !BRIDGE_JS.contains(forbidden),
+                "BRIDGE_JS 不得含 {forbidden}"
+            );
         }
     }
 
@@ -3634,10 +3662,7 @@ mod tests {
         assert!(SELECTION_JS.contains("window.top !== window"));
         assert!(SELECTION_JS.contains("setTimeout(flush, 120)"));
         for ev in ["selectionchange", "mouseup", "keyup"] {
-            assert!(
-                SELECTION_JS.contains(ev),
-                "缺少事件监听 {ev}"
-            );
+            assert!(SELECTION_JS.contains(ev), "缺少事件监听 {ev}");
         }
         assert!(SELECTION_JS.contains("post('selection'"));
         for key in ["text:", "rect:", "title:", "url:"] {
@@ -3657,7 +3682,11 @@ mod tests {
         }
         assert!(ACTION_JS.contains("FALLBACK_SCROLL = 600"));
         assert!(ACTION_JS.contains("MAX_SCROLL = 2000"));
-        assert!(ACTION_JS.contains("MAX_SCROLL = 2000;\n    if (amount > MAX_SCROLL) amount = MAX_SCROLL;") || ACTION_JS.contains("amount = MAX_SCROLL"));
+        assert!(
+            ACTION_JS
+                .contains("MAX_SCROLL = 2000;\n    if (amount > MAX_SCROLL) amount = MAX_SCROLL;")
+                || ACTION_JS.contains("amount = MAX_SCROLL")
+        );
         for forbidden in [
             "cookie",
             "localStorage",
@@ -3670,7 +3699,10 @@ mod tests {
             "window.open",
             "window.location.href =",
         ] {
-            assert!(!ACTION_JS.contains(forbidden), "ACTION_JS 不得含越权能力 `{forbidden}`");
+            assert!(
+                !ACTION_JS.contains(forbidden),
+                "ACTION_JS 不得含越权能力 `{forbidden}`"
+            );
         }
         assert_eq!(ACTION_TIMEOUT_SECS, 5);
     }

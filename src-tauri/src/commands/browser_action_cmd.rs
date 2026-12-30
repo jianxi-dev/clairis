@@ -225,7 +225,13 @@ impl AuditDecision {
         }
     }
     pub fn all() -> [&'static str; 5] {
-        ["executed", "confirmation_required", "confirmed", "rejected", "denied"]
+        [
+            "executed",
+            "confirmation_required",
+            "confirmed",
+            "rejected",
+            "denied",
+        ]
     }
 }
 
@@ -381,10 +387,7 @@ pub fn resolve_download_path_at(
 
 /// 非 `pending` 的待确认动作返回校验错误（重复 confirm / reject 被拒且执行次数不增）。
 pub fn require_pending(record: &Value, context: &str) -> Result<(), AppError> {
-    let status = record
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let status = record.get("status").and_then(Value::as_str).unwrap_or("");
     if status == "pending" {
         Ok(())
     } else {
@@ -469,31 +472,27 @@ pub async fn browser_pending_action_confirm(
         .and_then(Value::as_str)
         .map(str::to_string);
     let exec_result: Result<Value, String> = match action.as_str() {
-        "click" => tauri::async_runtime::block_on(
-            crate::commands::browser_cmd::browser_action_exec(
-                tab_id.clone(),
-                "click".into(),
-                Some(selector.clone()),
-                None,
-                None,
-                None,
-                None,
-            ),
+        "click" => crate::commands::browser_cmd::browser_action_exec(
+            tab_id.clone(),
+            "click".into(),
+            Some(selector.clone()),
+            None,
+            None,
+            None,
+            None,
         )
-        .map(|v| v)
+        .await
         .map_err(|e| e.to_string()),
-        "type" => tauri::async_runtime::block_on(
-            crate::commands::browser_cmd::browser_action_exec(
-                tab_id.clone(),
-                "type".into(),
-                Some(selector.clone()),
-                Some(text),
-                None,
-                None,
-                None,
-            ),
+        "type" => crate::commands::browser_cmd::browser_action_exec(
+            tab_id.clone(),
+            "type".into(),
+            Some(selector.clone()),
+            Some(text),
+            None,
+            None,
+            None,
         )
-        .map(|v| v)
+        .await
         .map_err(|e| e.to_string()),
         "download" => {
             let url_str = url.clone().unwrap_or_default();
@@ -547,7 +546,11 @@ pub async fn browser_pending_action_confirm(
     };
     mark_decided(&mut record, new_status, Some(result), &now)?;
     save_action_at(&base, &record)?;
-    let audit_status = if new_status == "confirmed" { "ok" } else { "error" };
+    let audit_status = if new_status == "confirmed" {
+        "ok"
+    } else {
+        "error"
+    };
     let _ = record_audit_at(
         &base,
         &AuditLine {
@@ -678,8 +681,18 @@ mod tests {
         let obj = rec.as_object().unwrap();
         assert_eq!(obj.len(), 12, "固定 12 键: {obj:?}");
         for key in [
-            "id", "turnId", "action", "tabId", "pageUrl", "selector", "targetText",
-            "targetUrl", "payloadSummary", "status", "createdAt", "updatedAt",
+            "id",
+            "turnId",
+            "action",
+            "tabId",
+            "pageUrl",
+            "selector",
+            "targetText",
+            "targetUrl",
+            "payloadSummary",
+            "status",
+            "createdAt",
+            "updatedAt",
         ] {
             assert!(obj.contains_key(key), "缺键 {key}");
         }
@@ -687,7 +700,9 @@ mod tests {
         assert_eq!(rec["action"], json!("click"));
         let id = rec["id"].as_str().unwrap();
         assert!(is_safe_action_id(id));
-        assert!(browser_actions_dir(&base).join(format!("{id}.json")).exists());
+        assert!(browser_actions_dir(&base)
+            .join(format!("{id}.json"))
+            .exists());
         // 不写 index/
         assert!(!base.join("index").exists());
     }
@@ -764,10 +779,7 @@ mod tests {
             let v: Value = serde_json::from_str(line).unwrap();
             seen.push(v["decision"].as_str().unwrap().to_string());
         }
-        let mut expect: Vec<String> = AuditDecision::all()
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let mut expect: Vec<String> = AuditDecision::all().iter().map(|s| s.to_string()).collect();
         seen.sort();
         expect.sort();
         assert_eq!(seen, expect);
@@ -812,7 +824,8 @@ mod tests {
         let base = temp_base("type");
         let mut inp = input("type");
         inp.text = Some("me@example.com");
-        inp.fields = Some(json!([{ "selector": "#email", "fieldType": "input", "summary": "输入 14 字" }]));
+        inp.fields =
+            Some(json!([{ "selector": "#email", "fieldType": "input", "summary": "输入 14 字" }]));
         let rec = create_pending_action(&base, &inp).unwrap();
         assert_eq!(rec["text"], json!("me@example.com"));
         assert_eq!(rec["fields"][0]["fieldType"], json!("input"));
@@ -830,11 +843,23 @@ mod tests {
         let err = require_pending(&rejected, "browser_pending_action_confirm").unwrap_err();
         assert!(err.to_string().contains("已处理"), "{err}");
         let mut confirmed = rec.clone();
-        mark_decided(&mut confirmed, "confirmed", Some(json!({"ok": true})), "2026-12-22T00:00:01Z").unwrap();
+        mark_decided(
+            &mut confirmed,
+            "confirmed",
+            Some(json!({"ok": true})),
+            "2026-12-22T00:00:01Z",
+        )
+        .unwrap();
         assert_eq!(confirmed["status"], json!("confirmed"));
         assert_eq!(confirmed["result"]["ok"], json!(true));
         let mut failed = rec.clone();
-        mark_decided(&mut failed, "failed", Some(json!({"ok": false, "error": "target_not_found"})), "2026-12-22T00:00:02Z").unwrap();
+        mark_decided(
+            &mut failed,
+            "failed",
+            Some(json!({"ok": false, "error": "target_not_found"})),
+            "2026-12-22T00:00:02Z",
+        )
+        .unwrap();
         assert_eq!(failed["status"], json!("failed"));
         assert!(mark_decided(&mut failed, "pending", None, "x").is_err());
     }
@@ -856,7 +881,10 @@ mod tests {
 
     #[test]
     fn 下载文件名净化与重名自增() {
-        assert_eq!(sanitize_download_name("https://example.com/a/b.xlsx"), "b.xlsx");
+        assert_eq!(
+            sanitize_download_name("https://example.com/a/b.xlsx"),
+            "b.xlsx"
+        );
         assert_eq!(sanitize_download_name("https://example.com/"), "download");
         let evil = sanitize_download_name("https://example.com/..%2F..%2Fevil.xlsx");
         assert!(!evil.contains('/'), "{evil}");
@@ -867,15 +895,25 @@ mod tests {
         let appcfg = base.join("cfg");
         let downloads = base.join("dl-dir");
         std::fs::create_dir_all(&downloads).unwrap();
-        let (c1, p1) =
-            resolve_download_path_at(&base, &appcfg, &downloads, "https://example.com/a.xlsx", None)
-                .unwrap();
+        let (c1, p1) = resolve_download_path_at(
+            &base,
+            &appcfg,
+            &downloads,
+            "https://example.com/a.xlsx",
+            None,
+        )
+        .unwrap();
         assert_eq!(c1, "downloads");
         assert_eq!(p1.file_name().unwrap().to_string_lossy(), "a.xlsx");
         std::fs::write(&p1, b"x").unwrap();
-        let (_, p2) =
-            resolve_download_path_at(&base, &appcfg, &downloads, "https://example.com/a.xlsx", None)
-                .unwrap();
+        let (_, p2) = resolve_download_path_at(
+            &base,
+            &appcfg,
+            &downloads,
+            "https://example.com/a.xlsx",
+            None,
+        )
+        .unwrap();
         assert_eq!(p2.file_name().unwrap().to_string_lossy(), "a (1).xlsx");
         let (c3, p3) = resolve_download_path_at(
             &base,

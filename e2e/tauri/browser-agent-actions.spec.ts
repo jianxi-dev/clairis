@@ -20,7 +20,9 @@ async function setWorkspaceScene(page: Page) {
       };
     };
     w.__biaoyue_store__.getState().setScene("workspace");
-    w.__biaoyue_editor_store__.getState().setConfig({ aiConfirmDensity: "never" });
+    w.__biaoyue_editor_store__
+      .getState()
+      .setConfig({ aiConfirmDensity: "never" });
   });
 }
 
@@ -90,7 +92,9 @@ test("低风险动作 browser_action navigate 免确认执行：地址栏更新 
   const tabUrl = await page.evaluate(() => {
     const w = window as unknown as {
       __biaoyue_store__: {
-        getState: () => { tabs: Record<string, { browserState?: { url?: string } }> };
+        getState: () => {
+          tabs: Record<string, { browserState?: { url?: string } }>;
+        };
       };
     };
     const tabs = Object.values(w.__biaoyue_store__.getState().tabs);
@@ -181,7 +185,9 @@ test("确认卡展示目标字段并确认后执行：卡片移除 + 执行次�
   const cards = page.locator("[data-browser-confirm-card]");
   await expect(cards).toHaveCount(1);
   await expect(cards).toHaveAttribute("data-browser-confirm-action", "click");
-  await expect(page.locator("[data-browser-confirm-selector]")).toHaveText("#buy");
+  await expect(page.locator("[data-browser-confirm-selector]")).toHaveText(
+    "#buy",
+  );
   await expect(page.locator("[data-browser-confirm-target-text]")).toHaveText(
     "立即购买",
   );
@@ -242,9 +248,9 @@ test("拒绝后零执行无残留；type 摘要含字数；Esc 先关确认卡�
   await page.locator("[data-browser-confirm-cancel]").click();
   await expect(cards).toHaveCount(0);
   const afterReject = await actionExecs(page);
-  expect(
-    afterReject.filter((e) => e.decision === "confirmed").length,
-  ).toBe(confirmedBefore);
+  expect(afterReject.filter((e) => e.decision === "confirmed").length).toBe(
+    confirmedBefore,
+  );
   const rejected = (await pendingActions(page)).filter(
     (a) => a.status === "rejected",
   );
@@ -268,9 +274,9 @@ test("拒绝后零执行无残留；type 摘要含字数；Esc 先关确认卡�
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-ai-overlay]")).toHaveCount(0);
   const finalExecs = await actionExecs(page);
-  expect(
-    finalExecs.filter((e) => e.decision === "confirmed").length,
-  ).toBe(confirmedBefore);
+  expect(finalExecs.filter((e) => e.decision === "confirmed").length).toBe(
+    confirmedBefore,
+  );
   await expect(page.locator("[data-browser-confirm-card]")).toHaveCount(0);
 });
 
@@ -294,11 +300,17 @@ test("download 确认卡目的地：默认 downloads；选 inbox 确认后记录
 }) => {
   await boot(page);
   await createBrowserTab(page, "https://p0.example/");
-  await submitTurn(page, "browser_action download https://example.com/report.xlsx");
+  await submitTurn(
+    page,
+    "browser_action download https://example.com/report.xlsx",
+  );
 
   const cards = page.locator("[data-browser-confirm-card]");
   await expect(cards).toHaveCount(1);
-  await expect(cards).toHaveAttribute("data-browser-confirm-action", "download");
+  await expect(cards).toHaveAttribute(
+    "data-browser-confirm-action",
+    "download",
+  );
   const dest = page.locator("[data-browser-confirm-destination]");
   await expect(dest).toHaveCount(1);
   await expect(dest).toHaveValue("downloads");
@@ -317,7 +329,7 @@ test("download 确认卡目的地：默认 downloads；选 inbox 确认后记录
     .poll(async () => {
       const list = await actionExecs(page);
       const last = list[list.length - 1];
-      return last ? last.destination ?? "" : "";
+      return last ? (last.destination ?? "") : "";
     })
     .toBe("inbox");
   let execs = await actionExecs(page);
@@ -326,7 +338,10 @@ test("download 确认卡目的地：默认 downloads；选 inbox 确认后记录
   await shot3067(page, "02-download-confirm-inbox");
 
   // 第二次：保持默认 downloads 并确认
-  await submitTurn(page, "browser_action download https://example.com/budget.xlsx");
+  await submitTurn(
+    page,
+    "browser_action download https://example.com/budget.xlsx",
+  );
   await expect(cards).toHaveCount(1);
   await expect(page.locator("[data-browser-confirm-destination]")).toHaveValue(
     "downloads",
@@ -337,7 +352,7 @@ test("download 确认卡目的地：默认 downloads；选 inbox 确认后记录
     .poll(async () => {
       const list = await actionExecs(page);
       const last = list[list.length - 1];
-      return last ? last.destination ?? "" : "";
+      return last ? (last.destination ?? "") : "";
     })
     .toBe("downloads");
   execs = await actionExecs(page);
@@ -473,9 +488,9 @@ test("任务面板暂停 / 继续：running ↔ paused、终态无按钮、无�
     return tasks.length > 0 ? tasks[tasks.length - 1].steps.length : -1;
   });
   await page.locator("[data-browser-task-resume]").click();
-  await expect(page.locator('[data-browser-task-status="running"]')).toHaveCount(
-    1,
-  );
+  await expect(
+    page.locator('[data-browser-task-status="running"]'),
+  ).toHaveCount(1);
   await expect(page.locator("[data-browser-task-resume]")).toHaveCount(0);
   await expect(page.locator("[data-browser-task-pause]")).toHaveCount(1);
   const stepsAfter = await page.evaluate(() => {
@@ -522,10 +537,9 @@ test("reload 后待确认动作与浏览器任务保留、审计持久、index �
   await submitTurn(page, "browser_action click");
   await expect(page.locator("[data-browser-confirm-card]")).toHaveCount(1);
   await submitTurn(page, "browser_read 进行中");
-  await expect(page.locator("[data-browser-task-item]").first()).toHaveAttribute(
-    "data-browser-task-status",
-    "running",
-  );
+  await expect(
+    page.locator("[data-browser-task-item]").first(),
+  ).toHaveAttribute("data-browser-task-status", "running");
 
   const auditBefore = await page.evaluate(() => {
     const w = window as unknown as {
@@ -562,4 +576,29 @@ test("reload 后待确认动作与浏览器任务保留、审计持久、index �
   // 四态缺失 = 0：低风险（票 1.1 e2e）/ 确认执行（票 2.2 e2e）/ 拒绝或 Esc（票 2.2 e2e）/ 下载通知（票 3.2 e2e）——已在上述 7 条用例全绿
   mkdirSync(ART, { recursive: true });
   await page.screenshot({ path: path.join(ART, "reload-persistence.png") });
+});
+
+// ── 真机验收回修：browser_action open 只新建 1 个页签（StrictMode 单监听）───
+test("browser_action open 只新建 1 个浏览器页签，不双开（票 4.1 回修）", async ({
+  page,
+}) => {
+  await boot(page);
+  const browserTabCount = () =>
+    page.evaluate(() => {
+      const w = window as unknown as {
+        __biaoyue_store__: {
+          getState: () => { tabs: Record<string, { fileKind?: string }> };
+        };
+      };
+      return Object.values(w.__biaoyue_store__.getState().tabs).filter(
+        (t) => t.fileKind === "browser",
+      ).length;
+    });
+  expect(await browserTabCount()).toBe(0);
+
+  await submitTurn(page, "browser_action open https://p9.example/");
+  await expect.poll(browserTabCount).toBe(1);
+  // 再等一拍确认没有迟到的事件造成第二个页签
+  await page.waitForTimeout(300);
+  expect(await browserTabCount()).toBe(1);
 });
