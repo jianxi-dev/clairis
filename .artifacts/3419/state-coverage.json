@@ -1,0 +1,33 @@
+{
+  "task": "3419",
+  "states": [
+    {
+      "state": "01-heading-number-repaired",
+      "screenshot": ".artifacts/3419/01-heading-number-repaired.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T16:37:27.320Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "02-outline-25-2-jump",
+      "screenshot": ".artifacts/3419/02-outline-25-2-jump.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T16:37:27.320Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "03-outline-26-2-jump",
+      "screenshot": ".artifacts/3419/03-outline-26-2-jump.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T16:37:27.320Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "04-unnumbered-heading-kept",
+      "screenshot": ".artifacts/3419/04-unnumbered-heading-kept.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T16:37:27.320Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}

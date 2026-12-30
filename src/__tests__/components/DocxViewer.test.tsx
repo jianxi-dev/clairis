@@ -20,6 +20,7 @@ import {
   applyDocxTableInfo,
   buildDocxOutline,
   enhanceDocxLayout,
+  markDocxHeadingNodes,
   markDocxThemeColors,
   sanitizeDocxDom,
   type DocxStructureUnit,
@@ -110,6 +111,21 @@ function mockDocxHeadingBefore(contents: Record<string, string>): void {
       return original(el, pseudo);
     },
   );
+}
+
+function paragraphUnit(
+  blockIndex: number,
+  text: string,
+  blockKey: string,
+): DocxStructureUnit {
+  return {
+    kind: "paragraph",
+    headingPath: [],
+    blockIndex,
+    contentHash: `p-${blockIndex}`,
+    blockKey,
+    paragraph: { runs: [{ text }] },
+  };
 }
 
 function headingStructureUnit(
@@ -442,7 +458,7 @@ describe("docxRender 净化与锚点", () => {
     expect(links[1].getAttribute("href")).toBe("#local");
   });
 
-  it("锚点：块数不等不打锚点；匹配时按 blockIndex 对位", () => {
+  it("锚点：块数相等按 blockIndex 对位", () => {
     const host = document.createElement("div");
     host.innerHTML =
       '<section class="docx"><article><p>a</p><p>b</p></article></section>';
@@ -457,9 +473,6 @@ describe("docxRender 净化与锚点", () => {
       contentHash,
       blockKey,
     });
-    expect(applyDocxAnchors(host, [unit(0, "a", "k0")])).toBe(0);
-    expect(host.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(0);
-
     expect(
       applyDocxAnchors(host, [unit(1, "b", "k1"), unit(0, "a", "k0")]),
     ).toBe(2);
@@ -467,6 +480,99 @@ describe("docxRender 净化与锚点", () => {
       host.querySelectorAll("[data-biaoyue-anchor]"),
     ).map((el) => el.getAttribute("data-biaoyue-anchor"));
     expect(anchors).toEqual(["k0", "k1"]);
+  });
+
+  it("锚点：多 section 分片展平全部 article 直子（#3419）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <section class="docx"><article><p>a</p><p>b</p></article></section>
+      <section class="docx"><article><p>c</p></article></section>`;
+    const anchors = applyDocxAnchors(host, [
+      paragraphUnit(0, "a", "k0"),
+      paragraphUnit(1, "b", "k1"),
+      paragraphUnit(2, "c", "k2"),
+    ]);
+    expect(anchors).toBe(3);
+    expect(
+      Array.from(host.querySelectorAll("[data-biaoyue-anchor]")).map((el) =>
+        el.getAttribute("data-biaoyue-anchor"),
+      ),
+    ).toEqual(["k0", "k1", "k2"]);
+  });
+
+  it("锚点：分页多出的空 <p> 按文本跳过并对齐（#3419 slice 99）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <section class="docx"><article>
+        <p></p><p>a</p><p></p><p>b</p>
+      </article></section>`;
+    const anchors = applyDocxAnchors(host, [
+      paragraphUnit(0, "a", "k0"),
+      paragraphUnit(1, "b", "k1"),
+    ]);
+    expect(anchors).toBe(2);
+    expect(
+      Array.from(host.querySelectorAll("[data-biaoyue-anchor]")).map((el) =>
+        el.getAttribute("data-biaoyue-anchor"),
+      ),
+    ).toEqual(["k0", "k1"]);
+  });
+
+  it("锚点：文本无法证明对位时返回 0（不打锚点）", () => {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<section class="docx"><article><p>x</p><p>y</p></article></section>';
+    // 单元无文本（runs 空），无法与 DOM 文本对位。
+    expect(
+      applyDocxAnchors(host, [
+        {
+          kind: "paragraph",
+          headingPath: [],
+          blockIndex: 0,
+          contentHash: "a",
+          blockKey: "k0",
+        },
+      ]),
+    ).toBe(0);
+    expect(host.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(0);
+  });
+});
+
+describe("markDocxHeadingNodes 标题编号（#3419）", () => {
+  it("有 heading.number 时写 data-biaoyue-heading-num；无 number 不写", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p data-biaoyue-anchor="heading:甲:0:h0">甲</p>
+      <p data-biaoyue-anchor="heading:乙:1:h1">乙</p>
+    </article></section>`;
+    markDocxHeadingNodes(host, [
+      {
+        kind: "heading",
+        headingPath: ["甲"],
+        blockIndex: 0,
+        contentHash: "h0",
+        blockKey: "heading:甲:0:h0",
+        heading: { level: 2, runs: [{ text: "甲" }], number: "21.2.4.1" },
+      },
+      {
+        kind: "heading",
+        headingPath: ["乙"],
+        blockIndex: 1,
+        contentHash: "h1",
+        blockKey: "heading:乙:1:h1",
+        heading: { level: 2, runs: [{ text: "乙" }] },
+      },
+    ]);
+    expect(
+      host
+        .querySelector('[data-biaoyue-anchor="heading:甲:0:h0"]')
+        ?.getAttribute("data-biaoyue-heading-num"),
+    ).toBe("21.2.4.1");
+    expect(
+      host
+        .querySelector('[data-biaoyue-anchor="heading:乙:1:h1"]')
+        ?.hasAttribute("data-biaoyue-heading-num"),
+    ).toBe(false);
   });
 });
 

@@ -377,6 +377,13 @@
   scroll-margin-top: 4.5rem;
 }
 
+/* 标题编号（#3419）：结构层修复后的编号写在 data-biaoyue-heading-num，
+ * 正文 ::before 用该属性显示，与大纲侧栏一致（docx-preview 原 counter 会算出
+ * 0.0.x 之类的畸形值）。缺省属性时此规则不生效，原有标题样式不变。 */
+.docx-body [data-biaoyue-heading-num]::before {
+  content: attr(data-biaoyue-heading-num) "\9" !important;
+}
+
 .docx-body section.docx article {
   /* 正文块间距：docx-preview 自带段距，这里只补块间节奏 */
   margin-block: 0;

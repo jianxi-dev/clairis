@@ -67,6 +67,13 @@ export function unitsForSlice(
   return units.filter((u) => u.blockIndex >= start && u.blockIndex < end);
 }
 
+/** 结构单元文本 run（与 Rust `DocRun` camelCase 对齐；只用 text）。 */
+interface DocxRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+}
+
 /** 顶层结构单元（与 Rust `DocxStructureUnit` camelCase 对齐；body 字段此处不需要）。 */
 export interface DocxStructureUnit {
   kind: DocxStructureKind;
@@ -76,10 +83,14 @@ export interface DocxStructureUnit {
   blockKey: string;
   heading?: {
     level: number;
-    runs: Array<{ text: string; bold?: boolean; italic?: boolean }>;
+    runs: DocxRun[];
     /** 自动编号字面量（如 "1.1"），由 Rust 结构层补；无编号时省略。 */
     number?: string;
   };
+  /** 段落文本 run（仅 `kind === "paragraph"` 时存在），供锚点文本对位。 */
+  paragraph?: { align?: string | null; runs: DocxRun[] };
+  /** 列表文本 run（仅 `kind === "list"` 时存在），供锚点文本对位。 */
+  list?: { ordered?: boolean; runs: DocxRun[] };
   /** 表格版面信息（仅 `kind === "table"` 时存在，#3042 起由 Rust 结构层产出）。 */
   table?: DocxTableInfo;
 }
@@ -217,19 +228,59 @@ export function sanitizeDocxDom(container: HTMLElement): void {
   });
 }
 
-/** 取 `<section class="docx">` 内 `<article>` 的直子节点（锚点对齐目标）。 */
+/**
+ * 取全部 `<section class="docx">` 内 `<article>` 的直子节点（按文档顺序）。
+ *
+ * docx-preview 在分页 / 分节处把正文拆成多个 `<section class="docx">`，每节各有一个
+ * `<article>`；只读第一节会漏掉后续节的全部顶层块（#3419：slice 98/99/100 因此
+ * 锚点对位失败，大纲 25.2 之后无法跳转）。
+ */
 export function docxArticleChildren(container: HTMLElement): HTMLElement[] {
-  const section = container.querySelector("section.docx");
-  const article = section?.querySelector("article") ?? container;
-  return Array.from(article.children).filter(
+  const sections = Array.from(container.querySelectorAll("section.docx"));
+  const children: HTMLElement[] = [];
+  for (const section of sections) {
+    if (!(section instanceof HTMLElement)) continue;
+    const articles = Array.from(section.querySelectorAll(":scope > article"));
+    for (const article of articles) {
+      if (!(article instanceof HTMLElement)) continue;
+      for (const el of article.children) {
+        if (el instanceof HTMLElement) children.push(el);
+      }
+    }
+  }
+  if (children.length > 0) return children;
+  // 无 section.docx（异常 / 旧夹具）：回退整容器直子，保持既有行为。
+  return Array.from(container.children).filter(
     (el): el is HTMLElement => el instanceof HTMLElement,
   );
+}
+
+function normalizeDocxText(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+/** 结构单元的可见文本（heading / paragraph / list 的 runs 拼接；表格为空）。 */
+function docxUnitText(unit: DocxStructureUnit): string {
+  const runs =
+    unit.kind === "heading"
+      ? unit.heading?.runs
+      : unit.kind === "paragraph"
+        ? unit.paragraph?.runs
+        : unit.kind === "list"
+          ? unit.list?.runs
+          : undefined;
+  return normalizeDocxText((runs ?? []).map((r) => r.text ?? "").join(""));
 }
 
 /**
  * 按顶层序号对位打锚点。
  *
- * 返回写入的锚点数；块数不等时返回 0（不打锚点并告警）。
+ * 块数相等时按位置对位（既有行为）。块数不等时尝试按文本对位：docx-preview 在
+ * 分页处会插入额外的空 `<p>`（#3419：slice 99 有 4 个），此时跳过空 `<p>` 后按
+ * 单元文本与 DOM 文本逐块对齐；表格按 tagName 对位。对位无法证明时返回 0
+ * （不打锚点并告警）。
+ *
+ * 返回写入的锚点数。
  */
 export function applyDocxAnchors(
   container: HTMLElement,
@@ -237,17 +288,61 @@ export function applyDocxAnchors(
 ): number {
   const sorted = [...units].sort((a, b) => a.blockIndex - b.blockIndex);
   const children = docxArticleChildren(container);
-  if (sorted.length !== children.length) {
+  if (sorted.length === children.length) {
+    children.forEach((el, i) => {
+      el.setAttribute("data-biaoyue-anchor", sorted[i].blockKey);
+    });
+    return children.length;
+  }
+
+  const aligned = alignDocxUnitsToChildren(sorted, children);
+  if (aligned === null) {
     log.warn("DocxViewer", "docx 锚点跳过：DOM 顶层块数与结构单元数不等", {
       dom: children.length,
       units: sorted.length,
     });
     return 0;
   }
-  children.forEach((el, i) => {
-    el.setAttribute("data-biaoyue-anchor", sorted[i].blockKey);
-  });
-  return children.length;
+  for (const { el, unit } of aligned) {
+    el.setAttribute("data-biaoyue-anchor", unit.blockKey);
+  }
+  return aligned.length;
+}
+
+/**
+ * 文本对位：把每个单元对到一个 DOM 子节点，允许跳过额外的空 `<p>`。
+ *
+ * 仅当「下一个 DOM 子节点匹配当前单元」且「当前 DOM 子节点是空 `<p>`」时才跳过
+ * （分页残留空段）。任一步无法匹配即返回 null（对位不可证明）。
+ */
+function alignDocxUnitsToChildren(
+  units: DocxStructureUnit[],
+  children: HTMLElement[],
+): Array<{ el: HTMLElement; unit: DocxStructureUnit }> | null {
+  const pairs: Array<{ el: HTMLElement; unit: DocxStructureUnit }> = [];
+  let ci = 0;
+  for (const unit of units) {
+    if (ci >= children.length) return null;
+    let el = children[ci];
+    if (!docxUnitMatchesDom(unit, el)) {
+      const next = children[ci + 1];
+      const currentIsEmptyP =
+        el.tagName === "P" && normalizeDocxText(el.textContent ?? "") === "";
+      if (!currentIsEmptyP || !next || !docxUnitMatchesDom(unit, next)) {
+        return null;
+      }
+      ci += 1;
+      el = children[ci];
+    }
+    pairs.push({ el, unit });
+    ci += 1;
+  }
+  return pairs;
+}
+
+function docxUnitMatchesDom(unit: DocxStructureUnit, el: HTMLElement): boolean {
+  if (unit.kind === "table") return el.tagName === "TABLE";
+  return normalizeDocxText(el.textContent ?? "") === docxUnitText(unit);
 }
 
 /** Word 缺省页边距（上下 1in / 左右 1.25in；与仓内真实 docx 的 pgMar 一致）。 */
@@ -639,20 +734,22 @@ export function markDocxHeadingNodes(
   container: HTMLElement,
   units: DocxStructureUnit[],
 ): void {
-  const headingKeys = new Set(
-    units
-      .filter((u) => u.kind === "heading")
-      .map((u) => u.blockKey),
+  const headingsByBlockKey = new Map(
+    units.filter((u) => u.kind === "heading").map((u) => [u.blockKey, u]),
   );
-  if (headingKeys.size === 0) return;
+  if (headingsByBlockKey.size === 0) return;
   const nodes = Array.from(
     container.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
   );
   for (const node of nodes) {
     const key = node.getAttribute("data-biaoyue-anchor");
-    if (!key || !headingKeys.has(key)) continue;
+    if (!key) continue;
+    const unit = headingsByBlockKey.get(key);
+    if (!unit) continue;
     node.setAttribute("data-docx-outline-key", key);
     node.setAttribute("data-docx-heading", "true");
+    const number = unit.heading?.number?.trim();
+    if (number) node.setAttribute("data-biaoyue-heading-num", number);
     for (const run of node.querySelectorAll("*")) {
       if (run instanceof HTMLElement && run.style.color) {
         run.setAttribute("data-docx-heading", "true");

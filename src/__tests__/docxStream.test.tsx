@@ -175,9 +175,13 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     await waitFor(() => {
       expect(container.textContent).toContain("Sample Fidelity Document");
     });
-    // 片 0 只含 3 个结构单元，而渲染出的 DOM 顶层块是 14 个 → 数量不等，
-    // applyDocxAnchors 跳过（不把区间外单元错误对位）。
-    expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(0);
+    // 片 0 只含 3 个结构单元，渲染出的 DOM 顶层块是 14 个 → 数量不等。
+    // 前 3 个单元文本与 DOM 前 3 个子节点匹配，按文本对位只打这 3 个锚点，
+    // 区间外单元不参与对位（#3419 文本对位路径）。
+    const anchors = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
+    ).map((el) => el.getAttribute("data-biaoyue-anchor"));
+    expect(anchors).toEqual(structure.slice(0, 3).map((u) => u.blockKey));
   });
 
   it("manifest 失败回退全量：既有渲染完成、无错误态、不取片", async () => {
@@ -319,10 +323,14 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       },
       { timeout: 4000 },
     );
-    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
+      2,
+    );
     // 挂载成功不再后台续排下一片。
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
+      2,
+    );
     // 滚近底部（5000 - 4200 - 1000 = -200 <= 600）：每卷一次补挂下一片。
     scroller.scrollTop = 4200;
     for (const expected of [3, 4, 5]) {
@@ -381,7 +389,9 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       },
       { timeout: 4000 },
     );
-    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
+      2,
+    );
     scroller.scrollTop = 4200;
     scroller.dispatchEvent(new Event("scroll"));
     await waitFor(
@@ -496,13 +506,11 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     });
     scroller.scrollTop = 4200;
     scroller.dispatchEvent(new Event("scroll"));
-    await waitFor(
-      () => {
-        expect(
-          invokeMock.mock.calls.filter(([c]) => c === "docx_stream_slice").length,
-        ).toBeGreaterThanOrEqual(2);
-      },
-    );
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.filter(([c]) => c === "docx_stream_slice").length,
+      ).toBeGreaterThanOrEqual(2);
+    });
     releaseSlice1(fixtureBytes.slice().buffer);
     await waitFor(
       () => {
@@ -614,14 +622,16 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     // 停手后恢复：只预取片 1，不后台续排。
     await waitFor(
       () => {
-        expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
-          2,
-        );
+        expect(
+          container.querySelectorAll(".docx-slice[data-slice]"),
+        ).toHaveLength(2);
       },
       { timeout: 4000 },
     );
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
+      2,
+    );
     Object.defineProperty(scroller, "scrollHeight", {
       value: 4000,
       configurable: true,
@@ -693,7 +703,9 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       { timeout: 4000 },
     );
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
+      2,
+    );
     // 滚近底部（4000 - 3000 - 1000 = 0 <= 600）才补挂片 2。
     scroller.scrollTop = 3000;
     scroller.dispatchEvent(new Event("scroll"));
@@ -783,7 +795,9 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       { timeout: 4000 },
     );
     await new Promise((r) => setTimeout(r, 150));
-    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(2);
+    expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
+      2,
+    );
     // 切走（keep-alive 隐藏）立即暂停后台分片挂载。
     rerender(<DocxViewer filePath="/tmp/pause.docx" active={false} />);
     await new Promise((r) => setTimeout(r, 300));
@@ -1128,13 +1142,7 @@ describe("DocxViewer 首帧不等结构解析（#3116）", () => {
     const style0 = document.createElement("div");
     const host0 = document.createElement("div");
     document.body.append(host0, style0);
-    await renderDocxSlice(
-      fixtureBytes,
-      host0,
-      style0,
-      structure,
-      0,
-    );
+    await renderDocxSlice(fixtureBytes, host0, style0, structure, 0);
     const snapshot = captureDocxStyleSnapshot(style0);
     expect(snapshot.length).toBeGreaterThan(0);
     expect(snapshot).toContain("docx");
