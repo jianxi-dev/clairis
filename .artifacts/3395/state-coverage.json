@@ -1,0 +1,40 @@
+{
+  "states": [
+    {
+      "state": "release-first-frame-steady",
+      "screenshot": "/tmp/perf-t4-firstframe.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T12:50:00Z",
+      "runner": "orchestrator@MMBP",
+      "evidence": "release main 295950d2 (T1-T3 included), isolated HOME, 33MB docx first frame idle 10s: app+main WebContent 402.8MB peak (402.0MB last; app 84.4 + WebContent 318.3), <=512MB; outline visible with chapters 1-4; only 1 WebContent spawned due to T1 lazy creation.",
+      "note": "T4 / #3395 release baseline"
+    },
+    {
+      "state": "release-full-scroll-pass1",
+      "screenshot": "/tmp/perf-t4-bottom.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T12:50:00Z",
+      "runner": "orchestrator@MMBP",
+      "evidence": "full scroll 0 -> 757349/758121 px (~127s, 80 batches): sampled total peak 1412.2MB (app + WebContent; WebContent peak 1313.5MB), no crash; outline present; reached bottom.",
+      "note": "T4 pass1"
+    },
+    {
+      "state": "release-idle-reclaim",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T12:50:00Z",
+      "runner": "orchestrator@MMBP",
+      "evidence": "after pass1 idle 30s: total 604.3MB last (720.8MB sampled in idle window); after crash-free sustained reading remains bounded, no unbounded growth.",
+      "note": "T4 idle floor"
+    },
+    {
+      "state": "release-two-pass-bounded",
+      "screenshot": null,
+      "assertion": "passed",
+      "recorded_at": "2026-12-30T12:50:00Z",
+      "runner": "orchestrator@MMBP",
+      "evidence": "scroll back to top (~162s) then pass2 full scroll: peak 1429.9MB; pass2/pass1 ratio 1.013 <=1.2x; idle2 last 603.8MB; WebContent phys_footprint_peak 1355.5MB; app peak 314MB; no WebContent crash/exit.",
+      "note": "T4 two-pass"
+    }
+  ]
+}
