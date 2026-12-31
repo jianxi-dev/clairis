@@ -242,9 +242,18 @@ export function sanitizeDocxDom(container: HTMLElement): void {
  * docx-preview 在分页 / 分节处把正文拆成多个 `<section class="docx">`，每节各有一个
  * `<article>`；只读第一节会漏掉后续节的全部顶层块（#3419：slice 98/99/100 因此
  * 锚点对位失败，大纲 25.2 之后无法跳转）。
+ *
+ * #3442：只取「属于本容器」的 section——section 最近的 `.docx-slice` 宿主存在且
+ * 不是本容器时排除（片 0 宿主是 `.docx-body` 本体，片 1+ 是后 append 的子 div，
+ * 不过滤会把片 1+ 的 section 混进片 0 的锚点对位）。
  */
 export function docxArticleChildren(container: HTMLElement): HTMLElement[] {
-  const sections = Array.from(container.querySelectorAll("section.docx"));
+  const sections = Array.from(
+    container.querySelectorAll("section.docx"),
+  ).filter((section) => {
+    const host = section.closest(".docx-slice");
+    return !host || host === container;
+  });
   const children: HTMLElement[] = [];
   for (const section of sections) {
     if (!(section instanceof HTMLElement)) continue;
@@ -258,8 +267,10 @@ export function docxArticleChildren(container: HTMLElement): HTMLElement[] {
   }
   if (children.length > 0) return children;
   // 无 section.docx（异常 / 旧夹具）：回退整容器直子，保持既有行为。
+  // #3442：直子里的 .docx-slice 子容器是片 1+ 宿主，同样不属于本容器。
   return Array.from(container.children).filter(
-    (el): el is HTMLElement => el instanceof HTMLElement,
+    (el): el is HTMLElement =>
+      el instanceof HTMLElement && !el.classList.contains("docx-slice"),
   );
 }
 
@@ -350,7 +361,12 @@ function alignDocxUnitsToChildren(
 
 function docxUnitMatchesDom(unit: DocxStructureUnit, el: HTMLElement): boolean {
   if (unit.kind === "table") return el.tagName === "TABLE";
-  return normalizeDocxText(el.textContent ?? "") === docxUnitText(unit);
+  const domText = normalizeDocxText(el.textContent ?? "");
+  const unitText = docxUnitText(unit);
+  if (domText === unitText) return true;
+  // #3442：结构层 runs 直接拼接（"1 引言1"），DOM 里编号与正文分属不同 span
+  // （"1 引言 1"）——空白差异不得让整片对位失败。
+  return domText.replace(/\s+/g, "") === unitText.replace(/\s+/g, "");
 }
 
 /** Word 缺省页边距（上下 1in / 左右 1.25in；与仓内真实 docx 的 pgMar 一致）。 */
