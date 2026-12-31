@@ -1087,6 +1087,15 @@ export default function DocxViewer({
       // 命中缓存时不再取字节 / 不渲染，只插回缓存 HTML 并重放结构属性；后续
       // 挂载 bookkeeping（高度 / 占位 / 滚动补偿 / pending）与常规路径一致。
       let cached: SliceHtmlCacheEntry | null = null;
+      // #3446：本次挂载在「取字节之前」是否已命中缓存。缓存命中无 await，不受
+      // 在途抢占影响；只有真取字节（await invoke）的挂载才需要让位给跳转 / 滚动。
+      const cacheHitBeforeIpc = sliceHtmlCache.has(
+        sliceHtmlCacheKey(
+          filePath,
+          index,
+          sliceContentHash(unitsRef.current, slice),
+        ),
+      );
       try {
         // 补偿前置：占位高度、滚动状态、片相对视口位置（#3375）。
         const oldHeight = sliceLayoutRef.current.get(index) ?? 0;
@@ -1134,6 +1143,61 @@ export default function DocxViewer({
           bytes = new Uint8Array(buffer);
           if (typeof performance !== "undefined") {
             ipcMs += Math.round(performance.now() - ipcStart);
+          }
+          // #3446：IPC 等待结束后、同步渲染开始前做「在途抢占」检查。单挂载槽
+          // （sliceMountingRef）在 await 期间一直被占用，期间用户点击大纲 / 开始
+          // 滚动都无法启动自己的挂载；等 IPC 回来再跑 100–385ms 同步渲染，目标片
+          // 只能干等 → 真机 33MB docx 点大纲后约 1.2s 黑屏。这里主动让路。
+          if (!cacheHitBeforeIpc && sliceMountingRef.current) {
+            const pendingKeyNow = pendingOutlineKeyRef.current;
+            const pendingSliceNow = pendingSliceIndexRef.current;
+            const pendingTargetNow = pendingKeyNow
+              ? sliceIndexForKey(
+                  manifestRef.current,
+                  unitsRef.current,
+                  pendingKeyNow,
+                )
+              : null;
+            // a. 已有 pending 跳转目标且不是本片：丢弃本次挂载，立即续排目标片。
+            const preemptByJump =
+              pendingSliceNow !== null &&
+              pendingSliceNow !== index &&
+              pendingTargetNow !== index;
+            // b. 后台（idle）预取在 IPC 等待期间用户开始滚动 / 交互：丢弃本次
+            // 挂载，不跑同步渲染，避免滚动途中主线程被 100–385ms 渲染卡住。
+            const preemptByScroll =
+              perfTrigger === "idle" &&
+              (scrollingRef.current || interactionPauseRef.current);
+            if (preemptByJump || preemptByScroll) {
+              host.remove();
+              logDocxJump(preemptByJump ? "ABORT_JUMP" : "ABORT_SCROLL", {
+                slice: index,
+                trigger: perfTrigger,
+                pendingSlice: pendingSliceNow ?? "null",
+                ipcMs,
+              });
+              if (preemptByJump) {
+                // 目标片必须立刻开始挂载：finally 释放挂载槽后马上续排队列
+                // （目标片已在队列中，由 jumpToOutline / reconcile 插入）。
+                void Promise.resolve().then(() => pumpSliceQueueRef.current());
+              } else {
+                // 额度不永久消耗：回退一片额度，quiet 窗口结束的新空闲周期可重试。
+                idlePrefetchCountRef.current = Math.max(
+                  0,
+                  idlePrefetchCountRef.current - 1,
+                );
+                idlePrefetchSetRef.current.delete(index);
+                // 重新入队，remountQueue 的既有语义（unmountSlice 亦如此）会把它
+                // 排在「从未挂载的新片」之前，quiet 结束后由 lookahead 重试。
+                if (
+                  !sliceQueueRef.current.includes(index) &&
+                  !remountQueueRef.current.includes(index)
+                ) {
+                  remountQueueRef.current.push(index);
+                }
+              }
+              return;
+            }
           }
           if (!sliceStyleHostRef.current) {
             sliceStyleHostRef.current = document.createElement("div");
@@ -1225,9 +1289,18 @@ export default function DocxViewer({
         mountedRef.current.add(index);
         idlePrefetchSetRef.current.delete(index);
         sliceRetryRef.current.delete(index);
-        const layoutOut = { layoutMs: 0 };
-        recordSliceHeight(host, index, layoutOut);
-        layoutMs += layoutOut.layoutMs;
+        // #3446：缓存命中重挂时若已有实测高度，直接复用、跳过强制布局。
+        // recordSliceHeight 每次都读 getBoundingClientRect，强制同步布局
+        // （真机 26–70ms）——缓存重挂本来就不重渲染，再搭一次布局纯属浪费。
+        // 高度缺失（首次真实挂载 / 老条目）时仍走实测。
+        const storedHeight = sliceHeightsRef.current.get(index);
+        if (cached && storedHeight !== undefined && storedHeight > 0) {
+          sliceLayoutRef.current.set(index, storedHeight);
+        } else {
+          const layoutOut = { layoutMs: 0 };
+          recordSliceHeight(host, index, layoutOut);
+          layoutMs += layoutOut.layoutMs;
+        }
         const placeholder = placeholderRefs.current.get(index);
         if (placeholder) {
           sliceObserverRef.current?.unobserve(placeholder);
@@ -1611,6 +1684,10 @@ export default function DocxViewer({
     if (!sliceQueueRef.current.includes(nextUnmounted.index)) {
       sliceQueueRef.current.push(nextUnmounted.index);
     }
+    // #3446：初始窗口预取是「用户当前视口的一部分」，不是后台 idle 预取——
+    // 若沿用 idle 触发标签，用户在其 IPC 在途时滚动会被在途抢占检查误中止，
+    // 视口片要等滚动停手才补挂（真机即黑屏）。标为视口优先后不受抢占门禁约束。
+    mountTriggerRef.current = "scroll-priority";
     idleCancelRef.current?.();
     idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
   }, []);

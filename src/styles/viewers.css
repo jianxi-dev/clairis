@@ -348,10 +348,29 @@
 /* 视口虚拟化占位（docx-viewport-virtualization D1）：卸载片的原位高度占位，
  * 高度由内联 style 写入实测/估算值；无内容，纸面底色避免深色 app 背景透出黑屏。 */
 .docx-slice-placeholder {
+  position: relative;
   width: 100%;
   max-width: 100%;
   min-height: 0;
   background: var(--viewer-paper);
+}
+
+/* #3446：未挂载片的短暂等待不再像黑洞。居中淡色「加载中…」用 viewer-ink-3
+ * （亮暗主题各自的第三级文字色），pointer-events:none 不挡滚动 / 点击，
+ * 高度仍由内联 style 决定（滚动几何与 DOM 契约不变）。
+ * 仅未失败片显示：失败片（[data-render-failed="true"]）另有错误文案，
+ * 叠加「加载中…」会与错误文字重复。 */
+.docx-slice-placeholder:not([data-render-failed="true"])::after {
+  content: "加载中…";
+  position: absolute;
+  top: 1.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--viewer-ink-3);
+  font-size: 0.85em;
+  opacity: 0.55;
+  pointer-events: none;
+  user-select: none;
 }
 
 /* 失败片错误态（#3423）：重试一次仍失败的片留占位，文字必须可见，不能是
