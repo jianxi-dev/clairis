@@ -1499,3 +1499,208 @@ describe("DocxViewer 滚动静默门禁（#3438）", () => {
     }
   }, 15000);
 });
+
+/**
+ * 在途挂载抢占（#3446）。
+ *
+ * 真机 33MB docx 点大纲后约 1.2s 黑屏的根因：单挂载槽（sliceMountingRef）被
+ * 在途 idle 预取的 `await invoke`（ipcMs 34–630ms）占住，期间大纲跳转无法启动
+ * 目标片挂载；IPC 回来后 idle 片还要跑 100–385ms 同步渲染，跳转目标只能干等。
+ * 修复：IPC 等待结束后、同步渲染前检查抢占，后台挂载主动让路。
+ *
+ * 夹具：12 片（> 8，虚拟化生效），片 0 常驻，初始窗口 [0,1]。
+ */
+describe("DocxViewer 在途挂载抢占（#3446）", () => {
+  const SLICES = Array.from({ length: 12 }, (_, i) => ({
+    index: i,
+    blockCount: 3,
+    blockIndexStart: i * 3,
+  }));
+
+  function mockTwelveSlices(
+    sliceImpl?: (args?: Record<string, unknown>) => unknown,
+  ) {
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(manifestFor(SLICES)),
+      docx_stream_slice:
+        sliceImpl ?? (() => Promise.resolve(fixtureBytes.slice().buffer)),
+    });
+  }
+
+  function mountedIndexes(container: HTMLElement): number[] {
+    return Array.from(
+      container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+    )
+      .map((el) => Number(el.getAttribute("data-slice")))
+      .filter((n) => Number.isInteger(n))
+      .sort((a, b) => a - b);
+  }
+
+  async function renderViewer(path: string) {
+    const rendered = render(<DocxViewer filePath={path} />);
+    const { container } = rendered;
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    stubScroller(body, 12 * 768, 1000);
+    await waitForSlice(container, 1);
+    return { ...rendered, body };
+  }
+
+  /** 等空闲预取片 2 的 docx_stream_slice 真正发出（在途）。 */
+  async function waitForInFlightSlice2() {
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(
+          ([cmd, args]) =>
+            cmd === "docx_stream_slice" &&
+            (args as { index?: number } | undefined)?.index === 2,
+        ),
+      ).toBe(true);
+    });
+  }
+
+  it("在途 idle 预取被大纲跳转抢占：目标片立即挂载并 MARK，idle 片不渲染（无黑屏）", async () => {
+    MockIntersectionObserver.instances.length = 0;
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+    const TARGET_BLOCK = 24;
+    const jumpManifest = manifestFor([
+      ...Array.from({ length: 8 }, (_, i) => ({
+        index: i,
+        blockCount: 3,
+        blockIndexStart: i * 3,
+      })),
+      { index: 8, blockCount: 14, blockIndexStart: TARGET_BLOCK },
+      ...Array.from({ length: 3 }, (_, k) => ({
+        index: 9 + k,
+        blockCount: 3,
+        blockIndexStart: TARGET_BLOCK + 14 + k * 3,
+      })),
+    ]);
+    const farUnits: DocxStructureUnit[] = Array.from(
+      { length: 14 },
+      (_, i) => ({
+        kind: i === 0 ? "heading" : "paragraph",
+        headingPath: ["远章"],
+        blockIndex: TARGET_BLOCK + i,
+        contentHash: `b${TARGET_BLOCK + i}`,
+        blockKey:
+          i === 0
+            ? "heading:远章:24:b24"
+            : `paragraph:远章:${TARGET_BLOCK + i}:b${TARGET_BLOCK + i}`,
+        ...(i === 0 ? { heading: { level: 1, runs: [{ text: "远章" }] } } : {}),
+      }),
+    );
+    // 片 2（idle 预取候选）的 IPC 在途，由测试手动放行。
+    let releaseSlice2: (v: ArrayBuffer) => void = () => {};
+    const slice2Gate = new Promise<ArrayBuffer>((resolve) => {
+      releaseSlice2 = resolve;
+    });
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(jumpManifest),
+      docx_stream_slice: (args) =>
+        Number(args?.index) === 2
+          ? slice2Gate
+          : Promise.resolve(fixtureBytes.slice().buffer),
+      read_docx_structure_document: () => Promise.resolve(farUnits),
+    });
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement["scrollIntoView"];
+    const { container, body } = await renderViewer("/tmp/q3446-jump.docx");
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="docx-outline-item"]'),
+      ).toHaveLength(1);
+    });
+
+    // 空闲预取片 2 在途（占住挂载槽）。
+    await waitForInFlightSlice2();
+    const target = container.querySelector<HTMLElement>(
+      '[data-testid="docx-outline-item"]',
+    )!;
+    target.click();
+    // 抢占只在片 2 的 IPC 等待结束后才可能发生（让路检查位于 await 之后），
+    // 故先放行当前的 docx_stream_slice，再断言目标片已挂载。
+    releaseSlice2(fixtureBytes.slice().buffer);
+
+    // 抢占：片 2 让路，目标片 8 立刻挂载并 MARK（修复前要等 idle 片跑完
+    // 100–385ms 同步渲染才轮到目标片，真机约 1.2s 黑屏）。
+    await waitForSlice(container, 8);
+    const lines = info.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes("[docx-jump] ABORT_JUMP"))).toBe(
+      true,
+    );
+    expect(lines.some((line) => line.includes("[docx-jump] MARK"))).toBe(true);
+    // 被抢占的 idle 片 2 不得留下渲染产物（host 已移除）。
+    expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    expect(scrollIntoView).toHaveBeenCalled();
+  }, 15000);
+
+  it("在途 idle 预取遇滚动让路：不跑同步渲染，停手后空闲周期可重试（额度不永久消耗）", async () => {
+    let releaseSlice2: (v: ArrayBuffer) => void = () => {};
+    const slice2Gate = new Promise<ArrayBuffer>((resolve) => {
+      releaseSlice2 = resolve;
+    });
+    mockTwelveSlices((args) =>
+      Number(args?.index) === 2
+        ? slice2Gate
+        : Promise.resolve(fixtureBytes.slice().buffer),
+    );
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container, body } = await renderViewer("/tmp/q3446-scroll.docx");
+    expect(mountedIndexes(container)).toEqual([0, 1]);
+
+    // 空闲预取片 2 在途（IPC 由测试手动放行，模拟真机长 ipcMs）。
+    await waitForInFlightSlice2();
+    // 用户在 IPC 等待期间开始滚动（压住滚动静默 + 交互暂停）。
+    body.dispatchEvent(new Event("wheel"));
+    body.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // 放行 IPC：让路检查随即生效，片 2 的同步渲染被丢弃。
+    releaseSlice2(fixtureBytes.slice().buffer);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    // 抢占生效：片 2 未渲染，视口仍只有初始窗口。
+    expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    expect(mountedIndexes(container)).toEqual([0, 1]);
+    const lines = info.mock.calls.map((call) => String(call[0]));
+    expect(
+      lines.some((line) => line.includes("[docx-jump] ABORT_SCROLL")),
+    ).toBe(true);
+
+    // 停手 250ms 后新空闲周期重置额度，片 2 可重试（不得永久失去预取机会）。
+    await waitForSlice(container, 2);
+  }, 15000);
+
+  it("缓存命中重挂：复用已存实测高度，跳过强制布局（layoutMs=0）", async () => {
+    mockTwelveSlices();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container, body } = await renderViewer("/tmp/q3446-cache.docx");
+    await waitForSlice(container, 2);
+    // 片 2 出窗卸载 → 高度已记录，重挂时命中缓存。
+    scrollToRatio(body, 0.4);
+    await waitForSlice(container, 4);
+    await waitFor(() => {
+      expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    });
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    scrollToRatio(body, 0);
+    await waitForSlice(container, 2);
+    // 缓存命中重挂：bytes=null（未取字节）且 layoutMs=0（未强制同步布局）。
+    const cacheMount = info.mock.calls
+      .map((call) => String(call[0]))
+      .filter((line) => line.includes("[docx-perf] MOUNT"))
+      .map((line) => ({
+        slice: Number(/"slice":(\d+)/.exec(line)?.[1]),
+        bytes: /"bytes":([^,]+)/.exec(line)?.[1],
+        layoutMs: Number(/"layoutMs":(\d+)/.exec(line)?.[1]),
+      }))
+      .find((row) => row.slice === 2 && row.bytes === "null");
+    expect(cacheMount).toBeDefined();
+    expect(cacheMount?.layoutMs).toBe(0);
+    rectSpy.mockRestore();
+  }, 15000);
+});
