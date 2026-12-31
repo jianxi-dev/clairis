@@ -922,6 +922,8 @@ const SELECTION_JS: &str = r#"(function(){
   var lastText = null;
   var lastUrl = null;
   var lastNonEmpty = null;
+  var savedRange = null;
+  var restoring = false;
   var timer = null;
   function safeTrim(s) {
     return String(s == null ? '' : s).replace(/^\s+|\s+$/g, '');
@@ -958,20 +960,41 @@ const SELECTION_JS: &str = r#"(function(){
     return { text: text, rect: rect };
   }
   function flush() {
+    // 自身恢复选区触发的 selectionchange 直接忽略，避免回环
+    if (restoring) return;
     timer = null;
     var url = currentUrl();
     var res = readSelection();
     var focused = true;
     try { focused = !!document.hasFocus(); } catch (e) { focused = true; }
     if (!res.text) {
-      // 失焦（点击边栏输入框）导致的选区清空：保留最近一次有效选区，不广播清空
-      if (!focused && lastNonEmpty) return;
+      // 失焦（点击边栏输入框）导致的选区清空：用保存的 Range 立即恢复选区（保留高亮与选区语义），且不广播清空
+      if (!focused && lastNonEmpty) {
+        if (savedRange) {
+          try {
+            var s2 = window.getSelection ? window.getSelection() : null;
+            if (s2) {
+              restoring = true;
+              s2.removeAllRanges();
+              s2.addRange(savedRange);
+              restoring = false;
+            }
+          } catch (e) { restoring = false; }
+        }
+        return;
+      }
       // 页面内主动清空：广播空选区并清掉缓存
       lastNonEmpty = null;
+      savedRange = null;
       window.__biaoyueLastSelection = null;
     } else {
       lastNonEmpty = { text: res.text, rect: res.rect, title: currentTitle(), url: url };
       window.__biaoyueLastSelection = lastNonEmpty;
+      // 记录当前选区的 Range，供失焦清空后恢复
+      try {
+        var s = window.getSelection ? window.getSelection() : null;
+        if (s && s.rangeCount > 0) savedRange = s.getRangeAt(0).cloneRange();
+      } catch (e) { savedRange = null; }
     }
     if (res.text === lastText && url === lastUrl) return;
     lastText = res.text;
@@ -3964,6 +3987,16 @@ mod tests {
         assert!(SELECTION_JS.contains("!focused && lastNonEmpty"));
         assert!(SELECTION_JS.contains("addEventListener('blur'"));
         assert!(SELECTION_JS.contains("addEventListener('focus'"));
+    }
+
+    #[test]
+    fn selection_js_失焦恢复选区_range() {
+        assert!(SELECTION_JS.contains("savedRange"));
+        assert!(SELECTION_JS.contains("restoring"));
+        assert!(SELECTION_JS.contains("addRange(savedRange)"));
+        assert!(SELECTION_JS.contains("cloneRange"));
+        assert!(SELECTION_JS.contains("if (restoring) return;"));
+        assert!(SELECTION_JS.contains("s2.removeAllRanges()"));
     }
 
     #[test]
