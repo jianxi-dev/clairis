@@ -277,23 +277,19 @@ describe("DocxViewer 分片 HTML 缓存（#3394 T3）", () => {
     await waitForSlice(container, 11);
     await waitForUnmount(container, 1);
     const max = body.scrollHeight - body.clientHeight;
-    // #3425：回滚期间保持连续滚动（间隔 < 250ms 交互暂停阈值），使空闲预取
-    // 额度反复清零，避免它补挂窗口外片挤占片 HTML 缓存的 LRU 条目——本测试
-    // 验证「回滚重挂命中缓存」，需排除预取对缓存占用的干扰。
-    const keepScrolling = setInterval(
-      () => body.dispatchEvent(new Event("scroll")),
-      40,
-    );
-    try {
-      for (const ratio of [0.7, 0.4, 0.15, 0]) {
-        body.scrollTop = max * ratio;
-        body.dispatchEvent(new Event("scroll"));
-        await new Promise((resolve) => setTimeout(resolve, 700));
-      }
-      await waitForSlice(container, 1);
-    } finally {
-      clearInterval(keepScrolling);
+    // #3438：滚动静默门禁（150ms）期间不挂载，故回滚必须逐级滚到位后停手，让
+    // quiet 定时器恢复调度再挂下一片。每一步「滚到位 → 停手挂片 → 立刻滚走」：
+    // 停手间隙不做多余等待，避免空闲预取（#3425）把窗口外相邻片挂载、挤占片
+    // HTML 缓存的 LRU 条目——本测试验证「回滚重挂命中缓存」，需排除预取对缓存
+    // 占用的干扰。
+    for (const ratio of [0.7, 0.4, 0.15]) {
+      body.scrollTop = max * ratio;
+      body.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 250));
     }
+    body.scrollTop = 0;
+    body.dispatchEvent(new Event("scroll"));
+    await waitForSlice(container, 1);
     return body;
   }
 

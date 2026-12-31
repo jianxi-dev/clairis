@@ -423,7 +423,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     expect(order.slice(0, 3)).toEqual([0, 1, 2]);
   });
 
-  it("滚动补片：持续滚动期间视口优先片绕过暂停立即挂载（#3203）", async () => {
+  it("滚动补片：静默期内不挂载；停手后视口优先片仍绕过交互暂停（#3203/#3438）", async () => {
     mockStream({
       docx_stream_manifest: () =>
         Promise.resolve(
@@ -459,14 +459,25 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       },
       { timeout: 4000 },
     );
-    scroller.scrollTop = 4200;
-    scroller.dispatchEvent(new Event("scroll"));
-    // #3203：视口优先片（片 2）绕过交互暂停立即挂载（512KB 片 ~0.2s 阻塞
-    // 可接受），持续滚动期间即挂出，避免滚到边缘空白。
+    // #3438 滚动静默门禁：滚动事件后的 quiet 窗口（150ms）内不得启动任何挂载
+    // ——包括视口优先片。持续滚动期间片 2 不得挂载。
     const keepScrolling = setInterval(
       () => scroller.dispatchEvent(new Event("scroll")),
       40,
     );
+    try {
+      scroller.scrollTop = 4200;
+      scroller.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(container.querySelector('[data-slice="2"]')).toBeNull();
+    } finally {
+      clearInterval(keepScrolling);
+    }
+    // #3203 守卫保留：静默期结束（150ms）时 250ms 交互暂停仍在，持续 pointerdown
+    // 把它压住；视口优先片（片 2）仍须绕过交互暂停门禁挂载。
+    const keepPaused = setInterval(() => {
+      document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    }, 40);
     try {
       await waitFor(
         () => {
@@ -475,7 +486,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
         { timeout: 1500 },
       );
     } finally {
-      clearInterval(keepScrolling);
+      clearInterval(keepPaused);
     }
   });
 
@@ -1063,7 +1074,14 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     await waitFor(() => {
       expect(view.container.textContent).toContain("Sample Fidelity Document");
     });
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await waitFor(
+      () => {
+        expect(
+          view.container.querySelector('.docx-slice[data-slice="1"]'),
+        ).not.toBeNull();
+      },
+      { timeout: 1500 },
+    );
     expect(
       Array.from(
         view.container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
