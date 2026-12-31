@@ -15,11 +15,12 @@ import { sanitizeDrawioModel } from "./DrawioViewer";
  * 安全边界（与只读视图同口径）：
  * - iframe `sandbox="allow-scripts"`（不含 `allow-same-origin`，opaque origin）；
  * - 官方页 CSP 由页内 meta 提供；宿主经 postMessage 传净化后的 mxfile XML；
- * - 屏蔽上游 `save` / `saveAs` / `new` / `open` / `export` / `print`（禁用，
- *   本票不做保存路径，退出丢弃）；
+ * - 上游 `save` / `saveAs` / `new` / `open` / `export` / `print` 改为 flush
+ *   回宿主（不触发官方保存 / 打开 / 导出）；
  * - 退出编辑 → 卸载 iframe 回只读，无残留监听 / timer。
  *
- * 范围红线（本票）：不做保存 / 写盘、不做 200ms 防抖回传、不做大小上限。
+ * 范围红线（本票）：不做保存 / 写盘（1.3）、不做大小上限（1.4）。
+ * 编辑变更经 200ms 防抖回传，宿主存 buffer（1.3 保存消费）。
  */
 
 /** 自建单入口页（同源，离线）。 */
@@ -42,6 +43,7 @@ type HostMessage =
 type FrameMessage =
   | { type: "drawio:editor:ready" }
   | { type: "drawio:editor:loaded" }
+  | { type: "drawio:editor:changed"; xml: string; seq: number }
   | { type: "drawio:editor:error"; message: string };
 
 /**
@@ -70,6 +72,9 @@ export default function DrawioEditor({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  // 编辑变更 200ms 防抖回传的 mxfile 暂存（1.3 保存路径消费；本票只存不写盘）。
+  const bufferRef = useRef<string>(initialXml);
 
   const sanitizedXml = useMemo(() => sanitizeXmlText(initialXml), [initialXml]);
   const xmlInvalid = ready && sanitizedXml === null;
@@ -88,6 +93,9 @@ export default function DrawioEditor({
       } else if (data.type === "drawio:editor:loaded") {
         setLoaded(true);
         setError(null);
+      } else if (data.type === "drawio:editor:changed") {
+        bufferRef.current = data.xml;
+        setDirty(true);
       } else if (data.type === "drawio:editor:error") {
         log.warn("DrawioEditor", "编辑器初始化失败", data.message);
         setError("无法加载 Draw.io 编辑器，请重试");
@@ -115,7 +123,9 @@ export default function DrawioEditor({
     : error
       ? "编辑器加载失败"
       : loaded
-        ? "编辑中（改动暂存内存，退出丢弃）"
+        ? dirty
+          ? "编辑中（有改动，暂存内存，退出丢弃）"
+          : "编辑中（改动暂存内存，退出丢弃）"
         : "正在加载编辑引擎…";
 
   // 主题切换 → 通知 iframe。
@@ -129,6 +139,7 @@ export default function DrawioEditor({
   const handleExit = useCallback(() => {
     setReady(false);
     setLoaded(false);
+    setDirty(false);
     if (iframeRef.current) {
       iframeRef.current.src = "about:blank";
     }

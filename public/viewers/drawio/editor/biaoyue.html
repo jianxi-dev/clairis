@@ -17281,6 +17281,7 @@ html
 <body class="geEditor geClassic">
 <script src="resources/dia.js"></script>
 <script src="js/bootstrap.js"></script>
+<script src="js/deflate/pako.min.js"></script>
 <script src="js/app.min.js"></script>
 <script>
 (function () {
@@ -17344,6 +17345,82 @@ html
     }
   }
 
+  var FLUSH_DEBOUNCE_MS = 200;
+  var flushTimer = null;
+  var flushSeq = 0;
+
+  // 官方 setFileData 对每个 <diagram> 走 Editor.parseDiagramNode → Graph.decompress。
+  // 未压缩页（textContent 是 XML 文本）在 pako 缺失时 decompress 原样返回，能解析；
+  // 一旦 window.pako 存在，未压缩页会被强制 atob 而失败。故桥内捕获 pako 后
+  // 立即从 window 删除，官方路径保持 pako 缺失；压缩页由桥预解压为内联 XML。
+  var PAKO = null;
+  try { PAKO = window.pako || null; delete window.pako; } catch (e) {}
+
+  function base64ToBytes(b64) {
+    var bin = atob(b64);
+    var len = bin.length;
+    var out = new Uint8Array(len);
+    for (var i = 0; i < len; i += 1) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  // 把 mxfile 内所有压缩 <diagram> 预解压为内联 mxGraphModel（同步，pako inflateRaw）。
+  function expandCompressedDiagrams(doc) {
+    var diagrams = doc.getElementsByTagName("diagram");
+    for (var i = 0; i < diagrams.length; i += 1) {
+      var d = diagrams[i];
+      var text = (d.textContent || "").trim();
+      if (!text || text.charAt(0) === "<") continue;
+      if (!PAKO || typeof PAKO.inflateRaw !== "function") throw new Error("noPako");
+      var raw = PAKO.inflateRaw(base64ToBytes(text), { to: "string" });
+      var xml = raw;
+      try { xml = decodeURIComponent(raw); } catch (e) { xml = raw; }
+      if (!xml || xml.charAt(0) !== "<") throw new Error("decompressFailed");
+      var parsed = mxUtils.parseXml(xml).documentElement;
+      while (d.firstChild) d.removeChild(d.firstChild);
+      d.appendChild(parsed);
+      d.removeAttribute("compressed");
+    }
+  }
+
+  // 序列化当前图为完整 mxfile（含全部页，压缩页由官方 getXmlFileData 还原）。
+  function currentFileXml(ui) {
+    var xml = ui.getXmlFileData(true, false, false, false);
+    return mxUtils.getXml(xml);
+  }
+
+  function flushNow() {
+    var ui = window.__drawioEditorUi;
+    if (!ui || !ui.editor) return;
+    var xml;
+    try { xml = currentFileXml(ui); } catch (e) { return; }
+    flushSeq += 1;
+    post({ type: "drawio:editor:changed", xml: xml, seq: flushSeq });
+  }
+
+  var loading = false;
+
+  function scheduleFlush() {
+    if (loading) return;
+    if (flushTimer !== null) window.clearTimeout(flushTimer);
+    flushTimer = window.setTimeout(function () {
+      flushTimer = null;
+      flushNow();
+    }, FLUSH_DEBOUNCE_MS);
+  }
+
+  function installFlush(ui) {
+    try {
+      ui.editor.graph.model.addListener(mxEvent.CHANGE, function () { scheduleFlush(); });
+    } catch (e) {}
+    try {
+      ui.editor.graph.model.addListener(mxEvent.UNDO, function () { scheduleFlush(); });
+    } catch (e) {}
+    try {
+      ui.editor.graph.model.addListener(mxEvent.ROOT, function () { scheduleFlush(); });
+    } catch (e) {}
+  }
+
   function install() {
     if (!window.App || typeof window.App.main !== "function") { post({ type: "drawio:editor:error", message: "editor-missing" }); return; }
     // 官方默认进 compact 模式（隐藏画布区）；强制完整模式。
@@ -17379,12 +17456,14 @@ html
         try {
           window.__drawioEditorUi = ui;
           document.body.classList.remove("geCompactMode");
+          installFlush(ui);
           ["save", "saveAs", "new", "open", "export", "print"].forEach(function (name) {
             try {
               var action = ui.actions && ui.actions.get && ui.actions.get(name);
-              if (action) { action.enabled = false; if (action.funct) action.funct = function () {}; }
-              var el = document.querySelector('[data-action="' + name + '"]');
-              if (el) el.setAttribute("disabled", "disabled");
+              if (action) {
+                action.enabled = true;
+                action.funct = function () { flushNow(); };
+              }
             } catch (e) {}
           });
         } catch (e) {}
@@ -17404,33 +17483,19 @@ html
           var doc = mxUtils.parseXml(data.xml);
           if (!doc || !doc.documentElement) throw new Error("notADiagramFile");
           var root = doc.documentElement;
-          var model = root;
-          if (root.nodeName === "mxfile") {
-            var diagrams = root.getElementsByTagName("diagram");
-            if (diagrams.length === 0) throw new Error("notADiagramFile");
-            var d0 = diagrams[0];
-            var inner = d0.getElementsByTagName("mxGraphModel");
-            if (inner.length > 0) { model = inner[0]; }
-            else {
-              var text = (d0.textContent || "").trim();
-              if (!text) throw new Error("notADiagramFile");
-              var xmlText = text;
-              if (xmlText.charAt(0) !== "<") {
-                var out = null;
-                try { out = Graph.decompress(xmlText); } catch (e) { out = null; }
-                if (!out || out.charAt(0) !== "<") {
-                  try { var dec = decodeURIComponent(xmlText); if (dec !== xmlText) out = Graph.decompress(dec); } catch (e) { out = null; }
-                }
-                if (!out) throw new Error("decompressFailed");
-                xmlText = out;
-              }
-              model = mxUtils.parseXml(xmlText).documentElement;
-            }
+          if (root.nodeName !== "mxfile") throw new Error("notADiagramFile");
+          var diagrams = root.getElementsByTagName("diagram");
+          if (diagrams.length === 0) throw new Error("notADiagramFile");
+          loading = true;
+          try {
+            expandCompressedDiagrams(doc);
+            sanitizeModel(root);
+            var expanded = mxUtils.getXml(doc);
+            ui.setFileData(expanded);
+            ui.editor.modified = false;
+          } finally {
+            loading = false;
           }
-          if (!model || model.nodeName !== "mxGraphModel") throw new Error("notADiagramFile");
-          sanitizeModel(model);
-          ui.editor.setGraphXml(model);
-          ui.editor.modified = false;
           try { document.documentElement.classList.toggle("dark", !!data.dark); } catch (e) {}
           post({ type: "drawio:editor:loaded" });
         } catch (e) {
