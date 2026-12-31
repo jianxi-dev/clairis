@@ -1,0 +1,33 @@
+{
+  "task": "3423-docx-outline-jump-accuracy",
+  "states": [
+    {
+      "state": "01-jump-churn-target-mounted-and-landed",
+      "screenshot": ".artifacts/3423/01-jump-churn.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T05:07:30.000Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "02-jump-recorrect-after-late-neighbor-mount",
+      "screenshot": ".artifacts/3423/02-jump-recorrect.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T05:07:30.000Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "03-failed-slice-retry-renders",
+      "screenshot": ".artifacts/3423/03-failed-slice-retry.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T05:07:30.000Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "04-failed-slice-error-visible",
+      "screenshot": ".artifacts/3423/04-failed-slice-error.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T05:07:30.000Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
