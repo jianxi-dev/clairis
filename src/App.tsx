@@ -28,6 +28,8 @@ import PaneTreeView from "./components/Content/PaneTreeView";
 import { togglePdfToolbarPin } from "./components/Content/pdfToolbarPin";
 import { getExcalidrawSave } from "./components/Content/excalidrawSaveBridge";
 import ExcalidrawUnsavedCloseDialog from "./components/Content/ExcalidrawUnsavedCloseDialog";
+import { getDrawioSave } from "./components/Content/drawioSaveBridge";
+import DrawioUnsavedCloseDialog from "./components/Content/DrawioUnsavedCloseDialog";
 import ReadingRail from "./components/Rail/ReadingRail";
 import { FloatingPreviewList } from "./components/Preview/FloatingPreview";
 import PortalView from "./components/PortalView";
@@ -462,6 +464,12 @@ function App() {
     // 只读预览态无注册函数，直接跳过。
     if (activeTab.fileKind === "excalidraw") {
       const save = getExcalidrawSave(activeTab.id);
+      if (save) await save();
+      return;
+    }
+    // drawio 编辑态：⌘S 转调编辑画布的保存桥（模块级注册表，按 tabId）。
+    if (activeTab.fileKind === "drawio") {
+      const save = getDrawioSave(activeTab.id);
       if (save) await save();
       return;
     }
@@ -1788,6 +1796,7 @@ function App() {
       )}
       <CaptureOverlay />
       <ExcalidrawUnsavedCloseDialog />
+      <DrawioUnsavedCloseDialog />
       <LampPet
         state={deriveLampState({
           aiOpen,

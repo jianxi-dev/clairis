@@ -1016,9 +1016,13 @@ export const useStore = create<AppStore>((set, get) => ({
   closeTab: (id: string) => {
     const state = get();
     const tab = state.tabs[id];
-    // excalidraw 编辑态未保存拦截（1.3）：脏页签直接关闭被挡下，改渲染确认浮层。
-    // 只挡 excalidraw（只读类其余页签不受影响）；forceCloseTab 绕过。
-    if (tab?.fileKind === "excalidraw" && tab.dirty) {
+    // 编辑态未保存拦截（excalidraw 1.3 / drawio 1.3）：脏页签直接关闭被挡下，
+    // 改渲染确认浮层。只挡编辑类（只读类其余页签不受影响）；forceCloseTab 绕过。
+    if (
+      tab &&
+      (tab.fileKind === "excalidraw" || tab.fileKind === "drawio") &&
+      tab.dirty
+    ) {
       if (state.blockedCloseTabId !== id) {
         set({ blockedCloseTabId: id });
       }
@@ -1269,7 +1273,8 @@ export const useStore = create<AppStore>((set, get) => ({
     const next = { ...drafts };
     if (draft) next[tabId] = draft;
     else delete next[tabId];
-    if (Object.keys(next).length === Object.keys(drafts).length && !draft) return;
+    if (Object.keys(next).length === Object.keys(drafts).length && !draft)
+      return;
     set({ excalidrawDrafts: next });
   },
 

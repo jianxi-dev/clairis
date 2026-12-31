@@ -878,6 +878,8 @@ export default function DrawioViewer({
       document.documentElement.classList.contains("dark"),
   );
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  // 只读预览重载令牌：退出编辑 / 保存后 +1，触发只读读取 effect 重跑。
+  const [reloadToken, setReloadToken] = useState(0);
 
   // 编辑态（drawio-editing 1.1）：默认只读；点「编辑」动态加载官方编辑器。
   const [editing, setEditing] = useState(false);
@@ -916,7 +918,14 @@ export default function DrawioViewer({
     setEditModule(null);
     setEditSource(null);
     setEditError(null);
+    // 退出编辑 → 只读预览刷新（保存成功时磁盘已是新内容）。
+    setReloadToken((n) => n + 1);
   }, []);
+
+  // 保存成功留在编辑态（1.3 / A-3.1）：不动 reloadToken —— 只读读取 effect 的
+  // setLoading(true) 会先于 editing 分支卸载编辑器（画布回退 + baseSha256 陈旧）。
+  // 磁盘已由 Rust 写新；退出编辑时 stopEditing 的 reloadToken 会刷新只读预览。
+  const handleSaved = useCallback(() => {}, []);
 
   // 主题切换（html.dark）时重渲染：官方 viewer 只在渲染时读取 dark-mode，
   // 同时宿主对 mxCell 配色做深色映射，主题变化必须重发渲染消息。
@@ -1020,7 +1029,7 @@ export default function DrawioViewer({
     return () => {
       cancelled = true;
     };
-  }, [filePath]);
+  }, [filePath, reloadToken]);
 
   // ── iframe 消息监听（仅接受来自当前 iframe 的消息） ──
   useEffect(() => {
@@ -1160,10 +1169,13 @@ export default function DrawioViewer({
           </div>
         ) : EditorHost && editSource ? (
           <EditorHost
+            tabId={sessionKey ?? ""}
             filePath={filePath}
             initialXml={editSource.xml}
+            baseSha256={editSource.baseSha256}
             dark={dark}
             onExit={stopEditing}
+            onSaved={handleSaved}
           />
         ) : (
           <div

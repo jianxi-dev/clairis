@@ -15,16 +15,24 @@ import path from "node:path";
  * - 上游 save/saveAs/new/open/export/print 菜单改为 flush 回宿主（不弹官方窗口）；
  * - 断网（CSP connect-src none）下编辑零远程请求。
  *
- * 范围红线：本票不做保存 / 写盘（1.3）、不做大小上限（1.4）。
+ * 1.3 手动保存：
+ * - ⌘S / 「保存」把 barrier buffer 原子写回原文件（磁盘字节变化 + 只读预览刷新）；
+ * - 外部改文件后保存 → 冲突拒收（磁盘字节不变 + 编辑仍脏 + 可读提示）；
+ * - 有未保存改动关闭 / 离开页签被拦截，无改动不拦截；
+ * - 多页页数与自定义 mxfile 属性逐字段保留（保真）。
+ *
+ * 范围红线：本票不做大小上限（1.4）、不做 vsdx 路由（2.1）、不做新建（3.x）。
  */
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = path.resolve(process.cwd(), ".artifacts/3428");
 const ART_12 = path.resolve(process.cwd(), ".artifacts/3430");
+const ART_13 = path.resolve(process.cwd(), ".artifacts/3431");
 
 mkdirSync(ART_12, { recursive: true });
 
 mkdirSync(ART, { recursive: true });
+mkdirSync(ART_13, { recursive: true });
 
 /** 画布容器定位器（官方 EditorUi 自建 UI 的画布节点）。 */
 const CANVAS = ".geDiagramContainer, .geGraphContainer, .geBackground";
@@ -625,4 +633,478 @@ test("drawio 编辑态：上游菜单 flush 回宿主（不弹官方窗口，R-2
       { timeout: 5000, message: "菜单触发后应 flush 回宿主" },
     )
     .toBeGreaterThan(0);
+});
+
+// ── 1.3 手动保存：⌘S / 按钮 + 原子写 + 冲突拒收 + 脏守卫 + 保真 ──────────────
+
+/** 读 mock 磁盘上的 drawio 字节（UTF-8 文本）。 */
+async function drawioDiskText(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const w = window as unknown as { __biaoyue_drawio_disk__?: string };
+    return w.__biaoyue_drawio_disk__ ?? "";
+  });
+}
+
+/** 读 mock 磁盘 sha256（64 位十六进制）。 */
+async function drawioDiskSha(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const w = window as unknown as { __biaoyue_drawio_disk_sha__?: string };
+    return w.__biaoyue_drawio_disk_sha__ ?? "";
+  });
+}
+
+/** 读保存调用记录（每次保存的 path / content / baseSha256）。 */
+async function drawioSaveCalls(
+  page: Page,
+): Promise<{ path: string; content: string; baseSha256: string }[]> {
+  return page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_drawio_save_calls__?: {
+        path: string;
+        content: string;
+        baseSha256: string;
+      }[];
+    };
+    return w.__biaoyue_drawio_save_calls__ ?? [];
+  });
+}
+
+/** 拖一个侧栏形状到画布并双击输入文字（真实指针交互，触发防抖回传）。 */
+async function addLabeledShape(
+  page: Page,
+  frame: ReturnType<Page["frameLocator"]>,
+  text: string,
+): Promise<void> {
+  const sidebar = frame.locator(".geSidebarContainer").first();
+  await expect(sidebar).toBeVisible({ timeout: 10000 });
+  const shape = frame
+    .locator(".geSidebarContainer .geItem, .geSidebarContainer .geShape")
+    .first();
+  const shapeBox = await shape.boundingBox();
+  expect(shapeBox, "侧栏形状应有几何盒").not.toBeNull();
+  const canvasBox = await frame
+    .locator(".geDiagramContainer")
+    .first()
+    .boundingBox();
+  expect(canvasBox, "画布应有几何盒").not.toBeNull();
+
+  await page.mouse.move(
+    shapeBox!.x + shapeBox!.width / 2,
+    shapeBox!.y + shapeBox!.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    canvasBox!.x + canvasBox!.width / 2,
+    canvasBox!.y + canvasBox!.height / 2,
+    { steps: 12 },
+  );
+  await page.mouse.up();
+
+  await page.mouse.dblclick(
+    canvasBox!.x + canvasBox!.width / 2,
+    canvasBox!.y + canvasBox!.height / 2,
+  );
+  const editor = frame.locator(".mxCellEditor textarea, .mxCellEditor");
+  await expect(editor).toBeVisible({ timeout: 5000 });
+  await editor.first().focus();
+  await page.keyboard.type(text);
+  await page.mouse.click(
+    canvasBox!.x + canvasBox!.width * 0.9,
+    canvasBox!.y + canvasBox!.height * 0.9,
+  );
+}
+
+/** 等宿主收到 changed（200ms 防抖回传），返回最近一条 mxfile XML。 */
+async function waitForChangedXml(page: Page): Promise<string> {
+  await expect
+    .poll(
+      async () =>
+        page
+          .evaluate(
+            () =>
+              (window as unknown as { __drawio_changed__?: string[] })
+                .__drawio_changed__ ?? [],
+          )
+          .then((m) => m.length),
+      { timeout: 5000, message: "宿主应收到 drawio:editor:changed" },
+    )
+    .toBeGreaterThan(0);
+  const changed = await page.evaluate(
+    () =>
+      (window as unknown as { __drawio_changed__?: string[] })
+        .__drawio_changed__ ?? [],
+  );
+  return changed[changed.length - 1];
+}
+
+test("drawio 编辑态：⌘S 保存写回原文件 + 只读预览刷新（R-3 / A-3.1）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await waitForEditorUi(frame);
+
+  // 宿主监听 changed（200ms 防抖回传）。
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__drawio_changed__ = [];
+    window.addEventListener("message", (ev) => {
+      const d = ev.data as { type?: string; xml?: string } | undefined;
+      if (
+        d &&
+        d.type === "drawio:editor:changed" &&
+        typeof d.xml === "string"
+      ) {
+        (w.__drawio_changed__ as string[]).push(d.xml);
+      }
+    });
+  });
+
+  const before = await drawioDiskText(page);
+  const shaBefore = await drawioDiskSha(page);
+
+  // 真实图模型变更：插入一个顶点 → 触发防抖回传 + dirty。
+  await addLabeledShape(page, frame, "保存验收顶点");
+  const xml = await waitForChangedXml(page);
+  expect(xml, "回传应为 mxfile").toContain("<mxfile");
+  expect(xml, "回传应含新顶点").toContain("保存验收顶点");
+  await expect(page.getByTestId("drawio-editor-status")).toContainText(
+    "有改动",
+  );
+
+  // ⌘S：走 App 的保存派发 → drawio 保存桥 → 写回原文件。
+  await page.keyboard.press("Meta+s");
+
+  // 磁盘字节变化（新顶点进入磁盘）。
+  await expect
+    .poll(async () => drawioDiskText(page), {
+      timeout: 5000,
+      message: "⌘S 后磁盘字节应变化",
+    })
+    .not.toBe(before);
+  const after = await drawioDiskText(page);
+  expect(after, "磁盘内容应含新顶点").toContain("保存验收顶点");
+  expect(await drawioDiskSha(page)).not.toBe(shaBefore);
+
+  // 保存调用带正确的 baseSha256（= 打开时的磁盘 sha）。
+  const calls = await drawioSaveCalls(page);
+  expect(calls.length, "应恰好一次保存调用").toBe(1);
+  expect(calls[0].path).toBe("/Users/test/sample-fidelity.drawio");
+  expect(calls[0].baseSha256).toBe(shaBefore);
+  expect(calls[0].content, "保存内容应为 mxfile").toContain("<mxfile");
+  expect(calls[0].content, "保存内容应含新顶点").toContain("保存验收顶点");
+
+  // 保存成功：dirty 清、状态文案回到无改动。
+  await expect(page.getByTestId("drawio-editor-status")).toContainText(
+    "编辑中",
+  );
+  await expect(page.getByTestId("drawio-editor-status")).not.toContainText(
+    "有改动",
+  );
+
+  // 保存后编辑态保留、画布不回退（不得因刷新只读底而卸载编辑器）。
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(1);
+  const cellValuesAfterSave = () =>
+    frame.locator("body").evaluate(() => {
+      const ui = (
+        window as unknown as {
+          __drawioEditorUi?: {
+            editor?: {
+              graph?: {
+                model?: { getCells?: () => { value?: unknown }[] };
+              };
+            };
+          };
+        }
+      ).__drawioEditorUi;
+      return (ui?.editor?.graph?.model?.getCells?.() ?? []).map((c) =>
+        String(c.value ?? ""),
+      );
+    });
+  await expect
+    .poll(cellValuesAfterSave, {
+      timeout: 8000,
+      message: "保存后画布应保留新顶点（不回退）",
+    })
+    .toContain("保存验收顶点");
+
+  // 保存后继续编辑再保存：第二次保存不得因 base_sha256 陈旧而冲突。
+  await addLabeledShape(page, frame, "二次保存顶点");
+  await waitForChangedXml(page);
+  await page.keyboard.press("Meta+s");
+  await expect
+    .poll(async () => (await drawioSaveCalls(page)).length, {
+      timeout: 8000,
+      message: "第二次保存应发生",
+    })
+    .toBe(2);
+  expect(await drawioDiskText(page)).toContain("二次保存顶点");
+  await expect(page.getByTestId("drawio-editor-alert")).toHaveCount(0);
+
+  // 只读预览刷新：退出编辑 → 只读画布渲染出新顶点文本。
+  await page.getByTestId("drawio-editor-exit").click();
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  await expect(page.getByTestId("drawio-frame")).toHaveCount(1);
+  const readonlyFrame = page.frameLocator('[data-testid="drawio-frame"]');
+  await expect
+    .poll(
+      async () =>
+        readonlyFrame
+          .locator("svg")
+          .first()
+          .textContent()
+          .catch(() => ""),
+      { timeout: 10000, message: "只读预览应刷新出新顶点" },
+    )
+    .toContain("保存验收顶点");
+
+  await page.screenshot({ path: `${ART_13}/06-drawio-saved-clean.png` });
+});
+
+test("drawio 编辑态：外部改文件后保存冲突拒收（磁盘不变 + 编辑仍脏，R-3 / A-3.2）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await waitForEditorUi(frame);
+
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__drawio_changed__ = [];
+    window.addEventListener("message", (ev) => {
+      const d = ev.data as { type?: string; xml?: string } | undefined;
+      if (
+        d &&
+        d.type === "drawio:editor:changed" &&
+        typeof d.xml === "string"
+      ) {
+        (w.__drawio_changed__ as string[]).push(d.xml);
+      }
+    });
+  });
+
+  // 编辑：插入顶点 → 脏。
+  await addLabeledShape(page, frame, "冲突验收顶点");
+  await waitForChangedXml(page);
+  await expect(page.getByTestId("drawio-editor-status")).toContainText(
+    "有改动",
+  );
+
+  // 外部改文件：磁盘字节被改写（模拟另一进程 / 外部编辑器保存）。
+  const externalXml = `<mxfile host="external" type="device"><diagram id="page1" name="Page-1">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="0"/&gt;&lt;mxCell id="1" parent="0"/&gt;&lt;mxCell id="ext" value="外部改动" vertex="1"&gt;&lt;mxGeometry x="0" y="0" width="10" height="10"/&gt;&lt;/mxCell&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>`;
+  await page.evaluate((text) => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__biaoyue_drawio_disk__ = text;
+    w.__biaoyue_drawio_disk_sha__ = "";
+  }, externalXml);
+  // 重算外部版本 sha（与 mock 保存校验同口径）。
+  const externalSha = await page.evaluate((text) => {
+    const w = window as unknown as {
+      __biaoyue_drawio_disk__?: string;
+      __biaoyue_drawio_disk_sha__?: string;
+    };
+    // mock 的 sha256Hex 在闭包内，这里用磁盘文本重算：直接调用保存会由 mock
+    // 校验；为断言「磁盘字节严格等于外部版本」，先记录外部文本本身。
+    void w;
+    return text;
+  }, externalXml);
+
+  const callsBefore = (await drawioSaveCalls(page)).length;
+
+  // ⌘S：base_sha256 仍是打开时的旧值 → mock 校验失败 → 冲突拒收。
+  await page.keyboard.press("Meta+s");
+
+  // 可读冲突提示出现。
+  await expect(page.getByTestId("drawio-editor-alert")).toBeVisible({
+    timeout: 5000,
+  });
+  await expect(page.getByTestId("drawio-editor-alert")).toContainText("外部");
+
+  // 磁盘字节严格等于外部版本（未覆盖）。
+  expect(await drawioDiskText(page)).toBe(externalSha);
+  // 冲突在写盘前拒收：调用被记录但磁盘未变（调用数 +1，内容仍是外部版本）。
+  expect((await drawioSaveCalls(page)).length).toBe(callsBefore + 1);
+
+  // 编辑仍脏：状态文案仍「有改动」。
+  await expect(page.getByTestId("drawio-editor-status")).toContainText(
+    "有改动",
+  );
+
+  // 冲突提示形态留证（真画布 + 可读中文提示）。
+  await page.screenshot({ path: `${ART_13}/07-drawio-conflict-error.png` });
+
+  // 取消后无残留：提示可关闭（点提示的关闭按钮或再次保存成功后清）。
+  const dismiss = page.getByTestId("drawio-editor-alert-dismiss");
+  if (await dismiss.count()) {
+    await dismiss.click();
+    await expect(page.getByTestId("drawio-editor-alert")).toHaveCount(0);
+  }
+});
+
+test("drawio 编辑态：脏关闭守卫（有改动拦截 / 无改动不拦截，R-3 / A-3.3）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await waitForEditorUi(frame);
+
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__drawio_changed__ = [];
+    window.addEventListener("message", (ev) => {
+      const d = ev.data as { type?: string; xml?: string } | undefined;
+      if (
+        d &&
+        d.type === "drawio:editor:changed" &&
+        typeof d.xml === "string"
+      ) {
+        (w.__drawio_changed__ as string[]).push(d.xml);
+      }
+    });
+  });
+
+  // 无改动关闭：不拦截（空态不出现拦截浮层）。
+  const tab = page.locator("[data-tab-id]", {
+    hasText: "sample-fidelity.drawio",
+  });
+  const closeBtn = tab.first().locator('button[title="关闭 (Cmd+W)"]');
+  await tab.first().hover();
+  await closeBtn.click();
+  await expect(page.getByTestId("drawio-unsaved-close")).toHaveCount(0);
+  await expect(
+    page.locator("[data-tab-id]", { hasText: "sample-fidelity.drawio" }),
+  ).toHaveCount(0);
+
+  // 重新打开 → 编辑 → 造改动。
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await addLabeledShape(page, frame, "脏守卫顶点");
+  await waitForChangedXml(page);
+  await expect(page.getByTestId("drawio-editor-status")).toContainText(
+    "有改动",
+  );
+
+  // 有改动关闭：被拦截（页签不关闭）。
+  const tab2 = page.locator("[data-tab-id]", {
+    hasText: "sample-fidelity.drawio",
+  });
+  const closeBtn2 = tab2.first().locator('button[title="关闭 (Cmd+W)"]');
+  await tab2.first().hover();
+  await closeBtn2.click();
+  const dialog = page.getByTestId("drawio-unsaved-close");
+  await expect(dialog).toBeVisible({ timeout: 3000 });
+  await expect(
+    page.locator("[data-tab-id]", { hasText: "sample-fidelity.drawio" }),
+  ).toHaveCount(1);
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(1);
+  // 拦截浮层形态留证（真画布 + 模态浮层）。
+  await page.screenshot({ path: `${ART_13}/08-drawio-dirty-close-guard.png` });
+
+  // 取消：浮层消失，编辑态与改动保留。
+  await page.getByTestId("drawio-unsaved-close-cancel").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("drawio-editor-status")).toContainText(
+    "有改动",
+  );
+
+  // 保存后关闭：不再拦截。
+  await page.keyboard.press("Meta+s");
+  await expect
+    .poll(
+      async () =>
+        page
+          .getByTestId("drawio-editor-status")
+          .textContent()
+          .catch(() => ""),
+      { timeout: 8000, message: "保存后状态应回到已保存" },
+    )
+    .toContain("已保存");
+  await tab2.first().hover();
+  await closeBtn2.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.locator("[data-tab-id]", { hasText: "sample-fidelity.drawio" }),
+  ).toHaveCount(0);
+});
+
+test("drawio 编辑态：保存保真（多页页数 + 自定义 mxfile 属性逐字段保留，R-3 / A-3.4）", async ({
+  page,
+}) => {
+  // 自定义 mxfile 属性夹具：host / type / 自定义 attr（agent / custom-key）。
+  const customXml = `<mxfile host="app.diagrams.net" type="device" agent="biaoyue-test" custom-key="custom-value"><diagram id="page1" name="Page-1">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="0"/&gt;&lt;mxCell id="1" parent="0"/&gt;&lt;mxCell id="2" value="Start" vertex="1"&gt;&lt;mxGeometry x="100" y="100" width="120" height="60"/&gt;&lt;/mxCell&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram><diagram id="page2" name="Second">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="0"/&gt;&lt;mxCell id="1" parent="0"/&gt;&lt;mxCell id="3" value="Other" vertex="1"&gt;&lt;mxGeometry x="10" y="10" width="80" height="40"/&gt;&lt;/mxCell&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>`;
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(customXml)};`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openDrawio(page, "/Users/test/custom-attrs.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await waitForEditorUi(frame);
+
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__drawio_changed__ = [];
+    window.addEventListener("message", (ev) => {
+      const d = ev.data as { type?: string; xml?: string } | undefined;
+      if (
+        d &&
+        d.type === "drawio:editor:changed" &&
+        typeof d.xml === "string"
+      ) {
+        (w.__drawio_changed__ as string[]).push(d.xml);
+      }
+    });
+  });
+
+  // 编辑：插入顶点 → 触发保存。
+  await addLabeledShape(page, frame, "保真顶点");
+  await waitForChangedXml(page);
+
+  await page.keyboard.press("Meta+s");
+  await expect
+    .poll(async () => (await drawioSaveCalls(page)).length, {
+      timeout: 5000,
+      message: "应产生一次保存调用",
+    })
+    .toBe(1);
+
+  const saved = (await drawioSaveCalls(page))[0].content;
+  // 解析保存产物，逐字段断言。
+  const parsed = await page.evaluate((xml) => {
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+    const root = doc.documentElement;
+    const diagrams = Array.from(root.getElementsByTagName("diagram"));
+    return {
+      host: root.getAttribute("host"),
+      type: root.getAttribute("type"),
+      agent: root.getAttribute("agent"),
+      customKey: root.getAttribute("custom-key"),
+      pageCount: diagrams.length,
+      pageNames: diagrams.map((d) => d.getAttribute("name")),
+      hasNewVertex: xml.includes("保真顶点"),
+    };
+  }, saved);
+
+  expect(parsed.host, "host 属性应保留").toBe("app.diagrams.net");
+  expect(parsed.type, "type 属性应保留").toBe("device");
+  expect(parsed.agent, "自定义 agent 属性应保留").toBe("biaoyue-test");
+  expect(parsed.customKey, "自定义 custom-key 属性应保留").toBe("custom-value");
+  expect(parsed.pageCount, "多页页数应严格等于原页数 2").toBe(2);
+  expect(parsed.pageNames).toEqual(["Page-1", "Second"]);
+  expect(parsed.hasNewVertex, "保存产物应含编辑新增顶点").toBe(true);
+
+  await page.screenshot({ path: `${ART_13}/09-drawio-fidelity-saved.png` });
 });
