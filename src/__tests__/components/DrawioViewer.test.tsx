@@ -70,6 +70,109 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("DrawioViewer 编辑入口（drawio-editing 1.1）", () => {
+  it("只读视图出现唯一「编辑」入口，默认不加载编辑引擎", async () => {
+    mockRead();
+    const { container } = render(<DrawioViewer filePath="/tmp/a.drawio" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="drawio-frame"]'),
+      ).not.toBeNull();
+    });
+    const entries = container.querySelectorAll(
+      '[data-testid="drawio-edit-entry"]',
+    );
+    expect(entries).toHaveLength(1);
+    expect(entries[0].textContent).toContain("编辑");
+    // 默认只读：无编辑宿主。
+    expect(
+      container.querySelector('[data-testid="drawio-editor-host"]'),
+    ).toBeNull();
+  });
+
+  it("点「编辑」→ 读原始源码 → 挂载编辑宿主（sandbox iframe）", async () => {
+    mockRead();
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_drawio_pages") return Promise.resolve(PAGES);
+      if (cmd === "read_file_base64") return Promise.resolve(btoa(RAW_XML));
+      if (cmd === "read_drawio_source")
+        return Promise.resolve({
+          content: RAW_XML,
+          baseSha256: "ab".repeat(32),
+          format: "drawio",
+          editable: true,
+        });
+      return Promise.resolve(null);
+    });
+    const { container } = render(<DrawioViewer filePath="/tmp/a.drawio" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="drawio-edit-entry"]'),
+      ).not.toBeNull();
+    });
+    (
+      container.querySelector(
+        '[data-testid="drawio-edit-entry"]',
+      ) as HTMLButtonElement
+    ).click();
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="drawio-editor-host"]'),
+      ).not.toBeNull();
+    });
+    const frame = container.querySelector(
+      '[data-testid="drawio-editor-frame"]',
+    ) as HTMLIFrameElement;
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
+  });
+
+  it("退出编辑 → 回只读，编辑宿主残留 = 0", async () => {
+    mockRead();
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_drawio_pages") return Promise.resolve(PAGES);
+      if (cmd === "read_file_base64") return Promise.resolve(btoa(RAW_XML));
+      if (cmd === "read_drawio_source")
+        return Promise.resolve({
+          content: RAW_XML,
+          baseSha256: "ab".repeat(32),
+          format: "drawio",
+          editable: true,
+        });
+      return Promise.resolve(null);
+    });
+    const { container } = render(<DrawioViewer filePath="/tmp/a.drawio" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="drawio-edit-entry"]'),
+      ).not.toBeNull();
+    });
+    (
+      container.querySelector(
+        '[data-testid="drawio-edit-entry"]',
+      ) as HTMLButtonElement
+    ).click();
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="drawio-editor-exit"]'),
+      ).not.toBeNull();
+    });
+    (
+      container.querySelector(
+        '[data-testid="drawio-editor-exit"]',
+      ) as HTMLButtonElement
+    ).click();
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="drawio-editor-host"]'),
+      ).toBeNull();
+    });
+    expect(
+      container.querySelector('[data-testid="drawio-viewer-content"]'),
+    ).not.toBeNull();
+  });
+});
+
 describe("DrawioViewer 官方 viewer 沙箱渲染", () => {
   it("读取多页清单并渲染 sandbox iframe（无 allow-same-origin）", async () => {
     mockRead();

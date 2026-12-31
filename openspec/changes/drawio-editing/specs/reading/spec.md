@@ -39,6 +39,11 @@
 - **WHEN** 用户打开一个损坏 / 缺 `<mxGraphModel>` / `<mxfile>` 的 `.drawio`
 - **THEN** 打开页面 SHALL 出现可读错误态，SHALL NOT 崩溃
 
+#### Scenario: 预览全幅画布
+
+- **WHEN** 用户打开 `.drawio` 只读预览
+- **THEN** 预览容器 SHALL 全幅显示（`max-width` 不受正文阅读栏宽度限制，宽度等于窗格内容宽度），缩放 / 页面切换保留
+
 ### Requirement: drawio 检测与读文本
 
 drawio 检测 SHALL 按「扩展名 `.drawio`（大小写不敏感）+ 内容为 XML（含 `<mxGraphModel>` 或 `<mxfile>` 根）」判定；扩展名与内容冲突时以内容为准。解包 SHALL 直接读文本并受只读单文件大小上限（2MB）约束；超限 SHALL 整体失败并聚合告警。编辑源读取 SHALL 返回**原始 mxfile XML**（非受控图节点）并携带磁盘 `base_sha256` 供保存冲突检测。
@@ -123,7 +128,7 @@ drawio 渲染 SHALL 使用本地打包的官方 `viewer.min.js`（Apache-2.0）�
 
 ### Requirement: drawio 编辑会话与保存
 
-drawio SHALL 支持 opt-in 编辑态：只读视图的「编辑」入口 SHALL 动态加载官方编辑器（独立 chunk，默认读路径不加载），进入页签级编辑态；编辑态 SHALL 只手动保存（⌘S / 按钮），SHALL NOT 自动保存。编辑变更 SHALL 经 200ms 防抖回传宿主 buffer；保存前 SHALL 经 `flush` 同步编辑产物到宿主。保存 SHALL 原子写回原文件（temp + rename），保存前 SHALL 校验 `base_sha256`：磁盘 hash ≠ base 时 SHALL 拒收不覆盖并给出可读冲突提示，编辑仍保持脏状态。保存产物 SHALL 为 editor 序列化的 mxfile XML，多页（含压缩 diagram）SHALL 保持，自定义 `mxfile` 属性 SHALL 保留。编辑态有未保存改动时关闭 / 离开页签 SHALL 被拦截。安全上限 SHALL 为：单文件 16MB、压缩数据 8MB、最多 100 页 / 100,000 个 XML 元素；超限 SHALL 整体失败并聚合告警。无效文件（缺 `<mxGraphModel>` / `<mxfile>` / XML 畸形 / 超上限）SHALL 显示可读错误并保留源文，SHALL NOT 用空图覆盖。编辑态全程 SHALL NOT 发起远程请求。
+drawio SHALL 支持 opt-in 编辑态：只读视图的「编辑」入口 SHALL 动态加载官方编辑器（独立 chunk，默认读路径不加载），进入页签级编辑态；编辑态 SHALL 只手动保存（⌘S / 按钮），SHALL NOT 自动保存。编辑变更 SHALL 经 200ms 防抖回传宿主 buffer；保存前 SHALL 经 `flush` 同步编辑产物到宿主。保存 SHALL 原子写回原文件（temp + rename），保存前 SHALL 校验 `base_sha256`：磁盘 hash ≠ base 时 SHALL 拒收不覆盖并给出可读冲突提示，编辑仍保持脏状态。保存产物 SHALL 为 editor 序列化的 mxfile XML，多页（含压缩 diagram）SHALL 保持，自定义 `mxfile` 属性 SHALL 保留。编辑态有未保存改动时关闭 / 离开页签 SHALL 被拦截。安全上限 SHALL 为：单文件 16MB、压缩数据 8MB、最多 100 页 / 100,000 个 XML 元素（详见下方场景）。
 
 #### Scenario: 进入编辑态
 

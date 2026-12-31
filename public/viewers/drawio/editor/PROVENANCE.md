@@ -1,0 +1,86 @@
+# drawio editor 资产来源与审计
+
+## 来源
+
+- 上游：draw.io 官方发布包（`draw.war`，tag `v32.8.8`）
+- 获取通道：官方 release-assets CDN 在本机停滞（curl 120s 零字节复现），经
+  `gh-proxy.com` 镜像断点续传获取
+- war 原件：`draw-war-b.war`，54,793,900 B
+- war sha256：`cc6328e611ed6c5ccb9d8573ddbe07c5c3f0b4f6a37dde02eb01ff81e121ef98`
+- 版本核实：`js/app.min.js` 内含 `"32.8.8"` 字符串（与只读
+  `public/viewers/drawio/viewer.min.js` 严格同版本，亦为 `32.8.8`）
+
+## 解包内容清单（本目录实际落位的子集）
+
+完整解包 3356 文件 / 147M；本目录只保留编辑态渲染所需子集（约 26M / 90 文件）：
+
+| 路径 | 作用 | 是否必需 |
+|---|---|---|
+| `js/app.min.js` | 官方 editor 主 bundle（mxClient + EditorUi + Graph + Menus 等） | 是 |
+| `js/extensions.min.js` | 扩展（含 VSDX 导入模块 `com.mxgraph.io.mxVsdxCodec`） | 是（vsdx spike） |
+| `js/shapes-14-6-5.min.js` | 官方 shape 库（App.loadScripts 动态加载） | 是 |
+| `js/stencils.min.js` | 官方 stencil 库（App.loadScripts 动态加载） | 是 |
+| `js/diagramly/vsdx/importer.js` | VSDX 导入器（spike 用） | 是（spike） |
+| `js/diagramly/vsdx/bmpDecoder.js` | VSDX 内嵌图解码 | 是（spike） |
+| `js/vsdxImporter.js` + `vsdxImporter.html` | 官方独立导入探针页（spike 用） | 是（spike） |
+| `js/jszip/jszip.min.js` | VSDX（OOXML zip）解码依赖 | 是（spike） |
+| `js/deflate/pako.min.js` | 压缩 diagram 解压依赖 | 是 |
+| `js/PreConfig.js` / `js/PostConfig.js` | 官方启动前后配置（被 app.min.js 引用） | 是 |
+| `js/bootstrap.js` / `js/main.js` | 官方页面 bootstrap（本目录自建 index.html 不用，保留供 vsdxImporter.html 参考） | 否（保留） |
+| `mxgraph/css/common.css` | mxClient 启动 link 的样式表 | 是 |
+| `mxgraph/images/*` | 官方错误 / 窗口图标 | 是 |
+| `styles/grapheditor.css` | 编辑器 UI 样式（385KB） | 是 |
+| `styles/default.xml` / `dark-default.xml` / `default-old.xml` | 官方主题 / 样式表 | 是 |
+| `styles/fonts/ArchitectsDaughter-Regular.ttf` | 手写体标签字体 | 是 |
+| `resources/dia.txt` | 默认语言资源包（App.main 启动加载） | 是 |
+| `shapes/*` | 官方 shape 库（mxgraph.* stencil） | 是 |
+| `favicon.ico` | 图标 | 否 |
+
+已剔除（非编辑态需要）：`service-worker.js` / `workbox-*` / `connect/` /
+`plugins/` / `onedrive3.html` / `teams.html` / `export3.html` / `js/integrate.min.js`
+（22MB，viewer 集成）/ `js/viewer*.min.js` / `js/orgchart.min.js` /
+`js/vsd/`（老式二进制）/ `js/gliffy/` / `js/plantuml/` / `js/mermaid/` /
+`js/elk/` / `js/libavoid-js/` / `js/simplepeer/` / `js/rough/` /
+`js/freehand/` / `js/sanitizer/` / `js/cryptojs/` / `js/jquery/` /
+`js/spin/` / `js/math-print.js` / `js/export-init.js` / `js/diagramly/sidebar/`
+（4.7MB，editor 用 shapes/）/ `js/diagramly/{Init,EditorUi,Editor,Menus,App,Pages,GraphViewer,Dialogs}.js`
+（app.min.js 已内联）/ `js/diagramly/{emf,gif,graphml,miro,tidy,util,vsdx}` 中除
+vsdx 外的目录 / `mxgraph/src/`（app.min.js 已内联 mxClient）/
+`mxgraph/mxClient.js` / `img/`（仅 LICENSE）/ `stencils/`（editor 用 shapes/）/
+`images/`（viewer chrome）/ `templates/` / `math4/`。
+
+## 外链说明（重要）
+
+`js/app.min.js` 与 `js/extensions.min.js` 内含大量 `https?://` 字面量
+（`app.diagrams.net` / `drive.google.com` / `api.github.com` / `fonts.googleapis.com`
+等）。这些是**云服务入口的默认 URL 常量**，不是资源加载外链：
+
+- 编辑器在 sandbox iframe（opaque origin，非 `*.draw.io` / `*.diagrams.net`）中运行：
+  - `window.DRAWIO_LOG_URL` 回退为 `""`（非 draw.io 域名）；
+  - `EditorUi.enableLogging` 为 `false`（同上），故 `logEvent` / `pingVersion`
+    不会发起远程请求；
+  - `mxUtils.get` / `mxscript` 的相对路径请求（如 `js/shapes-14-6-5.min.js`、
+    `resources/dia.txt`、`styles/default.xml`）全部指向 iframe 自身 origin。
+- 安全边界由 per-response CSP 兜底：`default-src 'none'`、`connect-src 'none'`
+  （零网络请求）、`img-src`/`font-src`/`style-src` 仅 `self`/`data:`/`blob:`。
+- 因此编辑态全程零远程请求（e2e 断言）。
+
+## License 审计
+
+- draw.io / mxGraph 主体：**Apache-2.0**（上游 `jgraph/drawio` 仓库 license；
+  `mxgraph/src/*.js` 头部标注 `Copyright (c) 2006-2017, JGraph Holdings Ltd` /
+  `Copyright (c) 2006-2017, draw.io AG`）。
+- `shapes/LICENSE` / `stencils/LICENSE` / `img/LICENSE`：Atassian 市场限制条款
+  （图标 / stencil 库不得用于 Atlassian 产品或经 Atlassian 市场分发；最终用户
+  图表输出不受限）。
+- `templates/LICENSE`：CC BY 4.0（本目录已剔除 templates/）。
+- `js/libavoid-js/LICENSE`：Apache-2.0（本目录已剔除）。
+- 内联第三方：`regenerator-runtime`（MIT）、`DOMPurify 3.5.1`（Apache-2.0 /
+  MPL-2.0）、`pako 2.2.0`（MIT）、`spin.js`（MIT）、`jszip`（MIT/GPL-3.0）。
+
+## 复用方式
+
+- 只读：`public/viewers/drawio/viewer.min.js`（既有，未改）。
+- 编辑：`DrawioEditor.tsx` 动态 `import()` 本目录 `js/app.min.js` 等，在
+  sandbox iframe 内 `new EditorUi(new Editor())` 渲染可编辑画布。
+- 本目录资产不参与 Vite bundle（`public/` 静态直通），仅在编辑态按需加载。

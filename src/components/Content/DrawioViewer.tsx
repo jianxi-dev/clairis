@@ -879,6 +879,45 @@ export default function DrawioViewer({
   );
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
+  // 编辑态（drawio-editing 1.1）：默认只读；点「编辑」动态加载官方编辑器。
+  const [editing, setEditing] = useState(false);
+  const [editModule, setEditModule] = useState<
+    typeof import("./DrawioEditor") | null
+  >(null);
+  const [editSource, setEditSource] = useState<{
+    xml: string;
+    baseSha256: string;
+  } | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const startingRef = useRef(false);
+
+  const startEditing = useCallback(async () => {
+    if (startingRef.current || !filePath) return;
+    startingRef.current = true;
+    setEditError(null);
+    try {
+      const source = await (
+        await import("./drawioSource")
+      ).readDrawioSource(filePath);
+      const mod = await import("./DrawioEditor");
+      setEditSource({ xml: source.content, baseSha256: source.baseSha256 });
+      setEditModule(() => mod);
+      setEditing(true);
+    } catch (e: unknown) {
+      log.warn("DrawioViewer", "进入 drawio 编辑失败", e);
+      setEditError("无法读取 Draw.io 源码，请重试");
+    } finally {
+      startingRef.current = false;
+    }
+  }, [filePath]);
+
+  const stopEditing = useCallback(() => {
+    setEditing(false);
+    setEditModule(null);
+    setEditSource(null);
+    setEditError(null);
+  }, []);
+
   // 主题切换（html.dark）时重渲染：官方 viewer 只在渲染时读取 dark-mode，
   // 同时宿主对 mxCell 配色做深色映射，主题变化必须重发渲染消息。
   useEffect(() => {
@@ -1103,12 +1142,71 @@ export default function DrawioViewer({
     );
   }
 
+  if (editing) {
+    const EditorHost = editModule?.default ?? null;
+    return (
+      <div className="preview-shell" data-testid="drawio-viewer">
+        {editError ? (
+          <div
+            className="viewer-scope drawio-readonly"
+            style={{
+              padding: "24px",
+              textAlign: "center",
+              color: "var(--app-danger)",
+            }}
+            role="alert"
+          >
+            {editError}
+          </div>
+        ) : EditorHost && editSource ? (
+          <EditorHost
+            filePath={filePath}
+            initialXml={editSource.xml}
+            dark={dark}
+            onExit={stopEditing}
+          />
+        ) : (
+          <div
+            className="viewer-scope drawio-readonly"
+            style={{
+              padding: "24px",
+              textAlign: "center",
+              color: "var(--viewer-ink-3)",
+            }}
+          >
+            正在加载编辑引擎…
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="preview-shell" data-testid="drawio-viewer">
       <div
         className="viewer-scope drawio-readonly"
         data-testid="drawio-viewer-content"
       >
+        {/* 编辑入口（drawio-editing 1.1）：默认只读，点「编辑」进编辑态 */}
+        <div className="drawio-readonly-leading">
+          <button
+            type="button"
+            className="drawio-tool"
+            data-testid="drawio-edit-entry"
+            onClick={startEditing}
+          >
+            编辑
+          </button>
+          {editError ? (
+            <span
+              data-testid="drawio-edit-error"
+              role="alert"
+              style={{ color: "var(--app-danger)", fontSize: "var(--fs-12)" }}
+            >
+              {editError}
+            </span>
+          ) : null}
+        </div>
         {/* 页签 */}
         {pages.length > 0 && (
           <div
