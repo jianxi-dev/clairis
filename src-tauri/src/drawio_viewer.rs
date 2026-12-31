@@ -1150,6 +1150,23 @@ mod tests {
         assert!(err.to_string().contains("超过上限"), "got {err}");
     }
 
+    #[test]
+    fn readonly_pages_still_enforces_2mb_limit() {
+        // 只读路径（read_drawio_pages）口径不变：2MB 上限仍生效（A-4.4）。
+        let dir = temp_dir("readonly-2mb");
+        let path = dir.path().join("big.drawio");
+        let pad = "x".repeat(MAX_DIAGRAM_TEXT_BYTES as usize);
+        let content =
+            format!(r#"<mxGraphModel><root><mxCell id="a" value="{pad}"/></root></mxGraphModel>"#);
+        std::fs::write(&path, content).unwrap();
+        let err = parse_drawio_pages_document(&path).expect_err("只读 2MB 上限应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(
+            err.to_string().contains("超过上限"),
+            "只读超限应为上限错误，got {err}"
+        );
+    }
+
     // ── 解析 ─────────────────────────────────────────
 
     #[test]
