@@ -537,16 +537,19 @@ describe("DocxViewer 视口虚拟化导航（#3375）", () => {
     });
     await waitForSlice(container, 1);
     const observer = MockIntersectionObserver.instances[0];
-    // 初始窗口 [0,1]：片 2 在窗口外。
-    const placeholder2 = container.querySelector<HTMLElement>(
-      '.docx-slice-placeholder[data-slice="2"]',
+    // 初始窗口 [0,1]：片 2 在窗口外。#3425 后片 2、3 会被空闲预取挂载（上限
+    // 2 片 / 空闲周期，渲染挪进空闲窗口），故取窗口外且未被预取的片 6 作 IO
+    // 反抢探针。
+    const placeholder6 = container.querySelector<HTMLElement>(
+      '.docx-slice-placeholder[data-slice="6"]',
     );
-    expect(placeholder2).not.toBeNull();
-    observer.trigger(placeholder2!, true);
+    expect(placeholder6).not.toBeNull();
+    observer.trigger(placeholder6!, true);
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    // IO 回调不得把窗口反抢回片 6：片 6 仍挂载，窗口仍 [0,1]，片 0 常驻。
+    expect(container.querySelector('.docx-slice[data-slice="6"]')).toBeNull();
     expect(
-      container.querySelector('.docx-slice-placeholder[data-slice="2"]'),
+      container.querySelector('.docx-slice-placeholder[data-slice="6"]'),
     ).not.toBeNull();
     expect(
       container.querySelector('.docx-slice[data-slice="0"]'),
@@ -852,5 +855,146 @@ describe("DocxViewer 大纲跳转落位（#3423）", () => {
     });
     expect(slice1Calls).toBe(2);
     expect(container.querySelector('.docx-slice[data-slice="1"]')).toBeNull();
+  }, 15000);
+});
+
+/**
+ * 有界空闲预取（#3425）。
+ *
+ * 大文档（> VIRTUAL_WINDOW_FULL_LIMIT）打开后窗口只挂 [0,1]；挂载完成、队列
+ * 排空后经 scheduleIdle 预取「已挂载窗口最高片 + 1」的相邻片，上限 2 片 /
+ * 空闲周期。交互（scroll / wheel / pointerdown）清零额度并取消已调度的空闲
+ * 回调，故连续滚动不会累积成无界续排（#3203 的根因）。
+ *
+ * 夹具：12 片（> 8），每片 3 块；片 0 常驻，初始窗口 [0,1]。
+ */
+describe("DocxViewer 有界空闲预取（#3425）", () => {
+  const SLICES = Array.from({ length: 12 }, (_, i) => ({
+    index: i,
+    blockCount: 3,
+    blockIndexStart: i * 3,
+  }));
+
+  function mockTwelveSlices() {
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(manifestFor(SLICES)),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+  }
+
+  /** 取已渲染的真实片序号（升序）。 */
+  function mountedIndexes(container: HTMLElement): number[] {
+    return Array.from(
+      container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+    )
+      .map((el) => Number(el.getAttribute("data-slice")))
+      .filter((n) => Number.isInteger(n))
+      .sort((a, b) => a - b);
+  }
+
+  /** docx_stream_slice 的调用序号序列（含首帧片 0）。 */
+  function sliceInvokeIndexes(): number[] {
+    return invokeMock.mock.calls
+      .filter(([cmd]) => cmd === "docx_stream_slice")
+      .map(([, args]) =>
+        Number((args as { index?: number } | undefined)?.index),
+      );
+  }
+
+  async function renderIdleViewer(path: string) {
+    const rendered = render(<DocxViewer filePath={path} />);
+    const { container } = rendered;
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    stubScroller(body, 12 * 768, 1000);
+    // 首帧片 0 + 初始窗口片 1。
+    await waitForSlice(container, 1);
+    return { ...rendered, body };
+  }
+
+  it("有界空闲预取：初始窗口挂载完成 + 空闲后只预取相邻下一片（maxMounted+1）", async () => {
+    mockTwelveSlices();
+    const { container } = await renderIdleViewer("/tmp/idle-a.docx");
+    // 初始窗口 [0,1]。
+    expect(mountedIndexes(container)).toEqual([0, 1]);
+
+    // 空闲一个调度周期：预取片 2（相邻），不跳号、不预取片 3。
+    await waitForSlice(container, 2);
+    expect(mountedIndexes(container)).toEqual([0, 1, 2]);
+
+    // 再空闲一个周期：预取片 3（本周期第 2 片，达上限）。
+    await waitForSlice(container, 3);
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
+  }, 15000);
+
+  it("有界上限：单个空闲周期最多预取 2 片，第 3 片须等新的交互 + 空闲周期", async () => {
+    mockTwelveSlices();
+    const { container, body } = await renderIdleViewer("/tmp/idle-cap.docx");
+
+    // 一个空闲周期内连挂片 2、片 3（达上限 2）。
+    await waitForSlice(container, 2);
+    await waitForSlice(container, 3);
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
+
+    // 上限已耗尽：继续空闲不得挂片 4。
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(container.querySelector('.docx-slice[data-slice="4"]')).toBeNull();
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
+
+    // 新的交互 + 空闲周期：额度清零后解锁，片 4 才挂。
+    scrollToRatio(body, 0.2);
+    await waitForSlice(container, 4);
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4]);
+  }, 15000);
+
+  it("交互取消预取：空闲回调在途时 dispatch 滚动，已调度的相邻片不挂载", async () => {
+    mockTwelveSlices();
+    const { container, body } = await renderIdleViewer("/tmp/idle-cancel.docx");
+    expect(mountedIndexes(container)).toEqual([0, 1]);
+
+    // 在空闲回调触发前 dispatch 滚动：pause() 清零额度并取消已调度的空闲回调。
+    // 连续滚动使交互暂停门禁一直生效，预取片不得挂载。
+    const keepScrolling = setInterval(
+      () => body.dispatchEvent(new Event("scroll")),
+      40,
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+      expect(mountedIndexes(container)).toEqual([0, 1]);
+    } finally {
+      clearInterval(keepScrolling);
+    }
+
+    // 停手 250ms 后交互暂停解除，新空闲周期重新获得额度，片 2 挂载。
+    await waitForSlice(container, 2);
+    expect(mountedIndexes(container)).toContain(2);
+  }, 15000);
+
+  it("#3203 守卫保留：连续滚动期间不无界续排，只有视口优先片绕过暂停", async () => {
+    mockTwelveSlices();
+    const { container, body } = await renderIdleViewer("/tmp/idle-3203.docx");
+    expect(mountedIndexes(container)).toEqual([0, 1]);
+
+    // 持续滚动（每 40ms 一次）期间：队列不得被空闲预取偷偷续排到片 2 / 3。
+    // 交互暂停门禁生效时 scheduleIdleLookahead 直接 return，故无后台续排。
+    const keepScrolling = setInterval(
+      () => body.dispatchEvent(new Event("scroll")),
+      40,
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+      expect(mountedIndexes(container)).toEqual([0, 1]);
+    } finally {
+      clearInterval(keepScrolling);
+    }
+
+    // 停手后空闲额度恢复：片 2 被调度（有界，不再退回 #3203 的无界续排）。
+    await waitFor(() => {
+      expect(sliceInvokeIndexes()).toContain(2);
+    });
   }, 15000);
 });

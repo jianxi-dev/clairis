@@ -188,6 +188,9 @@ const ALLOWED_ATTR = [
   "style",
   "target",
   "rel",
+  // #3425：img 异步解码属性（loading/decoding）需过白名单，否则被净化掉。
+  "loading",
+  "decoding",
 ];
 
 /** 判断 URL 是否为本地受控通路（data: / blob:）。 */
@@ -216,6 +219,11 @@ export function sanitizeDocxDom(container: HTMLElement): void {
     if (src && !isLocalAssetUrl(src)) {
       img.removeAttribute("src");
     }
+    // #3425：docx-preview 产出的 data-URI <img> 默认同步解码，插入即阻塞主线程
+    // （33MB 样本 507 张媒体）。改懒加载 + 异步解码，把解码移出挂载关键路径；
+    // 属性在净化时写入并随缓存 HTML 序列化，重放仍生效。
+    img.setAttribute("loading", "lazy");
+    img.setAttribute("decoding", "async");
   });
 
   // 链接：外链去 href（保留文本，不导航、不外发）。
