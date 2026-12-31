@@ -393,6 +393,67 @@ describe("DrawioViewer 官方 viewer 沙箱渲染", () => {
   });
 });
 
+describe("DrawioViewer 编辑态安全上限错误态（drawio-editing 1.4）", () => {
+  it("超限时显示 Rust 可读中文提示（非通用文案），不挂载编辑宿主", async () => {
+    mockRead();
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_drawio_pages") return Promise.resolve(PAGES);
+      if (cmd === "read_file_base64") return Promise.resolve(btoa(RAW_XML));
+      if (cmd === "read_drawio_source")
+        return Promise.reject("Draw.io 图文本 16777217 字节超过上限 16777216");
+      return Promise.resolve(null);
+    });
+    const { container } = render(<DrawioViewer filePath="/tmp/big.drawio" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="drawio-edit-entry"]'),
+      ).not.toBeNull();
+    });
+    (
+      container.querySelector(
+        '[data-testid="drawio-edit-entry"]',
+      ) as HTMLButtonElement
+    ).click();
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="drawio-edit-error"]'),
+      ).not.toBeNull();
+    });
+    expect(container.textContent).toContain("超过上限");
+    expect(container.textContent).not.toContain("无法读取");
+    expect(
+      container.querySelector('[data-testid="drawio-editor-host"]'),
+    ).toBeNull();
+  });
+
+  it("缺 mxGraphModel 结构时显示「不是有效的 Draw.io 图」", async () => {
+    mockRead();
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "read_drawio_pages") return Promise.resolve(PAGES);
+      if (cmd === "read_file_base64") return Promise.resolve(btoa(RAW_XML));
+      if (cmd === "read_drawio_source")
+        return Promise.reject(
+          "不是有效的 Draw.io 图（缺少 mxGraphModel / mxCell 结构）",
+        );
+      return Promise.resolve(null);
+    });
+    const { container } = render(<DrawioViewer filePath="/tmp/bad.drawio" />);
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="drawio-edit-entry"]'),
+      ).not.toBeNull();
+    });
+    (
+      container.querySelector(
+        '[data-testid="drawio-edit-entry"]',
+      ) as HTMLButtonElement
+    ).click();
+    await waitFor(() => {
+      expect(container.textContent).toContain("不是有效的 Draw.io 图");
+    });
+  });
+});
+
 describe("drawio 净化（审计 §2.5 前提 3）", () => {
   it("剔除 extFonts / 未知主题 style / 远程图片与危险标签", () => {
     const xml =

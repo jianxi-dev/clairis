@@ -4572,6 +4572,53 @@ function excalidrawSceneFromSource(text) {
   }
 }
 
+// drawio 编辑态安全上限（drawio-editing 1.4）：与 Rust read_drawio_source 同口径。
+var DRAWIO_MAX_EDIT_BYTES = 16 * 1024 * 1024;
+var DRAWIO_MAX_COMPRESSED_BYTES = 8 * 1024 * 1024;
+var DRAWIO_MAX_PAGES = 100;
+var DRAWIO_MAX_ELEMENTS = 100000;
+
+function drawioEditLimitError(text) {
+  var lower = text.toLowerCase();
+  if (lower.indexOf("mxgraphmodel") < 0 && lower.indexOf("mxcell") < 0) {
+    return "不是有效的 Draw.io 图（缺少 mxGraphModel / mxCell 结构）";
+  }
+  if (text.length > DRAWIO_MAX_EDIT_BYTES) {
+    return (
+      "Draw.io 图文本 " +
+      text.length +
+      " 字节超过上限 " +
+      DRAWIO_MAX_EDIT_BYTES
+    );
+  }
+  var pageMatches = text.match(/<diagram\b/g);
+  var pages = pageMatches ? pageMatches.length : 0;
+  if (pages > DRAWIO_MAX_PAGES) {
+    return "Draw.io 图页数超过上限 " + DRAWIO_MAX_PAGES;
+  }
+  var elementCount = 0;
+  var tagRe = /<[a-zA-Z][^>]*>/g;
+  var m;
+  while ((m = tagRe.exec(text)) !== null) {
+    elementCount += 1;
+    if (elementCount > DRAWIO_MAX_ELEMENTS) {
+      return "Draw.io 图 XML 元素数超过上限 " + DRAWIO_MAX_ELEMENTS;
+    }
+  }
+  var compressedRe = /<diagram\b[^>]*compressed="true"[^>]*>([\s\S]*?)<\/diagram>/g;
+  while ((m = compressedRe.exec(text)) !== null) {
+    if (m[1].length > DRAWIO_MAX_COMPRESSED_BYTES) {
+      return (
+        "Draw.io 图压缩数据 " +
+        m[1].length +
+        " 字节超过上限 " +
+        DRAWIO_MAX_COMPRESSED_BYTES
+      );
+    }
+  }
+  return null;
+}
+
 // 浏览器端 sha256（e2e mock 用）：优先 SubtleCrypto，异步不可用时回落纯 JS
 // 实现。mock invoke 是同步返回，这里用同步纯 JS 版本保证确定性。
 function sha256Hex(text) {
@@ -7573,6 +7620,13 @@ async function mockInvoke(cmd, args) {
     // __biaoyue_drawio_disk__ 注入（测试模拟另一进程保存）。
     w.__biaoyue_drawio_disk__ = text;
     w.__biaoyue_drawio_disk_sha__ = sha256Hex(text);
+    // 编辑态安全上限（drawio-editing 1.4 / A-4.1）：与 Rust read_drawio_source
+    // 同口径 —— 16MB 单文件 / 8MB 压缩数据 / 100 页 / 100,000 元素 / 缺结构。
+    // 在设磁盘后校验：超限时磁盘模型仍是注入原文，可被「源文不被改写」断言。
+    var limitError = drawioEditLimitError(text);
+    if (limitError) {
+      return Promise.reject(limitError);
+    }
     return {
       format: "drawio",
       content: text,

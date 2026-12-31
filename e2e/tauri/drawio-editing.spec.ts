@@ -28,11 +28,13 @@ const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = path.resolve(process.cwd(), ".artifacts/3428");
 const ART_12 = path.resolve(process.cwd(), ".artifacts/3430");
 const ART_13 = path.resolve(process.cwd(), ".artifacts/3431");
+const ART_14 = path.resolve(process.cwd(), ".artifacts/3432");
 
 mkdirSync(ART_12, { recursive: true });
 
 mkdirSync(ART, { recursive: true });
 mkdirSync(ART_13, { recursive: true });
+mkdirSync(ART_14, { recursive: true });
 
 /** 画布容器定位器（官方 EditorUi 自建 UI 的画布节点）。 */
 const CANVAS = ".geDiagramContainer, .geGraphContainer, .geBackground";
@@ -1107,4 +1109,235 @@ test("drawio 编辑态：保存保真（多页页数 + 自定义 mxfile 属性�
   expect(parsed.hasNewVertex, "保存产物应含编辑新增顶点").toBe(true);
 
   await page.screenshot({ path: `${ART_13}/09-drawio-fidelity-saved.png` });
+});
+
+// ── 1.4 安全上限 + 无效文件错误态（R-4 / A-4.1）──────────────
+
+/** 构造超 16MB 的 drawio 文本（大 value 撑爆单文件上限）。 */
+function oversizeFileXml(): string {
+  const pad = "x".repeat(16 * 1024 * 1024);
+  return `<mxfile><diagram id="p1" name="P">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="a" value="${pad}" vertex="1"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>`;
+}
+
+/** 构造压缩数据超 8MB 的 drawio 文本（大 base64 串）。 */
+function oversizeCompressedXml(): string {
+  const pad = "A".repeat(8 * 1024 * 1024 + 1024);
+  return `<mxfile><diagram id="p1" name="P" compressed="true">${pad}</diagram></mxfile>`;
+}
+
+/** 构造超 100 页的 drawio 文本（101 个 diagram）。 */
+function oversizePagesXml(): string {
+  let xml = "<mxfile>";
+  for (let i = 0; i < 101; i += 1) {
+    xml += `<diagram id="p${i}" name="P${i}">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="a" vertex="1"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram>`;
+  }
+  return xml + "</mxfile>";
+}
+
+/** 构造超 100,000 元素的 drawio 文本（100,001 个 mxCell）。 */
+function oversizeElementsXml(): string {
+  let xml = '<mxfile><diagram id="p1" name="P"><mxGraphModel><root>';
+  for (let i = 0; i < 100001; i += 1) {
+    xml += `<mxCell id="c${i}" vertex="1"/>`;
+  }
+  return xml + "</root></mxGraphModel></diagram></mxfile>";
+}
+
+/** 打开一个 drawio 并尝试进入编辑，返回编辑入口错误文案。 */
+async function editErrorText(page: Page): Promise<string> {
+  await page.getByTestId("drawio-edit-entry").click();
+  const err = page.getByTestId("drawio-edit-error");
+  await expect(err).toBeVisible({ timeout: 10000 });
+  return (await err.textContent()) ?? "";
+}
+
+/** 打开一个 drawio 页签（返回打开后的页签数）。 */
+async function openDrawioTab(page: Page, filePath: string): Promise<number> {
+  const before = await page.locator("[data-tab-id]").count();
+  await openDrawio(page, filePath);
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible();
+  const after = await page.locator("[data-tab-id]").count();
+  expect(after, "只读页签应打开").toBe(before + 1);
+  return after;
+}
+
+test("drawio 编辑态：16MB 单文件上限整体失败（不产生半开页签，R-4 / A-4.1）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(oversizeFileXml())};`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  const tabs = await openDrawioTab(page, "/Users/test/oversize-file.drawio");
+  const message = await editErrorText(page);
+  expect(message).toContain("Draw.io");
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  expect(await page.locator("[data-tab-id]").count(), "页签数不增").toBe(tabs);
+  await page.screenshot({ path: `${ART_14}/10-drawio-limit-16mb.png` });
+});
+
+test("drawio 编辑态：8MB 压缩数据上限整体失败（R-4 / A-4.1）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(oversizeCompressedXml())};`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  const tabs = await openDrawioTab(
+    page,
+    "/Users/test/oversize-compressed.drawio",
+  );
+  const message = await editErrorText(page);
+  expect(message).toContain("Draw.io");
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  expect(await page.locator("[data-tab-id]").count(), "页签数不增").toBe(tabs);
+  await page.screenshot({ path: `${ART_14}/10-drawio-limit-8mb.png` });
+});
+
+test("drawio 编辑态：100 页上限整体失败（R-4 / A-4.1）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(oversizePagesXml())};`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  const tabs = await openDrawioTab(page, "/Users/test/oversize-pages.drawio");
+  const message = await editErrorText(page);
+  expect(message).toContain("Draw.io");
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  expect(await page.locator("[data-tab-id]").count(), "页签数不增").toBe(tabs);
+  await page.screenshot({ path: `${ART_14}/10-drawio-limit-pages.png` });
+});
+
+test("drawio 编辑态：10 万元素上限整体失败（R-4 / A-4.1）", async ({
+  page,
+}) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(oversizeElementsXml())};`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  const tabs = await openDrawioTab(
+    page,
+    "/Users/test/oversize-elements.drawio",
+  );
+  const message = await editErrorText(page);
+  expect(message).toContain("Draw.io");
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  expect(await page.locator("[data-tab-id]").count(), "页签数不增").toBe(tabs);
+  await page.screenshot({ path: `${ART_14}/10-drawio-limit-elements.png` });
+});
+
+test("drawio 编辑态：无效文件错误态 + 源文严格不变（R-4 / A-4.2）", async ({
+  page,
+}) => {
+  const malformed = '<mxfile><diagram id="p1" name="P">';
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(malformed)};`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openDrawio(page, "/Users/test/malformed.drawio");
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible();
+
+  const message = await editErrorText(page);
+  expect(message).toContain("不是有效的 Draw.io 图");
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+
+  // 源文严格不变：磁盘模型仍是畸形原文（未被空图覆盖），且错误态不产生保存。
+  expect(await drawioDiskText(page), "磁盘模型应为畸形原文").toBe(malformed);
+  expect(await drawioSaveCalls(page), "错误态不产生保存调用").toHaveLength(0);
+
+  await page.screenshot({ path: `${ART_14}/11-drawio-malformed-error.png` });
+});
+
+test("drawio 编辑态：断网编辑零远程请求 + CSP 零违规（R-4 / A-4.3）", async ({
+  page,
+}) => {
+  const external: string[] = [];
+  page.on("request", (r) => {
+    const url = r.url();
+    if (
+      !url.startsWith("http://localhost") &&
+      !url.startsWith("http://127.0.0.1") &&
+      !url.startsWith("data:") &&
+      !url.startsWith("blob:")
+    ) {
+      external.push(url);
+    }
+  });
+  const consoleErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__drawio_csp__ = [];
+      document.addEventListener("securitypolicyviolation", (e) => {
+        window.__drawio_csp__.push(e.violatedDirective || "unknown");
+      });
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible();
+
+  // 监听宿主收到的编辑回传（须在进入编辑前挂载，否则漏掉首批 changed）。
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__drawio_changed__ = [];
+    window.addEventListener("message", (ev) => {
+      const d = ev.data as { type?: string; xml?: string } | undefined;
+      if (
+        d &&
+        d.type === "drawio:editor:changed" &&
+        typeof d.xml === "string"
+      ) {
+        (w.__drawio_changed__ as string[]).push(d.xml);
+      }
+    });
+  });
+
+  await page.getByTestId("drawio-edit-entry").click();
+
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await waitForEditorUi(frame);
+
+  // 编辑 → 保存 → 退出，全程零远程。
+  await addLabeledShape(page, frame, "断网顶点");
+  await waitForChangedXml(page);
+  await page.keyboard.press("Meta+s");
+  await expect
+    .poll(
+      async () =>
+        page
+          .getByTestId("drawio-editor-status")
+          .textContent()
+          .catch(() => ""),
+      { timeout: 8000, message: "保存后状态应回到已保存" },
+    )
+    .toContain("已保存");
+  await page.getByTestId("drawio-editor-exit").click();
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+
+  expect(external, "编辑态远程请求数应为 0").toEqual([]);
+  const csp = await page.evaluate(
+    () =>
+      (window as unknown as { __drawio_csp__?: string[] }).__drawio_csp__ ?? [],
+  );
+  expect(csp, "CSP 违规数应为 0").toEqual([]);
+  expect(consoleErrors, "console error 应为 0").toEqual([]);
+
+  await page.screenshot({ path: `${ART_14}/12-drawio-offline-edit.png` });
 });
