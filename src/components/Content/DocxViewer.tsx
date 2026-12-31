@@ -126,6 +126,13 @@ const VIRTUAL_WINDOW_RADIUS = 1;
 const VIRTUAL_WINDOW_FULL_LIMIT = 8;
 
 /**
+ * #3425 有界空闲预取上限：单个空闲周期内最多调度的相邻预取片数。
+ * 2 片覆盖「用户读完当前窗口、滚到下一片」的典型步长；更多片在 WKWebView
+ * 上仍会背靠背占主线程（#3203 的根因），故硬停。
+ */
+const IDLE_LOOKAHEAD_LIMIT = 2;
+
+/**
  * 由视口中心片 + 视口覆盖片算出窗口 `[start, end]`（含端点，夹到 manifest 边界）。
  *
  * 常规视口落在单片内时与旧 `[center-1, center+1]` 一致；视口跨多片（大视口 /
@@ -293,6 +300,20 @@ function isAnchorOutOfTopRegion(
 function logDocxJump(message: string, data?: unknown): void {
   if (!import.meta.env.DEV) return;
   log.info("DocxViewer", `[docx-jump] ${message}`, data);
+}
+
+/**
+ * #3425 真机取证探针：分片挂载耗时 / 字节 / 触发来源。
+ *
+ * 33MB docx 滚动周期性卡顿的两条根因（视口片同步挂载阻塞主线程、data-URI 图片
+ * 同步解码）在 headless 不复现，真机证据只能靠 DEV 打点。格式固定为
+ * `[docx-perf] MOUNT slice=N duration=Xms bytes=Y trigger=...`，duration 在
+ * 挂载 bookkeeping（高度 / 占位 / 滚动补偿 / 结构属性）之后输出，覆盖
+ * render + insert + 高度测量的完整主线程占用。
+ */
+function logDocxPerf(message: string, data?: Record<string, unknown>): void {
+  if (!import.meta.env.DEV) return;
+  log.info("DocxViewer", `[docx-perf] ${message}`, data);
 }
 
 /** body 内容相对 scroller 内容顶部的偏移（scroller === body 时为 0）。 */
@@ -489,12 +510,37 @@ export default function DocxViewer({
   /** 片失败重试计数（#3423）：每片最多自动重试 1 次，仍失败才进 sliceFailed。 */
   const sliceRetryRef = useRef<Map<number, number>>(new Map());
   const idleCancelRef = useRef<(() => void) | null>(null);
+  /**
+   * #3425 空闲预取调度器的独立取消句柄。
+   * 不能复用 idleCancelRef：队列推进（scheduleIdle(pumpSliceQueue)）也用它，
+   * pause() 若一并取消会让持续交互期间队列推进永久停摆（resumeTimer 被反复
+   * 清，不再有补调度），目标 ±1 邻片挂载不出来。
+   */
+  const idleLookaheadCancelRef = useRef<(() => void) | null>(null);
   const interactionPauseRef = useRef(false);
   const mountedRef = useRef<Set<number>>(new Set());
   /** #3201：激活恢复的延迟定时器（隐藏 / 卸载 / 路径切换时清掉）。 */
   const activationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 滚动命中的视口片：插到队首并标优先，绕过交互暂停立即挂载（#3203；#3201 曾改为同受门禁）。 */
   const prioritySliceRef = useRef<number | null>(null);
+  /**
+   * 本次挂载的触发来源（#3425 探针）：scroll-priority（视口/IO 标优先）/
+   * idle（空闲调度）/ jump（大纲跳转重挂）/ cache（命中 HTML 缓存）。
+   * mountSlice 入口采样，探针随挂载行输出。
+   */
+  const mountTriggerRef = useRef<string>("idle");
+  /**
+   * #3425 有界空闲预取：单个空闲周期内已调度的预取片数（上限 2）。
+   * 交互事件（pause()）清零并取消已调度的空闲回调，故连续滚动不会累积成
+   * 无界续排；新空闲周期重新获得 2 片额度。
+   */
+  const idlePrefetchCountRef = useRef(0);
+  /**
+   * #3425 空闲预取在途片集合：挂载完成时据此豁免窗口过期丢弃。
+   * 不能复用 mountTriggerRef（它会被 onScroll 的 scroll-priority 覆盖），
+   * 故独立记录「本次挂载是否来自空闲预取」。
+   */
+  const idlePrefetchSetRef = useRef<Set<number>>(new Set());
   // ── 视口虚拟化窗口（docx-viewport-virtualization D1）──────────────────────
   // 窗口 `[start, end]`（含端点）内的片保留真实 DOM；窗口外的片卸载为占位。
   // 窗口大小 ±1 片（共 3 片），以视口中心片为基准。
@@ -850,6 +896,8 @@ export default function DocxViewer({
     if (at >= 0) queue.splice(at, 1);
     queue.unshift(index);
     prioritySliceRef.current = index;
+    // #3425 探针：IO 触发的窗口内重挂按视口优先计。
+    mountTriggerRef.current = "scroll-priority";
     pumpSliceQueueRef.current();
   }, []);
 
@@ -920,6 +968,8 @@ export default function DocxViewer({
       });
       for (const i of missing) sliceQueueRef.current.push(i);
       prioritySliceRef.current = missing[0];
+      // #3425 探针：窗口收敛 / 大纲跳转的整窗挂载按视口优先计。
+      mountTriggerRef.current = "scroll-priority";
       pumpSliceQueueRef.current();
     },
     [cancelQueuedSlice, unmountSlice],
@@ -980,6 +1030,10 @@ export default function DocxViewer({
       const token = renderToken.current;
       if (token === 0) return;
       sliceMountingRef.current = true;
+      // #3425 探针：入口采样触发来源 + 起始时间；duration 在 bookkeeping 后输出。
+      const perfStart =
+        typeof performance !== "undefined" ? performance.now() : 0;
+      const perfTrigger = mountTriggerRef.current;
       let bytes: Uint8Array | null = null;
       let host: HTMLElement | null = null;
       // 命中缓存时不再取字节 / 不渲染，只插回缓存 HTML 并重放结构属性；后续
@@ -1007,6 +1061,8 @@ export default function DocxViewer({
         );
         if (hit) {
           cached = hit;
+          // #3425 探针：命中缓存的重挂按 cache 计（不跑 render，duration 应显著低）。
+          mountTriggerRef.current = "cache";
           host.innerHTML = hit.html;
           // data-slice 是片容器契约属性，常规路径由 renderDocxSlice 在净化后
           // 补回；缓存命中不跑渲染，必须显式补回，否则片容器无法被窗口 / 占位
@@ -1055,11 +1111,15 @@ export default function DocxViewer({
           : null;
         const isPendingTarget =
           pendingSlice === index || pendingSliceForKey === index;
+        // #3425：空闲预取片允许落在窗口外——它的价值是把渲染 / 解码挪进空闲
+        // 窗口并写入片 HTML 缓存，滚到边界时命中缓存不再阻塞主线程。窗口收敛
+        // 时它会被 IO 卸载，但缓存条目保留（见 unmountSlice → touchSliceHtmlCache）。
+        const isIdlePrefetch = idlePrefetchSetRef.current.has(index);
         const outOfWindow =
           win !== null &&
           manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT &&
           (index < win.start || index > win.end);
-        if (outOfWindow && !isPendingTarget) {
+        if (outOfWindow && !isPendingTarget && !isIdlePrefetch) {
           host.remove();
           logDocxJump("EXPIRY", {
             slice: index,
@@ -1070,6 +1130,7 @@ export default function DocxViewer({
           // 保留分支，普通过期片与 pending 无关；清掉会让跳转静默弃单。
           const remountAt = remountQueueRef.current.indexOf(index);
           if (remountAt >= 0) remountQueueRef.current.splice(remountAt, 1);
+          idlePrefetchSetRef.current.delete(index);
           return;
         }
         if (outOfWindow && isPendingTarget) {
@@ -1099,6 +1160,7 @@ export default function DocxViewer({
           }
         }
         mountedRef.current.add(index);
+        idlePrefetchSetRef.current.delete(index);
         sliceRetryRef.current.delete(index);
         recordSliceHeight(host, index);
         const placeholder = placeholderRefs.current.get(index);
@@ -1185,6 +1247,17 @@ export default function DocxViewer({
         ) {
           scheduleJumpVerify(activeJump, 0);
         }
+        // #3425 探针：挂载 + bookkeeping 全部落定后输出，duration 覆盖
+        // render/cache 重放 + insert + 高度测量 + 滚动补偿。
+        logDocxPerf("MOUNT", {
+          slice: index,
+          duration: Math.round(
+            (typeof performance !== "undefined" ? performance.now() : 0) -
+              perfStart,
+          ),
+          bytes: bytes ? bytes.byteLength : null,
+          trigger: perfTrigger,
+        });
       } catch (e: unknown) {
         // 渲染到一半失败：移除半成品片容器，避免空白 / 残缺区块残留。
         host?.remove();
@@ -1198,6 +1271,7 @@ export default function DocxViewer({
             sliceQueueRef.current.unshift(index);
           }
           prioritySliceRef.current = index;
+          // #3425 探针：失败重试沿用触发来源（视口优先 / 跳转），不新造标签。
           // finally 先清 sliceMounting，再立刻续排重试。
           void Promise.resolve().then(() => pumpSliceQueueRef.current());
           log.warn("DocxViewer", `渲染 docx 分片 ${index} 失败，重试一次`, e);
@@ -1270,6 +1344,53 @@ export default function DocxViewer({
 
   const pumpSliceQueueRef = useRef<() => void>(() => {});
 
+  /**
+   * #3425 有界空闲预取：挂载成功后，若文档已虚拟化（> VIRTUAL_WINDOW_FULL_LIMIT）、
+   * 存在与已挂载窗口相邻的未挂载片、且用户未交互（无交互暂停 / 无在途大纲跳转），
+   * 则经 scheduleIdle 调度「一片」相邻预取。
+   *
+   * 硬上限 2 片 / 空闲周期：idlePrefetchCountRef 计数，pause() 清零并取消已调度的
+   * 空闲回调。不标 prioritySliceRef、不绕交互暂停——视口优先片仍走单槽队列优先。
+   * 不复现 #3203 的「无后台续排」：那是打开后逐片挂满 33/64 片（33.4s / 1.93GB）
+   * 的根因；此处把空闲时间利用起来，但用 ≤2 上限 + 交互取消把它约束成有界。
+   */
+  const scheduleIdleLookahead = useCallback(() => {
+    if (idlePrefetchCountRef.current >= IDLE_LOOKAHEAD_LIMIT) return;
+    if (interactionPauseRef.current) return;
+    if (sliceMountingRef.current) return;
+    const jumpActive =
+      (activeJumpRef.current !== null &&
+        activeJumpRef.current.token === renderToken.current) ||
+      pendingOutlineKeyRef.current !== null ||
+      pendingSliceIndexRef.current !== null;
+    if (jumpActive) return;
+    const manifest = manifestRef.current;
+    if (!manifest || manifest.slices.length <= VIRTUAL_WINDOW_FULL_LIMIT) {
+      return;
+    }
+    const mounted = mountedRef.current;
+    const maxMounted = Math.max(...mounted);
+    // 阅读方向：已挂载窗口的最高片 + 1（文档顺序相邻）；到末片则不再预取。
+    const candidate = manifest.slices.find((s) => s.index === maxMounted + 1);
+    if (!candidate) return;
+    if (mounted.has(candidate.index)) return;
+    if (sliceFailedRef.current.has(candidate.index)) return;
+    if (sliceQueueRef.current.includes(candidate.index)) return;
+    idlePrefetchCountRef.current += 1;
+    if (idlePrefetchCountRef.current > IDLE_LOOKAHEAD_LIMIT) {
+      idlePrefetchCountRef.current = IDLE_LOOKAHEAD_LIMIT;
+      return;
+    }
+    sliceQueueRef.current.push(candidate.index);
+    idlePrefetchSetRef.current.add(candidate.index);
+    mountTriggerRef.current = "idle";
+    idleLookaheadCancelRef.current?.();
+    idleLookaheadCancelRef.current = scheduleIdle(() => {
+      idleLookaheadCancelRef.current = null;
+      pumpSliceQueueRef.current();
+    });
+  }, []);
+
   const pumpSliceQueue = useCallback(() => {
     // 页签不可见（keep-alive 隐藏）时整体暂停：不在后台抢主线程（#3156）。
     if (!activeRef.current) return;
@@ -1304,9 +1425,13 @@ export default function DocxViewer({
       if (token !== renderToken.current) return;
       // 挂载期间页签被切走：不续排；切回可见由 active effect 续上。
       if (!activeRef.current) return;
-      // #3203：视口驱动——挂载成功后不再后台续排下一片（否则打开后仍会逐片
-      // 把全部剩余片挂满：33/64 片 × ~0.2–0.4s 占用主线程，点击与切回仍被
-      // 阻塞）。下一片只在滚动近底（onScroll 标优先）或重新激活时预取。
+      // #3203：视口驱动——挂载成功后不后台逐片续排（否则打开后仍会逐片挂满
+      // 33/64 片：33.4s / 1.93GB，点击与切回被阻塞）。下一片只在滚动近底
+      // （onScroll 标优先）或重新激活时预取。
+      // #3425：改为「有界空闲预取」——队列空时经 scheduleIdle 预取相邻片，
+      // 上限 2 片 / 空闲周期（idlePrefetchCountRef），交互事件（pause()）清零
+      // 额度并取消已调度的空闲回调。既利用阅读空闲时间藏掉下一片挂载，又不
+      // 退回 #3203 的无界续排。详见 scheduleIdleLookahead。
       // 例外：本次片失败时跳过失败片、再预取下一未挂载片，避免坏片卡住后续补齐。
       if (
         sliceQueueRef.current.length === 0 &&
@@ -1327,9 +1452,12 @@ export default function DocxViewer({
       }
       if (sliceQueueRef.current.length > 0) {
         idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
+      } else {
+        // #3425：队列已空时尝试有界空闲预取（≤2 片 / 空闲周期，交互即取消）。
+        scheduleIdleLookahead();
       }
     });
-  }, [mountSlice]);
+  }, [mountSlice, scheduleIdleLookahead]);
 
   useEffect(() => {
     pumpSliceQueueRef.current = pumpSliceQueue;
@@ -1364,10 +1492,15 @@ export default function DocxViewer({
   const cancelSliceProgression = useCallback(() => {
     idleCancelRef.current?.();
     idleCancelRef.current = null;
+    idleLookaheadCancelRef.current?.();
+    idleLookaheadCancelRef.current = null;
     sliceQueueRef.current = [];
     sliceMountingRef.current = false;
     interactionPauseRef.current = false;
     prioritySliceRef.current = null;
+    // #3425：切文件 / 卸载时清空空闲预取额度与在途标记，避免跨文档残留。
+    idlePrefetchCountRef.current = 0;
+    idlePrefetchSetRef.current.clear();
     if (activationTimerRef.current) {
       clearTimeout(activationTimerRef.current);
       activationTimerRef.current = null;
@@ -1676,10 +1809,18 @@ export default function DocxViewer({
 
     const pause = () => {
       interactionPauseRef.current = true;
+      // #3425：交互即取消本空闲周期的预取额度与已调度的空闲回调，
+      // 新空闲周期（停手 250ms 后）重新获得 ≤2 片额度。
+      idlePrefetchCountRef.current = 0;
+      idleLookaheadCancelRef.current?.();
+      idleLookaheadCancelRef.current = null;
       if (resumeTimer) clearTimeout(resumeTimer);
       resumeTimer = setTimeout(() => {
         interactionPauseRef.current = false;
-        pumpSliceQueueRef.current();
+        // #3425：停手后队列常已空（无在途挂载），pumpSliceQueue 会直接 return，
+        // 故这里补一次有界空闲预取，让「新空闲周期」真正解锁 ≤2 片额度。
+        if (sliceQueueRef.current.length === 0) scheduleIdleLookahead();
+        else pumpSliceQueueRef.current();
       }, 250);
     };
 
@@ -1738,6 +1879,8 @@ export default function DocxViewer({
       // 视口片插队首并标优先：绕过交互暂停立即挂载（见 pumpSliceQueue）。
       queue.unshift(target);
       prioritySliceRef.current = target;
+      // #3425 探针：滚动近底预取按视口优先计。
+      mountTriggerRef.current = "scroll-priority";
       pumpSliceQueueRef.current();
     };
 
@@ -1765,7 +1908,7 @@ export default function DocxViewer({
       document.removeEventListener("touchstart", pause, docOpts);
       if (resumeTimer) clearTimeout(resumeTimer);
     };
-  }, [renderTick, filePath, reconcileVirtualWindow]);
+  }, [renderTick, filePath, reconcileVirtualWindow, scheduleIdleLookahead]);
 
   // 点击大纲跳转（D3 / P1-3）：目标标题所在片可能已卸载（视口虚拟化），
   // 此时 DOM 无节点。先按 blockIndex 定位片号并优先挂载，挂载后再滚到锚点。
@@ -1906,7 +2049,10 @@ export default function DocxViewer({
       });
       scroller.scrollTop = Math.max(0, top);
       reconcileVirtualWindow(sliceIndex);
+      // #3425 探针：跳转触发的重挂按 jump 计（remountSlice 内部会覆盖为
+      // scroll-priority，故在其后回写）。
       remountSlice(sliceIndex);
+      mountTriggerRef.current = "jump";
       scheduleJumpVerify(jump, 0);
     },
     [

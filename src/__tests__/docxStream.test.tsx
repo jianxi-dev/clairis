@@ -267,6 +267,22 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     style.remove();
   });
 
+  it("图片异步解码：片内 <img> 带 loading=lazy / decoding=async（#3425）", async () => {
+    const host = document.createElement("div");
+    const style = document.createElement("div");
+    document.body.append(host, style);
+    await renderDocxSlice(fixtureBytes, host, style, structure, 0);
+    const imgs = Array.from(host.querySelectorAll("img"));
+    // 夹具内嵌一张 PNG；净化阶段必须补上异步属性，且过 DOMPurify 白名单保留。
+    expect(imgs.length).toBeGreaterThan(0);
+    for (const img of imgs) {
+      expect(img.getAttribute("loading")).toBe("lazy");
+      expect(img.getAttribute("decoding")).toBe("async");
+    }
+    host.remove();
+    style.remove();
+  });
+
   it("锚点全局对位：全量 units 逐块写入 blockKey（跨片同一套键）", async () => {
     const host = document.createElement("div");
     const style = document.createElement("div");
@@ -326,7 +342,8 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
       2,
     );
-    // 挂载成功不再后台续排下一片。
+    // 挂载成功不再后台续排下一片。#3425 后仍有界预取只作用于虚拟化大文档
+    // （> 8 片）；本例 5 片走小文档逐片预取，空闲不补挂，故 200ms 后仍 2 片。
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(container.querySelectorAll(".docx-slice[data-slice]")).toHaveLength(
       2,
@@ -519,6 +536,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       { timeout: 2000 },
     );
     // #3203：片 1 完成后不再后台续排；再滚近底部才挂片 2。
+    // #3425：有界预取仅作用于虚拟化大文档，本例 5 片不受影响，断言仍成立。
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(container.querySelector('[data-slice="2"]')).toBeNull();
     scroller.dispatchEvent(new Event("scroll"));

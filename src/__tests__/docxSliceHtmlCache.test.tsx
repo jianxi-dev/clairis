@@ -277,12 +277,23 @@ describe("DocxViewer 分片 HTML 缓存（#3394 T3）", () => {
     await waitForSlice(container, 11);
     await waitForUnmount(container, 1);
     const max = body.scrollHeight - body.clientHeight;
-    for (const ratio of [0.7, 0.4, 0.15, 0]) {
-      body.scrollTop = max * ratio;
-      body.dispatchEvent(new Event("scroll"));
-      await new Promise((resolve) => setTimeout(resolve, 700));
+    // #3425：回滚期间保持连续滚动（间隔 < 250ms 交互暂停阈值），使空闲预取
+    // 额度反复清零，避免它补挂窗口外片挤占片 HTML 缓存的 LRU 条目——本测试
+    // 验证「回滚重挂命中缓存」，需排除预取对缓存占用的干扰。
+    const keepScrolling = setInterval(
+      () => body.dispatchEvent(new Event("scroll")),
+      40,
+    );
+    try {
+      for (const ratio of [0.7, 0.4, 0.15, 0]) {
+        body.scrollTop = max * ratio;
+        body.dispatchEvent(new Event("scroll"));
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
+      await waitForSlice(container, 1);
+    } finally {
+      clearInterval(keepScrolling);
     }
-    await waitForSlice(container, 1);
     return body;
   }
 
@@ -345,7 +356,9 @@ describe("DocxViewer 分片 HTML 缓存（#3394 T3）", () => {
     __docxTestHooks.clearSliceHtmlCache();
     const second = render(<DocxViewer filePath="/tmp/cache-switch-b.docx" />);
     await waitFor(() => {
-      expect(second.container.textContent).toContain("Sample Fidelity Document");
+      expect(second.container.textContent).toContain(
+        "Sample Fidelity Document",
+      );
     });
     const body2 = second.container.querySelector<HTMLElement>(".docx-body")!;
     stubScroller(body2, 12 * 768, 1000);
@@ -370,7 +383,9 @@ describe("DocxViewer 分片 HTML 缓存（#3394 T3）", () => {
     first.unmount();
     const second = render(<DocxViewer filePath="/tmp/cache-reopen.docx" />);
     await waitFor(() => {
-      expect(second.container.textContent).toContain("Sample Fidelity Document");
+      expect(second.container.textContent).toContain(
+        "Sample Fidelity Document",
+      );
     });
     const body2 = second.container.querySelector<HTMLElement>(".docx-body")!;
     stubScroller(body2, 12 * 768, 1000);
