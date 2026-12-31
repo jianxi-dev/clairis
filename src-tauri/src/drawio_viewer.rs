@@ -20,9 +20,18 @@ use tauri::AppHandle;
 
 use crate::errors::AppError;
 
-/// drawio 单文件大小上限（2MB，与 `MAX_DIAGRAM_TEXT_BYTES` 同量级）。
+/// drawio 只读单文件大小上限（2MB，与 `MAX_DIAGRAM_TEXT_BYTES` 同量级）。
 /// 超限整体失败并聚合告警，不产生半开页签。
 pub(crate) const MAX_DIAGRAM_TEXT_BYTES: u64 = 2 * 1024 * 1024;
+
+/// 编辑态单文件大小上限（16MB，探索稿 §5.1 / lindoo 数值）。
+pub(crate) const MAX_EDIT_TEXT_BYTES: u64 = 16 * 1024 * 1024;
+/// 编辑态压缩数据上限（8MB，探索稿 §5.1）。
+pub(crate) const MAX_COMPRESSED_TEXT_BYTES: u64 = 8 * 1024 * 1024;
+/// 编辑态最多页数（100，探索稿 §5.1）。
+pub(crate) const MAX_EDIT_PAGES: usize = 100;
+/// 编辑态最多 XML 元素数（100,000，探索稿 §5.1）。
+pub(crate) const MAX_EDIT_ELEMENTS: usize = 100_000;
 
 // ── 错误辅助 ─────────────────────────────────────────────────
 
@@ -116,21 +125,23 @@ impl DrawioParseState {
 
 /// 受限读文本：单文件大小上限内整体读取，超限整体失败（不产生部分结果）。
 fn read_text_limited(path: &Path) -> Result<String, AppError> {
+    read_text_capped(path, MAX_DIAGRAM_TEXT_BYTES)
+}
+
+/// 按给定上限读取文本，超限整体失败。
+fn read_text_capped(path: &Path, max: u64) -> Result<String, AppError> {
     let mut file =
         std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
     let mut buf = String::new();
     // 按上限 + 1 读取，超出即拒（防超大文本）。
     file.by_ref()
-        .take(MAX_DIAGRAM_TEXT_BYTES + 1)
+        .take(max + 1)
         .read_to_string(&mut buf)
         .map_err(|e| io(&format!("读取 {}", path.display()), e))?;
-    if buf.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
+    if buf.len() as u64 > max {
         return Err(validation(
             "drawio",
-            format!(
-                "Draw.io 图文本 {} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}",
-                buf.len()
-            ),
+            format!("Draw.io 图文本 {} 字节超过上限 {max}", buf.len()),
         ));
     }
     Ok(buf)
@@ -680,7 +691,26 @@ fn parse_drawio_xml_with_warnings(
 /// 从 drawio 路径受限读文本并解析为多页清单。
 pub fn parse_drawio_pages_document(path: &Path) -> Result<DrawioPages, AppError> {
     let text = read_text_limited(path)?;
-    parse_drawio_pages_xml(&text)
+    let pages = parse_drawio_pages_xml(&text)?;
+    // 只读打开同样受页数 / 元素上限约束（#3432：打开 100 页+ / 10 万元素+ 整体
+    // 失败，不产生半开页签）。单文件上限仍只读 2MB。
+    // 只读侧数受控节点（vertex + edge），编辑侧数原始 XML 元素；未知单元格在
+    // 只读被跳过，故只读计数偏小——两档口径不同，各自守自己的上限。
+    if pages.pages.len() > MAX_EDIT_PAGES {
+        return Err(validation(
+            "drawio",
+            format!("Draw.io 图页数超过上限 {MAX_EDIT_PAGES}"),
+        ));
+    }
+    let elements: usize = pages
+        .pages
+        .iter()
+        .map(|p| p.nodes.len() + p.edges.len())
+        .sum();
+    if elements > MAX_EDIT_ELEMENTS {
+        return Err(element_limit_error());
+    }
+    Ok(pages)
 }
 
 /// 只读查看入口（format-fidelity-a 4.1）：从 drawio 路径受限读文本并解析为
@@ -740,17 +770,175 @@ pub async fn read_drawio_source(app: AppHandle, path: String) -> Result<DrawioSo
 }
 
 fn read_drawio_source_sync(path: &Path) -> Result<DrawioSource, AppError> {
-    detect_drawio(path)?;
-    let raw = read_bytes_limited(path)?;
-    let content = String::from_utf8(raw.clone())
-        .map_err(|_| validation("drawio", "不是有效的 Draw.io 图（非 UTF-8）"))?;
-    let base_sha256 = sha256_hex(&raw);
+    let ext_ok = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("drawio"))
+        .unwrap_or(false);
+    if !ext_ok {
+        return Err(validation(
+            "drawio",
+            "不是有效的 Draw.io 图（扩展名须为 .drawio）",
+        ));
+    }
+    // 编辑源按 16MB 口径整体读取（只读查看仍是 2MB）：先读满再校验结构 / 规模，
+    // 否则 2MB 探测会先拒收，16MB 分支永远触达不到。
+    let content = read_text_capped(path, MAX_EDIT_TEXT_BYTES)?;
+    validate_edit_source(&content)?;
+    let base_sha256 = sha256_hex(content.as_bytes());
     Ok(DrawioSource {
         format: "drawio".into(),
         content,
         base_sha256,
         editable: true,
     })
+}
+
+/// 编辑源结构 / 规模校验（drawio-editing 1.4 / A-4.1）：
+/// 缺 `<mxGraphModel>` / `<mxfile>` 或 XML 畸形 → 可读错误（源文不被改写）；
+/// 超 100 页 / 100,000 元素 / 压缩数据 8MB → 整体失败。
+fn validate_edit_source(content: &str) -> Result<(), AppError> {
+    use quick_xml::events::Event;
+
+    let mut reader = quick_xml::Reader::from_str(content);
+    reader.config_mut().trim_text(false);
+
+    let mut pages: usize = 0;
+    let mut elements: usize = 0;
+    let mut saw_graph_model = false;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"mxGraphModel" => saw_graph_model = true,
+                b"diagram" => {
+                    pages += 1;
+                    if pages > MAX_EDIT_PAGES {
+                        return Err(validation(
+                            "drawio",
+                            format!("Draw.io 图页数超过上限 {MAX_EDIT_PAGES}"),
+                        ));
+                    }
+                    let raw = diagram_text(content, &mut reader).unwrap_or_default();
+                    // 未压缩页的 diagram 内容是 XML-escaped 的 mxGraphModel，
+                    // unescape 后才能判定结构与计数元素。
+                    let decoded =
+                        quick_xml::escape::unescape(&raw).unwrap_or_else(|_| raw.clone().into());
+                    if decoded.contains("mxGraphModel") {
+                        saw_graph_model = true;
+                    }
+                    elements = elements.saturating_add(1);
+                    if elements > MAX_EDIT_ELEMENTS {
+                        return Err(element_limit_error());
+                    }
+                    if raw.len() as u64 > MAX_COMPRESSED_TEXT_BYTES {
+                        return Err(validation(
+                            "drawio",
+                            format!(
+                                "Draw.io 图压缩数据 {} 字节超过上限 {MAX_COMPRESSED_TEXT_BYTES}",
+                                raw.len()
+                            ),
+                        ));
+                    }
+                    elements = elements.saturating_add(count_xml_elements(&decoded));
+                    if elements > MAX_EDIT_ELEMENTS {
+                        return Err(element_limit_error());
+                    }
+                }
+                _ => {
+                    elements = elements.saturating_add(1);
+                    if elements > MAX_EDIT_ELEMENTS {
+                        return Err(element_limit_error());
+                    }
+                }
+            },
+            Ok(Event::Empty(e)) => {
+                elements = elements.saturating_add(1);
+                if elements > MAX_EDIT_ELEMENTS {
+                    return Err(element_limit_error());
+                }
+            }
+            Ok(_) => {}
+            Err(err) => {
+                return Err(validation(
+                    "drawio",
+                    format!(
+                        "不是有效的 Draw.io 图（XML 解析失败：{}，位置 {}）",
+                        err,
+                        reader.error_position()
+                    ),
+                ));
+            }
+        }
+    }
+
+    if !saw_graph_model {
+        return Err(validation(
+            "drawio",
+            "不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）",
+        ));
+    }
+    Ok(())
+}
+
+fn element_limit_error() -> AppError {
+    validation(
+        "drawio",
+        format!("Draw.io 图 XML 元素数超过上限 {MAX_EDIT_ELEMENTS}"),
+    )
+}
+
+/// 数一段 XML 文本里的元素个数（Start + Empty 事件）。
+/// 入参须为已 unescape 的文本（调用方对 diagram 原文 unescape 后传入）。
+fn count_xml_elements(text: &str) -> usize {
+    use quick_xml::events::Event;
+
+    let mut reader = quick_xml::Reader::from_str(text);
+    let mut count: usize = 0;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(_)) | Ok(Event::Empty(_)) => count += 1,
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    count
+}
+
+/// 从 `<diagram>` 起点切片取回原始文本内容（含压缩 base64），用于压缩数据
+/// 上限校验。读完后 reader 停在该 `<diagram>` 的匹配 `</diagram>`。
+fn diagram_text(content: &str, reader: &mut quick_xml::Reader<&[u8]>) -> Option<String> {
+    use quick_xml::events::Event;
+
+    let content_start = reader.buffer_position() as usize;
+    let mut content_end = content_start;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::End(inner)) => {
+                if inner.local_name().as_ref() == b"diagram" {
+                    let end_pos = reader.buffer_position() as usize;
+                    if end_pos >= content_start
+                        && content.is_char_boundary(end_pos)
+                        && content.is_char_boundary(content_start)
+                    {
+                        if let Some(idx) = content[content_start..end_pos].rfind("</") {
+                            content_end = content_start + idx;
+                        }
+                    }
+                    break;
+                }
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    if content_end > content_start {
+        Some(content[content_start..content_end].to_string())
+    } else {
+        None
+    }
 }
 
 /// 保存结果：新磁盘字节的 sha256 + 字节数。
@@ -794,6 +982,8 @@ fn save_drawio_sync(
             "文件已被外部修改，未覆盖磁盘内容；请取消后重新进入编辑再保存",
         ));
     }
+    // 保存产物同样受编辑态上限约束（A-4.1：打开 / 进入编辑 / 保存整体失败）。
+    validate_edit_source(content)?;
     let bytes = content.as_bytes();
     write_bytes_atomic(path, bytes)?;
     let sha256 = sha256_hex(bytes);
@@ -835,26 +1025,6 @@ fn write_bytes_atomic(target: &Path, bytes: &[u8]) -> Result<(), AppError> {
         source: e.error,
     })?;
     Ok(())
-}
-
-/// 受限读字节：单文件大小上限内整体读取，超限整体失败（不产生部分结果）。
-fn read_bytes_limited(path: &Path) -> Result<Vec<u8>, AppError> {
-    let mut file =
-        std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
-    let file_len = file.metadata().map(|m| m.len()).ok();
-    let mut buf = Vec::new();
-    file.by_ref()
-        .take(MAX_DIAGRAM_TEXT_BYTES + 1)
-        .read_to_end(&mut buf)
-        .map_err(|e| io(&format!("读取 {}", path.display()), e))?;
-    if buf.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
-        let reported = file_len.unwrap_or(buf.len() as u64);
-        return Err(validation(
-            "drawio",
-            format!("Draw.io 图文本 {reported} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}"),
-        ));
-    }
-    Ok(buf)
 }
 
 /// 计算字节串的 sha256（64 位十六进制）。
@@ -943,6 +1113,23 @@ mod tests {
         let err = detect_drawio(&path).expect_err("超限应被拒");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         assert!(err.to_string().contains("超过上限"), "got {err}");
+    }
+
+    #[test]
+    fn readonly_pages_still_enforces_2mb_limit() {
+        // 只读路径（read_drawio_pages）口径不变：2MB 上限仍生效（A-4.4）。
+        let dir = temp_dir("readonly-2mb");
+        let path = dir.path().join("big.drawio");
+        let pad = "x".repeat(MAX_DIAGRAM_TEXT_BYTES as usize);
+        let content =
+            format!(r#"<mxGraphModel><root><mxCell id="a" value="{pad}"/></root></mxGraphModel>"#);
+        std::fs::write(&path, content).unwrap();
+        let err = parse_drawio_pages_document(&path).expect_err("只读 2MB 上限应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(
+            err.to_string().contains("超过上限"),
+            "只读超限应为上限错误，got {err}"
+        );
     }
 
     // ── 解析 ─────────────────────────────────────────
@@ -1309,6 +1496,149 @@ mod tests {
         assert!(err.to_string().contains("Draw.io"), "got {err}");
     }
 
+    // ── 编辑态安全上限（drawio-editing 1.4 / A-4.1）─────────
+
+    #[test]
+    fn source_rejects_oversize_file() {
+        // 单文件 16MB 上限：超限整体失败，可读中文。
+        let dir = temp_dir("source-16mb");
+        let path = dir.path().join("big.drawio");
+        let pad = "x".repeat(MAX_EDIT_TEXT_BYTES as usize);
+        let content = format!(
+            r#"<mxfile><diagram id="p1" name="P">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="a" value="{pad}" vertex="1"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>"#
+        );
+        std::fs::write(&path, content).unwrap();
+        let err = read_drawio_source_sync(&path).expect_err("16MB+ 应被拒");
+        let message = err.to_string();
+        assert!(
+            matches!(err, AppError::Validation { .. }),
+            "应为 Validation"
+        );
+        assert!(
+            message.contains("超过上限"),
+            "应为单文件上限错误：{}",
+            message.chars().take(80).collect::<String>()
+        );
+        // 16MB 分支必须真的触达（而非被 2MB 探测先拒）：文案应出现 16MB 上限值。
+        assert!(
+            message.contains(&MAX_EDIT_TEXT_BYTES.to_string()),
+            "错误应指明 16MB 上限：{}",
+            message.chars().take(80).collect::<String>()
+        );
+    }
+
+    #[test]
+    fn source_accepts_between_2mb_and_16mb() {
+        // 两档口径：2MB~16MB 的编辑源应可读（只读 2MB / 编辑 16MB）。
+        let dir = temp_dir("source-mid");
+        let path = dir.path().join("mid.drawio");
+        let pad = "x".repeat(3 * 1024 * 1024);
+        let content = format!(
+            r#"<mxfile><diagram id="p1" name="P">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="a" value="{pad}" vertex="1"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>"#
+        );
+        std::fs::write(&path, content).unwrap();
+        assert!(
+            read_drawio_source_sync(&path).is_ok(),
+            "3MB 编辑源应在 16MB 口径内可读"
+        );
+    }
+
+    #[test]
+    fn source_rejects_oversize_compressed_data() {
+        // 压缩数据 8MB 上限：base64 压缩串超限整体失败。
+        let dir = temp_dir("source-8mb");
+        let path = dir.path().join("compressed.drawio");
+        // 8MB+1024 在 16MB 单文件内，必然由 8MB 压缩数据上限拒收。
+        let pad = "A".repeat(MAX_COMPRESSED_TEXT_BYTES as usize + 1024);
+        let content = format!(
+            r#"<mxfile><diagram id="p1" name="P" compressed="true">{pad}</diagram></mxfile>"#
+        );
+        std::fs::write(&path, content).unwrap();
+        let err = read_drawio_source_sync(&path).expect_err("8MB+ 压缩数据应被拒");
+        let message = err.to_string();
+        assert!(
+            matches!(err, AppError::Validation { .. }),
+            "应为 Validation"
+        );
+        assert!(
+            message.contains("压缩数据"),
+            "应指明压缩数据上限：{}",
+            message.chars().take(80).collect::<String>()
+        );
+        assert!(
+            message.contains(&MAX_COMPRESSED_TEXT_BYTES.to_string()),
+            "错误应指明 8MB 上限：{}",
+            message.chars().take(80).collect::<String>()
+        );
+    }
+
+    #[test]
+    fn source_rejects_too_many_pages() {
+        // 100 页上限：101 页整体失败。
+        let mut xml = String::from("<mxfile>");
+        for i in 0..(MAX_EDIT_PAGES + 1) {
+            xml.push_str(&format!(
+                r#"<diagram id="p{i}" name="P{i}">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="a" vertex="1"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram>"#
+            ));
+        }
+        xml.push_str("</mxfile>");
+        let path = write_diagram("source-pages", &xml);
+        let err = read_drawio_source_sync(&path).expect_err("100 页+ 应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("页数"), "got {err}");
+    }
+
+    #[test]
+    fn source_rejects_too_many_elements_escaped_page() {
+        // 100,000 个 XML 元素上限：未压缩页（diagram 内容 XML-escaped）也要数到。
+        let mut xml = String::from("<mxfile><diagram id=\"p1\" name=\"P\">");
+        xml.push_str("&lt;mxGraphModel&gt;&lt;root&gt;");
+        for _ in 0..(MAX_EDIT_ELEMENTS + 1) {
+            xml.push_str("&lt;mxCell vertex=&quot;1&quot;/&gt;");
+        }
+        xml.push_str("&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>");
+        let path = write_diagram("source-elements-escaped", &xml);
+        let err = read_drawio_source_sync(&path).expect_err("10 万元素+ 应被拒");
+        let message = err.to_string();
+        assert!(
+            matches!(err, AppError::Validation { .. }),
+            "应为 Validation"
+        );
+        assert!(
+            message.contains("元素"),
+            "应为元素上限错误：{}",
+            message.chars().take(80).collect::<String>()
+        );
+    }
+
+    #[test]
+    fn source_accepts_within_limits() {
+        // 边界内（1 页 + 少量元素 + 小文件）仍可读。
+        let path = write_diagram("source-ok-limits", DIAGRAM_XML);
+        assert!(read_drawio_source_sync(&path).is_ok());
+    }
+
+    #[test]
+    fn source_rejects_malformed_xml() {
+        // XML 畸形（标签未闭合）→ 可读错误，不静默当空图。
+        let path = write_diagram("source-malformed", "<mxfile><diagram id=\"p1\" name=\"P\">");
+        let err = read_drawio_source_sync(&path).expect_err("畸形 XML 应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("Draw.io"), "got {err}");
+    }
+
+    #[test]
+    fn source_rejects_missing_mxgraphmodel() {
+        // 有 mxfile 但页内既无 mxGraphModel 也无 mxCell → 可读错误。
+        let path = write_diagram(
+            "source-no-model",
+            "<mxfile><diagram id=\"p1\" name=\"P\">plain text</diagram></mxfile>",
+        );
+        let err = read_drawio_source_sync(&path).expect_err("缺 mxGraphModel 应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("Draw.io"), "got {err}");
+    }
+
     #[test]
     fn source_serializes_to_camel_case() {
         let src = DrawioSource {
@@ -1362,6 +1692,49 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn save_rejects_oversize_content_without_write() {
+        // 保存产物同样受 16MB 上限约束（A-4.1：保存整体失败），且不写盘。
+        let xml = "<mxfile><diagram id=\"p1\" name=\"Page-1\">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id=\"a\" value=\"A\" vertex=\"1\"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>";
+        let path = write_diagram("save-oversize", xml);
+        let base = read_drawio_source_sync(&path)
+            .expect("读取源码")
+            .base_sha256;
+        let pad = "x".repeat(MAX_EDIT_TEXT_BYTES as usize);
+        let oversize = format!(
+            r#"<mxfile><diagram id="p1" name="P">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="a" value="{pad}" vertex="1"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>"#
+        );
+        let err = save_drawio_sync(&path, &oversize, &base).expect_err("超限保存应被拒");
+        assert!(
+            matches!(err, AppError::Validation { .. }),
+            "应为 Validation"
+        );
+        assert!(
+            err.to_string().contains("超过上限"),
+            "应为上限错误：{}",
+            err.to_string().chars().take(80).collect::<String>()
+        );
+        // 磁盘字节未被改写。
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), xml);
+    }
+
+    #[test]
+    fn save_rejects_missing_mxgraphmodel_without_write() {
+        // 保存产物缺 mxGraphModel → 可读错误，不写盘（不用空图覆盖）。
+        let xml = "<mxfile><diagram id=\"p1\" name=\"Page-1\">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id=\"a\" value=\"A\" vertex=\"1\"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>";
+        let path = write_diagram("save-no-model", xml);
+        let base = read_drawio_source_sync(&path)
+            .expect("读取源码")
+            .base_sha256;
+        let invalid = "<mxfile><diagram id=\"p1\" name=\"P\">plain text</diagram></mxfile>";
+        let err = save_drawio_sync(&path, invalid, &base).expect_err("缺结构保存应被拒");
+        assert!(
+            matches!(err, AppError::Validation { .. }),
+            "应为 Validation"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), xml);
+    }
+
     #[test]
     fn save_result_serializes_to_camel_case() {
         let result = DrawioSaveResult {

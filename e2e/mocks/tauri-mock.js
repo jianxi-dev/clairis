@@ -4572,6 +4572,106 @@ function excalidrawSceneFromSource(text) {
   }
 }
 
+// drawio 编辑态安全上限（drawio-editing 1.4）：与 Rust read_drawio_source 同口径。
+var DRAWIO_MAX_EDIT_BYTES = 16 * 1024 * 1024;
+var DRAWIO_READONLY_MAX_BYTES = 2 * 1024 * 1024;
+var DRAWIO_MAX_COMPRESSED_BYTES = 8 * 1024 * 1024;
+var DRAWIO_MAX_PAGES = 100;
+var DRAWIO_MAX_ELEMENTS = 100000;
+
+function drawioPagesLimitError(text) {
+  // 只读打开口径：单文件 2MB（与 Rust read_drawio_pages 一致）。
+  if (text.length > DRAWIO_READONLY_MAX_BYTES) {
+    return (
+      "Draw.io 图文本 " +
+      text.length +
+      " 字节超过上限 " +
+      DRAWIO_READONLY_MAX_BYTES
+    );
+  }
+  var pageMatches = text.match(/<diagram\b/g);
+  var pages = pageMatches ? pageMatches.length : 0;
+  if (pages > DRAWIO_MAX_PAGES) {
+    return "Draw.io 图页数超过上限 " + DRAWIO_MAX_PAGES;
+  }
+  var elementCount = 0;
+  var diagramRe = /<diagram\b[^>]*>([\s\S]*?)<\/diagram>/g;
+  var m;
+  while ((m = diagramRe.exec(text)) !== null) {
+    var decoded = m[1]
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, "&");
+    var tagRe = /<[a-zA-Z][^>]*>/g;
+    var t;
+    while ((t = tagRe.exec(decoded)) !== null) {
+      elementCount += 1;
+      if (elementCount > DRAWIO_MAX_ELEMENTS) {
+        return "Draw.io 图 XML 元素数超过上限 " + DRAWIO_MAX_ELEMENTS;
+      }
+    }
+  }
+  return null;
+}
+
+function drawioEditLimitError(text) {
+  var lower = text.toLowerCase();
+  if (lower.indexOf("mxgraphmodel") < 0 && lower.indexOf("mxcell") < 0) {
+    return "不是有效的 Draw.io 图（缺少 mxGraphModel / mxCell 结构）";
+  }
+  if (text.length > DRAWIO_MAX_EDIT_BYTES) {
+    return (
+      "Draw.io 图文本 " +
+      text.length +
+      " 字节超过上限 " +
+      DRAWIO_MAX_EDIT_BYTES
+    );
+  }
+  var pageMatches = text.match(/<diagram\b/g);
+  var pages = pageMatches ? pageMatches.length : 0;
+  if (pages > DRAWIO_MAX_PAGES) {
+    return "Draw.io 图页数超过上限 " + DRAWIO_MAX_PAGES;
+  }
+  // 与 Rust 同口径：先按页切片，未压缩页内容 unescape 后计数（否则转义页
+  // 的 mxCell 会被当纯文本数不到）。
+  var diagramRe = /<diagram\b[^>]*>([\s\S]*?)<\/diagram>/g;
+  var m;
+  var elementCount = 0;
+  var sawGraphModel = false;
+  while ((m = diagramRe.exec(text)) !== null) {
+    var raw = m[1];
+    var decoded = raw
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, "&");
+    if (decoded.toLowerCase().indexOf("mxgraphmodel") >= 0) {
+      sawGraphModel = true;
+    }
+    if (raw.length > DRAWIO_MAX_COMPRESSED_BYTES) {
+      return (
+        "Draw.io 图压缩数据 " +
+        raw.length +
+        " 字节超过上限 " +
+        DRAWIO_MAX_COMPRESSED_BYTES
+      );
+    }
+    var tagRe = /<[a-zA-Z][^>]*>/g;
+    var t;
+    while ((t = tagRe.exec(decoded)) !== null) {
+      elementCount += 1;
+      if (elementCount > DRAWIO_MAX_ELEMENTS) {
+        return "Draw.io 图 XML 元素数超过上限 " + DRAWIO_MAX_ELEMENTS;
+      }
+    }
+  }
+  if (!sawGraphModel) {
+    return "不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）";
+  }
+  return null;
+}
+
 // 浏览器端 sha256（e2e mock 用）：优先 SubtleCrypto，异步不可用时回落纯 JS
 // 实现。mock invoke 是同步返回，这里用同步纯 JS 版本保证确定性。
 function sha256Hex(text) {
@@ -7472,6 +7572,23 @@ async function mockInvoke(cmd, args) {
     if (overridePages && typeof overridePages === "object") {
       return cloneJson(overridePages);
     }
+    // 只读打开同样受页数 / 元素上限约束（#3432：打开 100 页+ / 10 万元素+ 整体
+    // 失败，不产生半开页签）。与编辑侧同口径，按注入的 drawio 原文判定。
+    var rawText = null;
+    var srcForPages = window.__biaoyue_drawio_source__;
+    if (typeof srcForPages === "string") {
+      rawText = srcForPages;
+    } else if (srcForPages && typeof srcForPages === "object") {
+      if (typeof srcForPages[args.path] === "string") {
+        rawText = srcForPages[args.path];
+      }
+    }
+    if (rawText) {
+      var pagesLimitError = drawioPagesLimitError(rawText);
+      if (pagesLimitError) {
+        return Promise.reject(pagesLimitError);
+      }
+    }
     // 默认：两页（Page-1 未压缩 + Compressed-Page 压缩），与真实夹具
     // sample-fidelity.drawio 的 Rust 解码结果逐字段一致（页名 / 页 id /
     // 受控节点坐标 / 边 / decodeFailed）。
@@ -7573,6 +7690,13 @@ async function mockInvoke(cmd, args) {
     // __biaoyue_drawio_disk__ 注入（测试模拟另一进程保存）。
     w.__biaoyue_drawio_disk__ = text;
     w.__biaoyue_drawio_disk_sha__ = sha256Hex(text);
+    // 编辑态安全上限（drawio-editing 1.4 / A-4.1）：与 Rust read_drawio_source
+    // 同口径 —— 16MB 单文件 / 8MB 压缩数据 / 100 页 / 100,000 元素 / 缺结构。
+    // 在设磁盘后校验：超限时磁盘模型仍是注入原文，可被「源文不被改写」断言。
+    var limitError = drawioEditLimitError(text);
+    if (limitError) {
+      return Promise.reject(limitError);
+    }
     return {
       format: "drawio",
       content: text,

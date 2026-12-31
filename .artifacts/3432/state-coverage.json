@@ -1,0 +1,46 @@
+{
+  "states": [
+    {
+      "state": "limit-16mb",
+      "screenshot": ".artifacts/3432/10-drawio-limit-16mb.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T22:15:08Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "limit-8mb",
+      "screenshot": ".artifacts/3432/10-drawio-limit-8mb.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T22:15:08Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "limit-pages",
+      "screenshot": ".artifacts/3432/10-drawio-limit-pages.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T22:15:08Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "limit-elements",
+      "screenshot": ".artifacts/3432/10-drawio-limit-elements.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T22:15:08Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "malformed-error",
+      "screenshot": ".artifacts/3432/11-drawio-malformed-error.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T22:15:08Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "offline-edit",
+      "screenshot": ".artifacts/3432/12-drawio-offline-edit.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T22:15:08Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}

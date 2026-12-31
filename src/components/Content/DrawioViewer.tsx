@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import { base64ToBytes } from "../../lib/export/base64";
+import { drawioErrorMessage } from "./drawioSaveBridge";
 import {
   getDrawioScaleMemory,
   setDrawioScaleMemory,
@@ -907,7 +908,7 @@ export default function DrawioViewer({
       setEditing(true);
     } catch (e: unknown) {
       log.warn("DrawioViewer", "进入 drawio 编辑失败", e);
-      setEditError("无法读取 Draw.io 源码，请重试");
+      setEditError(drawioErrorMessage(e, "无法读取 Draw.io 源码，请重试"));
     } finally {
       startingRef.current = false;
     }
