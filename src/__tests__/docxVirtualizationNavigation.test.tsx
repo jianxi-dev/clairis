@@ -402,6 +402,77 @@ describe("DocxViewer 视口虚拟化导航（#3375）", () => {
     ).not.toBeNull();
   }, 15000);
 
+  it("片 0 大纲跳转：片 1 已挂载时仍找到片 0 锚点并滚动（#3442）", async () => {
+    MockIntersectionObserver.instances.length = 0;
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+    const manifest = manifestFor(
+      Array.from({ length: 12 }, (_, i) => ({
+        index: i,
+        blockCount: i === 0 ? 14 : 3,
+        blockIndexStart: i === 0 ? 0 : 14 + (i - 1) * 3,
+      })),
+    );
+    const units: DocxStructureUnit[] = Array.from({ length: 14 }, (_, i) => ({
+      kind: i === 0 ? ("heading" as const) : ("paragraph" as const),
+      headingPath: ["片零标题"],
+      blockIndex: i,
+      contentHash: `b${i}`,
+      blockKey:
+        i === 0 ? "heading:片零标题:0:b0" : `paragraph:片零标题:${i}:b${i}`,
+      ...(i === 0
+        ? { heading: { level: 1, runs: [{ text: "片零标题" }] } }
+        : { paragraph: { runs: [{ text: `片零段落 ${i}` }] } }),
+    }));
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(manifest),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+      read_docx_structure_document: () => Promise.resolve(units),
+    });
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement["scrollIntoView"];
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    const { container } = render(
+      <DocxViewer filePath="/tmp/nav-slice0.docx" />,
+    );
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="docx-outline-item"]'),
+      ).toHaveLength(1);
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    stubScroller(body, 12 * 768, 1000);
+    await waitForSlice(container, 1);
+
+    body.classList.remove("docx-slice");
+
+    const slice0Anchors = Array.from(
+      body.querySelectorAll("[data-biaoyue-anchor]"),
+    ).filter((el) => !el.closest(".docx-slice[data-slice]"));
+    expect(slice0Anchors).toHaveLength(14);
+
+    const target = container.querySelector<HTMLElement>(
+      '[data-testid="docx-outline-item"]',
+    )!;
+    target.click();
+
+    await waitFor(() => {
+      expect(scrollIntoView).toHaveBeenCalled();
+    });
+    expect(scrollIntoView.mock.calls[0]?.[0]).toEqual({ block: "start" });
+    const lines = info.mock.calls.map((call) => String(call[0]));
+    expect(
+      lines.some(
+        (line) =>
+          line.includes("[docx-jump] JUMP") && line.includes('"slice":0'),
+      ),
+    ).toBe(true);
+  }, 15000);
+
   it("初始片挂载在途时点远片大纲：旧占位 IO 触发不得反抢窗口、不得取消目标（#3382）", async () => {
     MockIntersectionObserver.instances.length = 0;
     vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);

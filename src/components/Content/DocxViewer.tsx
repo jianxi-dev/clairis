@@ -2137,6 +2137,9 @@ export default function DocxViewer({
         );
         sliceIndex = slice?.index ?? null;
       }
+      // #3442：统一走 findAnchorInSlice——片 0 的宿主就是 container 本体（无
+      // `.docx-slice` 类），按 `.docx-slice[data-slice="0"]` 查必然落空，会掉进
+      // 「已挂载但锚点缺失」分支并静默回退到片顶。
       const target =
         sliceIndex === null
           ? Array.from(
@@ -2144,13 +2147,7 @@ export default function DocxViewer({
             ).find(
               (node) => node.getAttribute("data-biaoyue-anchor") === entry.key,
             )
-          : Array.from(
-              container.querySelectorAll<HTMLElement>(
-                `.docx-slice[data-slice="${sliceIndex}"] [data-biaoyue-anchor]`,
-              ),
-            ).find(
-              (node) => node.getAttribute("data-biaoyue-anchor") === entry.key,
-            );
+          : findAnchorInSlice(container, sliceIndex, entry.key);
       if (target) {
         if (sliceIndex === null) {
           scrollToOutlineKey(entry.key);

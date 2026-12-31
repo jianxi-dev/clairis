@@ -536,6 +536,72 @@ describe("docxRender 净化与锚点", () => {
     ).toBe(0);
     expect(host.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(0);
   });
+
+  it("锚点：容器内含片 1+ 子容器时只对位本容器 section（#3442）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <section class="docx"><article>
+        <p><span>1</span><span> 引言 1</span></p><p>b</p><p>c</p>
+      </article></section>
+      <div class="docx-slice" data-slice="1">
+        <section class="docx"><article><p>x</p><p>y</p></article></section>
+      </div>`;
+    const anchors = applyDocxAnchors(host, [
+      paragraphUnit(0, "1 引言1", "k0"),
+      paragraphUnit(1, "b", "k1"),
+      paragraphUnit(2, "c", "k2"),
+    ]);
+    expect(anchors).toBe(3);
+    expect(
+      Array.from(host.querySelectorAll("[data-biaoyue-anchor]")).map((el) =>
+        el.getAttribute("data-biaoyue-anchor"),
+      ),
+    ).toEqual(["k0", "k1", "k2"]);
+    const slice1 = host.querySelector<HTMLElement>(
+      '.docx-slice[data-slice="1"]',
+    );
+    expect(slice1!.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(0);
+  });
+
+  it("锚点：片 1+ 宿主自己的 section 仍全部对位（#3442）", () => {
+    const slice1 = document.createElement("div");
+    slice1.className = "docx-slice";
+    slice1.setAttribute("data-slice", "1");
+    slice1.innerHTML = `
+      <section class="docx"><article><p>a</p><p>b</p></article></section>
+      <section class="docx"><article><p>c</p></article></section>`;
+    const anchors = applyDocxAnchors(slice1, [
+      paragraphUnit(3, "a", "k3"),
+      paragraphUnit(4, "b", "k4"),
+      paragraphUnit(5, "c", "k5"),
+    ]);
+    expect(anchors).toBe(3);
+    expect(
+      Array.from(slice1.querySelectorAll("[data-biaoyue-anchor]")).map((el) =>
+        el.getAttribute("data-biaoyue-anchor"),
+      ),
+    ).toEqual(["k3", "k4", "k5"]);
+  });
+
+  it("锚点：空白差异不阻断文本对位（#3442：runs 拼接 vs DOM 分 span）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <section class="docx"><article>
+        <p><span>1</span><span> 引言 1</span></p>
+        <p></p>
+        <p>b</p>
+      </article></section>`;
+    const anchors = applyDocxAnchors(host, [
+      paragraphUnit(0, "1 引言1", "k0"),
+      paragraphUnit(1, "b", "k1"),
+    ]);
+    expect(anchors).toBe(2);
+    expect(
+      Array.from(host.querySelectorAll("[data-biaoyue-anchor]")).map((el) =>
+        el.getAttribute("data-biaoyue-anchor"),
+      ),
+    ).toEqual(["k0", "k1"]);
+  });
 });
 
 describe("markDocxHeadingNodes 标题编号（#3419）", () => {
