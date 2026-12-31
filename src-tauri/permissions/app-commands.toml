@@ -168,6 +168,7 @@ commands.allow = [
   "save_excalidraw_document",
   "read_drawio_document",
   "read_drawio_pages",
+  "read_drawio_source",
   "festival_riddle_next",
   "festival_riddle_judge",
   "lamp_growth",

@@ -715,6 +715,73 @@ pub async fn read_drawio_document(app: AppHandle, path: String) -> Result<Drawio
         })?
 }
 
+/// 编辑态原始源码：未改写的磁盘字节 + 读取时的 sha256（保存冲突校验基线）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawioSource {
+    pub format: String,
+    pub content: String,
+    pub base_sha256: String,
+    pub editable: bool,
+}
+
+/// 编辑态原始源码读取（drawio-editing 1.1 / A-2.1）：返回磁盘原始 mxfile XML
+/// + 读取时 sha256，供编辑态渲染与保存冲突校验。零执行、只读文本。
+#[tauri::command]
+pub async fn read_drawio_source(app: AppHandle, path: String) -> Result<DrawioSource, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || read_drawio_source_sync(&target))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "drawio".into(),
+            message: format!("drawio 源码读取任务失败：{e}"),
+        })?
+}
+
+fn read_drawio_source_sync(path: &Path) -> Result<DrawioSource, AppError> {
+    detect_drawio(path)?;
+    let raw = read_bytes_limited(path)?;
+    let content = String::from_utf8(raw.clone())
+        .map_err(|_| validation("drawio", "不是有效的 Draw.io 图（非 UTF-8）"))?;
+    let base_sha256 = sha256_hex(&raw);
+    Ok(DrawioSource {
+        format: "drawio".into(),
+        content,
+        base_sha256,
+        editable: true,
+    })
+}
+
+/// 受限读字节：单文件大小上限内整体读取，超限整体失败（不产生部分结果）。
+fn read_bytes_limited(path: &Path) -> Result<Vec<u8>, AppError> {
+    let mut file =
+        std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
+    let file_len = file.metadata().map(|m| m.len()).ok();
+    let mut buf = Vec::new();
+    file.by_ref()
+        .take(MAX_DIAGRAM_TEXT_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| io(&format!("读取 {}", path.display()), e))?;
+    if buf.len() as u64 > MAX_DIAGRAM_TEXT_BYTES {
+        let reported = file_len.unwrap_or(buf.len() as u64);
+        return Err(validation(
+            "drawio",
+            format!("Draw.io 图文本 {reported} 字节超过上限 {MAX_DIAGRAM_TEXT_BYTES}"),
+        ));
+    }
+    Ok(buf)
+}
+
+/// 计算字节串的 sha256（64 位十六进制）。
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1114,5 +1181,64 @@ mod tests {
         assert_eq!(v["pages"][0]["nodes"][0]["label"], "A");
         assert_eq!(v["pages"][0]["edges"][0]["source"], "n1");
         assert_eq!(v["warnings"][0]["kind"], "unknown-cell");
+    }
+
+    // ── 编辑态原始源码读取（drawio-editing 1.1 / A-2.1）─────────
+
+    #[test]
+    fn source_returns_raw_xml_and_base_sha256() {
+        // 编辑源 = 原始 mxfile XML（非受控图节点）+ 读取时 sha256。
+        let xml = "<mxfile><diagram id=\"p1\" name=\"Page-1\">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id=\"a\" value=\"A\" vertex=\"1\"&gt;&lt;mxGeometry x=\"0\" y=\"0\" width=\"10\" height=\"10\"/&gt;&lt;/mxCell&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>";
+        let path = write_diagram("source-raw", xml);
+        let src = read_drawio_source_sync(&path).expect("应读取源码");
+        assert_eq!(src.content, xml, "content 为原始 mxfile XML");
+        assert_eq!(src.format, "drawio");
+        assert!(src.editable, "原生 .drawio 可编辑");
+        // base_sha256 为磁盘字节的 sha256（64 位十六进制）。
+        assert_eq!(src.base_sha256.len(), 64);
+        let expected = {
+            use sha2::{Digest, Sha256};
+            Sha256::digest(xml.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        assert_eq!(src.base_sha256, expected);
+    }
+
+    #[test]
+    fn source_rejects_non_drawio_extension() {
+        let dir = temp_dir("source-ext");
+        let path = dir.path().join("sample.xml");
+        std::fs::write(&path, DIAGRAM_XML).unwrap();
+        let err = read_drawio_source_sync(&path).expect_err("扩展名不符应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("drawio"), "got {err}");
+    }
+
+    #[test]
+    fn source_rejects_missing_structure() {
+        // 改名成 .drawio 的普通 XML：缺 mxGraphModel / mxCell → 可读错误。
+        let path = write_diagram("source-nonxml", "<note><body>hi</body></note>");
+        let err = read_drawio_source_sync(&path).expect_err("缺结构应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("Draw.io"), "got {err}");
+    }
+
+    #[test]
+    fn source_serializes_to_camel_case() {
+        let src = DrawioSource {
+            format: "drawio".into(),
+            content: "<mxfile/>".into(),
+            base_sha256: "ab".into(),
+            editable: true,
+        };
+        let json = serde_json::to_string(&src).expect("应可序列化");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["format"], "drawio");
+        assert_eq!(v["content"], "<mxfile/>");
+        assert_eq!(v["baseSha256"], "ab");
+        assert_eq!(v["editable"], true);
+        assert!(!json.contains("base_sha256"));
     }
 }

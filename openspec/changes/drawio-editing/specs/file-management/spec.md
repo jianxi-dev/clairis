@@ -4,7 +4,10 @@
 
 `Cmd+N` SHALL 建立一个新建编辑页，初始内容 SHALL 为最小 frontmatter（`title`/`created`/`updated`），SHALL NOT 插入正文问候语或默认正文模板；若 `new-doc` 数据面显式配置了模板，初始内容 SHALL 为模板内容。默认标题 SHALL 由 `new-doc` 面的文件名模式决定，未配置时为「未命名」。新建文档 SHALL 默认为 Markdown 类型（`.md`），页签 SHALL 显示 Markdown 类型图标（SHALL NOT 显示文本图标）。新建 SHALL 使用户进入工作区栏目页（SHALL NOT 停留在首页/门户场景）。首次保存时 SHALL 由用户选择路径与文件名；若配置中存在默认保存路径，保存对话框的初始目录 SHALL 为该路径，文件名 SHALL 预填页签标题。设置页 SHALL 提供默认保存路径的读取、选择与清除入口，该值 SHALL 持久化并在重启后保持。内置示例文件经由独立释放机制提供（见 application-shell 域 B-4），不进入新建文档流程。
 
-命令面板与窗格菜单 SHALL 另提供「新建 Excalidraw 白板」与「新建 Drawio 图」命令：新建 SHALL 开一个无标题页签（`fileKind` 分别为 excalidraw / drawio，初始内容为种子最小内容——excalidraw 为最小场景 JSON、drawio 为最小 mxfile XML），直接进编辑态可编辑；首次保存 SHALL 走另存为落盘对应扩展名（`.excalidraw` / `.drawio`）。两个新命令 SHALL NOT 占用快捷键；既有 `Cmd+N` 新建 Markdown 行为 SHALL 保持不变。
+#### Scenario: 新建图表文件命令入口
+
+- **WHEN** 用户在命令面板或窗格菜单点「新建 Excalidraw 白板」/「新建 Drawio 图」
+- **THEN** SHALL 开一个无标题页签（`fileKind` 分别为 excalidraw / drawio，初始内容为种子最小内容——excalidraw 为最小场景 JSON、drawio 为最小 mxfile XML）并直接进编辑态可编辑；首次保存 SHALL 走另存为落盘对应扩展名（`.excalidraw` / `.drawio`）；该命令 SHALL NOT 绑定全局快捷键，既有 `Cmd+N` 新建 Markdown 行为 SHALL 保持不变
 
 #### Scenario: 新建为最小 frontmatter
 

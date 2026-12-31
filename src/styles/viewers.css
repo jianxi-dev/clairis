@@ -1531,6 +1531,35 @@ html.warm .excalidraw {
   padding-bottom: 1rem;
 }
 
+.drawio-readonly-leading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: 0.75em;
+}
+
+.drawio-editor-host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  width: 100%;
+  border: 0.0625rem solid var(--app-border);
+  border-radius: var(--radius-8);
+  background: var(--app-surface);
+  overflow: hidden;
+}
+
+.drawio-editor-leading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8);
+  border-bottom: 0.0625rem solid var(--app-border);
+}
+
 .drawio-frame {
   display: block;
   flex: 1 1 auto;

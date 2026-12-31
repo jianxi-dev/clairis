@@ -7535,6 +7535,38 @@ async function mockInvoke(cmd, args) {
       warnings: [],
     };
   }
+  if (cmd === "read_drawio_source" && args && args.path) {
+    // drawio 编辑态源码读取 mock（drawio-editing 1.1 / A-2.1）：返回磁盘原始
+    // mxfile XML + 读取时 sha256。__biaoyue_drawio_source__ 可按路径注入原文
+    // （base64 或纯文本）；损坏路径（__biaoyue_drawio_fail__）拒绝为可读错误。
+    var failDrawioSource = window.__biaoyue_drawio_fail__;
+    if (
+      Array.isArray(failDrawioSource) &&
+      failDrawioSource.indexOf(args.path) >= 0
+    ) {
+      return Promise.reject(
+        "不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）",
+      );
+    }
+    var srcOverride = window.__biaoyue_drawio_source__;
+    var text;
+    if (srcOverride && typeof srcOverride === "object") {
+      if (typeof srcOverride[args.path] === "string") {
+        text = srcOverride[args.path];
+      }
+    }
+    if (typeof text !== "string") {
+      text = window.FIDELITY_DRAWIO_BASE64
+        ? atob(window.FIDELITY_DRAWIO_BASE64)
+        : "<mxfile><diagram id=\"page1\" name=\"Page-1\"/></mxfile>";
+    }
+    return {
+      format: "drawio",
+      content: text,
+      baseSha256: sha256Hex(text),
+      editable: true,
+    };
+  }
   if (cmd === "document_open_handle" && args && args.path) {
     // 票 2.1：签发临时只读句柄。revision 用路径的稳定哈希占位（mock 环境无真实
     // 文件系统），identity 用路径派生；真实实现见 src-tauri/src/document_service.rs。
