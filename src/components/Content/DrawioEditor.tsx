@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauriEnv } from "../../utils/tauri";
 import { log } from "../../utils/log";
 import { sanitizeDrawioModel } from "./DrawioViewer";
@@ -6,23 +6,24 @@ import { sanitizeDrawioModel } from "./DrawioViewer";
 /**
  * drawio 编辑态（drawio-editing 1.1 / D3）。
  *
- * 复用 `DrawioViewer` 的宿主侧契约：sandbox iframe（`allow-scripts` 无
- * `allow-same-origin`）、per-response CSP（`default-src 'none'`、
- * `connect-src 'none'` 零远程）、postMessage 链路、mxGraphModel 净化。
+ * 单入口页方案：iframe 只用 `src` 指向自建 `editor/biaoyue.html`（不改动官方
+ * 文件）。该页按官方顺序加载 `js/bootstrap.js`（定义 urlParams / mxscript /
+ * checkAllLoaded）→ `js/app.min.js`（完整 drawio webapp）→ `js/main.js`
+ * （触发 `App.main` 自建 EditorUi UI）；页内桥脚本包装 `App.main`，用官方
+ * 回调契约捕获自建 EditorUi 实例，再 postMessage `drawio:editor:ready` 给宿主。
  *
- * 与只读视图的差异：
- * - iframe 内加载官方 editor 构建（`editor/index.html` → `js/app.min.js`），
- *   `new EditorUi(new Editor())` 渲染可编辑画布；
- * - 宿主经 postMessage 传净化后的 mxfile XML，编辑器内 `setGraphXml`；
- * - 屏蔽上游 `save` / `saveAs` / `new` / `open` / `export` / `print` 动作
- *   （置 disabled，本票不做保存路径，退出丢弃）；
+ * 安全边界（与只读视图同口径）：
+ * - iframe `sandbox="allow-scripts"`（不含 `allow-same-origin`，opaque origin）；
+ * - 官方页 CSP 由页内 meta 提供；宿主经 postMessage 传净化后的 mxfile XML；
+ * - 屏蔽上游 `save` / `saveAs` / `new` / `open` / `export` / `print`（禁用，
+ *   本票不做保存路径，退出丢弃）；
  * - 退出编辑 → 卸载 iframe 回只读，无残留监听 / timer。
  *
  * 范围红线（本票）：不做保存 / 写盘、不做 200ms 防抖回传、不做大小上限。
  */
 
-/** 本地打包的官方 editor 构建入口（同源，离线）。 */
-const EDITOR_ENTRY_PATH = "/viewers/drawio/editor/index.html";
+/** 自建单入口页（同源，离线）。 */
+const EDITOR_ENTRY_PATH = "/viewers/drawio/editor/biaoyue.html";
 
 interface DrawioEditorProps {
   filePath: string;
@@ -43,170 +44,21 @@ type FrameMessage =
   | { type: "drawio:editor:loaded" }
   | { type: "drawio:editor:error"; message: string };
 
-/** 净化 mxfile DOM（复用只读视图的净化函数，原地修改）。 */
-function sanitizeDocument(doc: Document): void {
-  const root = doc.documentElement;
-  if (!root) return;
-  sanitizeDrawioModel(root);
-}
-
 /**
- * iframe 内联 bootstrap：加载官方 editor 构建 + 离线配置覆盖 + 净化 +
- * `new EditorUi(new Editor())` + 屏蔽上游菜单。
- *
- * 该脚本内联进 srcdoc（opaque origin 无法跨源加载脚本）；官方 editor 的
- * `index.html` 由 iframe `src` 加载（同源静态资源，走 CSP `script-src 'self'`）。
+ * 净化 mxfile XML 文本：解析为 DOM → 复用只读视图净化 → 序列化回文本。
+ * 解析失败返回 null（宿主据此发 error）。
  */
-function buildEditorBootstrap(): string {
-  const sanitizerSource = sanitizeDocument.toString();
-  return `
-(function () {
-  var sanitizeDoc = ${sanitizerSource};
-
-  // ── 离线配置覆盖（与只读视图同口径）──
-  window.STYLE_PATH = "";
-  window.RESOURCE_BASE = "";
-  window.SHAPES_PATH = "";
-  window.STENCIL_PATH = "";
-  window.DRAWIO_BASE_URL = "";
-  window.DRAWIO_VIEWER_BASE = "";
-  window.PROXY_URL = "";
-  window.mxLanguage = "en";
-  window.mxLoadResources = false;
-  window.mxLoadStylesheets = false;
+function sanitizeXmlText(xml: string): string | null {
   try {
-    if (window.mxStencilRegistry) {
-      window.mxStencilRegistry.dynamicLoading = false;
-      window.mxStencilRegistry.allowEval = false;
-    }
-  } catch (e) { /* 忽略 */ }
-
-  var container = document.getElementById("drawio-editor-canvas");
-  var editorUi = null;
-  var ready = false;
-
-  function post(msg) {
-    try {
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage(msg, "*");
-      }
-    } catch (e) { /* 宿主已卸载 */ }
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+    if (doc.getElementsByTagName("parsererror").length > 0) return null;
+    const root = doc.documentElement;
+    if (!root) return null;
+    sanitizeDrawioModel(root);
+    return new XMLSerializer().serializeToString(doc);
+  } catch {
+    return null;
   }
-
-  function disableAction(ui, name) {
-    try {
-      var action = ui.actions && ui.actions.get(name);
-      if (action) {
-        action.enabled = false;
-        if (action.funct) action.funct = function () {};
-      }
-    } catch (e) { /* 忽略 */ }
-  }
-
-  function disableUpstreamMenus(ui) {
-    // 本票不做保存路径：屏蔽上游保存 / 另存 / 新建 / 打开 / 导出 / 打印。
-    ["save", "saveAs", "new", "open", "export", "print"].forEach(function (name) {
-      disableAction(ui, name);
-    });
-    // 菜单项置 disabled（DOM 断言用）。
-    try {
-      ["save", "saveAs", "new", "open", "export", "print"].forEach(function (name) {
-        var el = document.querySelector('[data-action="' + name + '"]');
-        if (el) el.setAttribute("disabled", "disabled");
-      });
-    } catch (e) { /* 忽略 */ }
-  }
-
-  function loadXml(xml, dark) {
-    if (!editorUi) return;
-    try {
-      var doc = mxUtils.parseXml(xml);
-      if (!doc || !doc.documentElement) throw new Error("notADiagramFile");
-      sanitizeDoc(doc);
-      var codec = new mxCodec(doc);
-      var model = codec.decode(doc.documentElement);
-      editorUi.editor.setGraphXml(model);
-      editorUi.editor.modified = false;
-      try { document.documentElement.classList.toggle("dark", !!dark); } catch (e) {}
-      post({ type: "drawio:editor:loaded" });
-    } catch (e) {
-      post({ type: "drawio:editor:error", message: String(e && e.message ? e.message : e) });
-    }
-  }
-
-  function init() {
-    try {
-      if (typeof EditorUi === "undefined" || typeof Editor === "undefined") {
-        throw new Error("editor-missing");
-      }
-      editorUi = new EditorUi(new Editor());
-      disableUpstreamMenus(editorUi);
-      ready = true;
-      post({ type: "drawio:editor:ready" });
-    } catch (e) {
-      post({ type: "drawio:editor:error", message: String(e && e.message ? e.message : e) });
-    }
-  }
-
-  window.addEventListener("message", function (ev) {
-    if (ev.source !== window.parent) return;
-    var data = ev.data;
-    if (!data || typeof data !== "object" || typeof data.type !== "string") return;
-    if (data.type === "drawio:editor:load") {
-      loadXml(data.xml, !!data.dark);
-    } else if (data.type === "drawio:editor:theme") {
-      try { document.documentElement.classList.toggle("dark", !!data.dark); } catch (e) {}
-    }
-  });
-
-  // 官方 editor 由 iframe src 加载（index.html 内联 bootstrap.js + app.min.js）。
-  // 这里等 iframe 内脚本就绪后初始化。
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
-  }
-})();
-`;
-}
-
-/**
- * 构造 iframe srcdoc：CSP + 内联 bootstrap。
- *
- * 官方 editor 的 `index.html` 由 iframe `src` 加载（同源静态资源）；srcdoc
- * 只承载 CSP 与内联 bootstrap（opaque origin 下内联脚本允许）。
- */
-function buildEditorSrcdoc(): string {
-  const csp = [
-    "default-src 'none'",
-    "script-src 'self' 'unsafe-inline'",
-    "style-src 'self' data: blob: 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self' data: blob:",
-    "connect-src 'none'",
-    "media-src 'none'",
-    "object-src 'none'",
-    "frame-src 'self'",
-    "base-uri 'none'",
-    "form-action 'none'",
-  ].join("; ");
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
-<style>
-  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
-  #drawio-editor-canvas { width: 100%; height: 100%; overflow: hidden; }
-  html.dark, html.dark body, html.dark #drawio-editor-canvas,
-  html.dark #drawio-editor-canvas * { color-scheme: dark !important; }
-</style>
-</head>
-<body class="geEditor">
-<div id="drawio-editor-canvas"></div>
-<script>${buildEditorBootstrap()}</script>
-</body>
-</html>`;
 }
 
 export default function DrawioEditor({
@@ -218,6 +70,9 @@ export default function DrawioEditor({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+
+  const sanitizedXml = useMemo(() => sanitizeXmlText(initialXml), [initialXml]);
+  const xmlInvalid = ready && sanitizedXml === null;
 
   // iframe 消息监听（仅接受来自当前 iframe 的消息）。
   useEffect(() => {
@@ -246,14 +101,22 @@ export default function DrawioEditor({
   useEffect(() => {
     if (!ready) return;
     const iframe = iframeRef.current;
-    if (!iframe) return;
+    if (!iframe || sanitizedXml === null) return;
     const msg: HostMessage = {
       type: "drawio:editor:load",
-      xml: initialXml,
+      xml: sanitizedXml,
       dark,
     };
     iframe.contentWindow?.postMessage(msg, "*");
-  }, [ready, initialXml, dark]);
+  }, [ready, sanitizedXml, dark]);
+
+  const statusText = xmlInvalid
+    ? "不是有效的 Draw.io 图（XML 解析失败）"
+    : error
+      ? "编辑器加载失败"
+      : loaded
+        ? "编辑中（改动暂存内存，退出丢弃）"
+        : "正在加载编辑引擎…";
 
   // 主题切换 → 通知 iframe。
   useEffect(() => {
@@ -264,24 +127,13 @@ export default function DrawioEditor({
   }, [dark, loaded]);
 
   const handleExit = useCallback(() => {
-    // 退出：卸载 iframe（srcdoc 置空 + 移除监听），回只读。
     setReady(false);
     setLoaded(false);
     if (iframeRef.current) {
-      iframeRef.current.srcdoc = "";
+      iframeRef.current.src = "about:blank";
     }
     onExit();
   }, [onExit]);
-
-  // 卸载清理：清 iframe 引用，避免残留。
-  useEffect(() => {
-    const iframe = iframeRef.current;
-    return () => {
-      if (iframe) {
-        iframe.srcdoc = "";
-      }
-    };
-  }, []);
 
   if (!isTauriEnv()) {
     return (
@@ -311,11 +163,7 @@ export default function DrawioEditor({
             data-testid="drawio-editor-status"
             style={{ color: "var(--viewer-ink-3)", fontSize: "var(--fs-12)" }}
           >
-            {error
-              ? "编辑器加载失败"
-              : loaded
-                ? "编辑中（改动暂存内存，退出丢弃）"
-                : "正在加载编辑引擎…"}
+            {statusText}
           </span>
           <button
             type="button"
@@ -342,7 +190,6 @@ export default function DrawioEditor({
             title="Draw.io 编辑器"
             sandbox="allow-scripts"
             src={EDITOR_ENTRY_PATH}
-            srcDoc={buildEditorSrcdoc()}
           />
         )}
       </div>

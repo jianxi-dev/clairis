@@ -81,6 +81,20 @@ vsdx 外的目录 / `mxgraph/src/`（app.min.js 已内联 mxClient）/
 ## 复用方式
 
 - 只读：`public/viewers/drawio/viewer.min.js`（既有，未改）。
-- 编辑：`DrawioEditor.tsx` 动态 `import()` 本目录 `js/app.min.js` 等，在
-  sandbox iframe 内 `new EditorUi(new Editor())` 渲染可编辑画布。
-- 本目录资产不参与 Vite bundle（`public/` 静态直通），仅在编辑态按需加载。
+- 编辑：`DrawioEditor.tsx` 动态 `import()` 编辑宿主组件；宿主渲染 sandbox
+  iframe（`src` 指向本目录 `biaoyue.html`）。`biaoyue.html` 按官方顺序加载
+  `js/bootstrap.js`（定义 urlParams / mxscript / checkAllLoaded）→
+  `js/app.min.js`（完整 drawio webapp）→ `js/main.js`（触发 `App.main`
+  自建 EditorUi UI）；页内桥脚本包装 `App.main`，用官方回调契约捕获自建
+  EditorUi 实例，再 postMessage `drawio:editor:ready` 给宿主。
+- **opaque origin 适配**：iframe `sandbox="allow-scripts"` 无
+  `allow-same-origin` → origin 为 `null`，官方页的 `<link>` CSS 与 XHR 语言包
+  被 CORS 拦。故 `biaoyue.html` 内联 `styles/grapheditor.css`，并把
+  `resources/dia.txt` 转成 `resources/dia.js`（`window.__DIA_TEXT__`，
+  `<script src>` 加载不受 CORS 限）+ 包装 `mxUtils.getAll` 跳过 XHR。
+- **CSP**：`biaoyue.html` 带页内 meta CSP（`default-src 'none'`、
+  `connect-src 'none'`、script/style/img/font 仅 self/data/blob），延续
+  DrawioViewer 的安全边界。
+- 资产：新增 `images/`（官方 UI 图标，消除 404）、`resources/dia.js`
+  （语言包内联，绕 CORS）。本目录资产不参与 Vite bundle（`public/` 静态
+  直通），仅在编辑态按需加载。

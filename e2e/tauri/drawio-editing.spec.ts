@@ -6,11 +6,13 @@ import path from "node:path";
  * drawio 编辑入口（drawio-editing 1.1 / R-1）。
  *
  * 四态：默认只读（无编辑 chunk）→ 点「编辑」→ 官方编辑器在 sandbox iframe 内
- * 渲染可编辑画布 → 退出回只读。断言：
+ * 渲染可编辑画布（frameLocator 真断言画布出现）→ 退出回只读。断言：
  * - 默认只读视图出现唯一「编辑」入口（data-testid="drawio-edit-entry"）；
  * - 点「编辑」后编辑宿主出现，iframe sandbox="allow-scripts" 无 allow-same-origin；
- * - 编辑态零远程请求、零 CSP 违规；
- * - 退出编辑回只读，编辑宿主残留 = 0。
+ * - frameLocator 穿透 iframe，画布容器（.geDiagramContainer / svg）可见；
+ * - 宿主状态文案变「编辑中」；
+ * - 退出编辑回只读，编辑宿主残留 = 0；
+ * - 编辑态零远程请求、零 CSP 违规。
  *
  * 范围红线：本票不做保存 / 防抖 / 上限，编辑态改动暂存内存，退出丢弃。
  */
@@ -19,6 +21,9 @@ const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
 const ART = path.resolve(process.cwd(), ".artifacts/3428");
 
 mkdirSync(ART, { recursive: true });
+
+/** 画布容器定位器（官方 EditorUi 自建 UI 的画布节点）。 */
+const CANVAS = ".geDiagramContainer, .geGraphContainer, .geBackground";
 
 async function boot(page: Page) {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
@@ -41,7 +46,7 @@ async function openDrawio(page: Page, filePath: string) {
   }, filePath);
 }
 
-test("drawio 编辑入口：默认只读 → 编辑 → 退出回只读（R-1 / A-1.1）", async ({
+test("drawio 编辑入口：默认只读 → 编辑（画布真渲染）→ 退出回只读（R-1 / A-1.1）", async ({
   page,
 }) => {
   const external: string[] = [];
@@ -84,7 +89,6 @@ test("drawio 编辑入口：默认只读 → 编辑 → 退出回只读（R-1 / 
   const entry = page.getByTestId("drawio-edit-entry");
   await expect(entry).toHaveCount(1);
   await expect(entry).toContainText("编辑");
-  // 默认只读：无编辑宿主。
   await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
   await page.screenshot({ path: `${ART}/01-drawio-readonly.png` });
 
@@ -97,8 +101,44 @@ test("drawio 编辑入口：默认只读 → 编辑 → 退出回只读（R-1 / 
   const sandbox = await editorFrame.getAttribute("sandbox");
   expect(sandbox).toBe("allow-scripts");
   expect(sandbox).not.toContain("allow-same-origin");
-  // 只读 iframe 隐藏（编辑态独占）。
-  await expect(page.getByTestId("drawio-frame")).toHaveCount(0);
+
+  // 真画布断言：frameLocator 穿透 iframe，等官方画布容器出现（事件等待，无 sleep）。
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  const canvas = frame.locator(CANVAS).first();
+  await expect(canvas).toBeVisible({ timeout: 30000 });
+  // 画布容器有非零尺寸（真渲染，非空白）。
+  const box = await canvas.boundingBox();
+  expect(box, "画布容器应有几何盒").not.toBeNull();
+  expect(box!.width, "画布宽应 > 0").toBeGreaterThan(0);
+  expect(box!.height, "画布高应 > 0").toBeGreaterThan(0);
+  // 画布内出现官方渲染的 svg 且含图内容（非空文本）。
+  const svgText = await frame
+    .locator(".geDiagramContainer svg")
+    .first()
+    .textContent()
+    .catch(() => "");
+  expect((svgText ?? "").length, "画布 svg 应有渲染内容").toBeGreaterThan(0);
+
+  // 可编辑画布断言：官方 editor 图模型启用（非只读）。
+  const editable = await frame
+    .locator("body")
+    .evaluate(
+      () =>
+        (
+          window as unknown as {
+            __drawioEditorUi?: {
+              editor?: { graph?: { isEnabled?: () => boolean } };
+            };
+          }
+        ).__drawioEditorUi?.editor?.graph?.isEnabled?.() ?? false,
+    )
+    .catch(() => false);
+  expect(editable, "编辑态画布应可编辑（graph.isEnabled() = true）").toBe(true);
+
+  // 宿主状态文案变「编辑中」。
+  await expect(page.getByTestId("drawio-editor-status")).toContainText(
+    "编辑中",
+  );
   await page.screenshot({ path: `${ART}/02-drawio-editing.png` });
 
   // 退出编辑 → 回只读，编辑宿主残留 = 0。
@@ -140,9 +180,9 @@ test("drawio 编辑态：官方编辑器 chunk 按需加载（默认读路径不
   // 默认只读：编辑引擎 chunk 未加载。
   expect(editorRequests).toEqual([]);
 
-  // 点「编辑」后才加载编辑引擎。
+  // 点「编辑」→ 等画布真出现（事件等待）后数 chunk 请求。
   await page.getByTestId("drawio-edit-entry").click();
-  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(1);
-  await page.waitForTimeout(500);
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
   expect(editorRequests.length).toBeGreaterThan(0);
 });

@@ -4,28 +4,28 @@
       "state": "readonly",
       "screenshot": ".artifacts/3428/01-drawio-readonly.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-31T15:00:48Z",
+      "recorded_at": "2026-12-31T17:08:23Z",
       "runner": "unknown@MMBP"
     },
     {
       "state": "editing",
       "screenshot": ".artifacts/3428/02-drawio-editing.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-31T15:00:48Z",
+      "recorded_at": "2026-12-31T17:08:23Z",
       "runner": "unknown@MMBP"
     },
     {
       "state": "canvas-rendered",
       "screenshot": ".artifacts/3428/02-drawio-editing.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-31T15:00:48Z",
+      "recorded_at": "2026-12-31T17:08:23Z",
       "runner": "unknown@MMBP"
     },
     {
       "state": "exit-back-readonly",
       "screenshot": ".artifacts/3428/03-drawio-exit-back-readonly.png",
       "assertion": "passed",
-      "recorded_at": "2026-12-31T15:00:48Z",
+      "recorded_at": "2026-12-31T17:08:23Z",
       "runner": "unknown@MMBP"
     }
   ]
