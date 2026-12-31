@@ -753,6 +753,90 @@ fn read_drawio_source_sync(path: &Path) -> Result<DrawioSource, AppError> {
     })
 }
 
+/// 保存结果：新磁盘字节的 sha256 + 字节数。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrawioSaveResult {
+    pub sha256: String,
+    pub bytes: usize,
+}
+
+/// 编辑态手动保存（drawio-editing 1.3 / A-3.1）：先校验磁盘未被外部改写
+/// （sha256 != base_sha256 → 拒绝、不写盘），再把 mxfile XML 原子写回原路径。
+#[tauri::command]
+pub async fn save_drawio_document(
+    app: AppHandle,
+    path: String,
+    content: String,
+    base_sha256: String,
+) -> Result<DrawioSaveResult, AppError> {
+    let target = PathBuf::from(&path);
+    // 与 `save_file` 一致：允许资源协议访问该文件 / 目录（保存后预览可读）。
+    crate::commands::file::allow_asset_scope_for_path(&app, &target);
+    tokio::task::spawn_blocking(move || save_drawio_sync(&target, &content, &base_sha256))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "drawio".into(),
+            message: format!("drawio 保存任务失败：{e}"),
+        })?
+}
+
+fn save_drawio_sync(
+    path: &Path,
+    content: &str,
+    base_sha256: &str,
+) -> Result<DrawioSaveResult, AppError> {
+    detect_drawio(path)?;
+    let current = sha256_of_file(path)?;
+    if current != base_sha256 {
+        return Err(validation(
+            "drawio",
+            "文件已被外部修改，未覆盖磁盘内容；请取消后重新进入编辑再保存",
+        ));
+    }
+    let bytes = content.as_bytes();
+    write_bytes_atomic(path, bytes)?;
+    let sha256 = sha256_hex(bytes);
+    Ok(DrawioSaveResult {
+        sha256,
+        bytes: bytes.len(),
+    })
+}
+
+/// 计算文件 sha256（64 位十六进制）；复用索引扫描的同一实现。
+fn sha256_of_file(path: &Path) -> Result<String, AppError> {
+    crate::index::scan::sha256_file(path).map_err(|e| AppError::Io {
+        context: format!("计算 {} 的 sha256", path.display()),
+        source: e,
+    })
+}
+
+/// 原子写字节（temp 文件 + rename，与 excalidraw 保存同型）。
+fn write_bytes_atomic(target: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| AppError::Io {
+                context: "create parent dir".into(),
+                source: e,
+            })?;
+        }
+    }
+    let dir = target.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| AppError::Io {
+        context: "create temp file".into(),
+        source: e,
+    })?;
+    std::fs::write(tmp.path(), bytes).map_err(|e| AppError::Io {
+        context: "write temp file".into(),
+        source: e,
+    })?;
+    tmp.persist(target).map_err(|e| AppError::Io {
+        context: "persist temp file".into(),
+        source: e.error,
+    })?;
+    Ok(())
+}
+
 /// 受限读字节：单文件大小上限内整体读取，超限整体失败（不产生部分结果）。
 fn read_bytes_limited(path: &Path) -> Result<Vec<u8>, AppError> {
     let mut file =
@@ -1239,6 +1323,55 @@ mod tests {
         assert_eq!(v["content"], "<mxfile/>");
         assert_eq!(v["baseSha256"], "ab");
         assert_eq!(v["editable"], true);
+        assert!(!json.contains("base_sha256"));
+    }
+
+    // ── 编辑态手动保存（drawio-editing 1.3 / A-3.1）─────────
+
+    #[test]
+    fn save_writes_content_and_returns_new_sha() {
+        let xml = "<mxfile><diagram id=\"p1\" name=\"Page-1\">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id=\"a\" value=\"A\" vertex=\"1\"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>";
+        let path = write_diagram("save-ok", xml);
+        let base = read_drawio_source_sync(&path)
+            .expect("读取源码")
+            .base_sha256;
+        let next = "<mxfile><diagram id=\"p1\" name=\"Page-1\">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id=\"a\" value=\"B\" vertex=\"1\"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>";
+        let result = save_drawio_sync(&path, next, &base).expect("应保存成功");
+        assert_eq!(result.bytes, next.len());
+        assert_eq!(result.sha256, sha256_hex(next.as_bytes()));
+        let disk = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(disk, next, "磁盘字节应为保存内容");
+    }
+
+    #[test]
+    fn save_rejects_external_change_without_overwrite() {
+        let xml = "<mxfile><diagram id=\"p1\" name=\"Page-1\">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id=\"a\" value=\"A\" vertex=\"1\"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>";
+        let path = write_diagram("save-conflict", xml);
+        let base = read_drawio_source_sync(&path)
+            .expect("读取源码")
+            .base_sha256;
+        // 外部改写磁盘。
+        let external = "<mxfile><diagram id=\"p1\" name=\"Page-1\">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id=\"a\" value=\"外部\" vertex=\"1\"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>";
+        std::fs::write(&path, external).unwrap();
+        let next = "<mxfile><diagram id=\"p1\" name=\"Page-1\">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id=\"a\" value=\"内部\" vertex=\"1\"/&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>";
+        let err = save_drawio_sync(&path, next, &base).expect_err("冲突应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("外部"), "got {err}");
+        // 磁盘字节严格等于外部版本（未覆盖）。
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), external);
+    }
+
+    #[test]
+    #[test]
+    fn save_result_serializes_to_camel_case() {
+        let result = DrawioSaveResult {
+            sha256: "ab".into(),
+            bytes: 12,
+        };
+        let json = serde_json::to_string(&result).expect("应可序列化");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["sha256"], "ab");
+        assert_eq!(v["bytes"], 12);
         assert!(!json.contains("base_sha256"));
     }
 }

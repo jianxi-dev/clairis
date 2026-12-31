@@ -1,0 +1,39 @@
+{
+  "states": [
+    {
+      "state": "edit-dirty",
+      "screenshot": ".artifacts/3431/07-drawio-conflict-error.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T19:51:24Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "saved-clean",
+      "screenshot": ".artifacts/3431/06-drawio-saved-clean.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T19:51:24Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "conflict-error",
+      "screenshot": ".artifacts/3431/07-drawio-conflict-error.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T19:51:24Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "dirty-close-guard",
+      "screenshot": ".artifacts/3431/08-drawio-dirty-close-guard.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T19:51:24Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "fidelity-saved",
+      "screenshot": ".artifacts/3431/09-drawio-fidelity-saved.png",
+      "assertion": "passed",
+      "recorded_at": "2026-12-31T19:51:24Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}

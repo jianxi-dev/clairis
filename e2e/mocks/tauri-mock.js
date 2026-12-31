@@ -6750,6 +6750,7 @@ async function mockInvoke(cmd, args) {
     },
   };
   if (cmd === "read_file_base64" && args && args.path) {
+    var w = typeof window !== "undefined" ? window : globalThis;
     // /Users/test/doc.pdf 返回真实小 PDF（e2e/fixtures/mini.pdf，2 页，含 "BiaoyuePDFTest"）
     if (
       args.path === "/Users/test/doc.pdf" ||
@@ -6788,6 +6789,10 @@ async function mockInvoke(cmd, args) {
       }
     }
     if (/\.drawio$/i.test(args.path)) {
+      // 磁盘模型优先（1.3 保存后只读预览读到新内容）；未保存过时回落夹具。
+      if (typeof w.__biaoyue_drawio_disk__ === "string") {
+        return btoa(unescape(encodeURIComponent(w.__biaoyue_drawio_disk__)));
+      }
       return window.FIDELITY_DRAWIO_BASE64;
     }
     return "AAECAwQ=";
@@ -7539,6 +7544,7 @@ async function mockInvoke(cmd, args) {
     // drawio 编辑态源码读取 mock（drawio-editing 1.1 / A-2.1）：返回磁盘原始
     // mxfile XML + 读取时 sha256。__biaoyue_drawio_source__ 可按路径注入原文
     // （base64 或纯文本）；损坏路径（__biaoyue_drawio_fail__）拒绝为可读错误。
+    var w = typeof window !== "undefined" ? window : globalThis;
     var failDrawioSource = window.__biaoyue_drawio_fail__;
     if (
       Array.isArray(failDrawioSource) &&
@@ -7550,7 +7556,9 @@ async function mockInvoke(cmd, args) {
     }
     var srcOverride = window.__biaoyue_drawio_source__;
     var text;
-    if (srcOverride && typeof srcOverride === "object") {
+    if (typeof srcOverride === "string") {
+      text = srcOverride;
+    } else if (srcOverride && typeof srcOverride === "object") {
       if (typeof srcOverride[args.path] === "string") {
         text = srcOverride[args.path];
       }
@@ -7560,12 +7568,45 @@ async function mockInvoke(cmd, args) {
         ? atob(window.FIDELITY_DRAWIO_BASE64)
         : "<mxfile><diagram id=\"page1\" name=\"Page-1\"/></mxfile>";
     }
+    // 磁盘模型（drawio-editing 1.3）：read_drawio_source 把磁盘同步为原文，
+    // 供 save_drawio_document 做 base_sha256 冲突校验；外部改写经
+    // __biaoyue_drawio_disk__ 注入（测试模拟另一进程保存）。
+    w.__biaoyue_drawio_disk__ = text;
+    w.__biaoyue_drawio_disk_sha__ = sha256Hex(text);
     return {
       format: "drawio",
       content: text,
-      baseSha256: sha256Hex(text),
+      baseSha256: w.__biaoyue_drawio_disk_sha__,
       editable: true,
     };
+  }
+  if (cmd === "save_drawio_document" && args) {
+    // drawio 编辑态手动保存 mock（drawio-editing 1.3 / A-3.1）：先校验磁盘
+    // sha256 == base_sha256（否则冲突拒收、不写盘），再把 content 原子写回
+    // 磁盘模型并返回新 sha256。调用记录供 e2e 断言 path / content / baseSha256。
+    var w = typeof window !== "undefined" ? window : globalThis;
+    w.__biaoyue_drawio_save_calls__ = w.__biaoyue_drawio_save_calls__ || [];
+    w.__biaoyue_drawio_save_calls__.push({
+      path: args.path,
+      at: Date.now(),
+      content: args.content,
+      baseSha256: args.baseSha256,
+    });
+    var disk =
+      typeof w.__biaoyue_drawio_disk__ === "string"
+        ? w.__biaoyue_drawio_disk__
+        : null;
+    var base = typeof args.baseSha256 === "string" ? args.baseSha256 : "";
+    if (disk !== null && base !== sha256Hex(disk)) {
+      return Promise.reject(
+        "文件已被外部修改，未覆盖磁盘内容；请取消后重新进入编辑再保存",
+      );
+    }
+    var next = typeof args.content === "string" ? args.content : "";
+    w.__biaoyue_drawio_disk__ = next;
+    w.__biaoyue_drawio_disk_sha__ = sha256Hex(next);
+    var bytes = unescape(encodeURIComponent(next)).length;
+    return { sha256: w.__biaoyue_drawio_disk_sha__, bytes: bytes };
   }
   if (cmd === "document_open_handle" && args && args.path) {
     // 票 2.1：签发临时只读句柄。revision 用路径的稳定哈希占位（mock 环境无真实
