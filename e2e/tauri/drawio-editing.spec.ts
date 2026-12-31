@@ -1134,13 +1134,14 @@ function oversizePagesXml(): string {
   return xml + "</mxfile>";
 }
 
-/** 构造超 100,000 元素的 drawio 文本（100,001 个 mxCell）。 */
+/** 构造超 100,000 元素的 drawio 文本（100,001 个 mxCell，未压缩页转义形态）。 */
 function oversizeElementsXml(): string {
-  let xml = '<mxfile><diagram id="p1" name="P"><mxGraphModel><root>';
+  let xml = '<mxfile><diagram id="p1" name="P">';
+  xml += "&lt;mxGraphModel&gt;&lt;root&gt;";
   for (let i = 0; i < 100001; i += 1) {
-    xml += `<mxCell id="c${i}" vertex="1"/>`;
+    xml += "&lt;mxCell vertex=&quot;1&quot;/&gt;";
   }
-  return xml + "</root></mxGraphModel></diagram></mxfile>";
+  return xml + "&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>";
 }
 
 /** 打开一个 drawio 并尝试进入编辑，返回编辑入口错误文案。 */
@@ -1151,86 +1152,70 @@ async function editErrorText(page: Page): Promise<string> {
   return (await err.textContent()) ?? "";
 }
 
-/** 打开一个 drawio 页签（返回打开后的页签数）。 */
-async function openDrawioTab(page: Page, filePath: string): Promise<number> {
-  const before = await page.locator("[data-tab-id]").count();
+/** 单个上限用例：打开即整体失败 → 可读错误态，无编辑入口（无半开编辑态）。 */
+async function assertOpenLimitFails(
+  page: Page,
+  name: string,
+  xml: string,
+  filePath: string,
+): Promise<void> {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(xml)};`,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
   await openDrawio(page, filePath);
-  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible();
+  // 整体失败：显示可读中文错误态，不出现编辑入口（无半开编辑态）。
+  await expect(page.getByTestId("drawio-error")).toContainText("Draw.io");
+  await expect(page.getByTestId("drawio-edit-entry")).toHaveCount(0);
+  // 页签已建（openFile 不校验大小），但错误态不再产生额外页签 / 编辑宿主。
   const after = await page.locator("[data-tab-id]").count();
-  expect(after, "只读页签应打开").toBe(before + 1);
-  return after;
+  expect(after, `${name}：页签已建`).toBeGreaterThan(0);
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  await page.screenshot({ path: `${ART_14}/10-drawio-limit-${name}.png` });
 }
 
-test("drawio 编辑态：16MB 单文件上限整体失败（不产生半开页签，R-4 / A-4.1）", async ({
+test("drawio 打开路径：16MB 单文件上限整体失败（R-4 / A-4.1）", async ({
   page,
 }) => {
-  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
-  await page.addInitScript({
-    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(oversizeFileXml())};`,
-  });
-  await page.goto(APP_URL, { waitUntil: "networkidle" });
-  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
-  const tabs = await openDrawioTab(page, "/Users/test/oversize-file.drawio");
-  const message = await editErrorText(page);
-  expect(message).toContain("Draw.io");
-  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
-  expect(await page.locator("[data-tab-id]").count(), "页签数不增").toBe(tabs);
-  await page.screenshot({ path: `${ART_14}/10-drawio-limit-16mb.png` });
-});
-
-test("drawio 编辑态：8MB 压缩数据上限整体失败（R-4 / A-4.1）", async ({
-  page,
-}) => {
-  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
-  await page.addInitScript({
-    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(oversizeCompressedXml())};`,
-  });
-  await page.goto(APP_URL, { waitUntil: "networkidle" });
-  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
-  const tabs = await openDrawioTab(
+  await assertOpenLimitFails(
     page,
-    "/Users/test/oversize-compressed.drawio",
+    "16mb",
+    oversizeFileXml(),
+    "/Users/test/oversize-16mb.drawio",
   );
-  const message = await editErrorText(page);
-  expect(message).toContain("Draw.io");
-  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
-  expect(await page.locator("[data-tab-id]").count(), "页签数不增").toBe(tabs);
-  await page.screenshot({ path: `${ART_14}/10-drawio-limit-8mb.png` });
 });
 
-test("drawio 编辑态：100 页上限整体失败（R-4 / A-4.1）", async ({ page }) => {
-  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
-  await page.addInitScript({
-    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(oversizePagesXml())};`,
-  });
-  await page.goto(APP_URL, { waitUntil: "networkidle" });
-  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
-  const tabs = await openDrawioTab(page, "/Users/test/oversize-pages.drawio");
-  const message = await editErrorText(page);
-  expect(message).toContain("Draw.io");
-  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
-  expect(await page.locator("[data-tab-id]").count(), "页签数不增").toBe(tabs);
-  await page.screenshot({ path: `${ART_14}/10-drawio-limit-pages.png` });
-});
-
-test("drawio 编辑态：10 万元素上限整体失败（R-4 / A-4.1）", async ({
+test("drawio 打开路径：8MB 压缩数据上限整体失败（R-4 / A-4.1）", async ({
   page,
 }) => {
-  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
-  await page.addInitScript({
-    content: `window.__biaoyue_drawio_source__ = ${JSON.stringify(oversizeElementsXml())};`,
-  });
-  await page.goto(APP_URL, { waitUntil: "networkidle" });
-  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
-  const tabs = await openDrawioTab(
+  await assertOpenLimitFails(
     page,
+    "8mb",
+    oversizeCompressedXml(),
+    "/Users/test/oversize-8mb.drawio",
+  );
+});
+
+test("drawio 打开路径：100 页上限整体失败（R-4 / A-4.1）", async ({ page }) => {
+  await assertOpenLimitFails(
+    page,
+    "pages",
+    oversizePagesXml(),
+    "/Users/test/oversize-pages.drawio",
+  );
+});
+
+test("drawio 打开路径：10 万元素上限整体失败（R-4 / A-4.1）", async ({
+  page,
+}) => {
+  await assertOpenLimitFails(
+    page,
+    "elements",
+    oversizeElementsXml(),
     "/Users/test/oversize-elements.drawio",
   );
-  const message = await editErrorText(page);
-  expect(message).toContain("Draw.io");
-  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
-  expect(await page.locator("[data-tab-id]").count(), "页签数不增").toBe(tabs);
-  await page.screenshot({ path: `${ART_14}/10-drawio-limit-elements.png` });
 });
 
 test("drawio 编辑态：无效文件错误态 + 源文严格不变（R-4 / A-4.2）", async ({
