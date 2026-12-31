@@ -423,7 +423,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     expect(order.slice(0, 3)).toEqual([0, 1, 2]);
   });
 
-  it("滚动补片：静默期内不挂载；停手后视口优先片仍绕过交互暂停（#3203/#3438）", async () => {
+  it("滚动补片：静默期内视口优先片仍立即挂载；非优先片才延迟（#3203/#3440）", async () => {
     mockStream({
       docx_stream_manifest: () =>
         Promise.resolve(
@@ -459,8 +459,9 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       },
       { timeout: 4000 },
     );
-    // #3438 滚动静默门禁：滚动事件后的 quiet 窗口（150ms）内不得启动任何挂载
-    // ——包括视口优先片。持续滚动期间片 2 不得挂载。
+    // #3440：滚近底部把片 2 标为视口优先（prioritySliceRef），静默门禁只挡
+    // 后台 / 非优先挂载，故持续滚动期间片 2 仍须立即挂载——否则旧窗已卸载、
+    // 新窗未挂，视口只剩占位 = 黑屏。
     const keepScrolling = setInterval(
       () => scroller.dispatchEvent(new Event("scroll")),
       40,
@@ -468,17 +469,6 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
     try {
       scroller.scrollTop = 4200;
       scroller.dispatchEvent(new Event("scroll"));
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      expect(container.querySelector('[data-slice="2"]')).toBeNull();
-    } finally {
-      clearInterval(keepScrolling);
-    }
-    // #3203 守卫保留：静默期结束（150ms）时 250ms 交互暂停仍在，持续 pointerdown
-    // 把它压住；视口优先片（片 2）仍须绕过交互暂停门禁挂载。
-    const keepPaused = setInterval(() => {
-      document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-    }, 40);
-    try {
       await waitFor(
         () => {
           expect(container.querySelector('[data-slice="2"]')).not.toBeNull();
@@ -486,7 +476,7 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
         { timeout: 1500 },
       );
     } finally {
-      clearInterval(keepPaused);
+      clearInterval(keepScrolling);
     }
   });
 
