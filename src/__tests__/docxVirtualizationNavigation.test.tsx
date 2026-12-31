@@ -588,3 +588,269 @@ describe("DocxViewer 视口虚拟化导航（#3375）", () => {
     );
   }, 15000);
 });
+
+/**
+ * 大纲跳转落位竞态（#3423）。
+ *
+ * 夹具 DOM 有 14 个顶层块；片 8 覆盖块 24..37（14 个结构单元），锚点可完整对位，
+ * 目标标题「远章」在片 8 首块。其余片仅覆盖少量块用于窗口几何。
+ */
+describe("DocxViewer 大纲跳转落位（#3423）", () => {
+  const TARGET_TEXT = "远章";
+  const TARGET_KEY = "heading:远章:24:b24";
+  const TARGET_BLOCK = 24;
+
+  const jumpManifest = () =>
+    manifestFor([
+      ...Array.from({ length: 8 }, (_, i) => ({
+        index: i,
+        blockCount: 3,
+        blockIndexStart: i * 3,
+      })),
+      { index: 8, blockCount: 14, blockIndexStart: TARGET_BLOCK },
+      ...Array.from({ length: 3 }, (_, k) => ({
+        index: 9 + k,
+        blockCount: 3,
+        blockIndexStart: TARGET_BLOCK + 14 + k * 3,
+      })),
+    ]);
+
+  const farUnits: DocxStructureUnit[] = Array.from({ length: 14 }, (_, i) => ({
+    kind: i === 0 ? "heading" : "paragraph",
+    headingPath: [TARGET_TEXT],
+    blockIndex: TARGET_BLOCK + i,
+    contentHash: `b${TARGET_BLOCK + i}`,
+    blockKey:
+      i === 0
+        ? TARGET_KEY
+        : `paragraph:${TARGET_TEXT}:${TARGET_BLOCK + i}:b${TARGET_BLOCK + i}`,
+    ...(i === 0
+      ? { heading: { level: 1, runs: [{ text: TARGET_TEXT }] } }
+      : {
+          paragraph: {
+            runs: [{ text: `段落 ${TARGET_BLOCK + i}` }],
+          },
+        }),
+  }));
+
+  function mockJumpStream(
+    sliceImpl?: (args?: Record<string, unknown>) => unknown,
+  ) {
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(jumpManifest()),
+      docx_stream_slice:
+        sliceImpl ?? (() => Promise.resolve(fixtureBytes.slice().buffer)),
+      read_docx_structure_document: () => Promise.resolve(farUnits),
+    });
+  }
+
+  async function renderJumpViewer(path: string) {
+    const rendered = render(<DocxViewer filePath={path} />);
+    const { container } = rendered;
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="docx-outline-item"]'),
+      ).toHaveLength(1);
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    stubScroller(body, 12 * 768, 1000);
+    await waitForSlice(container, 1);
+    const target = container.querySelector<HTMLElement>(
+      '[data-testid="docx-outline-item"]',
+    )!;
+    return { ...rendered, body, target };
+  }
+
+  it("滚动窗口 churn 不驱逐 pending 目标：远片仍挂载并滚到锚点（JUMP/MARK 探针）", async () => {
+    let releaseSlice8: () => void = () => {};
+    const slice8Gate = new Promise<void>((resolve) => {
+      releaseSlice8 = resolve;
+    });
+    let slice8Requested = false;
+    mockJumpStream((args) => {
+      if (Number(args?.index) === 8) {
+        slice8Requested = true;
+        return slice8Gate.then(() => fixtureBytes.slice().buffer);
+      }
+      return Promise.resolve(fixtureBytes.slice().buffer);
+    });
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement["scrollIntoView"];
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container, body, target } = await renderJumpViewer(
+      "/tmp/j3423-churn.docx",
+    );
+
+    // 先滚到中部（片 4），让窗口脱离片 8。
+    scrollToRatio(body, 0.4);
+    await waitForSlice(container, 4);
+    expect(
+      container.querySelector('.docx-slice-placeholder[data-slice="8"]'),
+    ).not.toBeNull();
+
+    target.click();
+    await waitFor(() => {
+      expect(slice8Requested).toBe(true);
+    });
+    // 目标片挂载在途时，模拟程序化滚动 / 邻片补偿触发的 onScroll 窗口 churn。
+    scrollToRatio(body, 0.95);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    releaseSlice8();
+    await waitForSlice(container, 8);
+    await waitFor(() => {
+      expect(scrollIntoView).toHaveBeenCalled();
+    });
+    expect(scrollIntoView.mock.calls[0]?.[0]).toEqual({ block: "start" });
+
+    // 整窗（目标 ±1）都应补齐，避免邻片占位留下整块空白。
+    await waitForSlice(container, 7);
+    await waitForSlice(container, 9);
+
+    const lines = info.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes("[docx-jump] JUMP"))).toBe(true);
+    expect(lines.some((line) => line.includes("[docx-jump] MARK"))).toBe(true);
+  }, 15000);
+
+  it("落位复核：等 ±1 邻片挂载完成后漂移才补滚一次，且不循环", async () => {
+    let releaseSlice9: () => void = () => {};
+    const slice9Gate = new Promise<void>((resolve) => {
+      releaseSlice9 = resolve;
+    });
+    let slice9Requested = false;
+    mockJumpStream((args) => {
+      if (Number(args?.index) === 9) {
+        slice9Requested = true;
+        return slice9Gate.then(() => fixtureBytes.slice().buffer);
+      }
+      return Promise.resolve(fixtureBytes.slice().buffer);
+    });
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement["scrollIntoView"];
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    // 目标锚点被邻片挂载推到视口 600px 处（漂出顶部 0.3 屏落位区）。
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.getAttribute?.("data-biaoyue-anchor") === TARGET_KEY) {
+          return {
+            x: 0,
+            y: 0,
+            top: 600,
+            left: 0,
+            right: 600,
+            bottom: 620,
+            width: 600,
+            height: 20,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        return originalRect.call(this);
+      },
+    );
+    const { container, target } = await renderJumpViewer(
+      "/tmp/j3423-recorrect.docx",
+    );
+
+    target.click();
+    await waitForSlice(container, 8);
+    await waitForSlice(container, 7);
+    await waitFor(() => {
+      expect(slice9Requested).toBe(true);
+    });
+    await waitFor(() => {
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    });
+    // 邻片 9 尚未挂载：窗口未落定，复核不应提前补滚。
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    releaseSlice9();
+    await waitForSlice(container, 9);
+    await waitFor(() => {
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    });
+    // 有界：只补滚一次，不因仍处于漂移位置而循环。
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    const lines = info.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes("[docx-jump] RECORRECT"))).toBe(
+      true,
+    );
+  }, 15000);
+
+  it("跳转整窗优先挂载：交互暂停门禁持续触发时，目标 ±1 邻片仍挂载", async () => {
+    mockJumpStream();
+    const { container, target } = await renderJumpViewer(
+      "/tmp/j3423-priority.docx",
+    );
+    // 每隔 40ms 触发一次 pointerdown，持续刷新交互暂停门禁（250ms 才解除）。
+    const keepPaused = setInterval(() => {
+      document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    }, 40);
+    try {
+      document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      target.click();
+      await waitForSlice(container, 8);
+      await waitForSlice(container, 7);
+      await waitForSlice(container, 9);
+    } finally {
+      clearInterval(keepPaused);
+    }
+  }, 15000);
+
+  it("失败片自动重试一次：首次失败后重挂成功，不留永久空白", async () => {
+    let slice1Calls = 0;
+    const invalidDocx = new Uint8Array([0, 1, 2, 3, 4, 5]);
+    mockJumpStream((args) => {
+      if (Number(args?.index) === 1) {
+        slice1Calls += 1;
+        if (slice1Calls === 1) {
+          return Promise.resolve(invalidDocx.slice().buffer);
+        }
+      }
+      return Promise.resolve(fixtureBytes.slice().buffer);
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { container } = render(
+      <DocxViewer filePath="/tmp/j3423-retry.docx" />,
+    );
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitForSlice(container, 1);
+    expect(slice1Calls).toBe(2);
+    expect(
+      container.querySelector('.docx-slice-placeholder[data-slice="1"]'),
+    ).toBeNull();
+  }, 15000);
+
+  it("失败片重试后仍失败：占位显示可见错误态，不留永久空白", async () => {
+    let slice1Calls = 0;
+    const invalidDocx = new Uint8Array([0, 1, 2, 3, 4, 5]);
+    mockJumpStream((args) => {
+      if (Number(args?.index) === 1) {
+        slice1Calls += 1;
+        return Promise.resolve(invalidDocx.slice().buffer);
+      }
+      return Promise.resolve(fixtureBytes.slice().buffer);
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { container } = render(
+      <DocxViewer filePath="/tmp/j3423-failed.docx" />,
+    );
+    await waitFor(() => {
+      const placeholder = container.querySelector<HTMLElement>(
+        '.docx-slice-placeholder[data-slice="1"]',
+      );
+      expect(placeholder?.getAttribute("data-render-failed")).toBe("true");
+      expect(placeholder?.textContent).toContain("渲染失败");
+    });
+    expect(slice1Calls).toBe(2);
+    expect(container.querySelector('.docx-slice[data-slice="1"]')).toBeNull();
+  }, 15000);
+});

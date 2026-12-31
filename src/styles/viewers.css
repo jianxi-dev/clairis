@@ -354,6 +354,23 @@
   background: var(--viewer-paper);
 }
 
+/* 失败片错误态（#3423）：重试一次仍失败的片留占位，文字必须可见，不能是
+ * 一块永久空白。内联 style.height 仍写实测/估算高度（滚动几何按 sliceLayoutRef
+ * 计算，与 DOM 解耦），故这里不改高度，只用 flex 把文字居中；底色 / 边框 /
+ * 文字走 danger token（spec §6），亮暗两主题各自可读。 */
+.docx-slice-placeholder[data-render-failed="true"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  border: 0.0625rem solid var(--app-danger);
+  border-radius: var(--viewer-radius);
+  background: color-mix(in srgb, var(--app-danger) 10%, var(--viewer-paper));
+  color: var(--app-danger);
+  font-size: 0.9em;
+  text-align: center;
+}
+
 .docx-body section.docx {
   /* 纸张不撑破视口：超宽内容由外层滚动容器横向滚动。
    * 页面宽度跟随页面宽度滑块（--type-measure，由状态栏滑块 / 设置页驱动）：
