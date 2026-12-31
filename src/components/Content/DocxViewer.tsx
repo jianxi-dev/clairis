@@ -148,9 +148,11 @@ const IDLE_LOOKAHEAD_LIMIT = 2;
 
 /**
  * #3438 滚动静默期：scroller 的 scroll/wheel/touchstart/touchmove 事件后，
- * 主线程在 quiet 窗口内不得启动任何分片挂载（含 scroll-priority 与 idle 预取），
+ * 主线程在 quiet 窗口内不得启动「后台 / 非优先」分片挂载（idle 预取、队列续排），
  * 否则 WKWebView 上 300–630ms 的同步渲染会直接卡住滚动。占位已预留高度，
  * 静默期不挂载不会跳动；停手 ~150ms 后由 quiet 定时器恢复调度。
+ * #3440：视口优先片（prioritySliceRef）与 pending 跳转不受此门禁限制——它们
+ * 承载用户当前视口，静默期不挂载会让旧窗已卸载、新窗未挂，视口只剩占位 = 黑屏。
  */
 const SCROLL_QUIET_MS = 150;
 
@@ -1298,6 +1300,19 @@ export default function DocxViewer({
           });
           // #3423：目标挂载后起落位复核；等 ±1 邻片挂载完成再复核，漂移则
           // 有界补滚一次（fallback 2s 兜底，避免邻片失败/卡住时永不收尾）。
+          // #3440：目标片挂载已把 prioritySliceRef 清空，邻片虽在队列却失去优先
+          // 标记；若不重标，静默 / 暂停门禁会挡住它们 → 旧窗已卸载、新窗未挂，
+          // 视口只剩占位 = 黑屏。这里把队列中第一个窗口内邻片重标为视口优先。
+          for (const queued of sliceQueueRef.current) {
+            if (
+              queued !== index &&
+              Math.abs(queued - index) <= VIRTUAL_WINDOW_RADIUS &&
+              !mountedRef.current.has(queued)
+            ) {
+              prioritySliceRef.current = queued;
+              break;
+            }
+          }
           scheduleJumpVerify(jump, 0);
           armJumpFallback(jump);
         }
@@ -1427,6 +1442,7 @@ export default function DocxViewer({
     if (idlePrefetchCountRef.current >= IDLE_LOOKAHEAD_LIMIT) return;
     if (interactionPauseRef.current) return;
     // #3438：滚动静默期内不调度预取（pumpSliceQueue 亦会被门禁挡住，双保险）。
+    // #3440：idle 预取是后台 / 非优先挂载，静默期一律不调度。
     if (scrollingRef.current) return;
     if (sliceMountingRef.current) return;
     const jumpActive =
@@ -1467,14 +1483,6 @@ export default function DocxViewer({
   const pumpSliceQueue = useCallback(() => {
     // 页签不可见（keep-alive 隐藏）时整体暂停：不在后台抢主线程（#3156）。
     if (!activeRef.current) return;
-    // #3438 滚动静默门禁：滚动事件后的 quiet 窗口内不得启动任何挂载（含
-    // scroll-priority 与 idle 预取），否则 WKWebView 上 300–630ms 的同步渲染
-    // 直接卡住滚动。唯一例外：pending 大纲目标片挂载——它承载用户显式跳转，
-    // 且目标片挂载后才有锚点可滚；占位已预留高度，静默期不挂载不会跳动。
-    const pendingJump =
-      pendingOutlineKeyRef.current !== null ||
-      pendingSliceIndexRef.current !== null;
-    if (scrollingRef.current && !pendingJump) return;
     // 交互暂停只挡「队列后续推进」；视口优先片（滚动近底插入）立即挂载，
     // 绕过暂停——#3203：512KB 片阻塞约 0.2s，可接受；若也等 250ms 停手，
     // 用户滚到边缘会看到空白。非优先片仍受门禁（停手后由 resume 定时器挂）。
@@ -1483,12 +1491,24 @@ export default function DocxViewer({
     // 绕过——见 jumpNeedsMount。
     // #3438：#3424 回归修复——只有 pending 目标片未挂载阶段才绕过暂停/静默门
     // 禁；落位复核阶段（targetMounted=true）用户继续滚动时不得再同步挂邻片。
+    // #3440：优先判定必须早于门禁——视口优先片（prioritySliceRef，onScroll /
+    // reconcile / IO 指派）与 pending 跳转承载用户当前视口，静默期不挂载会让
+    // 旧窗已卸载、新窗未挂，视口只剩占位 = 黑屏。故 hasPriority 先算，门禁只
+    // 挡后台 / 非优先挂载（idle 预取、队列续排）。
+    const pendingJump =
+      pendingOutlineKeyRef.current !== null ||
+      pendingSliceIndexRef.current !== null;
     const jumpNeedsMount =
       pendingJump ||
       (activeJumpRef.current !== null &&
         activeJumpRef.current.token === renderToken.current &&
         !activeJumpRef.current.targetMounted);
     const hasPriority = prioritySliceRef.current !== null || jumpNeedsMount;
+    // #3438 滚动静默门禁：滚动事件后的 quiet 窗口内不得启动「后台 / 非优先」
+    // 挂载（idle 预取、队列续排），否则 WKWebView 上 300–630ms 的同步渲染直接
+    // 卡住滚动。例外：视口优先片与 pending 大纲目标片——它们承载用户当前视口，
+    // 且占位已预留高度，静默期不挂载不会跳动（#3440）。
+    if (scrollingRef.current && !hasPriority) return;
     if (interactionPauseRef.current && !hasPriority) return;
     if (sliceMountingRef.current) return;
     let next: number | undefined;
@@ -1532,6 +1552,28 @@ export default function DocxViewer({
               !sliceQueueRef.current.includes(s.index),
           );
           if (nextUnmounted) sliceQueueRef.current.push(nextUnmounted.index);
+        }
+      }
+      // #3440：落位复核阶段（targetMounted=true）队列里可能还有目标 ±1 邻片。
+      // 单槽 prioritySliceRef 会被刚挂载片出队时清空，邻片随之失去优先标记；
+      // 若不重标，静默 / 暂停门禁会挡住它们 → 旧窗已卸载、新窗未挂，视口只剩
+      // 占位 = 黑屏。这里每挂一片后都把队列中下一个邻片重标为视口优先。
+      const jump = activeJumpRef.current;
+      if (
+        jump &&
+        jump.token === token &&
+        jump.targetMounted &&
+        sliceQueueRef.current.length > 0
+      ) {
+        for (const queued of sliceQueueRef.current) {
+          if (
+            queued !== jump.sliceIndex &&
+            Math.abs(queued - jump.sliceIndex) <= VIRTUAL_WINDOW_RADIUS &&
+            !mountedRef.current.has(queued)
+          ) {
+            prioritySliceRef.current = queued;
+            break;
+          }
         }
       }
       if (sliceQueueRef.current.length > 0) {

@@ -786,11 +786,23 @@ describe("DocxViewer 大纲跳转落位（#3423）", () => {
     );
   }, 15000);
 
-  it("跳转整窗优先挂载：pending 阶段目标 ±1 邻片绕过交互暂停；落位复核阶段不绕过（#3423/#3438）", async () => {
+  it("跳转整窗优先挂载：pending 与落位复核阶段邻片绕过交互暂停；非优先片不绕过（#3423/#3440）", async () => {
     mockJumpStream();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const { container, target } = await renderJumpViewer(
       "/tmp/j3423-priority.docx",
     );
+    /** 从 MOUNT 探针日志解析各片是否挂载过。 */
+    function mountedSet(): Set<number> {
+      const set = new Set<number>();
+      for (const call of info.mock.calls) {
+        const line = String(call[0]);
+        if (!line.includes("[docx-perf] MOUNT")) continue;
+        const slice = Number(/\"slice\":(\d+)/.exec(line)?.[1]);
+        if (Number.isInteger(slice)) set.add(slice);
+      }
+      return set;
+    }
     // 每隔 40ms 触发一次 pointerdown，持续刷新交互暂停门禁（250ms 才解除）。
     // pointerdown 不进入滚动静默窗口（#3438），故 pending 目标片阶段仍验证
     // 「绕过交互暂停」；滚动静默门禁由专门的 #3438 用例覆盖。
@@ -803,15 +815,19 @@ describe("DocxViewer 大纲跳转落位（#3423）", () => {
       // pending 目标片 8 与其邻片 7 在 pending 阶段挂载（绕过交互暂停）。
       await waitForSlice(container, 8);
       await waitForSlice(container, 7);
-      // #3438：目标片 8 挂载后进入落位复核阶段（targetMounted=true），jumpNeedsMount
-      // 转 false，邻片 9 不再绕过交互暂停——持续 pointerdown 期间不得挂载。
+      // #3440：落位复核阶段（targetMounted=true）邻片 9 是视口优先片，仍须挂载
+      // （否则旧窗已卸载、新窗未挂 = 黑屏）。
+      await waitForSlice(container, 9);
+      // 非优先后台片 10（idle 预取候选）不得绕过交互暂停。
       await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(container.querySelector('.docx-slice[data-slice="9"]')).toBeNull();
+      expect(mountedSet().has(10)).toBe(false);
     } finally {
       clearInterval(keepPaused);
     }
-    // 停手后交互暂停解除，落位复核阶段的邻片 9 才挂载。
-    await waitForSlice(container, 9);
+    // 停手后交互暂停解除，idle 预取片 10 才挂载。
+    await waitFor(() => {
+      expect(mountedSet().has(10)).toBe(true);
+    });
   }, 15000);
 
   it("失败片自动重试一次：首次失败后重挂成功，不留永久空白", async () => {
@@ -1107,23 +1123,43 @@ describe("DocxViewer 滚动静默门禁（#3438）", () => {
     await waitForSlice(container, 2);
   }, 15000);
 
-  it("滚动静默期覆盖 scroll-priority：近底插队片也不得挂载", async () => {
+  it("#3440：滚动静默期视口优先片仍挂载（旧窗已卸载，不挂即黑屏）", async () => {
     mockTwelveSlices();
     const { container, body } = await renderViewer("/tmp/q3438-b.docx");
     expect(mountedIndexes(container)).toEqual([0, 1]);
 
     // 先启动持续滚动，再滚到中下部（片 2 进入窗口但未挂载）：onScroll 会把它
-    // 标为 scroll-priority 插队，但静默门禁必须挡住，不得因「视口优先」绕过。
+    // 标为 scroll-priority 插队。#3440：静默门禁只挡后台 / 非优先挂载，视口
+    // 优先片必须仍挂载——否则旧窗已卸载、新窗未挂，视口只剩占位 = 黑屏。
     const keepScrolling = startScrolling(body, 60);
     try {
       scrollToRatio(body, 0.25);
+      await waitForSlice(container, 2);
+    } finally {
+      clearInterval(keepScrolling);
+    }
+    expect(
+      container.querySelector('.docx-slice[data-slice="2"]'),
+    ).not.toBeNull();
+  }, 15000);
+
+  it("#3440：滚动静默期仍挡后台空闲预取（非优先挂载不得绕过门禁）", async () => {
+    mockTwelveSlices();
+    const { container, body } = await renderViewer("/tmp/q3438-b2.docx");
+    expect(mountedIndexes(container)).toEqual([0, 1]);
+
+    // 不改变滚动几何（不触发 reconcile 的窗口优先片），只持续滚动：片 2 只能
+    // 由 idle 预取挂载，属后台 / 非优先，静默门禁必须挡住。
+    const keepScrolling = startScrolling(body, 60);
+    try {
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+      expect(mountedIndexes(container)).toEqual([0, 1]);
     } finally {
       clearInterval(keepScrolling);
     }
 
-    // 停手后片 2 才挂载。
+    // 停手 ~150ms 后 quiet 定时器恢复调度，空闲预取才挂片 2。
     await waitForSlice(container, 2);
   }, 15000);
 
@@ -1159,8 +1195,11 @@ describe("DocxViewer 滚动静默门禁（#3438）", () => {
     });
   }, 15000);
 
-  it("落位复核阶段（targetMounted=true）不绕过滚动静默/交互暂停：邻片延迟到停手后", async () => {
+  it("#3440：落位复核阶段（targetMounted=true）非优先后台片仍不绕过静默/暂停", async () => {
     // 复用 #3423 的跳转夹具：目标片 8 未挂载，跳转后进入 pending → 落位复核。
+    // #3440 后视口优先邻片（7/9）须挂载（否则黑屏），故本用例改用「非优先后台
+    // 片」验证回归：落位复核阶段 jumpNeedsMount 转 false 后，idle 预取的窗口外
+    // 片（10）仍不得绕过滚动静默 / 交互暂停。
     const TARGET_BLOCK = 24;
     const jumpManifest = manifestFor([
       ...Array.from({ length: 8 }, (_, i) => ({
@@ -1194,6 +1233,7 @@ describe("DocxViewer 滚动静默门禁（#3438）", () => {
       docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
       read_docx_structure_document: () => Promise.resolve(farUnits),
     });
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const { container, body } = await renderViewer("/tmp/q3438-d.docx");
     await waitFor(() => {
       expect(
@@ -1204,22 +1244,47 @@ describe("DocxViewer 滚动静默门禁（#3438）", () => {
       '[data-testid="docx-outline-item"]',
     )!;
 
+    /** 从 MOUNT 探针日志解析各片挂载时刻（ms）。 */
+    function mountTimes(): Map<number, number> {
+      const map = new Map<number, number>();
+      for (const call of info.mock.calls) {
+        const line = String(call[0]);
+        if (!line.includes("[docx-perf] MOUNT")) continue;
+        const slice = Number(/\"slice\":(\d+)/.exec(line)?.[1]);
+        const at = Date.parse(/\[([^\]]+)\]/.exec(line)?.[1] ?? "");
+        if (Number.isInteger(slice) && Number.isFinite(at) && !map.has(slice)) {
+          map.set(slice, at);
+        }
+      }
+      return map;
+    }
+
     // 持续 wheel 同时压住滚动静默门禁（scrollingRef）与交互暂停（pause），且不
-    // 改滚动几何 / 虚拟窗口；点击跳转后 pending 阶段目标片 8 仍挂载（pending 是
-    // 门禁唯一例外），但落位复核阶段（targetMounted=true）的邻片 9 不得绕过。
+    // 改滚动几何 / 虚拟窗口。点击跳转后 pending 阶段目标片 8 仍挂载（pending 是
+    // 门禁例外）；落位复核阶段（targetMounted=true）jumpNeedsMount 转 false。
     const keepScrolling = setInterval(() => {
       body.dispatchEvent(new Event("wheel"));
     }, 40);
     try {
       body.dispatchEvent(new Event("wheel"));
       target.click();
-      await waitForSlice(container, 8);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(container.querySelector('.docx-slice[data-slice="9"]')).toBeNull();
+      // 视口优先片（目标 8 与邻片 7/9）须挂载——#3440：不挂即黑屏。
+      await waitFor(() => {
+        const times = mountTimes();
+        expect(times.has(8)).toBe(true);
+        expect(times.has(7)).toBe(true);
+        expect(times.has(9)).toBe(true);
+      });
+      // 非优先后台片 10（idle 预取候选，窗口 [7,9] 之外）仍不得绕过门禁。
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(mountTimes().has(10)).toBe(false);
     } finally {
       clearInterval(keepScrolling);
     }
-    await waitForSlice(container, 9);
+    // 停手后交互暂停 / 静默解除，idle 预取片 10 才挂载。
+    await waitFor(() => {
+      expect(mountTimes().has(10)).toBe(true);
+    });
   }, 15000);
 
   it("大纲跳转目标片不受滚动静默门禁阻塞：pending 目标仍挂载并 MARK", async () => {
@@ -1278,5 +1343,88 @@ describe("DocxViewer 滚动静默门禁（#3438）", () => {
     }
     const lines = info.mock.calls.map((call) => String(call[0]));
     expect(lines.some((line) => line.includes("[docx-jump] MARK"))).toBe(true);
+  }, 15000);
+
+  it("#3440：跳转落位后邻片在滚动静默期挂载，不等 2s fallback（无黑屏）", async () => {
+    // 目标片 8 未挂载。点击跳转后持续滚动：pending 阶段片 8 挂载并清 pending，
+    // 随后 scrollIntoView 触发 scroll（scrollingRef=true）。#3440：reconcile 把
+    // 邻片 7/9 标为视口优先，必须仍挂载——否则旧窗已卸载、新窗未挂，视口只剩
+    // 占位 = 黑屏；且不得等 armJumpFallback 的 2s 兜底。
+    const TARGET_BLOCK = 24;
+    const jumpManifest = manifestFor([
+      ...Array.from({ length: 8 }, (_, i) => ({
+        index: i,
+        blockCount: 3,
+        blockIndexStart: i * 3,
+      })),
+      { index: 8, blockCount: 14, blockIndexStart: TARGET_BLOCK },
+      ...Array.from({ length: 3 }, (_, k) => ({
+        index: 9 + k,
+        blockCount: 3,
+        blockIndexStart: TARGET_BLOCK + 14 + k * 3,
+      })),
+    ]);
+    const farUnits: DocxStructureUnit[] = Array.from(
+      { length: 14 },
+      (_, i) => ({
+        kind: i === 0 ? "heading" : "paragraph",
+        headingPath: ["远章"],
+        blockIndex: TARGET_BLOCK + i,
+        contentHash: `b${TARGET_BLOCK + i}`,
+        blockKey:
+          i === 0
+            ? "heading:远章:24:b24"
+            : `paragraph:远章:${TARGET_BLOCK + i}:b${TARGET_BLOCK + i}`,
+        ...(i === 0 ? { heading: { level: 1, runs: [{ text: "远章" }] } } : {}),
+      }),
+    );
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(jumpManifest),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+      read_docx_structure_document: () => Promise.resolve(farUnits),
+    });
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container, body } = await renderViewer("/tmp/q3440-neighbor.docx");
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="docx-outline-item"]'),
+      ).toHaveLength(1);
+    });
+    const target = container.querySelector<HTMLElement>(
+      '[data-testid="docx-outline-item"]',
+    )!;
+
+    /** 从 MOUNT 探针日志解析各片挂载时刻（ms）。 */
+    function mountTimes(): Map<number, number> {
+      const map = new Map<number, number>();
+      for (const call of info.mock.calls) {
+        const line = String(call[0]);
+        if (!line.includes("[docx-perf] MOUNT")) continue;
+        const slice = Number(/\"slice\":(\d+)/.exec(line)?.[1]);
+        const at = Date.parse(/\[([^\]]+)\]/.exec(line)?.[1] ?? "");
+        if (Number.isInteger(slice) && Number.isFinite(at) && !map.has(slice)) {
+          map.set(slice, at);
+        }
+      }
+      return map;
+    }
+
+    target.click();
+    // 点击后立刻持续滚动，压住 scrollingRef 与 interactionPause。
+    const keepScrolling = startScrolling(body, 60);
+    try {
+      // 邻片 7/9 是视口优先片，须在远小于 2s fallback 的时间内挂载。
+      await waitFor(() => {
+        const times = mountTimes();
+        expect(times.has(8)).toBe(true);
+        expect(times.has(7)).toBe(true);
+        expect(times.has(9)).toBe(true);
+      });
+      const times = mountTimes();
+      const gap = (times.get(9) as number) - (times.get(8) as number);
+      expect(gap).toBeLessThan(1500);
+    } finally {
+      clearInterval(keepScrolling);
+    }
   }, 15000);
 });

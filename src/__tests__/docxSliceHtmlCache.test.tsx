@@ -277,11 +277,9 @@ describe("DocxViewer 分片 HTML 缓存（#3394 T3）", () => {
     await waitForSlice(container, 11);
     await waitForUnmount(container, 1);
     const max = body.scrollHeight - body.clientHeight;
-    // #3438：滚动静默门禁（150ms）期间不挂载，故回滚必须逐级滚到位后停手，让
-    // quiet 定时器恢复调度再挂下一片。每一步「滚到位 → 停手挂片 → 立刻滚走」：
-    // 停手间隙不做多余等待，避免空闲预取（#3425）把窗口外相邻片挂载、挤占片
-    // HTML 缓存的 LRU 条目——本测试验证「回滚重挂命中缓存」，需排除预取对缓存
-    // 占用的干扰。
+    // #3440：视口优先片在滚动静默期仍会挂载，但停手间隙仍等 250ms——避免空闲
+    // 预取（#3425）在停手瞬间把窗口外相邻片挂载、挤占片 HTML 缓存的 LRU 条目。
+    // 本测试验证「回滚重挂命中缓存」，需排除预取对缓存占用的干扰。
     for (const ratio of [0.7, 0.4, 0.15]) {
       body.scrollTop = max * ratio;
       body.dispatchEvent(new Event("scroll"));
