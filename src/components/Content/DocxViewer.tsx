@@ -109,13 +109,27 @@ function insertSliceHost(
  * 被下一个 chunk 卡住（#3156 真机 1–2s / 5s / 3–7s）。 */
 const SLICE_IDLE_YIELD_MS = 100;
 
-/** 调度空闲回调：优先 requestIdleCallback（带 timeout 兜底），回退 setTimeout 让帧。 */
-function scheduleIdle(callback: () => void): () => void {
+/**
+ * #3438 空闲预取专用延迟：WKWebView 无 requestIdleCallback 时 scheduleIdle 回退
+ * setTimeout(cb, 100)，100ms 太激进——用户停手 / 滚动 quiet 刚结束就被相邻预取
+ * 抢占主线程，正是「滚动途中仍同步渲染分片」的根因之一。lookahead 用更长静默
+ * 延迟（250ms），确保真空闲才预取；既有队列推进仍用 100ms 让帧。
+ */
+const SLICE_IDLE_LOOKAHEAD_MS = 250;
+
+/**
+ * 调度空闲回调：优先 requestIdleCallback（带 timeout 兜底），回退 setTimeout 让帧。
+ * delayMs 仅作用于回退路径（rIC 存在时由浏览器空闲时机决定）；默认 100ms。
+ */
+function scheduleIdle(
+  callback: () => void,
+  delayMs = SLICE_IDLE_YIELD_MS,
+): () => void {
   if (typeof requestIdleCallback === "function") {
     const handle = requestIdleCallback(() => callback(), { timeout: 500 });
     return () => cancelIdleCallback(handle);
   }
-  const handle = setTimeout(callback, SLICE_IDLE_YIELD_MS);
+  const handle = setTimeout(callback, delayMs);
   return () => clearTimeout(handle);
 }
 
@@ -131,6 +145,14 @@ const VIRTUAL_WINDOW_FULL_LIMIT = 8;
  * 上仍会背靠背占主线程（#3203 的根因），故硬停。
  */
 const IDLE_LOOKAHEAD_LIMIT = 2;
+
+/**
+ * #3438 滚动静默期：scroller 的 scroll/wheel/touchstart/touchmove 事件后，
+ * 主线程在 quiet 窗口内不得启动任何分片挂载（含 scroll-priority 与 idle 预取），
+ * 否则 WKWebView 上 300–630ms 的同步渲染会直接卡住滚动。占位已预留高度，
+ * 静默期不挂载不会跳动；停手 ~150ms 后由 quiet 定时器恢复调度。
+ */
+const SCROLL_QUIET_MS = 150;
 
 /**
  * 由视口中心片 + 视口覆盖片算出窗口 `[start, end]`（含端点，夹到 manifest 边界）。
@@ -303,13 +325,14 @@ function logDocxJump(message: string, data?: unknown): void {
 }
 
 /**
- * #3425 真机取证探针：分片挂载耗时 / 字节 / 触发来源。
+ * #3425/#3438 真机取证探针：分片挂载耗时 / 字节 / 触发来源 / 三段分解。
  *
  * 33MB docx 滚动周期性卡顿的两条根因（视口片同步挂载阻塞主线程、data-URI 图片
  * 同步解码）在 headless 不复现，真机证据只能靠 DEV 打点。格式固定为
- * `[docx-perf] MOUNT slice=N duration=Xms bytes=Y trigger=...`，duration 在
- * 挂载 bookkeeping（高度 / 占位 / 滚动补偿 / 结构属性）之后输出，覆盖
- * render + insert + 高度测量的完整主线程占用。
+ * `[docx-perf] MOUNT slice=N duration=Xms bytes=Y trigger=... ipcMs=.. syncMs=.. layoutMs=..`，
+ * duration 在挂载 bookkeeping（高度 / 占位 / 滚动补偿 / 结构属性）之后输出，覆盖
+ * render + insert + 高度测量的完整主线程占用；#3438 追加 ipcMs（异步等待
+ * invoke / 缓存）/ syncMs（主线程同步渲染或缓存重放）/ layoutMs（强制布局）。
  */
 function logDocxPerf(message: string, data?: Record<string, unknown>): void {
   if (!import.meta.env.DEV) return;
@@ -535,6 +558,12 @@ export default function DocxViewer({
    * 无界续排；新空闲周期重新获得 2 片额度。
    */
   const idlePrefetchCountRef = useRef(0);
+  /** #3438 滚动静默标记：滚动事件后 quiet 窗口内为 true，期间禁止启动挂载。 */
+  const scrollingRef = useRef(false);
+  /** #3438 滚动静默定时器句柄（清 / 重排 quiet 窗口）。 */
+  const scrollQuietTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   /**
    * #3425 空闲预取在途片集合：挂载完成时据此豁免窗口过期丢弃。
    * 不能复用 mountTriggerRef（它会被 onScroll 的 scroll-priority 覆盖），
@@ -777,13 +806,25 @@ export default function DocxViewer({
     [verifyJumpLanding],
   );
 
-  const recordSliceHeight = useCallback((el: HTMLElement, index: number) => {
-    const height = el.getBoundingClientRect().height;
-    if (height > 0) {
-      sliceHeightsRef.current.set(index, height);
-      sliceLayoutRef.current.set(index, height);
-    }
-  }, []);
+  /**
+   * #3438 探针：layoutMs 记录点。recordSliceHeight 会读 getBoundingClientRect
+   * 强制同步布局，是主线程同步开销的一部分；传入非空 out 时把耗时（ms）写回。
+   */
+  const recordSliceHeight = useCallback(
+    (el: HTMLElement, index: number, out?: { layoutMs: number }): void => {
+      const start =
+        out && typeof performance !== "undefined" ? performance.now() : 0;
+      const height = el.getBoundingClientRect().height;
+      if (height > 0) {
+        sliceHeightsRef.current.set(index, height);
+        sliceLayoutRef.current.set(index, height);
+      }
+      if (out && typeof performance !== "undefined") {
+        out.layoutMs = Math.round(performance.now() - start);
+      }
+    },
+    [],
+  );
 
   const observePlaceholder = useCallback((placeholder: HTMLElement) => {
     sliceObserverRef.current?.observe(placeholder);
@@ -1030,10 +1071,15 @@ export default function DocxViewer({
       const token = renderToken.current;
       if (token === 0) return;
       sliceMountingRef.current = true;
-      // #3425 探针：入口采样触发来源 + 起始时间；duration 在 bookkeeping 后输出。
+      // #3425/#3438 探针：入口采样触发来源 + 起始时间；duration 在 bookkeeping
+      // 后输出。#3438 增加 ipcMs（异步等待）/ syncMs（主线程同步）/ layoutMs
+      // （强制布局）三段分解，真机日志才能区分「等 IPC」与「真卡主线程」。
       const perfStart =
         typeof performance !== "undefined" ? performance.now() : 0;
       const perfTrigger = mountTriggerRef.current;
+      let ipcMs = 0;
+      let syncMs = 0;
+      let layoutMs = 0;
       let bytes: Uint8Array | null = null;
       let host: HTMLElement | null = null;
       // 命中缓存时不再取字节 / 不渲染，只插回缓存 HTML 并重放结构属性；后续
@@ -1063,12 +1109,19 @@ export default function DocxViewer({
           cached = hit;
           // #3425 探针：命中缓存的重挂按 cache 计（不跑 render，duration 应显著低）。
           mountTriggerRef.current = "cache";
+          const syncStart =
+            typeof performance !== "undefined" ? performance.now() : 0;
           host.innerHTML = hit.html;
           // data-slice 是片容器契约属性，常规路径由 renderDocxSlice 在净化后
           // 补回；缓存命中不跑渲染，必须显式补回，否则片容器无法被窗口 / 占位
           // 选择器识别（重挂会静默失效）。
           host.setAttribute("data-slice", String(index));
+          if (typeof performance !== "undefined") {
+            syncMs += Math.round(performance.now() - syncStart);
+          }
         } else {
+          const ipcStart =
+            typeof performance !== "undefined" ? performance.now() : 0;
           const buffer = await invoke<ArrayBuffer>("docx_stream_slice", {
             path: filePath,
             index,
@@ -1077,11 +1130,16 @@ export default function DocxViewer({
           });
           if (token !== renderToken.current) return;
           bytes = new Uint8Array(buffer);
+          if (typeof performance !== "undefined") {
+            ipcMs += Math.round(performance.now() - ipcStart);
+          }
           if (!sliceStyleHostRef.current) {
             sliceStyleHostRef.current = document.createElement("div");
           }
           const sliceStyleHost =
             index === 0 ? styleContainer : sliceStyleHostRef.current;
+          const renderStart =
+            typeof performance !== "undefined" ? performance.now() : 0;
           await renderDocxSlice(
             bytes,
             host,
@@ -1094,6 +1152,9 @@ export default function DocxViewer({
               ? undefined
               : (sliceStyleSnapshotRef.current ?? undefined),
           );
+          if (typeof performance !== "undefined") {
+            syncMs += Math.round(performance.now() - renderStart);
+          }
           if (token !== renderToken.current) {
             host.remove();
             return;
@@ -1162,7 +1223,9 @@ export default function DocxViewer({
         mountedRef.current.add(index);
         idlePrefetchSetRef.current.delete(index);
         sliceRetryRef.current.delete(index);
-        recordSliceHeight(host, index);
+        const layoutOut = { layoutMs: 0 };
+        recordSliceHeight(host, index, layoutOut);
+        layoutMs += layoutOut.layoutMs;
         const placeholder = placeholderRefs.current.get(index);
         if (placeholder) {
           sliceObserverRef.current?.unobserve(placeholder);
@@ -1249,6 +1312,8 @@ export default function DocxViewer({
         }
         // #3425 探针：挂载 + bookkeeping 全部落定后输出，duration 覆盖
         // render/cache 重放 + insert + 高度测量 + 滚动补偿。
+        // #3438：附加 ipcMs（异步等待）/ syncMs（主线程同步渲染 + 缓存重放）/
+        // layoutMs（recordSliceHeight 强制布局），三段均为整数 ms。
         logDocxPerf("MOUNT", {
           slice: index,
           duration: Math.round(
@@ -1257,6 +1322,9 @@ export default function DocxViewer({
           ),
           bytes: bytes ? bytes.byteLength : null,
           trigger: perfTrigger,
+          ipcMs,
+          syncMs,
+          layoutMs,
         });
       } catch (e: unknown) {
         // 渲染到一半失败：移除半成品片容器，避免空白 / 残缺区块残留。
@@ -1349,14 +1417,17 @@ export default function DocxViewer({
    * 存在与已挂载窗口相邻的未挂载片、且用户未交互（无交互暂停 / 无在途大纲跳转），
    * 则经 scheduleIdle 调度「一片」相邻预取。
    *
-   * 硬上限 2 片 / 空闲周期：idlePrefetchCountRef 计数，pause() 清零并取消已调度的
-   * 空闲回调。不标 prioritySliceRef、不绕交互暂停——视口优先片仍走单槽队列优先。
+   * 硬上限 2 片 / 空闲周期：idlePrefetchCountRef 计数，交互立即取消已调度的空闲
+   * 回调，额度只在停手后的新空闲周期（resume 定时器）清零（#3438）。不标
+   * prioritySliceRef、不绕交互暂停——视口优先片仍走单槽队列优先。
    * 不复现 #3203 的「无后台续排」：那是打开后逐片挂满 33/64 片（33.4s / 1.93GB）
    * 的根因；此处把空闲时间利用起来，但用 ≤2 上限 + 交互取消把它约束成有界。
    */
   const scheduleIdleLookahead = useCallback(() => {
     if (idlePrefetchCountRef.current >= IDLE_LOOKAHEAD_LIMIT) return;
     if (interactionPauseRef.current) return;
+    // #3438：滚动静默期内不调度预取（pumpSliceQueue 亦会被门禁挡住，双保险）。
+    if (scrollingRef.current) return;
     if (sliceMountingRef.current) return;
     const jumpActive =
       (activeJumpRef.current !== null &&
@@ -1385,26 +1456,39 @@ export default function DocxViewer({
     idlePrefetchSetRef.current.add(candidate.index);
     mountTriggerRef.current = "idle";
     idleLookaheadCancelRef.current?.();
+    // #3438：lookahead 用更长静默延迟（250ms），WKWebView 回退路径不会在用户
+    // 刚停手 / 滚动 quiet 刚结束时抢占主线程。
     idleLookaheadCancelRef.current = scheduleIdle(() => {
       idleLookaheadCancelRef.current = null;
       pumpSliceQueueRef.current();
-    });
+    }, SLICE_IDLE_LOOKAHEAD_MS);
   }, []);
 
   const pumpSliceQueue = useCallback(() => {
     // 页签不可见（keep-alive 隐藏）时整体暂停：不在后台抢主线程（#3156）。
     if (!activeRef.current) return;
+    // #3438 滚动静默门禁：滚动事件后的 quiet 窗口内不得启动任何挂载（含
+    // scroll-priority 与 idle 预取），否则 WKWebView 上 300–630ms 的同步渲染
+    // 直接卡住滚动。唯一例外：pending 大纲目标片挂载——它承载用户显式跳转，
+    // 且目标片挂载后才有锚点可滚；占位已预留高度，静默期不挂载不会跳动。
+    const pendingJump =
+      pendingOutlineKeyRef.current !== null ||
+      pendingSliceIndexRef.current !== null;
+    if (scrollingRef.current && !pendingJump) return;
     // 交互暂停只挡「队列后续推进」；视口优先片（滚动近底插入）立即挂载，
     // 绕过暂停——#3203：512KB 片阻塞约 0.2s，可接受；若也等 250ms 停手，
     // 用户滚到边缘会看到空白。非优先片仍受门禁（停手后由 resume 定时器挂）。
-    // #3423：大纲跳转期间整窗（目标 ±1）都按优先队列处理，绕过交互暂停门禁，
-    // 避免跳转后邻片空白；停手定时器与其它非跳转队列行为不变。
-    const jumpActive =
+    // #3423：pending 目标片挂载阶段整窗（目标 ±1）都按优先队列处理，绕过交互
+    // 暂停门禁，避免跳转后邻片空白；落位复核阶段（targetMounted=true）不再
+    // 绕过——见 jumpNeedsMount。
+    // #3438：#3424 回归修复——只有 pending 目标片未挂载阶段才绕过暂停/静默门
+    // 禁；落位复核阶段（targetMounted=true）用户继续滚动时不得再同步挂邻片。
+    const jumpNeedsMount =
+      pendingJump ||
       (activeJumpRef.current !== null &&
-        activeJumpRef.current.token === renderToken.current) ||
-      pendingOutlineKeyRef.current !== null ||
-      pendingSliceIndexRef.current !== null;
-    const hasPriority = prioritySliceRef.current !== null || jumpActive;
+        activeJumpRef.current.token === renderToken.current &&
+        !activeJumpRef.current.targetMounted);
+    const hasPriority = prioritySliceRef.current !== null || jumpNeedsMount;
     if (interactionPauseRef.current && !hasPriority) return;
     if (sliceMountingRef.current) return;
     let next: number | undefined;
@@ -1429,9 +1513,9 @@ export default function DocxViewer({
       // 33/64 片：33.4s / 1.93GB，点击与切回被阻塞）。下一片只在滚动近底
       // （onScroll 标优先）或重新激活时预取。
       // #3425：改为「有界空闲预取」——队列空时经 scheduleIdle 预取相邻片，
-      // 上限 2 片 / 空闲周期（idlePrefetchCountRef），交互事件（pause()）清零
-      // 额度并取消已调度的空闲回调。既利用阅读空闲时间藏掉下一片挂载，又不
-      // 退回 #3203 的无界续排。详见 scheduleIdleLookahead。
+      // 上限 2 片 / 空闲周期（idlePrefetchCountRef），交互事件（pause()）取消
+      // 已调度的空闲回调，新空闲周期才清零额度（#3438）。既利用阅读空闲时间
+      // 藏掉下一片挂载，又不退回 #3203 的无界续排。详见 scheduleIdleLookahead。
       // 例外：本次片失败时跳过失败片、再预取下一未挂载片，避免坏片卡住后续补齐。
       if (
         sliceQueueRef.current.length === 0 &&
@@ -1501,6 +1585,12 @@ export default function DocxViewer({
     // #3425：切文件 / 卸载时清空空闲预取额度与在途标记，避免跨文档残留。
     idlePrefetchCountRef.current = 0;
     idlePrefetchSetRef.current.clear();
+    // #3438：切文件 / 卸载时清滚动静默窗口，避免跨文档残留「禁止挂载」状态。
+    scrollingRef.current = false;
+    if (scrollQuietTimerRef.current) {
+      clearTimeout(scrollQuietTimerRef.current);
+      scrollQuietTimerRef.current = null;
+    }
     if (activationTimerRef.current) {
       clearTimeout(activationTimerRef.current);
       activationTimerRef.current = null;
@@ -1807,16 +1897,31 @@ export default function DocxViewer({
     const scroller = scrollAncestorOf(body);
     let resumeTimer: ReturnType<typeof setTimeout> | null = null;
 
+    // #3438 滚动静默：滚动 / 触摸类事件把 quiet 窗口后延，窗口内禁止任何挂载；
+    // 窗口到期清标记并恢复调度（队列里可能已有静默期积累的待挂片）。
+    const noteScrollActivity = () => {
+      scrollingRef.current = true;
+      if (scrollQuietTimerRef.current)
+        clearTimeout(scrollQuietTimerRef.current);
+      scrollQuietTimerRef.current = setTimeout(() => {
+        scrollQuietTimerRef.current = null;
+        scrollingRef.current = false;
+        pumpSliceQueueRef.current();
+      }, SCROLL_QUIET_MS);
+    };
+
     const pause = () => {
       interactionPauseRef.current = true;
-      // #3425：交互即取消本空闲周期的预取额度与已调度的空闲回调，
-      // 新空闲周期（停手 250ms 后）重新获得 ≤2 片额度。
-      idlePrefetchCountRef.current = 0;
+      // #3438：交互即取消已调度的空闲预取回调；但额度（idlePrefetchCountRef）
+      // 不再每个事件清零——否则连续滚动会不断「重置」≤2 上限，使有界约束在
+      // 滚动期间失效。额度只在真正的新空闲周期（停手 250ms）归零。
       idleLookaheadCancelRef.current?.();
       idleLookaheadCancelRef.current = null;
       if (resumeTimer) clearTimeout(resumeTimer);
       resumeTimer = setTimeout(() => {
         interactionPauseRef.current = false;
+        // #3438：新空闲周期开始才重置预取额度，重新获得 ≤2 片额度。
+        idlePrefetchCountRef.current = 0;
         // #3425：停手后队列常已空（无在途挂载），pumpSliceQueue 会直接 return，
         // 故这里补一次有界空闲预取，让「新空闲周期」真正解锁 ≤2 片额度。
         if (sliceQueueRef.current.length === 0) scheduleIdleLookahead();
@@ -1827,6 +1932,7 @@ export default function DocxViewer({
     const onScroll = () => {
       // 任何滚动都先暂停批量推进（滚动期间不和主线程抢），停手后恢复。
       pause();
+      noteScrollActivity();
       const manifest = manifestRef.current;
       if (!manifest || manifest.slices.length <= 1) return;
       if (renderToken.current === 0) return;
@@ -1889,6 +1995,16 @@ export default function DocxViewer({
     scroller.addEventListener("pointerdown", pause, { passive: true });
     scroller.addEventListener("keydown", pause, { passive: true });
     scroller.addEventListener("touchstart", pause, { passive: true });
+    // #3438：滚动静默窗口覆盖滚动输入事件本身——wheel 先于 scroll 到达，
+    // 触摸滚动是连续手势（touchstart/touchmove），都要延长静默窗口，否则
+    // WKWebView 上事件间隙（>100ms）或手指未离开屏幕时就恢复挂载。
+    scroller.addEventListener("wheel", noteScrollActivity, { passive: true });
+    scroller.addEventListener("touchstart", noteScrollActivity, {
+      passive: true,
+    });
+    scroller.addEventListener("touchmove", noteScrollActivity, {
+      passive: true,
+    });
     // #3179：交互暂停扩到全局——点标签栏/其它 U/I 同样要立刻让后台分片让路，
     // 否则 1.5MB 级片渲染（~0.4s）会挡住这些点击的响应（真机「点击其他也慢」）。
     const docOpts: AddEventListenerOptions = { passive: true, capture: true };
@@ -1902,11 +2018,19 @@ export default function DocxViewer({
       scroller.removeEventListener("pointerdown", pause);
       scroller.removeEventListener("keydown", pause);
       scroller.removeEventListener("touchstart", pause);
+      scroller.removeEventListener("wheel", noteScrollActivity);
+      scroller.removeEventListener("touchstart", noteScrollActivity);
+      scroller.removeEventListener("touchmove", noteScrollActivity);
       document.removeEventListener("pointerdown", pause, docOpts);
       document.removeEventListener("keydown", pause, docOpts);
       document.removeEventListener("wheel", pause, docOpts);
       document.removeEventListener("touchstart", pause, docOpts);
       if (resumeTimer) clearTimeout(resumeTimer);
+      if (scrollQuietTimerRef.current) {
+        clearTimeout(scrollQuietTimerRef.current);
+        scrollQuietTimerRef.current = null;
+      }
+      scrollingRef.current = false;
     };
   }, [renderTick, filePath, reconcileVirtualWindow, scheduleIdleLookahead]);
 
