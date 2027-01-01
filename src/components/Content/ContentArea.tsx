@@ -671,6 +671,7 @@ const ALWAYS_VIEWER_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([
   "xmind",
   "excalidraw",
   "drawio",
+  "vsdx",
 ]);
 /** 不做 keep-alive 的页签类型：媒体播放器状态在全局 host，重建极轻；browser 由 BrowserView 承载。 */
 const EPHEMERAL_VIEWER_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([
@@ -804,9 +805,9 @@ function ContentArea({
   // #3207：docx 专用层按页签 id 各持一份（上限 2），每层独立注册/注销。
   // 用稳定 ref 回调（按 id 缓存）：内联箭头每次渲染都是新函数，React 会先
   // 以 null 再以元素调用，触发 setDocxLayerEls 死循环。
-  const [docxLayerEls, setDocxLayerEls] = useState<
-    Map<string, HTMLDivElement>
-  >(new Map());
+  const [docxLayerEls, setDocxLayerEls] = useState<Map<string, HTMLDivElement>>(
+    new Map(),
+  );
   const docxLayerBindRef = useRef(
     new Map<string, (el: HTMLDivElement | null) => void>(),
   );
@@ -836,27 +837,25 @@ function ContentArea({
   // 常驻层的挂载、激活翻转、滚动位置变化追加到 /tmp/biaoyue-viewer.log，下次
   // 真机复现即可定位。写法同 PreviewView 的空白探针（open_file_direct + save_file
   // 追加），全 try/catch 吞错，绝不影响主流程。
-  const viewerLogRef = useRef(
-    (line: Record<string, unknown>): void => {
-      if (!import.meta.env.DEV) return;
-      const payload = JSON.stringify({ t: Date.now(), ...line });
-      void (async () => {
-        try {
-          const existing = await invoke<{ content?: string }>(
-            "open_file_direct",
-            { path: "/tmp/biaoyue-viewer.log" },
-          ).catch(() => null);
-          const prev = existing?.content ?? "";
-          await invoke("save_file", {
-            path: "/tmp/biaoyue-viewer.log",
-            content: `${prev}${payload}\n`,
-          });
-        } catch {
-          /* 落盘失败静默 */
-        }
-      })();
-    },
-  );
+  const viewerLogRef = useRef((line: Record<string, unknown>): void => {
+    if (!import.meta.env.DEV) return;
+    const payload = JSON.stringify({ t: Date.now(), ...line });
+    void (async () => {
+      try {
+        const existing = await invoke<{ content?: string }>(
+          "open_file_direct",
+          { path: "/tmp/biaoyue-viewer.log" },
+        ).catch(() => null);
+        const prev = existing?.content ?? "";
+        await invoke("save_file", {
+          path: "/tmp/biaoyue-viewer.log",
+          content: `${prev}${payload}\n`,
+        });
+      } catch {
+        /* 落盘失败静默 */
+      }
+    })();
+  });
   useEffect(() => {
     viewerLogRef.current({
       ev: "docx-kept",
@@ -901,7 +900,8 @@ function ContentArea({
       ? prevImageKeptKeyRef.current.split(",")
       : [];
     for (const id of imageKeptIds) {
-      if (!prevIds.includes(id)) viewerLogRef.current({ ev: "image-mount", id });
+      if (!prevIds.includes(id))
+        viewerLogRef.current({ ev: "image-mount", id });
     }
     for (const id of prevIds) {
       if (!imageKeptIds.includes(id)) {
@@ -2239,7 +2239,9 @@ function ContentArea({
                   filePath={keptTab.path}
                   sessionKey={keptId}
                 />
-              ) : keptTab.fileKind === "drawio" ? (
+              ) : keptTab.fileKind === "drawio" ||
+                keptTab.fileKind === "vsdx" ||
+                keptTab.fileKind === "vsd" ? (
                 <DrawioViewer
                   key={keptId}
                   filePath={keptTab.path}

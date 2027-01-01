@@ -151,15 +151,16 @@ pub fn detect_kind(path: &Path) -> Option<ExtractKind> {
         }
     }
     match ext.as_str() {
-        "md" | "markdown" | "mdown" | "mdwn" | "txt" | "log" | "csv" | "json"
-        | "jsonc" | "yaml" | "yml" | "css" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "py"
-        | "pyw" | "sh" | "bash" | "zsh" | "fish" | "ps1" | "rs" | "toml" | "xml" | "sql"
-        | "java" | "c" | "h" | "cpp" | "hpp" | "go" | "rb" | "php" | "swift" | "kt" | "scala"
-        | "lua" | "r" | "ini" | "cfg" | "conf" | "env" => Some(ExtractKind::Markdown),
+        "md" | "markdown" | "mdown" | "mdwn" | "txt" | "log" | "csv" | "json" | "jsonc"
+        | "yaml" | "yml" | "css" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "py" | "pyw"
+        | "sh" | "bash" | "zsh" | "fish" | "ps1" | "rs" | "toml" | "xml" | "sql" | "java" | "c"
+        | "h" | "cpp" | "hpp" | "go" | "rb" | "php" | "swift" | "kt" | "scala" | "lua" | "r"
+        | "ini" | "cfg" | "conf" | "env" => Some(ExtractKind::Markdown),
         "html" | "htm" => Some(ExtractKind::Html),
         "docx" => Some(ExtractKind::Docx),
         "xlsx" => Some(ExtractKind::Xlsx),
         "drawio" => Some(ExtractKind::Drawio),
+        "vsdx" => Some(ExtractKind::Drawio),
         "pptx" => Some(ExtractKind::Pptx),
         "excalidraw" => Some(ExtractKind::Excalidraw),
         "xmind" => Some(ExtractKind::Xmind),
@@ -168,8 +169,9 @@ pub fn detect_kind(path: &Path) -> Option<ExtractKind> {
         "zip" => Some(ExtractKind::Zip),
         // 图片走 OCR（macOS Vision / Linux tesseract）；SVG 为矢量文本，
         // 不走位图 OCR，暂不支持。
-        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif"
-        | "gif" => Some(ExtractKind::Image),
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" | "heic" | "heif" | "gif" => {
+            Some(ExtractKind::Image)
+        }
         _ => None,
     }
 }
@@ -182,7 +184,10 @@ fn sniff_bare_markdown_kind(path: &Path) -> Option<ExtractKind> {
     const SNIFF_BYTES: u64 = 64 * 1024;
     let mut file = File::open(path).ok()?;
     let mut buf = String::new();
-    (&mut file).take(SNIFF_BYTES).read_to_string(&mut buf).ok()?;
+    (&mut file)
+        .take(SNIFF_BYTES)
+        .read_to_string(&mut buf)
+        .ok()?;
     if crate::excalidraw_markdown::is_excalidraw_markdown_content(&buf) {
         Some(ExtractKind::Excalidraw)
     } else {
@@ -275,7 +280,8 @@ fn extract_text(path: &Path) -> Result<Extracted, ExtractError> {
 fn extract_html(path: &Path) -> Result<Extracted, ExtractError> {
     let raw = read_text_capped(path)?;
     let doc = dom_query::Document::from(raw);
-    doc.select("script, style, noscript, template, head").remove();
+    doc.select("script, style, noscript, template, head")
+        .remove();
     let text = doc.formatted_text().to_string();
     push_single_text_unit(ExtractKind::Html, text)
 }
@@ -778,9 +784,7 @@ fn ocr_image(path: &Path) -> Result<String, ExtractError> {
 /// 按 `tesseract --list-langs` 输出选择语言：含 `chi_sim` → `chi_sim+eng`，
 /// 否则 `eng`。纯函数，全平台可单测。
 fn tesseract_langs(available: &str) -> &'static str {
-    let has_chi_sim = available
-        .lines()
-        .any(|line| line.trim() == "chi_sim");
+    let has_chi_sim = available.lines().any(|line| line.trim() == "chi_sim");
     if has_chi_sim {
         "chi_sim+eng"
     } else {
@@ -863,44 +867,44 @@ fn ocr_image_macos(path: &Path) -> Result<String, ExtractError> {
     // 转 Corrupt，绝不让索引 worker 线程崩掉。`AssertUnwindSafe`：NSURL 含
     // UnwindSafe 未实现的内部指针，但此处仅只读借用，panic 时随进程 unwind
     // 一并回收，无别名可变状态。
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<
-        String,
-        ExtractError,
-    > {
-        let handler = unsafe {
-            VNImageRequestHandler::initWithURL_options(
-                <VNImageRequestHandler as AnyThread>::alloc(),
-                &url,
-                &options,
-            )
-        };
-        let text_request = VNRecognizeTextRequest::new();
-        text_request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
-        text_request.setRecognitionLanguages(&NSArray::from_slice(&[
-            ns_string!("zh-Hans"),
-            ns_string!("en-US"),
-        ]));
-        text_request.setUsesLanguageCorrection(true);
-        let requests = NSArray::from_retained_slice(&[text_request.clone().into_super().into_super()]);
-        handler
-            .performRequests_error(&requests)
-            .map_err(|e| ExtractError::Corrupt(format!("Vision 识别失败：{e}")))?;
-        let mut lines: Vec<String> = Vec::new();
-        if let Some(observations) = text_request.results() {
-            for obs in observations.iter() {
-                if let Some(candidate) = obs.topCandidates(1).firstObject() {
-                    let line = autoreleasepool(|pool| {
-                        // SAFETY: pool 为最内层 autorelease pool，返回值不越出闭包。
-                        unsafe { candidate.string().to_str(pool) }.to_string()
-                    });
-                    if !line.is_empty() {
-                        lines.push(line);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || -> Result<String, ExtractError> {
+            let handler = unsafe {
+                VNImageRequestHandler::initWithURL_options(
+                    <VNImageRequestHandler as AnyThread>::alloc(),
+                    &url,
+                    &options,
+                )
+            };
+            let text_request = VNRecognizeTextRequest::new();
+            text_request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
+            text_request.setRecognitionLanguages(&NSArray::from_slice(&[
+                ns_string!("zh-Hans"),
+                ns_string!("en-US"),
+            ]));
+            text_request.setUsesLanguageCorrection(true);
+            let requests =
+                NSArray::from_retained_slice(&[text_request.clone().into_super().into_super()]);
+            handler
+                .performRequests_error(&requests)
+                .map_err(|e| ExtractError::Corrupt(format!("Vision 识别失败：{e}")))?;
+            let mut lines: Vec<String> = Vec::new();
+            if let Some(observations) = text_request.results() {
+                for obs in observations.iter() {
+                    if let Some(candidate) = obs.topCandidates(1).firstObject() {
+                        let line = autoreleasepool(|pool| {
+                            // SAFETY: pool 为最内层 autorelease pool，返回值不越出闭包。
+                            unsafe { candidate.string().to_str(pool) }.to_string()
+                        });
+                        if !line.is_empty() {
+                            lines.push(line);
+                        }
                     }
                 }
             }
-        }
-        Ok(lines.join("\n"))
-    }));
+            Ok(lines.join("\n"))
+        },
+    ));
     match result {
         Ok(inner) => inner,
         Err(_) => Err(ExtractError::Corrupt("Vision 识别 panic".into())),
@@ -1039,8 +1043,8 @@ fn join_prefix(prefix: &str, value: &str) -> String {
 /// 有界：条目数 ≤ 2000 / 单条目 ≤ 20 MiB / 总量 ≤ 50 MiB / 深度 ≤ 3。
 fn extract_zip(path: &Path) -> Result<Extracted, ExtractError> {
     let file = File::open(path).map_err(|e| ExtractError::Unreadable(e.to_string()))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| ExtractError::Corrupt(format!("不是有效 zip：{e}")))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| ExtractError::Corrupt(format!("不是有效 zip：{e}")))?;
     if archive.len() > MAX_ZIP_ENTRIES {
         return Err(ExtractError::TooLarge);
     }
@@ -1075,8 +1079,15 @@ fn extract_zip(path: &Path) -> Result<Extracted, ExtractError> {
             continue;
         };
         supported += 1;
-        match extract_zip_entry(temp.path(), entry, kind, 1, &mut out, &mut order, &mut total_chars)
-        {
+        match extract_zip_entry(
+            temp.path(),
+            entry,
+            kind,
+            1,
+            &mut out,
+            &mut order,
+            &mut total_chars,
+        ) {
             Ok(()) => {}
             Err(ExtractError::TooLarge) => return Err(ExtractError::TooLarge),
             Err(ExtractError::Unsupported) => {}
@@ -1144,8 +1155,8 @@ fn extract_zip_entry(
 
 fn extract_mdpkg(path: &Path) -> Result<Extracted, ExtractError> {
     let file = File::open(path).map_err(|e| ExtractError::Unreadable(e.to_string()))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| ExtractError::Corrupt(format!("不是有效 zip：{e}")))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| ExtractError::Corrupt(format!("不是有效 zip：{e}")))?;
     if archive.len() > MAX_ZIP_ENTRIES {
         return Err(ExtractError::TooLarge);
     }
@@ -1184,9 +1195,7 @@ fn extract_mdpkg(path: &Path) -> Result<Extracted, ExtractError> {
         .map(|v| v.starts_with("1.") && v.len() > 2 && v[2..].chars().all(|c| c.is_ascii_digit()))
         .unwrap_or(false);
     if !spec_ok {
-        return Err(ExtractError::Corrupt(
-            "manifest.spec_version 非 1.x".into(),
-        ));
+        return Err(ExtractError::Corrupt("manifest.spec_version 非 1.x".into()));
     }
     let entrypoint = manifest
         .get("entrypoint")
@@ -1235,8 +1244,15 @@ fn extract_mdpkg(path: &Path) -> Result<Extracted, ExtractError> {
         let Some(kind) = detect_kind_name(&entry.name) else {
             continue;
         };
-        match extract_zip_entry(temp.path(), entry, kind, 1, &mut out, &mut order, &mut total_chars)
-        {
+        match extract_zip_entry(
+            temp.path(),
+            entry,
+            kind,
+            1,
+            &mut out,
+            &mut order,
+            &mut total_chars,
+        ) {
             Ok(()) => {}
             Err(ExtractError::TooLarge) => return Err(ExtractError::TooLarge),
             Err(ExtractError::Unsupported) => {}
@@ -1284,16 +1300,14 @@ mod tests {
             detect_kind(Path::new("a.html.bak")),
             Some(ExtractKind::Html)
         );
-        assert_eq!(
-            detect_kind(Path::new("a.htm.bak")),
-            Some(ExtractKind::Html)
-        );
+        assert_eq!(detect_kind(Path::new("a.htm.bak")), Some(ExtractKind::Html));
         assert_eq!(detect_kind(Path::new("a.docx")), Some(ExtractKind::Docx));
         assert_eq!(detect_kind(Path::new("a.xlsx")), Some(ExtractKind::Xlsx));
         assert_eq!(
             detect_kind(Path::new("a.drawio")),
             Some(ExtractKind::Drawio)
         );
+        assert_eq!(detect_kind(Path::new("a.vsdx")), Some(ExtractKind::Drawio));
         assert_eq!(detect_kind(Path::new("a.pptx")), Some(ExtractKind::Pptx));
         assert_eq!(
             detect_kind(Path::new("a.excalidraw")),
@@ -1301,10 +1315,7 @@ mod tests {
         );
         assert_eq!(detect_kind(Path::new("a.xmind")), Some(ExtractKind::Xmind));
         assert_eq!(detect_kind(Path::new("a.pdf")), Some(ExtractKind::Pdf));
-        assert_eq!(
-            detect_kind(Path::new("a.mdpkg")),
-            Some(ExtractKind::Mdpkg)
-        );
+        assert_eq!(detect_kind(Path::new("a.mdpkg")), Some(ExtractKind::Mdpkg));
         assert_eq!(detect_kind(Path::new("a.zip")), Some(ExtractKind::Zip));
         for ext in [
             "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "heic", "heif", "gif",
@@ -1362,8 +1373,7 @@ mod tests {
 
     #[test]
     fn image_ocr_text_is_indexed_as_single_unit_and_chunk() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src/index/testdata/ocr_sample.png");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/index/testdata/ocr_sample.png");
         #[cfg(target_os = "linux")]
         {
             // 本机未装 tesseract 时 extract 返回 Unsupported；CI 已装会真实执行
@@ -1522,10 +1532,7 @@ mod tests {
             &path,
             &[
                 ("ppt/presentation.xml", PPTX_PRESENTATION.as_bytes()),
-                (
-                    "ppt/_rels/presentation.xml.rels",
-                    PPTX_RELS.as_bytes(),
-                ),
+                ("ppt/_rels/presentation.xml.rels", PPTX_RELS.as_bytes()),
                 ("ppt/slides/slide1.xml", PPTX_SLIDE1.as_bytes()),
             ],
         );
@@ -1663,7 +1670,10 @@ mod tests {
         let out = extract(&zip_path).unwrap();
         assert_eq!(out.kind, ExtractKind::Zip);
         let joined: String = out.chunks.iter().map(|c| c.text.as_str()).collect();
-        assert!(joined.contains("包内白板"), "ZIP 内裸 md 白板应走 Excalidraw 分支");
+        assert!(
+            joined.contains("包内白板"),
+            "ZIP 内裸 md 白板应走 Excalidraw 分支"
+        );
     }
 
     #[test]
@@ -1717,7 +1727,10 @@ mod tests {
         assert_eq!(out.units.len(), 2, "两页各一 unit");
         assert_eq!(out.units[0].anchor, "page:1");
         let joined: String = out.chunks.iter().map(|c| c.text.as_str()).collect();
-        assert!(joined.contains("BiaoyuePDFTest"), "首页文本应命中：{joined:?}");
+        assert!(
+            joined.contains("BiaoyuePDFTest"),
+            "首页文本应命中：{joined:?}"
+        );
         assert!(joined.contains("SecondPage"), "次页文本应命中：{joined:?}");
     }
 
@@ -1761,7 +1774,11 @@ mod tests {
         );
         let out = extract(&path).unwrap();
         assert_eq!(out.kind, ExtractKind::Mdpkg);
-        assert_eq!(out.units.len(), 2, "入口 + 包内 md（损坏 png 提取失败跳过）");
+        assert_eq!(
+            out.units.len(),
+            2,
+            "入口 + 包内 md（损坏 png 提取失败跳过）"
+        );
         assert_eq!(out.units[0].anchor, "document.md", "入口优先");
         assert_eq!(out.units[1].anchor, "sub/notes.md");
         let joined: String = out.chunks.iter().map(|c| c.text.as_str()).collect();
@@ -1787,10 +1804,7 @@ mod tests {
                 ("document.md", "入口正文".as_bytes()),
                 (
                     "resources/报告.docx",
-                    build_zip_bytes(&[
-                        ("word/document.xml", document.as_bytes()),
-                    ])
-                    .as_slice(),
+                    build_zip_bytes(&[("word/document.xml", document.as_bytes())]).as_slice(),
                 ),
             ],
         );
@@ -2111,7 +2125,10 @@ mod tests {
             .tempdir()
             .unwrap();
         let path = dir.path().join("empty.xmind");
-        build_zip(&path, &[("content.json", br#"[{"rootTopic":{"title":""}}]"#)]);
+        build_zip(
+            &path,
+            &[("content.json", br#"[{"rootTopic":{"title":""}}]"#)],
+        );
         let out = extract(&path).unwrap();
         assert!(out.units.is_empty());
         assert!(out.chunks.is_empty());
@@ -2142,9 +2159,16 @@ mod tests {
         let chunk = vec![b'a'; 1024 * 1024];
         let entries: Vec<(String, Vec<u8>)> = vec![(
             "big.md".to_string(),
-            chunk.into_iter().cycle().take((25 * 1024 * 1024) as usize).collect(),
+            chunk
+                .into_iter()
+                .cycle()
+                .take((25 * 1024 * 1024) as usize)
+                .collect(),
         )];
-        let refs: Vec<(&str, &[u8])> = entries.iter().map(|(n, d)| (n.as_str(), d.as_slice())).collect();
+        let refs: Vec<(&str, &[u8])> = entries
+            .iter()
+            .map(|(n, d)| (n.as_str(), d.as_slice()))
+            .collect();
         build_zip(&path, &refs);
         match extract(&path) {
             Err(ExtractError::TooLarge) => {}

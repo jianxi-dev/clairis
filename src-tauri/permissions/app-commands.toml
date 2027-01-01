@@ -169,6 +169,7 @@ commands.allow = [
   "read_drawio_document",
   "read_drawio_pages",
   "read_drawio_source",
+  "read_vsdx_source",
   "save_drawio_document",
   "festival_riddle_next",
   "festival_riddle_judge",

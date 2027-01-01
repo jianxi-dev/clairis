@@ -17414,6 +17414,46 @@ html
     post({ type: "drawio:editor:changed", xml: xml, seq: flushSeq });
   }
 
+  // Visio .vsdx 离线导入（drawio-editing 2.1）：把原始 OOXML 字节喂给官方
+  // editor 的 importVisio（extensions.min.js 内联 mxVsdxCodec + JSZip，零远程），
+  // 成功回调拿到 mxfile XML → 走与 load 相同的 setFileData 路径渲染。
+  // 原始 .vsdx 字节只作导入源，不回写磁盘。
+  function importVsdx(b64, fileName) {
+    var ui = window.__drawioEditorUi;
+    if (!ui || !ui.editor) { post({ type: "drawio:editor:error", message: "editor-ui-missing" }); return; }
+    try {
+      var blob = new Blob([base64ToBytes(b64)], { type: "application/octet-stream" });
+      ui.importVisio(blob, function (xml) {
+        try {
+          var doc = mxUtils.parseXml(xml);
+          if (!doc || !doc.documentElement) throw new Error("notADiagramFile");
+          var root = doc.documentElement;
+          if (root.nodeName !== "mxfile") throw new Error("notADiagramFile");
+          var diagrams = root.getElementsByTagName("diagram");
+          if (diagrams.length === 0) throw new Error("notADiagramFile");
+          loading = true;
+          try {
+            expandCompressedDiagrams(doc);
+            sanitizeModel(root);
+            var expanded = mxUtils.getXml(doc);
+            ui.setFileData(expanded);
+            restoreMxfileAttributes(ui, root);
+            ui.editor.modified = false;
+          } finally {
+            loading = false;
+          }
+          post({ type: "drawio:editor:loaded" });
+        } catch (e) {
+          post({ type: "drawio:editor:error", message: String(e && e.message ? e.message : e) });
+        }
+      }, function (err) {
+        post({ type: "drawio:editor:error", message: String(err && err.message ? err.message : err) });
+      }, fileName || "import.vsdx");
+    } catch (e) {
+      post({ type: "drawio:editor:error", message: String(e && e.message ? e.message : e) });
+    }
+  }
+
   var loading = false;
 
   function scheduleFlush() {
@@ -17533,6 +17573,8 @@ html
         }
       } else if (data.type === "drawio:editor:theme") {
         try { document.documentElement.classList.toggle("dark", !!data.dark); } catch (e) {}
+      } else if (data.type === "drawio:editor:import-vsdx") {
+        importVsdx(data.base64, data.fileName);
       } else if (data.type === "drawio:editor:flush") {
         // 保存前请求：立即 flush 一次（清掉防抖计时器），回传最新 mxfile。
         try {

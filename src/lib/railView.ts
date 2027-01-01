@@ -180,7 +180,9 @@ export const DEFAULT_NO_SOURCE_SECTION: RailSection = "recent";
  * `hasSource` = 存在 ≥1 个 active 源（currentSourceId 为 `"all"` 也算有源：
  * 切换条与资料树按逐源分组呈现，见 ReadingRail）。
  */
-export function resolveRailSections(hasSource: boolean): ReadonlyArray<RailSectionDef> {
+export function resolveRailSections(
+  hasSource: boolean,
+): ReadonlyArray<RailSectionDef> {
   return hasSource ? SOURCE_SECTIONS : NO_SOURCE_SECTIONS;
 }
 
@@ -242,6 +244,7 @@ export const RAIL_KIND_ORDER: readonly FileTypeKind[] = [
   "xmind",
   "excalidraw",
   "drawio",
+  "vsdx",
   "docx",
   "xlsx",
   "pptx",
@@ -259,6 +262,8 @@ export const RAIL_KIND_LABELS: Record<FileTypeKind, string> = {
   xmind: "思维导图",
   excalidraw: "白板",
   drawio: "流程图",
+  vsdx: "Visio 图",
+  vsd: "老式 Visio 图",
   docx: "Word",
   xlsx: "Excel",
   pptx: "PPT",

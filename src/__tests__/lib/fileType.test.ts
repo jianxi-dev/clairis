@@ -24,6 +24,10 @@ describe("文件类型 → 图标 / 类型色（layout-portal 1.1）", () => {
     expect(fileTypeOf("x.EXCALIDRAW.SVG")).toBe("excalidraw");
     expect(fileTypeOf("x.EXCALIDRAW.PNG")).toBe("excalidraw");
     expect(fileTypeOf("x.drawio")).toBe("drawio");
+    expect(fileTypeOf("x.vsdx")).toBe("vsdx");
+    expect(fileTypeOf("x.VSDX")).toBe("vsdx");
+    expect(fileTypeOf("x.vsd")).toBe("vsd");
+    expect(fileTypeOf("x.VSD")).toBe("vsd");
     expect(fileTypeOf("x.docx")).toBe("docx");
     expect(fileTypeOf("x.xlsx")).toBe("xlsx");
     expect(fileTypeOf("x.pptx")).toBe("pptx");
@@ -48,6 +52,8 @@ describe("文件类型 → 图标 / 类型色（layout-portal 1.1）", () => {
       xmind: "#0f766e",
       excalidraw: "#0369a1",
       drawio: "#6d28d9",
+      vsdx: "#6d28d9",
+      vsd: "#6d28d9",
       docx: "#2b579a",
       xlsx: "#217346",
       pptx: "#b7472a",

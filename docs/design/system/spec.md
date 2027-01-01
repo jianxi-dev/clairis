@@ -191,7 +191,7 @@ UI 缩放档只约束**界面 chrome 容器**，不约束正文。默认三档�
 
 **文本弱化档（`--app-text-4`）**：`--app-text-3` 之后的更淡一档，**仅用于低干扰辅助图标**（如信息窗复制图标的默认态），SHALL NOT 用于正文、说明文字或任何承载信息的文本——该档对比度低于 §7.8 的次要 / 大字下限，只作纯装饰性图标的静息色。消费约定：默认取 `--app-text-4`，hover 提亮到 `--app-text`（恢复为可读正文色）。
 
-**类型色**（三主题不换色，类型色是识别标志）：markdown `#6366f1`、html `#f59e0b`、text `#64748b`、pdf `#ef4444`、video `#a855f7`、image `#10b981`、code `#06b6d4`、audio `#ec4899`、xmind `#0f766e`、excalidraw `#0369a1`、drawio `#6d28d9`、docx `#2b579a`、xlsx `#217346`、pptx `#b7472a`。
+**类型色**（三主题不换色，类型色是识别标志）：markdown `#6366f1`、html `#f59e0b`、text `#64748b`、pdf `#ef4444`、video `#a855f7`、image `#10b981`、code `#06b6d4`、audio `#ec4899`、xmind `#0f766e`、excalidraw `#0369a1`、drawio `#6d28d9`、vsdx `#6d28d9`、vsd `#6d28d9`、docx `#2b579a`、xlsx `#217346`、pptx `#b7472a`。**vsdx / vsd 复用 drawio 的类型色**：三者同为「流程图」类型，Visio（`.vsdx` 可编辑、`.vsd` 只读提示）是 drawio 的导入源 / 同义格式，不另立识别色（drawio-editing 2.1 / D7）。
 
 **错误 / 危险语义色**：亮色 `#a8402f`、暗色 `#e08b7a`（callout danger/error 与错误文本在用）。该二值现由 `--app-danger` 承载，实底文字色为 `--app-on-danger`（三主题见 `tokens.css`），数值不变。**红色只用于错误**，绝不用于脏状态、未保存、警告提示。注意 `--type-pdf` 的 `#ef4444` 是**文件类型色**，不是错误色，两者不可混用。
 

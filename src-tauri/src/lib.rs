@@ -695,6 +695,7 @@ pub fn run() {
             drawio_viewer::read_drawio_document,
             drawio_viewer::read_drawio_pages,
             drawio_viewer::read_drawio_source,
+            drawio_viewer::read_vsdx_source,
             drawio_viewer::save_drawio_document,
             festival::festival_riddle_next,
             festival::festival_riddle_judge,

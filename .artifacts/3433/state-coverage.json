@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "vsdx-editing",
+      "screenshot": ".artifacts/3433/13-vsdx-editing.png",
+      "assertion": "passed",
+      "recorded_at": "2027-01-01T00:32:51Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "vsd-unsupported",
+      "screenshot": ".artifacts/3433/14-vsd-unsupported.png",
+      "assertion": "passed",
+      "recorded_at": "2027-01-01T00:32:51Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "vsdx-recent",
+      "screenshot": ".artifacts/3433/15-vsdx-recent.png",
+      "assertion": "passed",
+      "recorded_at": "2027-01-01T00:32:51Z",
+      "runner": "unknown@MMBP"
+    },
+    {
+      "state": "vsdx-saved-drawio",
+      "screenshot": ".artifacts/3433/16-vsdx-saved-drawio.png",
+      "assertion": "passed",
+      "recorded_at": "2027-01-01T00:43:29Z",
+      "runner": "unknown@MMBP"
+    }
+  ]
+}

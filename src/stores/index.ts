@@ -273,6 +273,8 @@ const MEDIA_EXTENSIONS: Record<string, FileKind> = {
   xmind: "xmind",
   excalidraw: "excalidraw",
   drawio: "drawio",
+  vsdx: "vsdx",
+  vsd: "vsd",
 };
 
 const CODE_KINDS: FileKind[] = [
@@ -332,7 +334,9 @@ export function isReadonlyPreviewKind(kind: FileKind): boolean {
     kind === "pptx" ||
     kind === "xmind" ||
     kind === "excalidraw" ||
-    kind === "drawio"
+    kind === "drawio" ||
+    kind === "vsdx" ||
+    kind === "vsd"
   );
 }
 

@@ -26,6 +26,8 @@ pub(crate) const MAX_DIAGRAM_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 
 /// 编辑态单文件大小上限（16MB，探索稿 §5.1 / lindoo 数值）。
 pub(crate) const MAX_EDIT_TEXT_BYTES: u64 = 16 * 1024 * 1024;
+/// Visio `.vsdx`（OOXML zip）单文件大小上限：与编辑源同口径，超限整体失败。
+pub(crate) const MAX_VSDX_BYTES: u64 = 16 * 1024 * 1024;
 /// 编辑态压缩数据上限（8MB，探索稿 §5.1）。
 pub(crate) const MAX_COMPRESSED_TEXT_BYTES: u64 = 8 * 1024 * 1024;
 /// 编辑态最多页数（100，探索稿 §5.1）。
@@ -794,6 +796,58 @@ fn read_drawio_source_sync(path: &Path) -> Result<DrawioSource, AppError> {
     })
 }
 
+/// Visio `.vsdx` 源码读取（drawio-editing 2.1 / D7）：返回原始 OOXML 字节的
+/// base64 + 读取时 sha256。字节经宿主传入官方 editor 的导入模块在内存中离线
+/// 转换为 mxfile；Rust 侧不解 zip、不改写磁盘（原始 `.vsdx` 字节严格不变）。
+#[tauri::command]
+pub async fn read_vsdx_source(app: AppHandle, path: String) -> Result<DrawioSource, AppError> {
+    let _ = app;
+    let target = PathBuf::from(&path);
+    tokio::task::spawn_blocking(move || read_vsdx_source_sync(&target))
+        .await
+        .map_err(|e| AppError::Validation {
+            context: "vsdx".into(),
+            message: format!("vsdx 源码读取任务失败：{e}"),
+        })?
+}
+
+fn read_vsdx_source_sync(path: &Path) -> Result<DrawioSource, AppError> {
+    let ext_ok = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("vsdx"))
+        .unwrap_or(false);
+    if !ext_ok {
+        return Err(validation(
+            "vsdx",
+            "不是有效的 Visio 图（扩展名须为 .vsdx）",
+        ));
+    }
+    let len = std::fs::metadata(path)
+        .map_err(|e| io(&format!("读取 {}", path.display()), e))?
+        .len();
+    if len > MAX_VSDX_BYTES {
+        return Err(validation(
+            "vsdx",
+            format!("Visio 图 {} 字节超过上限 {MAX_VSDX_BYTES}", len),
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|e| io(&format!("读取 {}", path.display()), e))?;
+    // 内容判定：zip 魔数（OOXML 容器）。扩展名命中但非 zip → 可读错误。
+    if bytes.len() < 4 || bytes[0..2] != [0x50, 0x4b] {
+        return Err(validation("vsdx", "不是有效的 Visio 图（缺少 OOXML 容器）"));
+    }
+    use base64::Engine as _;
+    let content = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let base_sha256 = sha256_hex(&bytes);
+    Ok(DrawioSource {
+        format: "vsdx".into(),
+        content,
+        base_sha256,
+        editable: true,
+    })
+}
+
 /// 编辑源结构 / 规模校验（drawio-editing 1.4 / A-4.1）：
 /// 缺 `<mxGraphModel>` / `<mxfile>` 或 XML 畸形 → 可读错误（源文不被改写）；
 /// 超 100 页 / 100,000 元素 / 压缩数据 8MB → 整体失败。
@@ -1494,6 +1548,94 @@ mod tests {
         let err = read_drawio_source_sync(&path).expect_err("缺结构应被拒");
         assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
         assert!(err.to_string().contains("Draw.io"), "got {err}");
+    }
+
+    // ── Visio .vsdx 源码读取（drawio-editing 2.1 / D7）─────────
+
+    /// 构造最小 OOXML zip（visio/document.xml + visio/pages/pages.xml +
+    /// visio/pages/page1.xml），返回写入的 .vsdx 路径。
+    fn write_minimal_vsdx(tag: &str) -> std::path::PathBuf {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        use zip::ZipWriter;
+
+        let dir = temp_dir(tag);
+        let path = dir.path().join("sample.vsdx");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default();
+        zip.start_file("[Content_Types].xml", opts).unwrap();
+        zip.write_all(b"<?xml version=\"1.0\"?><Types/>").unwrap();
+        zip.start_file("visio/document.xml", opts).unwrap();
+        zip.write_all(
+            b"<?xml version=\"1.0\"?><VisioDocument xmlns=\"http://schemas.microsoft.com/office/visio/2012/main\"><DocumentSettings/></VisioDocument>",
+        )
+        .unwrap();
+        zip.start_file("visio/pages/pages.xml", opts).unwrap();
+        zip.write_all(
+            b"<?xml version=\"1.0\"?><Pages xmlns=\"http://schemas.microsoft.com/office/visio/2012/main\"><Page ID=\"0\" NameU=\"Page-1\" Name=\"Page-1\"/></Pages>",
+        )
+        .unwrap();
+        zip.start_file("visio/pages/page1.xml", opts).unwrap();
+        zip.write_all(
+            b"<?xml version=\"1.0\"?><PageContents xmlns=\"http://schemas.microsoft.com/office/visio/2012/main\"><Shapes><Shape ID=\"1\" Type=\"Shape\"><Text>Hello VSDX</Text></Shape></Shapes></PageContents>",
+        )
+        .unwrap();
+        zip.finish().unwrap();
+        std::mem::forget(dir);
+        path
+    }
+
+    #[test]
+    fn vsdx_source_returns_bytes_base64_and_sha256() {
+        let path = write_minimal_vsdx("vsdx-source");
+        let bytes = std::fs::read(&path).unwrap();
+        let src = read_vsdx_source_sync(&path).expect("应读取 vsdx 源码");
+        assert_eq!(src.format, "vsdx");
+        assert!(src.editable, "vsdx 可编辑（路由至 drawio 编辑表面）");
+        // content 为原始 .vsdx 字节的 base64（导入在客户端离线转换）。
+        use base64::Engine as _;
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(src.content.as_bytes())
+            .expect("content 应为 base64");
+        assert_eq!(decoded, bytes, "content 应为原始 vsdx 字节");
+        assert_eq!(src.base_sha256.len(), 64);
+        let expected = {
+            use sha2::{Digest, Sha256};
+            Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        assert_eq!(src.base_sha256, expected);
+    }
+
+    #[test]
+    fn vsdx_source_rejects_non_vsdx_extension() {
+        let path = write_diagram("vsdx-ext", DIAGRAM_XML);
+        let err = read_vsdx_source_sync(&path).expect_err("扩展名不符应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+        assert!(err.to_string().contains("vsdx"), "got {err}");
+    }
+
+    #[test]
+    fn vsdx_source_rejects_non_zip_bytes() {
+        // 扩展名命中但内容不是 zip（OOXML 容器）：可读错误，不静默按文本读取。
+        let dir = temp_dir("vsdx-nonzip");
+        let path = dir.path().join("fake.vsdx");
+        std::fs::write(&path, b"not a zip").unwrap();
+        let err = read_vsdx_source_sync(&path).expect_err("非 zip 应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn vsdx_source_rejects_oversize() {
+        let dir = temp_dir("vsdx-oversize");
+        let path = dir.path().join("big.vsdx");
+        let pad = vec![b'x'; (MAX_VSDX_BYTES + 1) as usize];
+        std::fs::write(&path, pad).unwrap();
+        let err = read_vsdx_source_sync(&path).expect_err("超限应被拒");
+        assert!(matches!(err, AppError::Validation { .. }), "got {err:?}");
     }
 
     // ── 编辑态安全上限（drawio-editing 1.4 / A-4.1）─────────

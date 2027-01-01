@@ -58,6 +58,7 @@ const DOC_EXTENSIONS: &[&str] = &[
     "xmind",
     "excalidraw",
     "drawio",
+    "vsdx",
 ];
 
 const IMAGE_EXTENSIONS: &[&str] = &[
@@ -73,7 +74,7 @@ const VIDEO_EXTENSIONS: &[&str] = &[
 const BINARY_EXTENSIONS: &[&str] = &[
     "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "avif", "heif", "heic", "mp4",
     "mov", "webm", "m4v", "mkv", "avi", "wmv", "mpg", "mpeg", "mp3", "m4a", "wav", "flac", "ogg",
-    "aac", "docx", "xlsx", "pptx", "xmind",
+    "aac", "docx", "xlsx", "pptx", "xmind", "vsdx",
 ];
 
 fn extension_of(path: &Path) -> Option<String> {
@@ -752,10 +753,15 @@ mod tests {
 
     #[test]
     fn doc_extensions_are_not_binary() {
-        // docx / xlsx / pptx / xmind 是 ZIP 二进制，走 BINARY_EXTENSIONS 分支；
+        // docx / xlsx / pptx / xmind / vsdx 是 ZIP 二进制，走 BINARY_EXTENSIONS 分支；
         // excalidraw / drawio 是文本（JSON / XML），留在 DOC_EXTENSIONS 走 read_to_string。
         for ext in DOC_EXTENSIONS {
-            if *ext == "docx" || *ext == "xlsx" || *ext == "pptx" || *ext == "xmind" {
+            if *ext == "docx"
+                || *ext == "xlsx"
+                || *ext == "pptx"
+                || *ext == "xmind"
+                || *ext == "vsdx"
+            {
                 continue;
             }
             let name = format!("file.{ext}");
@@ -766,6 +772,7 @@ mod tests {
         assert!(is_binary_extension(Path::new("file.xlsx")));
         assert!(is_binary_extension(Path::new("file.pptx")));
         assert!(is_binary_extension(Path::new("file.xmind")));
+        assert!(is_binary_extension(Path::new("file.vsdx")));
     }
 
     #[test]
@@ -791,6 +798,16 @@ mod tests {
         }
         assert!(!is_binary_extension(Path::new("file.excalidraw")));
         assert!(!is_binary_extension(Path::new("file.drawio")));
+    }
+
+    #[test]
+    fn vsdx_is_supported_binary_document() {
+        // vsdx 是 Visio OOXML（ZIP 二进制）：登记为受支持文档，走 BINARY_EXTENSIONS
+        // 分支（open_file / open_file_direct 不 read_to_string，字节原样保留）。
+        let p = Path::new("file.vsdx");
+        assert!(is_supported_document(p), "vsdx 必须是受支持文档");
+        assert!(is_binary_extension(p), "vsdx 必须是二进制扩展名");
+        assert!(is_supported_document(Path::new("file.VSDX")));
     }
 
     #[test]
