@@ -15,6 +15,7 @@ import DocxViewer, {
   __docxTestHooks,
 } from "../../components/Content/DocxViewer";
 import {
+  __parseCssColorForTests,
   __resetDocxOutlineCountersForTests,
   applyDocxAnchors,
   applyDocxTableInfo,
@@ -795,6 +796,30 @@ describe("enhanceDocxLayout 版面增强", () => {
       "justify",
     );
   });
+
+  // #3473：enhanceDocxLayout 不再读 getComputedStyle（33MB 文档数千段强制样式
+  // 解析是 postMs 主要来源）。用探针断言它根本不被调用。
+  it("两端对齐只读内联 text-align，不调用 getComputedStyle", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p id="left" style="text-align: left">左对齐</p>
+      <p id="none">未声明</p>
+      <p id="center" style="text-align: center">居中</p>
+    </article></section>`;
+    const spy = vi.spyOn(window, "getComputedStyle");
+    enhanceDocxLayout(host);
+    expect(spy).not.toHaveBeenCalled();
+    expect((host.querySelector("#left") as HTMLElement).style.textAlign).toBe(
+      "justify",
+    );
+    expect((host.querySelector("#none") as HTMLElement).style.textAlign).toBe(
+      "justify",
+    );
+    expect((host.querySelector("#center") as HTMLElement).style.textAlign).toBe(
+      "center",
+    );
+    spy.mockRestore();
+  });
 });
 
 describe("DocxViewer 缩放工具条", () => {
@@ -891,6 +916,85 @@ describe("docx 表格样式 / 深色主题 / 大纲", () => {
     expect(td.style.getPropertyValue("--docx-orig-border-top")).toBe(
       "rgb(0, 0, 0)",
     );
+  });
+
+  // #3473：真机 4.1.1 正文 span 写 `color: black`（CSS 命名色），旧 parseCssColor
+  // 只认 rgb()/hex → 不打 data-docx-dark-fg → 深色主题下仍是黑字。
+  it("深色主题识别 CSS 命名色：color: black 打 data-docx-dark-fg + 原始色", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p>功能名称：部门管理（orgDepartment）<span style="color: black">黑字</span></p>
+    </article></section>`;
+    const span = host.querySelector("span") as HTMLElement;
+    markDocxThemeColors(host);
+    expect(span.getAttribute("data-docx-dark-fg")).toBe("true");
+    expect(span.style.getPropertyValue("--docx-orig-fg")).toBe("rgb(0, 0, 0)");
+  });
+
+  it("CSS 命名色解析覆盖常见名（white/gray/navy/teal/maroon 等）", () => {
+    expect(__parseCssColorForTests("black")).toEqual({
+      r: 0,
+      g: 0,
+      b: 0,
+      a: 1,
+    });
+    expect(__parseCssColorForTests("white")).toEqual({
+      r: 255,
+      g: 255,
+      b: 255,
+      a: 1,
+    });
+    expect(__parseCssColorForTests("gray")).toEqual({
+      r: 128,
+      g: 128,
+      b: 128,
+      a: 1,
+    });
+    expect(__parseCssColorForTests("grey")).toEqual({
+      r: 128,
+      g: 128,
+      b: 128,
+      a: 1,
+    });
+    expect(__parseCssColorForTests("navy")).toEqual({
+      r: 0,
+      g: 0,
+      b: 128,
+      a: 1,
+    });
+    expect(__parseCssColorForTests("teal")).toEqual({
+      r: 0,
+      g: 128,
+      b: 128,
+      a: 1,
+    });
+    expect(__parseCssColorForTests("maroon")).toEqual({
+      r: 128,
+      g: 0,
+      b: 0,
+      a: 1,
+    });
+    // 大小写不敏感；rgb()/hex 仍可用；未知值返回 null。
+    expect(__parseCssColorForTests("BLACK")).toEqual({
+      r: 0,
+      g: 0,
+      b: 0,
+      a: 1,
+    });
+    expect(__parseCssColorForTests("rgb(1, 2, 3)")).toEqual({
+      r: 1,
+      g: 2,
+      b: 3,
+      a: 1,
+    });
+    expect(__parseCssColorForTests("#000000")).toEqual({
+      r: 0,
+      g: 0,
+      b: 0,
+      a: 1,
+    });
+    expect(__parseCssColorForTests("not-a-color")).toBeNull();
+    expect(__parseCssColorForTests("transparent")).toBeNull();
   });
 
   it("纯白底纹（Word shd FFFFFF）标记为纸张中性底，不生成白色色块", () => {
