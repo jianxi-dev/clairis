@@ -22,6 +22,22 @@
  * 直接改写 `node_modules/docx-preview/dist/docx-preview.mjs`，对所有共用该 symlink
  * 的 worktree 生效（与 `scripts/excalidraw-patches.mjs` 同一模式）。补丁幂等且版本
  * 锁死，其他 worktree 重跑 `predev` / `postinstall` 会得到同一结果。
+ *
+ * ── #3464 分块渲染（docx-large-doc-usability T3）─────────────────────────────
+ * 真机探针：首片挂载 `syncMs` 93–183ms（docx-preview 同步渲染 + sanitize/enhance/
+ * anchors）+ `layoutMs` 32–69ms；缓存命中仅 3–24ms。根因是 `renderSections` →
+ * `renderElements` 用 `elems.flatMap(e => this.renderElement(e))` 一次性同步
+ * flatMap 整片 ~70 个顶层块，形成 100–180ms 长任务，阻塞滚动 / 绘制 / 输入。
+ *
+ * 补丁把 `renderSections` 改 async，并把循环里的 `this.renderElements(sect.elements,
+ * contentElement)` 换成 `await this.renderElementsChunked(sect.elements, contentElement)`：
+ * 逐块调用 `renderElement`（语义与原 flatMap 完全一致：数组拍平、null 跳过、
+ * `into` 存在时 `isString(c) ? document.createTextNode(c) : c` 追加），累计同步
+ * 工作超过 ~12ms 时在顶层块之间让出主线程（优先 `scheduler.yield()`，回退
+ * `setTimeout(0)`）。让出点只在顶层块之间，故 `currentFootnoteIds` / `currentPart`
+ * 等状态一致；渲染由 DocxViewer 的 renderChain 串行化，无并发交错。docx-preview
+ * 构建的是 detached 节点、`renderAsync` 最后统一 append，让出不影响版面（占位
+ * 「加载中…」仍覆盖渲染时长）。
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -109,9 +125,75 @@ const NEW_FONT = `        if (!options.cachedStylesHtml && !options.ignoreFonts 
 
 const PATCH_MARKER = "options.cachedStylesHtml";
 
+// ── 补丁点：#3464 分块渲染 ──────────────────────────────────────────────────
+// 旧实现（0.4.1 dist 行 2977）：`render()` 同步调用 `renderSections`。
+// 新实现：`await` 它（renderSections 变 async）。
+const OLD_RENDER_SECTIONS = `        var sectionElements = this.renderSections(document.documentPart.body);`;
+const NEW_RENDER_SECTIONS = `        // #3464：renderSections 改 async（分块让出主线程），这里 await。
+        var sectionElements = await this.renderSections(document.documentPart.body);`;
+
+// 旧实现（0.4.1 dist 行 3144）：`renderSections(document)` 同步。
+const OLD_RENDER_SECTIONS_SIG = `    renderSections(document) {`;
+const NEW_RENDER_SECTIONS_SIG = `    async renderSections(document) {`;
+
+// 旧实现（0.4.1 dist 行 3158）：整片顶层块一次同步 flatMap。
+const OLD_RENDER_ELEMENTS_CALL = `                this.renderElements(sect.elements, contentElement);`;
+const NEW_RENDER_ELEMENTS_CALL = `                // #3464：分块渲染，每 ~12ms 让出主线程，避免百毫秒级长任务卡滚动。
+                await this.renderElementsChunked(sect.elements, contentElement);`;
+
+// 新增方法：紧挨 `renderElements` 之后插入（语义与原 flatMap 一致，仅在顶层块间让出）。
+const OLD_RENDER_ELEMENTS_METHOD = `    renderElements(elems, into) {
+        if (elems == null)
+            return null;
+        var result = elems.flatMap(e => this.renderElement(e)).filter(e => e != null);
+        if (into)
+            result.forEach(c => into.appendChild(isString(c) ? document.createTextNode(c) : c));
+        return result;
+    }`;
+const NEW_RENDER_ELEMENTS_METHOD = `    renderElements(elems, into) {
+        if (elems == null)
+            return null;
+        var result = elems.flatMap(e => this.renderElement(e)).filter(e => e != null);
+        if (into)
+            result.forEach(c => into.appendChild(isString(c) ? document.createTextNode(c) : c));
+        return result;
+    }
+    async renderElementsChunked(elems, into) {
+        if (elems == null)
+            return null;
+        // #3464：与原 renderElements 的 flatMap 语义一致——数组拍平、null 跳过、
+        // into 存在时字符串转文本节点后追加。逐块渲染，累计同步工作超过 ~12ms
+        // 就在顶层块之间让出主线程（scheduler.yield 优先，回退 setTimeout）。
+        var result = [];
+        let lastYield = performance.now();
+        for (const e of elems) {
+            const rendered = this.renderElement(e);
+            if (rendered == null)
+                continue;
+            for (const c of asArray(rendered)) {
+                if (c == null)
+                    continue;
+                result.push(c);
+                if (into)
+                    into.appendChild(isString(c) ? document.createTextNode(c) : c);
+            }
+            if (performance.now() - lastYield > 12) {
+                if (typeof scheduler !== "undefined" && typeof scheduler.yield === "function")
+                    await scheduler.yield();
+                else
+                    await new Promise(r => setTimeout(r, 0));
+                lastYield = performance.now();
+            }
+        }
+        return result;
+    }`;
+
+const CHUNK_MARKER = "renderElementsChunked";
+
 // 类型面：Options 接口补 `cachedStylesHtml?: string`（供调用方类型检查）。
 // d.ts 用 CRLF 换行，故用正则（\r?\n）匹配，避免 LF/CRLF 漂移。
-const TYPES_RE = /(    renderAltChunks: boolean;\r?\n)(    h: \(elemOrText: HElement \| Node \| string\) => Node; \/\/experimental, subject to change\r?\n\})/;
+const TYPES_RE =
+  /(    renderAltChunks: boolean;\r?\n)(    h: \(elemOrText: HElement \| Node \| string\) => Node; \/\/experimental, subject to change\r?\n\})/;
 const TYPES_REPLACEMENT =
   "$1    cachedStylesHtml?: string; // #3393 T2：复用片 0 样式快照，跳过 CSS 重生成\r\n$2";
 
@@ -119,27 +201,51 @@ const TYPES_REPLACEMENT =
 export function applyPatches({ write = true } = {}) {
   assertVersion();
   const code = readFileSync(DIST_FILE, "utf8");
-  if (!code.includes(OLD_BLOCK)) {
-    if (code.includes(PATCH_MARKER)) {
-      // 运行产物已就绪；仍确保类型面补丁在位。
-      patchTypes({ write });
-      return {
-        version: DOCX_PREVIEW_VERSION,
-        changedFiles: [],
-      };
+  let next = code;
+  if (next.includes(OLD_BLOCK)) {
+    next = next.replace(OLD_BLOCK, NEW_BLOCK);
+    if (!next.includes(OLD_FONT)) {
+      throw new Error(
+        "docx-preview 补丁未命中 renderFontTable 段（版本变动？）：" +
+          DIST_FILE,
+      );
     }
+    next = next.replace(OLD_FONT, NEW_FONT);
+  } else if (!next.includes(PATCH_MARKER)) {
     throw new Error(
       "docx-preview 补丁未命中 renderAsync 样式生成段（版本变动？）：" +
         `${DIST_FILE}`,
     );
   }
-  let next = code.replace(OLD_BLOCK, NEW_BLOCK);
-  if (!next.includes(OLD_FONT)) {
-    throw new Error(
-      "docx-preview 补丁未命中 renderFontTable 段（版本变动？）：" + DIST_FILE,
-    );
+  // #3464 分块渲染：四处替换，任一处缺失即视为上游漂移（除非已应用）。
+  if (!next.includes(CHUNK_MARKER)) {
+    const chunkPairs = [
+      [
+        OLD_RENDER_SECTIONS,
+        NEW_RENDER_SECTIONS,
+        "render() 调用 renderSections",
+      ],
+      [OLD_RENDER_SECTIONS_SIG, NEW_RENDER_SECTIONS_SIG, "renderSections 签名"],
+      [
+        OLD_RENDER_ELEMENTS_CALL,
+        NEW_RENDER_ELEMENTS_CALL,
+        "renderSections 内 renderElements 调用",
+      ],
+      [
+        OLD_RENDER_ELEMENTS_METHOD,
+        NEW_RENDER_ELEMENTS_METHOD,
+        "renderElements 方法",
+      ],
+    ];
+    for (const [oldText, newText, label] of chunkPairs) {
+      if (!next.includes(oldText)) {
+        throw new Error(
+          `docx-preview 分块渲染补丁未命中${label}（版本变动？）：${DIST_FILE}`,
+        );
+      }
+      next = next.replace(oldText, newText);
+    }
   }
-  next = next.replace(OLD_FONT, NEW_FONT);
   if (write) writeFileSync(DIST_FILE, next);
   const changed = [path.relative(ROOT, DIST_FILE)];
   const typeChanged = patchTypes({ write });
@@ -156,7 +262,8 @@ function patchTypes({ write }) {
       "docx-preview 类型补丁未命中 Options 接口（版本变动？）：" + TYPES_FILE,
     );
   }
-  if (write) writeFileSync(TYPES_FILE, types.replace(TYPES_RE, TYPES_REPLACEMENT));
+  if (write)
+    writeFileSync(TYPES_FILE, types.replace(TYPES_RE, TYPES_REPLACEMENT));
   return true;
 }
 
@@ -180,7 +287,23 @@ export function assertPatched() {
   if (!types.includes("cachedStylesHtml")) {
     throw new Error("docx-preview 类型面缺 cachedStylesHtml 选项");
   }
-  return { version, residual, markerCount };
+  // #3464：分块渲染补丁就绪校验（旧同步实现残留 0 + 新方法在位）。
+  const chunkResidual =
+    code.split(OLD_RENDER_ELEMENTS_CALL).length -
+    1 +
+    code.split(OLD_RENDER_SECTIONS_SIG).length -
+    1;
+  if (chunkResidual !== 0) {
+    throw new Error(
+      `docx-preview 分块渲染补丁未就绪：旧同步实现残留 ${chunkResidual} 处（应为 0）`,
+    );
+  }
+  if (!code.includes(CHUNK_MARKER)) {
+    throw new Error(
+      `docx-preview 分块渲染补丁标记缺失（${CHUNK_MARKER} 未命中）`,
+    );
+  }
+  return { version, residual, markerCount, chunkResidual };
 }
 
 /** CLI：`node scripts/docx-preview-patches.mjs [--check]` */
@@ -189,7 +312,7 @@ export function main(argv = process.argv.slice(2)) {
   if (checkOnly) {
     const report = assertPatched();
     console.log(
-      `[docx-preview-patches] check OK（${report.version}）：样式复用补丁就绪（残留 ${report.residual}）`,
+      `[docx-preview-patches] check OK（${report.version}）：样式复用补丁就绪（残留 ${report.residual}），分块渲染补丁就绪（残留 ${report.chunkResidual}）`,
     );
     return report;
   }
