@@ -155,3 +155,50 @@ export function printMarkdownPreview(
     safetyTimer = window.setTimeout(cleanup, CLEANUP_SAFETY_MS);
   })();
 }
+
+/**
+ * 打印 drawio 渲染结果（drawio-editing-feedback 3.1 / 对账 #10）。
+ *
+ * 与 printMarkdownPreview 同一打印根 / 清理协议，但内容改为官方渲染出的 SVG
+ * （不是 markdown，也不是 XML 源码）。SVG 来自 sandbox iframe 内官方
+ * viewer / editor 的画布序列化结果，经宿主传入。
+ */
+export function printDrawioSvg(svg: string): void {
+  if (typeof document === "undefined" || !svg) return;
+
+  const root = document.createElement("div");
+  root.id = PRINT_ROOT_ID;
+  root.setAttribute("aria-hidden", "true");
+  const shell = document.createElement("div");
+  shell.className = "preview-shell";
+  const content = document.createElement("div");
+  content.className = "preview-content drawio-print";
+  content.innerHTML = svg;
+  shell.appendChild(content);
+  root.appendChild(shell);
+  document.body.appendChild(root);
+
+  let cleaned = false;
+  let safetyTimer: number | undefined;
+
+  const cleanup = (): void => {
+    if (cleaned) return;
+    cleaned = true;
+    window.removeEventListener("afterprint", cleanup);
+    if (safetyTimer !== undefined) window.clearTimeout(safetyTimer);
+    root.remove();
+    document.documentElement.removeAttribute(PRINT_MARKER_ATTR);
+  };
+
+  window.addEventListener("afterprint", cleanup);
+  document.documentElement.setAttribute(PRINT_MARKER_ATTR, "true");
+  try {
+    window.print();
+  } catch (error) {
+    log.error("PrintPreview", "调用 window.print 失败", error);
+    cleanup();
+    return;
+  }
+  if (cleaned) return;
+  safetyTimer = window.setTimeout(cleanup, CLEANUP_SAFETY_MS);
+}

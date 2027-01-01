@@ -733,31 +733,34 @@ function ContentArea({
   };
   const activeViewerTabId =
     tab && rendersViewerFor(tab, editorMode) ? tab.id : null;
-  const liveKeptIds = keptViewerIdsRef.current.filter((id) =>
+  // LRU 顺序（最新活跃在末尾）只用于淘汰决策；渲染顺序必须稳定（插入顺序）——
+  // 否则切页签时 active 被挪到末尾，React 会移动含 iframe 的 keyed wrapper 节点，
+  // iframe 重载丢失画布内容（drawio 编辑态切页签回来空白，drawio-editing-feedback 5.1）。
+  const lruKeptIds = keptViewerIdsRef.current.filter((id) =>
     tabOwnedByPanel(id),
   );
   if (activeViewerTabId) {
-    const at = liveKeptIds.indexOf(activeViewerTabId);
-    if (at >= 0) liveKeptIds.splice(at, 1);
-    liveKeptIds.push(activeViewerTabId);
+    const at = lruKeptIds.indexOf(activeViewerTabId);
+    if (at >= 0) lruKeptIds.splice(at, 1);
+    lruKeptIds.push(activeViewerTabId);
   }
   // #3199/#3201：docx 重挂 = 19 万节点重建（回首页 + 重挂抖动），图片层重挂 =
   // 占位 + 预览/全图解码窗口——两者都免 LRU 淘汰。优先挤最旧的轻量查看器
   // （md 预览等），没有轻量可挤时才挤非 docx 的重型（xlsx/pptx 等）；docx 与
   // image 只受各自专用上限约束。
-  while (liveKeptIds.length > KEEP_ALIVE_VIEWER_MAX) {
-    let idx = liveKeptIds.findIndex((id) => {
+  while (lruKeptIds.length > KEEP_ALIVE_VIEWER_MAX) {
+    let idx = lruKeptIds.findIndex((id) => {
       const kind = tabs[id]?.fileKind;
       return kind !== "docx" && kind !== "image";
     });
     if (idx < 0) {
-      idx = liveKeptIds.findIndex((id) => tabs[id]?.fileKind !== "docx");
+      idx = lruKeptIds.findIndex((id) => tabs[id]?.fileKind !== "docx");
     }
     if (idx < 0) break;
-    liveKeptIds.splice(idx, 1);
+    lruKeptIds.splice(idx, 1);
   }
   // 重型查看器二次限额：按最旧优先淘汰，活跃页签在末尾不会被淘汰。
-  const heavyIds = liveKeptIds.filter((id) =>
+  const heavyIds = lruKeptIds.filter((id) =>
     tabs[id] ? HEAVY_VIEWER_KINDS.has(tabs[id].fileKind) : false,
   );
   while (heavyIds.length > KEEP_ALIVE_HEAVY_MAX) {
@@ -766,8 +769,8 @@ function ContentArea({
     if (idx < 0) break;
     const evict = heavyIds.splice(idx, 1)[0];
     if (evict === activeViewerTabId) break;
-    const at = liveKeptIds.indexOf(evict);
-    if (at >= 0) liveKeptIds.splice(at, 1);
+    const at = lruKeptIds.indexOf(evict);
+    if (at >= 0) lruKeptIds.splice(at, 1);
   }
   // docx 专用常驻滚动层（#3164）：19 万节点 DOM 量级下，WKWebView 对
   // display:none↔display:contents 的切换本身要 1–6s 全量布局；改为始终挂载、
@@ -775,14 +778,22 @@ function ContentArea({
   // 布局），scrollTop 天然保留。#3207：上限 1 → 2，两个 docx 页签轮番切换时
   // 不再互相淘汰重挂（各回首页）；与 KEEP_ALIVE_HEAVY_MAX=2 对齐，更多 docx
   // 仍按最旧优先淘汰。
-  const docxKeptIds = liveKeptIds.filter((id) => tabs[id]?.fileKind === "docx");
-  while (docxKeptIds.length > 2) {
-    const evict = docxKeptIds.shift()!;
+  const lruDocxIds = lruKeptIds.filter((id) => tabs[id]?.fileKind === "docx");
+  while (lruDocxIds.length > 2) {
+    const evict = lruDocxIds.shift()!;
     if (evict === activeViewerTabId) continue;
-    const at = liveKeptIds.indexOf(evict);
-    if (at >= 0) liveKeptIds.splice(at, 1);
+    const at = lruKeptIds.indexOf(evict);
+    if (at >= 0) lruKeptIds.splice(at, 1);
+  }
+  // 稳定渲染顺序：上次顺序里仍存活的 + 新进入的（保持 LRU 序追加），DOM 不移动。
+  const liveKeptIds = keptViewerIdsRef.current.filter((id) =>
+    lruKeptIds.includes(id),
+  );
+  for (const id of lruKeptIds) {
+    if (!liveKeptIds.includes(id)) liveKeptIds.push(id);
   }
   keptViewerIdsRef.current = liveKeptIds;
+  const docxKeptIds = liveKeptIds.filter((id) => tabs[id]?.fileKind === "docx");
   // #3207：docxKeptIds 每次渲染都是新数组（filter），不能直接作 effect 依赖——
   // 否则 store 任意变更重渲染都会跑 cleanup 清掉待发防抖定时器，保存被丢弃；
   // 用 join 出的字符串 key 作依赖（同 imageKeptKey 写法）。

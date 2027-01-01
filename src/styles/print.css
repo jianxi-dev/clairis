@@ -228,3 +228,11 @@
     height: auto;
   }
 }
+
+/* drawio 打印（drawio-editing-feedback 3.1）：打印根内的官方渲染 SVG 撑满纸宽。 */
+#biaoyue-print-root .drawio-print svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+}

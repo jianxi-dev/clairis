@@ -98,3 +98,14 @@ vsdx 外的目录 / `mxgraph/src/`（app.min.js 已内联 mxClient）/
 - 资产：新增 `images/`（官方 UI 图标，消除 404）、`resources/dia.js`
   （语言包内联，绕 CORS）。本目录资产不参与 Vite bundle（`public/` 静态
   直通），仅在编辑态按需加载。
+
+## 中文语言包（drawio-editing-feedback 1.1 / 2027-01-01）
+
+- 文件：`resources/dia_zh.js`（`window.__DIA_TEXT__ = "<官方 dia_zh.txt 内容>"`，与
+  英文 `resources/dia.js` 同形态；沙箱 opaque origin 不能 XHR，改用经典 `<script>`
+  内联，`mxUtils.getAll` / `mxUtils.get` 由 bridge 用内联文本兜住）。
+- 来源：上游 `jgraph/drawio` tag `v32.8.8` 的
+  `src/main/webapp/resources/dia_zh.txt`（GitHub raw，200 OK，181,077 B；
+  sha256 `389b73b0db1a2b082609507759e2d7eaf80a25831d62573c33dd497a93b5bfbc`）。
+- 用途：编辑态默认中文（`mxLanguage = "zh"`）；含菜单 / 对话框 / 侧栏分类名（`general=通用`、`scratchpad=便笺本` 等）。
+- 许可：与 draw.io 主体一致（Apache-2.0，上游 jgraph/drawio 仓库 LICENSE）。

@@ -12,6 +12,13 @@ import { readDrawioSource } from "./drawioSource";
 import { useStore } from "../../stores/index";
 import { useEditorStore } from "../../stores/editorStore";
 import { defaultSaveNameFor } from "../../lib/pathName";
+import { printDrawioSvg } from "../../lib/printPreview";
+import { preferredDrawioLang } from "../../lib/drawioLocale";
+import { readDrawioStorage, writeDrawioStorage } from "../../lib/drawioStorage";
+import {
+  registerDrawioSvgProvider,
+  unregisterDrawioSvgProvider,
+} from "../../lib/drawioSvgRegistry";
 
 /**
  * drawio 编辑态（drawio-editing 1.1 / D3）。
@@ -56,14 +63,28 @@ type HostMessage =
   | { type: "drawio:editor:load"; xml: string; dark: boolean }
   | { type: "drawio:editor:import-vsdx"; base64: string; fileName: string }
   | { type: "drawio:editor:theme"; dark: boolean }
-  | { type: "drawio:editor:flush"; seq: number };
+  | { type: "drawio:editor:flush"; seq: number }
+  | {
+      type: "drawio:editor:boot";
+      lang: "zh" | "en";
+      dark: boolean;
+      storage: Record<string, string>;
+    }
+  | { type: "drawio:editor:saved" }
+  | { type: "drawio:get-svg"; requestId: number };
 
 /** iframe → 宿主的消息类型。 */
 type FrameMessage =
+  | { type: "drawio:editor:hello" }
   | { type: "drawio:editor:ready" }
   | { type: "drawio:editor:loaded" }
   | { type: "drawio:editor:changed"; xml: string; seq: number }
   | { type: "drawio:editor:saveRequest" }
+  | { type: "drawio:editor:saveAsRequest" }
+  | { type: "drawio:editor:exitRequest" }
+  | { type: "drawio:editor:printRequest"; svg: string }
+  | { type: "drawio:editor:storage"; storage: unknown }
+  | { type: "drawio:svg"; requestId: number; svg: string }
   | { type: "drawio:editor:error"; message: string };
 
 /**
@@ -94,11 +115,13 @@ export default function DrawioEditor({
   onSaved,
 }: DrawioEditorProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const [ready, setReady] = useState(false);
+  // readyNonce 每次 iframe 重发 ready 自增（iframe 重载后需重发 load）。
+  const [readyNonce, setReadyNonce] = useState(0);
+  const ready = readyNonce > 0;
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [, setDirty] = useState(false);
+  const [, setSaving] = useState(false);
   const [alert, setAlert] = useState<string | null>(null);
   // 编辑变更 200ms 防抖回传的 mxfile 暂存（1.3 保存路径消费）。
   const bufferRef = useRef<string>(initialXml ?? "");
@@ -111,6 +134,12 @@ export default function DrawioEditor({
   const lastChangedAtRef = useRef(0);
   // 消息监听在 save 之前挂载：用 ref 暴露最新 save 供 saveRequest 调用。
   const saveRef = useRef<() => Promise<void>>(async () => {});
+  const saveAsRef = useRef<() => Promise<void>>(async () => {});
+  const exitRef = useRef<() => void>(() => {});
+  const darkRef = useRef(dark);
+  darkRef.current = dark;
+  const svgPendingRef = useRef(new Map<number, (svg: string | null) => void>());
+  const svgReqRef = useRef(0);
   // 消息监听闭包稳定（[] 依赖）：用 ref 读 vsdx 模式，避免把模式变化重挂监听。
   const isVsdxRef = useRef(false);
   isVsdxRef.current = initialVsdxBase64 != null;
@@ -121,6 +150,35 @@ export default function DrawioEditor({
   );
   const xmlInvalid = ready && initialXml !== null && sanitizedXml === null;
 
+  // 响应 iframe hello / iframe onLoad：发 boot（语言 + 主题 + 持久化存储快照）。
+  const sendBoot = useCallback(() => {
+    const iframe = iframeRef.current;
+    if (!iframe || !iframe.contentWindow) return;
+    const msg: HostMessage = {
+      type: "drawio:editor:boot",
+      lang: preferredDrawioLang(
+        useEditorStore.getState().config as Record<string, unknown> | undefined,
+      ),
+      dark: darkRef.current,
+      storage: readDrawioStorage(),
+    };
+    try {
+      iframe.contentWindow.postMessage(msg, "*");
+    } catch {
+      /* 宿主已卸载 */
+    }
+  }, []);
+  const notifySaved = useCallback(() => {
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        { type: "drawio:editor:saved" } satisfies HostMessage,
+        "*",
+      );
+    } catch {
+      /* 忽略 */
+    }
+  }, []);
+
   // iframe 消息监听（仅接受来自当前 iframe 的消息）。
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
@@ -130,8 +188,10 @@ export default function DrawioEditor({
       if (!data || typeof data !== "object" || typeof data.type !== "string") {
         return;
       }
-      if (data.type === "drawio:editor:ready") {
-        setReady(true);
+      if (data.type === "drawio:editor:hello") {
+        sendBoot();
+      } else if (data.type === "drawio:editor:ready") {
+        setReadyNonce((n) => n + 1);
       } else if (data.type === "drawio:editor:loaded") {
         setLoaded(true);
         setError(null);
@@ -142,6 +202,20 @@ export default function DrawioEditor({
         useStore.getState().setTabDirty?.(tabId, true);
       } else if (data.type === "drawio:editor:saveRequest") {
         void saveRef.current();
+      } else if (data.type === "drawio:editor:saveAsRequest") {
+        void saveAsRef.current();
+      } else if (data.type === "drawio:editor:exitRequest") {
+        exitRef.current();
+      } else if (data.type === "drawio:editor:printRequest") {
+        if (data.svg) printDrawioSvg(data.svg);
+      } else if (data.type === "drawio:editor:storage") {
+        writeDrawioStorage(data.storage);
+      } else if (data.type === "drawio:svg") {
+        const resolve = svgPendingRef.current.get(data.requestId);
+        if (resolve) {
+          svgPendingRef.current.delete(data.requestId);
+          resolve(data.svg || null);
+        }
       } else if (data.type === "drawio:editor:error") {
         log.warn("DrawioEditor", "编辑器初始化失败", data.message);
         // vsdx 导入失败：引导另存为 .drawio（reading 规格「不可用时降级为可读提示」）。
@@ -154,7 +228,7 @@ export default function DrawioEditor({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [sendBoot, tabId]);
 
   // 保存前请求桥 flush 最新 mxfile：桥收到后同步回传一条 changed。
   const requestFlush = useCallback(() => {
@@ -226,6 +300,7 @@ export default function DrawioEditor({
         baseShaRef.current = sha;
         setDirty(false);
         useStore.getState().setTabDirty?.(tabId, false);
+        notifySaved();
         onSaved();
         return;
       }
@@ -244,6 +319,7 @@ export default function DrawioEditor({
         }
         setDirty(false);
         useStore.getState().setTabDirty?.(tabId, false);
+        notifySaved();
         onSaved();
         return;
       }
@@ -259,6 +335,7 @@ export default function DrawioEditor({
       bufferRef.current = xml;
       setDirty(false);
       useStore.getState().setTabDirty?.(tabId, false);
+      notifySaved();
       onSaved();
     } catch (e: unknown) {
       log.warn("DrawioEditor", "保存 drawio 失败", e);
@@ -267,16 +344,118 @@ export default function DrawioEditor({
       savingRef.current = false;
       setSaving(false);
     }
-  }, [filePath, onSaved, requestFlush, tabId]);
+  }, [filePath, notifySaved, onSaved, requestFlush, tabId]);
+
+  // 另存为（drawio File→Save As 请求）：走宿主 save_as_file 对话框落盘并重绑基线。
+  const saveAs = useCallback(async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setAlert(null);
+    try {
+      const requestedAt = requestFlush();
+      const xml = await new Promise<string>((resolve) => {
+        const start = Date.now();
+        const tick = () => {
+          if (lastChangedAtRef.current >= requestedAt) {
+            resolve(bufferRef.current);
+            return;
+          }
+          if (Date.now() - start >= 1500) {
+            resolve(bufferRef.current);
+            return;
+          }
+          setTimeout(tick, 15);
+        };
+        tick();
+      });
+      const tab = useStore.getState().tabs[tabId];
+      const isVsdxPath = filePath.toLowerCase().endsWith(".vsdx");
+      const defaultName = isVsdxPath
+        ? `${
+            filePath
+              .replace(/\.vsdx$/i, "")
+              .split("/")
+              .pop() ?? "未命名"
+          }.drawio`
+        : defaultSaveNameFor(tab?.title ?? "", "drawio");
+      let saved: { path: string } | null = null;
+      try {
+        saved = await invoke<{ path: string }>("save_as_file", {
+          content: xml,
+          defaultName,
+          defaultDir: useEditorStore.getState().config.defaultSavePath ?? null,
+        });
+      } catch (e: unknown) {
+        if (drawioErrorMessage(e, "") === "Cancelled") return;
+        throw e;
+      }
+      if (saved?.path) {
+        useStore.getState().setTabPath(tabId, saved.path);
+        useStore.getState().markClean();
+      }
+      let sha = "";
+      try {
+        const source = await readDrawioSource(saved?.path ?? "");
+        sha = source.baseSha256;
+        bufferRef.current = source.content;
+      } catch {
+        // 回读失败不阻塞保存（磁盘已写）；基线留空。
+      }
+      baseShaRef.current = sha;
+      setDirty(false);
+      useStore.getState().setTabDirty?.(tabId, false);
+      notifySaved();
+      onSaved();
+    } catch (e: unknown) {
+      log.warn("DrawioEditor", "另存 drawio 失败", e);
+      setAlert(drawioErrorMessage(e, "另存失败，请重试"));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [filePath, notifySaved, onSaved, requestFlush, tabId]);
 
   // 注册保存桥（App 的 ⌘S 派发转调）；卸载注销。
   useEffect(() => {
     saveRef.current = save;
+    saveAsRef.current = saveAs;
     registerDrawioSave(tabId, save);
     return () => {
       unregisterDrawioSave(tabId);
     };
-  }, [tabId, save]);
+  }, [tabId, save, saveAs]);
+
+  // 页签右键打印 / drawio get-svg 的 SVG 提供者（经 postMessage 向 iframe 要）。
+  useEffect(() => {
+    if (!tabId) return;
+    registerDrawioSvgProvider(tabId, () => {
+      const iframe = iframeRef.current;
+      if (!iframe || !iframe.contentWindow) return Promise.resolve(null);
+      const win = iframe.contentWindow;
+      return new Promise<string | null>((resolve) => {
+        const id = ++svgReqRef.current;
+        const timer = window.setTimeout(() => {
+          svgPendingRef.current.delete(id);
+          resolve(null);
+        }, 1500);
+        svgPendingRef.current.set(id, (svg) => {
+          window.clearTimeout(timer);
+          resolve(svg);
+        });
+        try {
+          win.postMessage({ type: "drawio:get-svg", requestId: id }, "*");
+        } catch {
+          window.clearTimeout(timer);
+          svgPendingRef.current.delete(id);
+          resolve(null);
+        }
+      });
+    });
+    return () => {
+      unregisterDrawioSvgProvider(tabId);
+    };
+  }, [tabId]);
 
   // 进入编辑态把页签带回干净基线；卸载清干净，避免取消 / 退出后残留脏标志。
   useEffect(() => {
@@ -288,7 +467,7 @@ export default function DrawioEditor({
 
   // iframe 就绪 → 发送净化后的 mxfile XML，或 vsdx 字节走官方离线导入。
   useEffect(() => {
-    if (!ready) return;
+    if (readyNonce === 0) return;
     const iframe = iframeRef.current;
     if (!iframe) return;
     if (initialVsdxBase64) {
@@ -307,19 +486,7 @@ export default function DrawioEditor({
       dark,
     };
     iframe.contentWindow?.postMessage(msg, "*");
-  }, [ready, sanitizedXml, initialVsdxBase64, filePath, dark]);
-
-  const statusText = xmlInvalid
-    ? "不是有效的 Draw.io 图（XML 解析失败）"
-    : error
-      ? "编辑器加载失败"
-      : saving
-        ? "正在保存…"
-        : loaded
-          ? dirty
-            ? "编辑中（有改动，未保存）"
-            : "编辑中（已保存）"
-          : "正在加载编辑引擎…";
+  }, [readyNonce, sanitizedXml, initialVsdxBase64, filePath, dark]);
 
   // 主题切换 → 通知 iframe。
   useEffect(() => {
@@ -330,14 +497,18 @@ export default function DrawioEditor({
   }, [dark, loaded]);
 
   const handleExit = useCallback(() => {
-    setReady(false);
     setLoaded(false);
     setDirty(false);
-    if (iframeRef.current) {
-      iframeRef.current.src = "about:blank";
+    try {
+      if (iframeRef.current) {
+        iframeRef.current.src = "about:blank";
+      }
+    } catch {
+      /* 忽略 */
     }
     onExit();
   }, [onExit]);
+  exitRef.current = handleExit;
 
   if (!isTauriEnv()) {
     return (
@@ -362,31 +533,6 @@ export default function DrawioEditor({
         className="viewer-scope drawio-editor-host"
         data-testid="drawio-editor-host"
       >
-        <div className="drawio-editor-leading">
-          <span
-            data-testid="drawio-editor-status"
-            style={{ color: "var(--viewer-ink-3)", fontSize: "var(--fs-12)" }}
-          >
-            {statusText}
-          </span>
-          <button
-            type="button"
-            className="drawio-tool"
-            data-testid="drawio-editor-save"
-            onClick={save}
-            disabled={saving}
-          >
-            {saving ? "保存中…" : "保存"}
-          </button>
-          <button
-            type="button"
-            className="drawio-tool"
-            data-testid="drawio-editor-exit"
-            onClick={handleExit}
-          >
-            退出编辑
-          </button>
-        </div>
         {alert ? (
           <div
             className="drawio-editor-alert"
@@ -420,6 +566,7 @@ export default function DrawioEditor({
             title="Draw.io 编辑器"
             sandbox="allow-scripts"
             src={EDITOR_ENTRY_PATH}
+            onLoad={() => sendBoot()}
           />
         )}
       </div>

@@ -29,7 +29,8 @@ import { useDocPropertyPanelStore } from "../stores/docPropertyPanel";
 import { revealInFinder } from "../lib/finder";
 import { canCopyFile, copyFileToClipboard } from "../lib/clipboard";
 import { isExportMenuAction, runExportAction } from "../lib/exportActions";
-import { printMarkdownPreview } from "../lib/printPreview";
+import { printDrawioSvg, printMarkdownPreview } from "../lib/printPreview";
+import { getDrawioSvg } from "../lib/drawioSvgRegistry";
 import { flushTabContent } from "../editors/contentSync";
 import { useMenuItems } from "../lib/dataSurfaces/store";
 import { notifyApp } from "../lib/appNotice";
@@ -610,6 +611,14 @@ export default function TabBar({
           return true;
         case "print": {
           if (!tab) return false;
+          // drawio / vsdx：打印官方渲染图形（SVG），不是 XML 源码。
+          if (tab.fileKind === "drawio" || tab.fileKind === "vsdx") {
+            void (async () => {
+              const svg = await getDrawioSvg(menu.tabId);
+              if (svg) printDrawioSvg(svg);
+            })();
+            return true;
+          }
           flushTabContent(menu.tabId);
           printMarkdownPreview(
             { content: tab.content, path: tab.path },

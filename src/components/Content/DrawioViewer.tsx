@@ -8,6 +8,10 @@ import {
   getDrawioScaleMemory,
   setDrawioScaleMemory,
 } from "../../lib/viewerZoomMemory";
+import {
+  registerDrawioSvgProvider,
+  unregisterDrawioSvgProvider,
+} from "../../lib/drawioSvgRegistry";
 
 /** 老式二进制 Visio（.vsd）：官方客户端无离线转换路径，给可读提示。 */
 const VSD_UNSUPPORTED =
@@ -124,13 +128,15 @@ type HostMessage =
     }
   | { type: "drawio:zoom"; delta: number }
   | { type: "drawio:fit" }
-  | { type: "drawio:reset" };
+  | { type: "drawio:reset" }
+  | { type: "drawio:get-svg"; requestId: number };
 
 /** iframe → 宿主的消息类型。 */
 type FrameMessage =
   | { type: "drawio:ready" }
   | { type: "drawio:rendered"; pageId: string }
   | { type: "drawio:scale"; scale: number }
+  | { type: "drawio:svg"; requestId: number; svg: string }
   | { type: "drawio:error"; message: string };
 
 /** 本地打包的官方 viewer 脚本路径（同源，离线）。 */
@@ -577,6 +583,13 @@ function buildFrameBootstrap(): string {
           postScale();
         }
       } catch (e) { /* 忽略 */ }
+    } else if (data.type === "drawio:get-svg") {
+      var svg = "";
+      try {
+        var svgEl = container && container.querySelector("svg");
+        if (svgEl) svg = new XMLSerializer().serializeToString(svgEl);
+      } catch (e) { /* 忽略 */ }
+      post({ type: "drawio:svg", requestId: data.requestId, svg: svg });
     }
   });
 
@@ -902,6 +915,9 @@ export default function DrawioViewer({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   // 只读预览重载令牌：退出编辑 / 保存后 +1，触发只读读取 effect 重跑。
   const [reloadToken, setReloadToken] = useState(0);
+  // 打印取 SVG：requestId → resolve 回调（等 iframe 回 drawio:svg）。
+  const svgPendingRef = useRef(new Map<number, (svg: string | null) => void>());
+  const svgReqRef = useRef(0);
 
   // 编辑态（drawio-editing 1.1）：默认只读；点「编辑」动态加载官方编辑器。
   const [editing, setEditing] = useState(false);
@@ -1139,6 +1155,12 @@ export default function DrawioViewer({
         setRenderError(null);
       } else if (data.type === "drawio:scale") {
         setDrawioScaleMemory(sessionKey, data.scale);
+      } else if (data.type === "drawio:svg") {
+        const resolve = svgPendingRef.current.get(data.requestId);
+        if (resolve) {
+          svgPendingRef.current.delete(data.requestId);
+          resolve(data.svg || null);
+        }
       } else if (data.type === "drawio:error") {
         log.warn("DrawioViewer", "iframe 渲染失败", data.message);
         setRenderError("该页无法渲染：Draw.io 渲染失败");
@@ -1146,6 +1168,37 @@ export default function DrawioViewer({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
+  }, [sessionKey]);
+
+  // 页签右键「打印」的 SVG 提供者（经 postMessage 向只读 viewer 要当前画布 SVG）。
+  useEffect(() => {
+    if (!sessionKey) return;
+    registerDrawioSvgProvider(sessionKey, () => {
+      const iframe = iframeRef.current;
+      if (!iframe || !iframe.contentWindow) return Promise.resolve(null);
+      const win = iframe.contentWindow;
+      return new Promise<string | null>((resolve) => {
+        const id = ++svgReqRef.current;
+        const timer = window.setTimeout(() => {
+          svgPendingRef.current.delete(id);
+          resolve(null);
+        }, 1500);
+        svgPendingRef.current.set(id, (svg) => {
+          window.clearTimeout(timer);
+          resolve(svg);
+        });
+        try {
+          win.postMessage({ type: "drawio:get-svg", requestId: id }, "*");
+        } catch {
+          window.clearTimeout(timer);
+          svgPendingRef.current.delete(id);
+          resolve(null);
+        }
+      });
+    });
+    return () => {
+      unregisterDrawioSvgProvider(sessionKey);
+    };
   }, [sessionKey]);
 
   // ── 页切换 / iframe 就绪 → 发送净化后的 mxGraphModel XML ──

@@ -1543,6 +1543,13 @@ html.warm .excalidraw {
   margin-inline: 0;
 }
 
+/* 编辑态同样全幅（drawio-editing-feedback 1.1 / 对账 #3）：去掉阅读栏 max-width，
+   画布铺满可用宽度。 */
+.viewer-scope.drawio-editor-host {
+  max-width: none;
+  margin-inline: 0;
+}
+
 .drawio-readonly {
   display: flex;
   flex-direction: column;

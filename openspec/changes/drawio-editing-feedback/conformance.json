@@ -1,0 +1,146 @@
+{
+  "change": "drawio-editing-feedback",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "编辑态中文本地化 / 主题跟随 / 全幅画布 / 隐藏文件名（对账 #1 #2 #3 #6）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "编辑态默认中文界面",
+          "kind": "exact",
+          "assert": "打开 drawio 页面进入编辑态后，drawio 菜单/侧栏出现中文文案（如「通用」「文件」）；`mxLanguage` 严格等于 `zh`；侧栏分类文本不含 `General`",
+          "source": "一手观察:对账#1;决策:D1"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "主题跟随应用",
+          "kind": "exact",
+          "assert": "应用为暗色时 drawio `.geEditor` 的 classList 含 \"geDarkMode\" 且 `color-scheme` 严格等于 \"dark\"；切回亮色后不含 \"geDarkMode\"",
+          "source": "一手观察:对账#2;决策:D2"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "画布全幅与无页宽边界",
+          "kind": "exact",
+          "assert": "编辑宿主 `.drawio-editor-host` 计算 `max-width` 严格等于 \"none\"；`ui.editor.graph.pageVisible` 严格等于 false（\"false\"）",
+          "source": "一手观察:对账#3;决策:D3"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "隐藏 drawio 文件名",
+          "kind": "exact",
+          "assert": "drawio 顶栏 `ui.fnameWrapper` 计算 `display` 严格等于 \"none\"；界面不含 \"Untitled Diagram\" / \"未命名绘图\" 文本",
+          "source": "一手观察:对账#6;决策:D4"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "宿主顶栏移除与保存 / 退出联动（对账 #4 #5 #9）",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "宿主顶栏移除",
+          "kind": "exact",
+          "assert": "编辑态 `[data-testid=\"drawio-editor-status\"]` / `drawio-editor-save` / `drawio-editor-exit` 节点数严格等于 0",
+          "source": "一手观察:对账#4;决策:D5"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "drawio 顶栏退出编辑替代 Share",
+          "kind": "state-machine",
+          "assert": "`ui.shareButton` 不显示；drawio 顶栏出现「退出编辑」按钮，点击后退出回只读（编辑宿主节点数 = 0）且无残留",
+          "source": "一手观察:对账#4;决策:D5"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "drawio 保存联动宿主落盘",
+          "kind": "state-machine",
+          "assert": "改动后触发 drawio `save` 动作或 ⌘S：磁盘字节变化、`drawo:editor:changed` 流正常；完成后 `.geStatusAlert` 节点数 = 0 且 `ui.editor.modified === false`",
+          "source": "一手观察:对账#5;决策:D6"
+        },
+        {
+          "id": "A-2.4",
+          "claim": "另存为与正确动作 id",
+          "kind": "state-machine",
+          "assert": "触发 drawio 动作 \"saveAs...\" 后宿主另存为落盘（新路径非空、页签 path 变为 \"新路径\"、sha 更新）；\"save\"/\"saveAs...\"/\"print...\" 三个动作的 funct 非原始官方实现（被覆盖）",
+          "source": "一手观察:对账#9;决策:D6"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "drawio 打印图形（对账 #9 #10）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "页签右键打印输出图形",
+          "kind": "exact",
+          "assert": "对 drawio 页签触发右键「打印」后 `#biaoyue-print-root` 存在且含 `<svg` 或 `data:image/svg+xml`，其 `innerHTML` 不含 `<mxfile`；`window.print` 调用次数 ≥ 1",
+          "source": "一手观察:对账#10;决策:D7"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "drawio 文件菜单打印同通道",
+          "kind": "state-machine",
+          "assert": "触发 drawio `print...` 动作后同样出现打印根且输出 SVG；`afterprint` 后打印根残留 = 0",
+          "source": "一手观察:对账#9;决策:D7"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "drawio 本地存储持久化（对账 #8 #12）",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "写入同步到宿主快照",
+          "kind": "exact",
+          "assert": "在编辑态 iframe 写入 `localStorage.setItem('probeKey','probeValue')` 后宿主 localStorage 键 `biaoyue.drawio-storage.v1` 的 JSON 中 `probeKey` 严格等于 `probeValue`",
+          "source": "一手观察:对账#12;决策:D8"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "重启恢复",
+          "kind": "state-machine",
+          "assert": "重挂 DrawioEditor 后 boot 注入快照，iframe `localStorage.getItem('probeKey')` 严格等于 `probeValue`；`ui.isScratchpadEnabled() === true`；便笺本侧栏存在且不残留旧监听",
+          "source": "一手观察:对账#8,#12;决策:D8"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "切页签回来不空白（对账 #7）",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "切页签后画布仍非空",
+          "kind": "state-machine",
+          "assert": "打开 drawio 页面进入编辑态（画布 `svg` 文本长度 > 0）→ 切到另一页签 → 切回 → 画布 `geDiagramContainer svg` 文本长度仍 > 0 且 iframe window 未重载（marker 仍在或重载后画布已恢复非空）",
+          "source": "一手观察:对账#7;决策:D9"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "另一个 drawio 编辑也正常",
+          "kind": "state-machine",
+          "assert": "再打开编辑另一个 `.drawio` 页签，画布 `geDiagramContainer svg` 文本长度 > 0；取消退出后无残留",
+          "source": "一手观察:对账#7;决策:D9"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "vsdx 含内容夹具（对账 #11）",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "含内容 vsdx 渲染可见",
+          "kind": "exact",
+          "assert": "打开含内容 vsdx 夹具进入画布后，画布 `geDiagramContainer svg` 文本包含夹具内文字（如 `Start`），且存在 ≥ 1 个形状；原 vsdx 磁盘字节不变",
+          "source": "一手观察:对账#11;决策:D10"
+        }
+      ]
+    }
+  ]
+}

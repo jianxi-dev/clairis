@@ -154,14 +154,19 @@ describe("DrawioViewer 编辑入口（drawio-editing 1.1）", () => {
     ).click();
     await waitFor(() => {
       expect(
-        container.querySelector('[data-testid="drawio-editor-exit"]'),
+        container.querySelector('[data-testid="drawio-editor-frame"]'),
       ).not.toBeNull();
     });
-    (
-      container.querySelector(
-        '[data-testid="drawio-editor-exit"]',
-      ) as HTMLButtonElement
-    ).click();
+    // 宿主顶栏退出按钮已移除：drawio 顶栏「退出编辑」经 postMessage 发退出请求。
+    const frameEl = container.querySelector(
+      '[data-testid="drawio-editor-frame"]',
+    ) as HTMLIFrameElement;
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "drawio:editor:exitRequest" },
+        source: frameEl.contentWindow,
+      }),
+    );
     await waitFor(() => {
       expect(
         container.querySelector('[data-testid="drawio-editor-host"]'),

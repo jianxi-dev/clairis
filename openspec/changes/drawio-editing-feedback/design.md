@@ -1,0 +1,83 @@
+# 设计 — drawio-editing-feedback
+
+spec issue: #3466（输入对账 12 行；确认：全按默认，`#6` 选 B 隐藏文件名，追加 `#12`）。本 change 修复 `drawio-editing` 真机测试反馈并补齐编辑态体验（中文 / 主题 / 全幅画布 / 顶栏与保存联动 / 隐藏文件名 / 切页签空白 / 便笺本与图例持久化 / 打印 / vsdx 夹具）。
+
+## Context（已核验事实）
+
+| 事实 | 位置 / 证据 |
+|---|---|
+| editor 只打包英文 `resources/dia.js`（`window.__DIA_TEXT__`），未设 `mxLanguage`，默认英文界面 | `biaoyue.html` 脚本区 / `resources/dia.txt` |
+| `dia_zh.txt` 同版可得（GitHub raw v32.8.8，200/181,077B；含 `general=通用`、`scratchpad=便笺本`、`untitledDiagram=未命名绘图`） | 2027-01-01 抓取 `/tmp/dia_zh.txt`（见实施票证据） |
+| 主题：bridge 仅 `document.documentElement.classList.toggle('dark')`，drawio 不认；官方 `ui.setDarkMode(true)` 才给 `.geEditor` 加 `geDarkMode` + `color-scheme: dark` | headless 探针 after-setDarkMode |
+| 沙箱 iframe（`allow-scripts` 无 `allow-same-origin`）访问 `localStorage` 抛 SecurityError；`Object.defineProperty(window,'localStorage',{value:shim})` 可成功（Playwright 探针） | `isLocalStorage=false` → `Editor.isSettingsEnabled()` false → 自动主题勾不上 / 便笺本不见 |
+| `.viewer-scope` 有 `max-width: var(--type-measure-wide)`（1200px）+ `padding: 1.5rem 1.5rem 4rem`；只读有 `.viewer-scope.drawio-readonly{max-width:none;margin-inline:0}`，编辑态 `.drawio-editor-host` 没有 | `src/styles/viewers.css`；探针 host 宽 920 / maxW 1200px |
+| drawio `pageVisible` 默认 true、`pageBreaksVisible` true | 探针 editor-state |
+| drawio 顶栏文件名 `ui.fname` 显示默认 `untitledDiagram`（Untitled Diagram）；`ui.fnameWrapper` 存在 | 探针 fname rect x=60 y=5 |
+| Share 按钮 `ui.shareButton` 在 `ui.buttonContainer`（x=773 y=10）里 | 探针 share rect |
+| 动作 id：`save`、`saveAs...`、`print...`、`new...`、`open...`、`export...`（带省略号） | `app.min.js` addAction 列表 |
+| 现桥只替换到 `save`（设为 `flushNow()` 不落盘）；`saveAs`/`print` 等无匹配 | `biaoyue.html` install() |
+| `ready` 是布尔 state；iframe 重载后再发 `drawio:editor:ready` 时 `setReady(true)` 不变 → effect 不重跑 → 不再发 load → 空白 | `DrawioEditor.tsx` |
+| 切页签空白复现：before states=10 / cells=26；切走 display:none 时 graph container 0×0；切回 states=2 / cells=5、`window.__probeMarker` 丢失（iframe 文档重载）；`liveKeptIds` 每次把活跃页签挪到末尾 → React 移动 keyed wrapper（含 iframe） | headless probe（`e2e` 复用） |
+| 宿主已有 `localStorage` 持久化先例（emoji recent / captureOverlay / docPropertyPanel / widthProbe） | `src/**` |
+| drawio 本地存储键：`.drawio-config`（mxSettings：libraries/customLibraries/darkMode 等）、`.scratchpad`（ Scratchpad 便笺本）、`getLocalData/setLocalData` | `app.min.js` mxSettings / StorageFile |
+| 页签右键打印无条件 `printMarkdownPreview(tab.content)`；drawio `tab.content` 为 XML 文本 | `src/components/TabBar.tsx` case print |
+| `.artifacts/drawio-editing/minimal.vsdx` 只有空页（2484B，visio/pages/page1.xml 444B） | `unzip -l` / 探针 |
+| 现有 e2e 依赖宿主 testid `drawio-editor-save` / `drawio-editor-exit` / `drawio-editor-status` | `e2e/tauri/drawio-editing.spec.ts` |
+
+## Goals / Non-Goals
+
+**Goals**
+- 编辑态默认中文界面（含侧栏分类 / 形状库名），主题跟随应用，画布全幅且无页面边界，drawio 顶栏不显示文件名。
+- 去掉宿主编辑态顶部按钮区；drawio 自身保存 / ⌘S 保存并清「未保存」状态；drawio 顶栏右上「退出编辑」替代 Share。
+- 切页签回来不空白；便笺本 / 更多图例 / 设置持久化跨重启；页签右键打印与 drawio File→Print 打印图形而非源码；含内容的 vsdx 夹具。
+
+**Non-Goals**
+- 不实现 drawio 云端功能（Drive/OneDrive/GitHub 等）与官方导出对话框；不翻译除中文外的语言包；不改上游 `app.min.js`（只改自建 `biaoyue.html` 与宿主代码）。
+
+## Decisions
+
+### D1 默认中文 + 官方 zh 语言包
+新增 `public/viewers/drawio/editor/resources/dia_zh.js`（与 `dia.js` 同结构：`window.__DIA_TEXT__ = "…"`，脚本内联避免沙箱 XHR），在 boot 时按语言选择加载 `dia_zh.js` / `dia.js`，并设 `window.mxLanguage = 'zh'`（或 `en`）。语言选择口径参考 excalidraw：`preferredDrawioLang(config)` 读可选 `language`/`locale`，缺省 `zh`，支持 `zh*` / `en` 两类（其它值回落 `zh`）。菜单、对话框、侧栏分类与形状库名经 `mxResources` 随之中文（`general=通用`、`scratchpad=便笺本` 等）。
+
+### D2 主题跟随官方 setDarkMode + 内存 localStorage 兼容层
+bridge 收到 `drawio:editor:load`（含 `dark`）与 `drawio:editor:theme` 时调用 `ui.setDarkMode(!!dark)`（不再只切 html `.dark`）。在 iframe 中于 `bootstrap.js` 之前用 `Object.defineProperty(window, 'localStorage', { value: shim, configurable: true })` 注入内存 Storage 兼容层（getItem/setItem/removeItem/clear/key/length），使 `typeof localStorage` 可用 → `isLocalStorage=true` → `Editor.isSettingsEnabled()` 可用（「外观→自动」可勾），`isScratchpadEnabled()` 为 true（便笺本显示）。`Editor.isSettingsEnabled`/`isAutoDarkMode` 的勾选态以宿主主题消息为准（应用主题变化时 setDarkMode 覆盖显示）。持久化见 D8。
+
+### D3 编辑态全幅 + 关闭 Page View
+`src/styles/viewers.css` 增加 `.viewer-scope.drawio-editor-host { max-width: none; margin-inline: 0; }`（与只读 `.viewer-scope.drawio-readonly` 同口径）。bridge 在 `setFileData` 之后设置 `ui.editor.graph.pageVisible = false`（并 `pageBreaksVisible = false` 如存在），画布不受纸张页宽限制（`pageVisible` 只影响视图，不改文件内容）。
+
+### D4 隐藏 drawio 顶栏文件名
+bridge 在 `ui` 创建后设置 `ui.fnameWrapper.style.display = 'none'`（#6 选 B：不同步页签名，隐藏）。
+
+### D5 移除宿主顶栏，drawio 顶栏「退出编辑」替代 Share
+删除 `DrawioEditor.tsx` 的 `.drawio-editor-leading` 整块（状态文案 / 保存 / 退出编辑）及对应 testid；保留 alert/error。bridge 在 `ui` 创建后隐藏 `ui.shareButton`，在 `ui.buttonContainer` 顶部按钮区插入「退出编辑」按钮（与 Share 同位置），点击 `postMessage({type:'drawio:editor:exitRequest'})` → 宿主走既有退出路径 `onExit()`。应用层仍可用 ⌘S（宿主 App 派发）与 iframe 内 ⌘S（bridge keydown）保存。
+
+### D6 保存联动 + drawio 动作接线（id 含省略号）
+bridge 修复 action 覆盖：`save` → `post({type:'drawio:editor:saveRequest'})`（同 ⌘S，宿主 save() 做 flush + 落盘）；`saveAs...` → `post({type:'drawio:editor:saveAsRequest'})`（宿主把当前 XML 走 `save_as_file` 另存为并更新页签路径/基线）；`print...` → 见 D7；其余在线动作（`new...`/`open...`/`export...`）不触发官方网络/弹窗（保持既有 flush 语义或忽略）。宿主保存成功后向 iframe 发 `drawio:editor:saved`：bridge 设 `ui.editor.setModified(false)`、清状态条（`ui.clearStatus()`）并 `ui.updateUi()`，消除「Unsaved changes. Click here to save.」。
+
+### D7 打印图形（页签右键 + drawio print/⌘P）
+新增宿主打印辅助 `printDrawioSvg(svg)`（照 `printMarkdownPreview` 模式：建 `#biaoyue-print-root`、挂 `<img src="data:image/svg+xml;…">` 或内联 `<svg>`、调用 `window.print()`、afterprint 清理）。获取 SVG 两条路径：
+- 编辑态：bridge 收到 `print...`（或 ⌘P）时从 `ui.editor.graph` / 画布 DOM 取当前页 SVG（序列化 `<svg>` 或 `mxImageExport` 输出），`postMessage({type:'drawio:editor:printRequest', svg})` → 宿主 `printDrawioSvg(svg)`。
+- 只读态：DrawioViewer 的 srcdoc 脚本新增消息 `drawio:get-svg` → 把当前 `#drawio-canvas svg` 序列化回 `drawio:svg`；宿主暴露模块级按 `sessionKey` 注册的 `getSvg()`，`TabBar` 的 `print` 对 `fileKind === 'drawio'` 走它并 `printDrawioSvg`，不再 `printMarkdownPreview(tab.content)`（源码）。`vsdx/vsd` 无只读 canvas 时可按编辑器路径或先不打印（默认不动）。
+（实现时若 graph.getSvg 不可用，退化为序列化已渲染 svg 元素；两者都满足「打印图形非源码」断言。）
+
+### D8 本地存储持久化（便笺本 / 更多图例 / 设置）
+宿主 `DrawioEditor` 以 `localStorage` 键 `biaoyue.drawio-storage.v1` 保存 JSON 快照（key→value 映射）。iframe `biaoyue.html` 改为 **boot 握手**：首屏只加载内联 loader，`postMessage({type:'drawio:editor:hello'})`；宿主回 `drawio:editor:boot`（含 `storage` 快照、`lang`、`dark`）；loader 先用快照建 localStorage shim（并 `Object.defineProperty`），再按序动态加载 `resources/dia_(zh|en).js` → `bootstrap.js` → `pako.min.js` → `app.min.js` → bridge → `main.js`。shim 每次 setItem/removeItem/clear 后 `postMessage({type:'drawio:editor:storage', storage: snapshot})`（宿主写回 localStorage）。重启→ boot 注入同快照 → `.drawio-config`（更多图例 libraries / darkMode 等）、`.scratchpad`（便笺本）保留。多页签并存时以后写覆盖前写（可接受）。iframe 读宿主 `localStorage` 失败时降级为仅内存（不影响编辑）。
+
+### D9 切页签空白修复
+根因：`ContentArea` 的 `liveKeptIds` 每次渲染把活跃页签挪到数组末尾 → React 对 keyed wrapper 重排 DOM（移动含 iframe 的节点）→ iframe 重新加载；`DrawioEditor` 的 `ready` 布尔不变，不再发 load → 空白。修复：
+- 渲染顺序稳定：保留 LRU 淘汰逻辑（决定淘汰谁），但 JSX 渲染按稳定顺序（如按页签首次加入 keep-alive/`tabs` 键插入顺序）遍历，使切页签不移动 DOM 节点。
+- 兜底：`DrawioEditor` 用递增 `readyNonce`（每次收到 `drawio:editor:ready` 自增）作 load effect 依赖，iframe 重载后再发一次 load。
+（两条同时做；只做后者会丢未保存编辑。）
+
+### D10 vsdx 含内容夹具
+新增一个含形状/文字/连线的 `.vsdx` 样本（e.g. `e2e/fixtures/viewers/sample-content.vsdx` 或 mock 内置 base64），扩展 e2e 断言导入后画布出现文字/形状（不能只断言画布非空）。
+
+### D11 打印/语言/存储的实现落点（无新公开 API）
+不改 Rust 命令；全部在前端与静态资源内完成。宿主 localStorage 键仅在 `DrawioEditor` 与辅助函数内使用（模块级常量），不改后端配置 schema。
+
+### D12 数据面
+本 change 不改配置 schema / 主题 token / 菜单数据源 / 键盘绑定注册表 / 自定义可视化资产；宿主 localStorage 快照为 drawio 内部存储缓存（非用户可改的设置项），`docs/agents/data-surface.md` 触发信号未命中（`./scripts/cw-data-surface.sh new drawio-editing-feedback` 判定见下）。
+
+## 数据面
+
+无（不新增设置字段 / 前端菜单数据源 / 主题 token / 键盘绑定；宿主 localStorage 快照为内部运行时存储缓存，不提供用户设置入口）。机检：`./scripts/cw-data-surface.sh new drawio-editing-feedback`（验收时附原始输出）。
