@@ -11,7 +11,10 @@ import { cleanup, render, waitFor } from "@testing-library/react";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import DocxViewer, { __docxTestHooks } from "../components/Content/DocxViewer";
+import DocxViewer, {
+  __docxTestHooks,
+  readDomSliceRects,
+} from "../components/Content/DocxViewer";
 import {
   __resetDocxOutlineCountersForTests,
   type DocxStreamManifest,
@@ -1703,4 +1706,424 @@ describe("DocxViewer 在途挂载抢占（#3446）", () => {
     expect(cacheMount?.layoutMs).toBe(0);
     rectSpy.mockRestore();
   }, 15000);
+});
+
+/**
+ * DOM 几何优先（#3453）。
+ *
+ * 真机 33MB docx 点大纲后黑屏：onScroll / 预滚用 sliceLayoutRef 的估算占位高度
+ * 累加反推视口片，估算与真实 DOM 版面累积漂移（~12k px ≈ 2 片），刚跳到的目标片
+ * 被算成相邻片、窗口收敛时卸载，视口落进占位（「加载中…」在占位顶、视口内无
+ * 内容）= 黑屏。修复：窗口映射与预滚优先读真实 DOM 矩形，布局估算仅作回退。
+ */
+describe("DocxViewer DOM 几何优先（#3453）", () => {
+  const SLICES = Array.from({ length: 12 }, (_, i) => ({
+    index: i,
+    blockCount: 3,
+    blockIndexStart: i * 3,
+  }));
+  const SLICE_HEIGHT = 768;
+
+  beforeEach(() => {
+    // 前面的用例直接赋值 HTMLElement.prototype.scrollIntoView（vi.fn 不会被
+    // vi.restoreAllMocks 清掉）；本组依赖 jsdom 原生的「无 scrollIntoView」手动
+    // rect 兜底路径验证 DOM 几何，先移除残留的自有属性。
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  });
+
+  function zeroRect(): DOMRect {
+    return {
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      width: 0,
+      height: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
+
+  function rectAt(top: number, height: number, width = 800): DOMRect {
+    return {
+      x: 0,
+      y: top,
+      top,
+      left: 0,
+      right: width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
+
+  function mockTwelveSlices() {
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(manifestFor(SLICES)),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+  }
+
+  interface GeometryOptions {
+    sliceTop: (index: number) => number;
+    sliceHeight?: (index: number) => number;
+    anchorTop?: (el: HTMLElement, sliceIndex: number) => number | null;
+  }
+
+  /**
+   * 独立滚动容器 + 真实坐标关系：scroller 矩形固定，body 矩形随 scrollTop 上移，
+   * 片元素矩形 = 绝对顶 - scrollTop（与生产 `.content-scroll` 包裹正文一致）。
+   */
+  function renderWithGeometry(filePath: string, options: GeometryOptions) {
+    let scrollerEl: HTMLElement | null = null;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const scrollTop = scrollerEl?.scrollTop ?? 0;
+        if (this.getAttribute?.("data-testid") === "scroller") {
+          return rectAt(0, 1000, 1000);
+        }
+        if (this.classList?.contains("docx-body")) {
+          return rectAt(-scrollTop, SLICE_HEIGHT, 800);
+        }
+        const sliceAttr = this.getAttribute?.("data-slice");
+        const isSliceEl =
+          this.classList?.contains("docx-slice") ||
+          this.classList?.contains("docx-slice-placeholder");
+        if (
+          isSliceEl &&
+          sliceAttr !== null &&
+          sliceAttr !== undefined &&
+          Number(sliceAttr) > 0
+        ) {
+          const n = Number(sliceAttr);
+          const height = options.sliceHeight?.(n) ?? SLICE_HEIGHT;
+          return rectAt(options.sliceTop(n) - scrollTop, height, 800);
+        }
+        if (this.hasAttribute?.("data-biaoyue-anchor") && options.anchorTop) {
+          const host = this.closest?.(".docx-slice[data-slice]");
+          const parsed = host ? Number(host.getAttribute("data-slice")) : 0;
+          const sliceIndex = Number.isInteger(parsed) ? parsed : 0;
+          const abs = options.anchorTop(this, sliceIndex);
+          if (abs !== null) return rectAt(abs - scrollTop, 20, 800);
+        }
+        return zeroRect();
+      },
+    );
+    const { container } = render(
+      <div data-testid="scroller" style={{ overflowY: "auto" }}>
+        <DocxViewer filePath={filePath} />
+      </div>,
+    );
+    scrollerEl = container.querySelector<HTMLElement>(
+      '[data-testid="scroller"]',
+    )!;
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    return { container, scroller: scrollerEl, body };
+  }
+
+  /** 28 块夹具：片 0 / 片 1 各 14 块（与 fixture 的 14 个顶层块对位，锚点可落）。 */
+  function extendedFixture() {
+    const units: DocxStructureUnit[] = [
+      ...structure.map((u) => ({ ...u })),
+      ...structure.map((u) => ({
+        ...u,
+        blockIndex: u.blockIndex + 14,
+        contentHash: `${u.contentHash}-s1`,
+        blockKey: `s1:${u.blockKey}`,
+      })),
+    ];
+    const manifest = manifestFor([
+      { index: 0, blockCount: 14, blockIndexStart: 0 },
+      { index: 1, blockCount: 14, blockIndexStart: 14 },
+      ...Array.from({ length: 8 }, (_, k) => ({
+        index: 2 + k,
+        blockCount: 14,
+        blockIndexStart: 28 + k * 14,
+      })),
+    ]);
+    return { manifest, units };
+  }
+
+  /** 片 8 为 14 块的远片夹具：标题在 blockIndex 24（未挂载目标片）。 */
+  function farSliceFixture() {
+    const TARGET_BLOCK = 24;
+    const units: DocxStructureUnit[] = structure.map((u) => ({
+      ...u,
+      blockIndex: u.blockIndex + TARGET_BLOCK,
+      contentHash: `${u.contentHash}-s8`,
+      blockKey: `s8:${u.blockKey}`,
+    }));
+    const manifest = manifestFor([
+      ...Array.from({ length: 8 }, (_, i) => ({
+        index: i,
+        blockCount: 3,
+        blockIndexStart: i * 3,
+      })),
+      { index: 8, blockCount: 14, blockIndexStart: TARGET_BLOCK },
+      ...Array.from({ length: 3 }, (_, k) => ({
+        index: 9 + k,
+        blockCount: 3,
+        blockIndexStart: TARGET_BLOCK + 14 + k * 3,
+      })),
+    ]);
+    return { manifest, units };
+  }
+
+  it("布局估算与 DOM 漂移时按 DOM 归片：已挂载目标片 6 不被估算窗口卸载", async () => {
+    mockTwelveSlices();
+    let drift = 0;
+    const { container, scroller } = renderWithGeometry("/tmp/d3453-a.docx", {
+      sliceTop: (n) => n * SLICE_HEIGHT + (n >= 6 && drift > 0 ? drift : 0),
+    });
+    stubScroller(scroller, 12 * SLICE_HEIGHT + 2000, 1000);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitForSlice(container, 1);
+
+    // 无漂移：滚到片 6 顶（布局与 DOM 一致），片 6 挂载。
+    scroller.scrollTop = 6 * SLICE_HEIGHT;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitForSlice(container, 6);
+
+    // 漂移：片 6 起 DOM 顶整体 +2000，布局估算仍按 6×768=4608。
+    drift = 2000;
+    scroller.scrollTop = 6 * SLICE_HEIGHT + 2000 + 100;
+    scroller.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    // DOM 优先：视口中心仍在片 6，窗口 [5,7] 保留已挂载片 6；
+    // 估算会把中心算到片 9，窗口 [8,10] 卸载片 6 → 视口落进占位 = 黑屏。
+    expect(
+      container.querySelector('.docx-slice[data-slice="6"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('.docx-slice-placeholder[data-slice="6"]'),
+    ).toBeNull();
+  }, 15000);
+
+  it("片 1 大纲跳转后跟滚动：按 DOM 归片，片 1 与锚点保持挂载", async () => {
+    const { manifest, units } = extendedFixture();
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(manifest),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+      read_docx_structure_document: () => Promise.resolve(units),
+    });
+    const { container, scroller } = renderWithGeometry("/tmp/d3453-b1.docx", {
+      sliceTop: (n) => (n === 0 ? 0 : n * SLICE_HEIGHT + 2000),
+      anchorTop: (_el, n) => (n === 1 ? SLICE_HEIGHT + 2000 + 100 : null),
+    });
+    stubScroller(scroller, 10 * SLICE_HEIGHT + 2000, 1000);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="docx-outline-item"]'),
+      ).toHaveLength(6);
+    });
+    await waitForSlice(container, 1);
+
+    // 先滚到远处让片 1 卸载，模拟从下方点回上方大纲。
+    scroller.scrollTop = 7 * SLICE_HEIGHT + 2000;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitFor(() => {
+      expect(container.querySelector('.docx-slice[data-slice="1"]')).toBeNull();
+    });
+
+    const target = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-testid="docx-outline-item"]',
+      ),
+    ).filter((el) => (el.textContent ?? "").includes("Table and merges"))[1];
+    expect(target).toBeDefined();
+    target.click();
+    await waitForSlice(container, 1);
+    await waitForSlice(container, 2);
+
+    // 落位复核结束后发尾随 scroll（真实浏览器在 scrollIntoView 后触发）。
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(scroller.scrollTop).toBe(SLICE_HEIGHT + 2000 + 100);
+    scroller.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    const host = container.querySelector<HTMLElement>(
+      '.docx-slice[data-slice="1"]',
+    );
+    expect(host).not.toBeNull();
+    expect(
+      container.querySelector('.docx-slice-placeholder[data-slice="1"]'),
+    ).toBeNull();
+    expect(host?.querySelector("[data-biaoyue-anchor]")).not.toBeNull();
+  }, 15000);
+
+  it("片 0 大纲跳转后跟滚动：DOM 几何把视口归到高片 0，邻片 1 不被卸载", async () => {
+    const { manifest, units } = extendedFixture();
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(manifest),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+      read_docx_structure_document: () => Promise.resolve(units),
+    });
+    const { container, scroller } = renderWithGeometry("/tmp/d3453-b2.docx", {
+      sliceTop: (n) => (n === 0 ? 0 : n * SLICE_HEIGHT + 2000),
+      anchorTop: (_el, n) => (n === 0 ? 2000 : null),
+    });
+    stubScroller(scroller, 10 * SLICE_HEIGHT + 2000, 1000);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="docx-outline-item"]'),
+      ).toHaveLength(6);
+    });
+    await waitForSlice(container, 1);
+
+    const target = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-testid="docx-outline-item"]',
+      ),
+    ).filter((el) => (el.textContent ?? "").includes("Table and merges"))[0];
+    expect(target).toBeDefined();
+    target.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // 落到片 0 内锚点（DOM 实测），不是回退到片顶 / 估算。
+    expect(scroller.scrollTop).toBe(2000);
+    await waitForSlice(container, 1);
+
+    scroller.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(
+      container.querySelector('.docx-slice[data-slice="0"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('.docx-slice[data-slice="1"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('.docx-slice-placeholder[data-slice="1"]'),
+    ).toBeNull();
+  }, 15000);
+
+  it("预滚用 DOM 实测顶：未挂载目标片落到占位 DOM 顶而非布局估算", async () => {
+    const { manifest, units } = farSliceFixture();
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(manifest),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+      read_docx_structure_document: () => Promise.resolve(units),
+    });
+    const { container, scroller } = renderWithGeometry("/tmp/d3453-c.docx", {
+      sliceTop: (n) => (n < 8 ? n * SLICE_HEIGHT : n * SLICE_HEIGHT + 2000),
+    });
+    stubScroller(scroller, 12 * SLICE_HEIGHT + 2000, 1000);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="docx-outline-item"]'),
+      ).toHaveLength(3);
+    });
+    await waitForSlice(container, 1);
+
+    const target = container.querySelector<HTMLElement>(
+      '[data-testid="docx-outline-item"]',
+    )!;
+    target.click();
+    await waitForSlice(container, 8);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    // 片 8 占位 DOM 顶 = 8×768+2000 = 8144；布局估算顶 = 8×768 = 6144。
+    expect(scroller.scrollTop).toBe(8 * SLICE_HEIGHT + 2000);
+  }, 15000);
+
+  it("DOM 几何缺失（jsdom 全零）时回退布局估算：既有窗口行为不变", async () => {
+    mockTwelveSlices();
+    const { container } = render(<DocxViewer filePath="/tmp/d3453-d.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    stubScroller(body, 9216, 1000);
+    await waitForSlice(container, 1);
+
+    // 不注入几何：rect 全 0 → readDomSliceRects 返回空 → 回退 sliceIndexAtOffset。
+    // ratio 0.4 → 中心片 4 → 窗口 [3,5]。
+    scrollToRatio(body, 0.4);
+    await waitForSlice(container, 4);
+    await waitForSlice(container, 3);
+    await waitForSlice(container, 5);
+    await waitFor(() => {
+      expect(container.querySelector('.docx-slice[data-slice="1"]')).toBeNull();
+    });
+    expect(
+      container.querySelector('.docx-slice[data-slice="0"]'),
+    ).not.toBeNull();
+  }, 15000);
+});
+
+describe("readDomSliceRects 同片号 host/占位去重（#3453）", () => {
+  function rectAt(top: number, height: number): DOMRect {
+    return {
+      x: 0,
+      y: top,
+      top,
+      left: 0,
+      right: 800,
+      bottom: top + height,
+      width: 800,
+      height,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
+
+  function bodyWith(
+    slice1: { top: number; height: number },
+    placeholder: { top: number; height: number } | null,
+  ): HTMLElement {
+    const body = document.createElement("div");
+    body.className = "docx-body docx-slice";
+    body.setAttribute("data-slice", "0");
+    const host = document.createElement("div");
+    host.className = "docx-slice";
+    host.setAttribute("data-slice", "1");
+    body.appendChild(host);
+    if (placeholder) {
+      const ph = document.createElement("div");
+      ph.className = "docx-slice-placeholder";
+      ph.setAttribute("data-slice", "1");
+      // 挂载中暂存：占位仍在 host 之后（host 已插到占位原位置之前）。
+      body.appendChild(ph);
+      vi.spyOn(ph, "getBoundingClientRect").mockReturnValue(
+        rectAt(placeholder.top, placeholder.height),
+      );
+    }
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue(
+      rectAt(slice1.top, slice1.height),
+    );
+    vi.spyOn(body, "getBoundingClientRect").mockReturnValue(rectAt(0, 2000));
+    return body;
+  }
+
+  it("host 与占位同片号并存时片高取 host，不取 host+占位之和", () => {
+    // host 顶 768 高 768（底 1536），占位紧邻其底（顶 1536 高 768）。
+    const body = bodyWith(
+      { top: 768, height: 768 },
+      { top: 1536, height: 768 },
+    );
+    const rects = readDomSliceRects(body);
+    const s1 = rects.find((r) => r.index === 1);
+    expect(s1).toBeDefined();
+    expect(s1!.height).toBe(768);
+    // 片 0 高取第一子片顶，不受双节点影响。
+    expect(rects.find((r) => r.index === 0)?.height).toBe(768);
+  });
+
+  it("只有占位（未挂载）时片高取占位", () => {
+    const body = bodyWith({ top: 768, height: 0 }, { top: 768, height: 500 });
+    const rects = readDomSliceRects(body);
+    expect(rects.find((r) => r.index === 1)?.height).toBe(500);
+  });
 });

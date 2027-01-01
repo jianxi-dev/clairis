@@ -217,6 +217,115 @@ function sliceOffset(layout: Map<number, number>, index: number): number {
   return top;
 }
 
+interface DomSliceRect {
+  index: number;
+  /** 相对 body 矩形顶（与 onScroll 的 viewportTop 同一坐标系）。 */
+  top: number;
+  height: number;
+}
+
+/**
+ * #3453 DOM 几何：收集片元素在 body 内容坐标中的真实矩形。
+ *
+ * 片 0 的宿主是 body 本体（`.docx-body.docx-slice[data-slice="0"]`）；片 1+ 是子
+ * `.docx-slice[data-slice]` 宿主或 `.docx-slice-placeholder[data-slice]` 占位。
+ * body 本体矩形覆盖整篇（高度 = 全篇内容），不能直接当片 0 高度；片 0 高度取
+ * 第一片子元素（片 1）相对 body 顶的实测顶——真实 DOM 里片 0 内容只占片 1 之前。
+ * 同片号暂存双节点（挂载中 host 插在占位之前，两者顺序相邻不重叠）不合并：
+ * 按 DOM 顺序取首个正高元素（host），否则 host+placeholder 会被算成两倍高，
+ * 瞬时污染 onScroll 的几何。零高元素跳过；jsdom rect 全 0 / 无子片元素时返回
+ * 空数组 → 调用方回退布局估算。
+ *
+ * bodyRect 由调用方传入时复用（滚动处理保证容器矩形每帧只读一次）。
+ */
+export function readDomSliceRects(
+  body: HTMLElement,
+  bodyRect?: DOMRectReadOnly,
+): DomSliceRect[] {
+  const bodyTop = (bodyRect ?? body.getBoundingClientRect()).top;
+  const byIndex = new Map<number, { top: number; bottom: number }>();
+  let firstChildTop: number | null = null;
+  const children = body.querySelectorAll<HTMLElement>(
+    ".docx-slice[data-slice], .docx-slice-placeholder[data-slice]",
+  );
+  for (const el of children) {
+    const rect = el.getBoundingClientRect();
+    const relTop = rect.top - bodyTop;
+    if (firstChildTop === null) firstChildTop = relTop;
+    const n = Number(el.getAttribute("data-slice"));
+    if (!Number.isInteger(n) || n <= 0) continue;
+    if (rect.height <= 0) continue;
+    // 同片号 host 与占位并存时按 DOM 顺序取首个正高元素（host 插在占位前）：
+    // 相邻不重叠，合并会把片高算成 host+placeholder 两倍。
+    if (byIndex.has(n)) continue;
+    byIndex.set(n, { top: relTop, bottom: relTop + rect.height });
+  }
+  // 片 1 顶 ≤ body 顶：子片矩形与 body 顶重叠（jsdom 全零桩 / 退化布局），
+  // 无有效几何，整体回退布局估算。
+  if (firstChildTop !== null && firstChildTop <= 0) return [];
+  const out: DomSliceRect[] = Array.from(byIndex.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([index, span]) => ({
+      index,
+      top: span.top,
+      height: span.bottom - span.top,
+    }));
+  if (firstChildTop !== null && out.length > 0) {
+    out.unshift({ index: 0, top: 0, height: firstChildTop });
+  }
+  return out;
+}
+
+/**
+ * #3453 DOM 几何：body 内容偏移 → 片号。按实测矩形扫描，优先返回包含 offset 的
+ * 片（`top <= offset < top + height`）；落在片间空隙时归属其前一片（getBoundingClientRect
+ * 高度不含外边距，片间可有空隙），offset 大于最后一片顶时归属最后一片。
+ * 无 DOM 几何时返回 null，由调用方回退 `sliceIndexAtOffset` 的布局估算。
+ */
+function sliceIndexAtDomOffset(
+  rects: DomSliceRect[],
+  offset: number,
+): number | null {
+  if (rects.length === 0) return null;
+  let candidate = rects[0].index;
+  for (const r of rects) {
+    if (r.top <= offset) candidate = r.index;
+    if (offset >= r.top && offset < r.top + r.height) return r.index;
+  }
+  return candidate;
+}
+
+/**
+ * #3453 DOM 几何：某片元素在 scroller 滚动坐标中的实际顶部
+ * （`scroller.scrollTop + (elRect.top - scrollerRect.top)`）。
+ * 目标片未挂载时其元素是占位；挂载中 host 与占位并存时取首个正高元素（host 在前）。
+ * 元素缺失 / 无几何（jsdom rect 全 0）时返回 null，调用方回退布局估算。
+ */
+function sliceTopInDom(
+  container: HTMLElement,
+  scroller: HTMLElement,
+  index: number,
+): number | null {
+  // 片 0 的宿主就是 container 本体：直接取 body 在 scroller 中的偏移（与旧估算
+  // 路径同源的 bodyTop）；scroller === container（测试退化布局）时恒为 0。
+  if (index === 0) {
+    return scroller === container
+      ? 0
+      : bodyOffsetInScroller(scroller, container);
+  }
+  const candidates = container.querySelectorAll<HTMLElement>(
+    `.docx-slice[data-slice="${index}"], .docx-slice-placeholder[data-slice="${index}"]`,
+  );
+  if (candidates.length === 0) return null;
+  const scrollerRect = scroller.getBoundingClientRect();
+  for (const el of candidates) {
+    const rect = el.getBoundingClientRect();
+    if (rect.height <= 0) continue;
+    return scroller.scrollTop + (rect.top - scrollerRect.top);
+  }
+  return null;
+}
+
 /** blockKey → 所属片号（#3382）：pending 清理与放弃挂载判定共用同一几何。 */
 function sliceIndexForKey(
   manifest: DocxStreamManifest | null,
@@ -345,9 +454,10 @@ function logDocxPerf(message: string, data?: Record<string, unknown>): void {
 function bodyOffsetInScroller(
   scroller: HTMLElement,
   body: HTMLElement,
+  bodyRect?: DOMRectReadOnly,
 ): number {
   if (scroller === body) return 0;
-  const bodyTop = body.getBoundingClientRect().top;
+  const bodyTop = (bodyRect ?? body.getBoundingClientRect()).top;
   const scrollerTop = scroller.getBoundingClientRect().top;
   return Math.max(0, bodyTop - scrollerTop + scroller.scrollTop);
 }
@@ -2060,24 +2170,44 @@ export default function DocxViewer({
       // 视口虚拟化（D1）：按布局高度把视口几何映射到片号，收敛 ±1 窗口。
       const fallback =
         typeof window !== "undefined" ? Math.round(window.innerHeight) : 800;
-      const bodyTop = bodyOffsetInScroller(scroller, body);
+      // #3453：容器矩形每帧只读一次，同时供 bodyOffset 与 DOM 片矩形使用。
+      const bodyRect = body.getBoundingClientRect();
+      const bodyTop = bodyOffsetInScroller(scroller, body, bodyRect);
       const viewportTop = Math.max(0, scroller.scrollTop - bodyTop);
       const viewportBottom = viewportTop + scroller.clientHeight;
       const layout = sliceLayoutRef.current;
-      const first = sliceIndexAtOffset(manifest, layout, viewportTop, fallback);
-      const last = sliceIndexAtOffset(
-        manifest,
-        layout,
-        Math.max(viewportTop, viewportBottom - 1),
-        fallback,
-      );
-      const center = sliceIndexAtOffset(
-        manifest,
-        layout,
-        viewportTop + scroller.clientHeight / 2,
-        fallback,
-      );
-      reconcileVirtualWindow(center, first, last);
+      // #3453：优先按真实 DOM 几何映射视口片。布局高度（sliceLayoutRef）是
+      // 占位估算 + 实测的混合，33MB 文档里会累积漂移（实测 ~12k px ≈ 2 片），
+      // 用估算中心收敛窗口会把刚跳到的目标片挤出窗口并卸载 → 视口落在占位里
+      // 只剩「加载中…」= 黑屏。DOM 几何缺失（jsdom / 元素未及）时回退旧估算。
+      const domRects = readDomSliceRects(body, bodyRect);
+
+      const domFirst =
+        sliceIndexAtDomOffset(domRects, viewportTop) ??
+        sliceIndexAtOffset(manifest, layout, viewportTop, fallback);
+      const domLast =
+        sliceIndexAtDomOffset(
+          domRects,
+          Math.max(viewportTop, viewportBottom - 1),
+        ) ??
+        sliceIndexAtOffset(
+          manifest,
+          layout,
+          Math.max(viewportTop, viewportBottom - 1),
+          fallback,
+        );
+      const domCenter =
+        sliceIndexAtDomOffset(
+          domRects,
+          viewportTop + scroller.clientHeight / 2,
+        ) ??
+        sliceIndexAtOffset(
+          manifest,
+          layout,
+          viewportTop + scroller.clientHeight / 2,
+          fallback,
+        );
+      reconcileVirtualWindow(domCenter, domFirst, domLast);
       if (manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT) return;
       // #3179：未挂载片没有高度，不能用「已挂载高度比例 × 全文档块数」估算目标
       //（滚一点就跳到尾部片、中间永远不挂 → 空白）。改为：距底部一定屏高内
@@ -2185,8 +2315,13 @@ export default function DocxViewer({
     );
     if (!slice) return;
     const scroller = scrollAncestorOf(container);
-    const bodyTop = bodyOffsetInScroller(scroller, container);
-    const top = bodyTop + sliceOffset(sliceLayoutRef.current, slice.index);
+    // #3453：目标片未挂载时其元素是占位（高度为估算值），按 DOM 实测顶预滚，
+    // 避免布局累积漂移把预滚落点甩到相邻片（真机 ~12k px ≈ 2 片）。
+    const domTop = sliceTopInDom(container, scroller, slice.index);
+    const top =
+      domTop ??
+      bodyOffsetInScroller(scroller, container) +
+        sliceOffset(sliceLayoutRef.current, slice.index);
     scroller.scrollTop = Math.max(0, top);
   }, []);
   const scrollToOutlineKeyRef = useRef<(key: string) => void>(() => {});
@@ -2278,13 +2413,18 @@ export default function DocxViewer({
         failedPlaceholder.textContent = "";
       }
       const scroller = scrollAncestorOf(container);
-      const bodyTop = bodyOffsetInScroller(scroller, container);
-      const top = bodyTop + sliceOffset(sliceLayoutRef.current, sliceIndex);
+      // #3453：目标片未挂载时其元素是占位，按 DOM 实测顶预滚；布局估算仅作回退。
+      const domTop = sliceTopInDom(container, scroller, sliceIndex);
+      const top =
+        domTop ??
+        bodyOffsetInScroller(scroller, container) +
+          sliceOffset(sliceLayoutRef.current, sliceIndex);
       logDocxJump("JUMP", {
         key: entry.key,
         slice: sliceIndex,
         mode: "mount",
         estimatedTop: Math.round(top),
+        domTop: domTop === null ? null : Math.round(domTop),
         scrollTop: Math.round(scroller.scrollTop),
       });
       scroller.scrollTop = Math.max(0, top);
