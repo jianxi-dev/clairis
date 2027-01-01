@@ -865,12 +865,17 @@ pub async fn read_docx_structure_document(
 //
 // 切片扫描与结构层 `scan_body_structure` 同一游标口径（`w:body` 直子 `w:p` /
 // `w:tbl` / 空 `w:p`），保证 manifest 的 blockIndex 与 `DocxStructureUnit[]`
-// 逐块对齐；片边界只按字节累计，不重写 XML 语义。
+// 逐块对齐；片边界按累计字节 + 块数双预算（#3492），不重写 XML 语义。
 
 /// 每片累计原始 XML 字节上限（#3179：3MB → 1.5MB → 1MB；#3203：1MB → 512KB，
 /// 单片主线程阻塞约 0.2s——配合「每空闲窗口只预取 1 片」的视口驱动挂载，
 /// 点击/切页签不再被后台全量挂载拖住）。
 pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 512_000;
+
+/// 每片顶层块数上限（#3492）：字节预算下大量短段落/表格仍会挤出 200–339 块的片，
+/// 整片 DOM 布局/样式长任务；块数上限把单片 DOM 规模压到 1/5 左右，与字节预算
+/// 共同生效，首片同样适用。
+pub(crate) const DOCX_STREAM_SLICE_MAX_BLOCKS: u32 = 48;
 
 /// 首片累计原始 XML 字节上限（#3118：3MB → 600KB；#3369：600KB → 300KB）：
 /// 首帧只负责尽快把首屏画出来，缩小首片减少 Rust 片 zip 组装与前端
@@ -1734,7 +1739,8 @@ fn scan_document_numbering(
     }
 }
 
-/// 切片区间 + 片元数据（未填 counter_offsets）：切片只按累计原始字节，与编号无关。
+/// 切片区间 + 片元数据（未填 counter_offsets）：片边界按累计原始字节 + 块数双预算
+/// （#3492），与编号无关。
 fn plan_slices(blocks: &[TopLevelBlock]) -> (Vec<(usize, usize)>, Vec<DocxStreamSlice>) {
     let mut slice_block_ranges: Vec<(usize, usize)> = Vec::new();
     let mut slices: Vec<DocxStreamSlice> = Vec::new();
@@ -1750,6 +1756,11 @@ fn plan_slices(blocks: &[TopLevelBlock]) -> (Vec<(usize, usize)>, Vec<DocxStream
         let mut block_count = 1u32;
         let mut bytes_end = first.end;
         while let Some(next) = iter.peek() {
+            // #3492：块数上限与字节预算共同生效——任一片先触顶即收片，
+            // 保证单片 DOM 规模有界（首片同样适用）。
+            if block_count >= DOCX_STREAM_SLICE_MAX_BLOCKS {
+                break;
+            }
             let next_len = (next.end - next.start) as u64;
             let cur_len = (bytes_end - first.start) as u64;
             if cur_len + next_len > budget && block_count > 0 {
@@ -4805,6 +4816,69 @@ mod tests {
         }
         let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
         assert_eq!(total, 40);
+    }
+
+    #[test]
+    fn stream_manifest_caps_blocks_per_slice() {
+        // #3492：字节预算下大量短段落仍会挤出 200–339 块的片（整片 DOM 布局/
+        // 样式长任务）。200 个短段总字节远低于 512KB 预算，旧实现会切成 1 片；
+        // 新块数上限应把每片压到 DOCX_STREAM_SLICE_MAX_BLOCKS 以内。
+        let mut body = String::from("<w:document><w:body>");
+        for i in 0..200 {
+            body.push_str(&format!("<w:p><w:r><w:t>段{i}</w:t></w:r></w:p>"));
+        }
+        body.push_str("</w:body></w:document>");
+        let manifest = scan_docx_stream_manifest(&body).expect("切片扫描");
+        assert!(
+            manifest.slices.len() > 1,
+            "200 个短段应被块数上限切成多片，got {} 片",
+            manifest.slices.len()
+        );
+        for s in &manifest.slices {
+            assert!(
+                s.block_count >= 1 && s.block_count <= DOCX_STREAM_SLICE_MAX_BLOCKS,
+                "每片块数应在 1..={DOCX_STREAM_SLICE_MAX_BLOCKS}，got {}",
+                s.block_count
+            );
+        }
+        let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
+        assert_eq!(total, 200, "块覆盖应完整");
+        assert_eq!(manifest.slices[0].block_index_start, 0);
+        for w in manifest.slices.windows(2) {
+            assert_eq!(
+                w[0].block_index_start + w[0].block_count,
+                w[1].block_index_start,
+                "相邻片块区间应首尾相接"
+            );
+        }
+        let last = manifest.slices.last().expect("至少一片");
+        assert_eq!(last.block_index_start + last.block_count, 200);
+    }
+
+    #[test]
+    fn stream_manifest_first_slice_block_cap_keeps_byte_budget() {
+        // #3492：首片同时受块数上限与首片字节预算约束——大段场景下字节预算仍先生效
+        // （首片 1 块），证明块数上限没有放宽首片字节预算。
+        let mut body = String::from("<w:document><w:body>");
+        for i in 0..40 {
+            body.push_str(&format!(
+                "<w:p><w:r><w:t>{}</w:t></w:r></w:p>",
+                "x".repeat(200_000 + i * 1000)
+            ));
+        }
+        body.push_str("</w:body></w:document>");
+        let manifest = scan_docx_stream_manifest(&body).expect("切片扫描");
+        assert_eq!(
+            manifest.slices[0].block_count, 1,
+            "首片 300KB 字节预算仍先生效"
+        );
+        assert!(
+            manifest
+                .slices
+                .iter()
+                .all(|s| s.block_count <= DOCX_STREAM_SLICE_MAX_BLOCKS),
+            "所有片块数不超上限"
+        );
     }
 
     #[test]
