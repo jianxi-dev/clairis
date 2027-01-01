@@ -1204,6 +1204,57 @@ export function markDocxHeadingNodes(
 }
 
 /**
+ * #3473 分块版：与 `markDocxHeadingNodes` 同一标记逻辑，按节点分块让出主线程
+ * （33MB 文档的标题后代遍历也是 postMs 的一部分）。
+ */
+export async function markDocxHeadingNodesChunked(
+  container: HTMLElement,
+  units: DocxStructureUnit[],
+): Promise<void> {
+  const headingsByBlockKey = new Map(
+    units.filter((u) => u.kind === "heading").map((u) => [u.blockKey, u]),
+  );
+  if (headingsByBlockKey.size === 0) return;
+  const nodes = Array.from(
+    container.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
+  );
+  const gate = createYieldGate();
+  for (const node of nodes) {
+    const key = node.getAttribute("data-biaoyue-anchor");
+    if (!key) continue;
+    const unit = headingsByBlockKey.get(key);
+    if (!unit) continue;
+    node.setAttribute("data-docx-outline-key", key);
+    node.setAttribute("data-docx-heading", "true");
+    const number = unit.heading?.number?.trim();
+    if (number) node.setAttribute("data-biaoyue-heading-num", number);
+    for (const run of node.querySelectorAll("*")) {
+      if (run instanceof HTMLElement && run.style.color) {
+        run.setAttribute("data-docx-heading", "true");
+      }
+    }
+    if (gate()) await yieldToMain();
+  }
+}
+
+/**
+ * #3476 分块组合：把「表格版面 + 锚点 + 标题标记」三段按块让出主线程。
+ *
+ * 用于缓存命中重挂 / 晚到 units 补齐的回退路径：缓存 HTML 若缺锚点（老条目 /
+ * 首帧 units 未就绪时缓存），旧实现同步跑完三段（33MB 文档 ~300ms 长任务，
+ * 卡住滚动 / 停手）。这里改为每段 ≤12ms 让出，且各段耗时由调用方计时上报。
+ * 语义与三段同步版完全一致（幂等）。
+ */
+export async function applyUnitsToSliceElementChunked(
+  container: HTMLElement,
+  units: DocxStructureUnit[],
+): Promise<void> {
+  await applyDocxTableInfoChunked(container, units);
+  await applyDocxAnchorsChunked(container, units);
+  await markDocxHeadingNodesChunked(container, units);
+}
+
+/**
  * 从渲染后的 DOM + Rust 结构单元构建大纲，并给标题节点打定位 key。
  *
  * @deprecated 全量 DOM 扫描：视口虚拟化后只挂载窗口内 ~3 片，会漏未挂载片的

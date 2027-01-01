@@ -17,6 +17,7 @@ import DocxViewer, {
 } from "../components/Content/DocxViewer";
 import {
   __resetDocxOutlineCountersForTests,
+  applyUnitsToSliceElementChunked,
   type DocxStreamManifest,
   type DocxStructureUnit,
 } from "../lib/docxRender";
@@ -2135,6 +2136,13 @@ describe("DocxViewer 首挂延迟高度测量（#3473）", () => {
 
   it("延迟测量后片在视口上方：更新布局高度并补偿滚动", async () => {
     mockTwelveSlices();
+    // 冻结 rAF 回调：确定性保证「先滚到片 2，再兑现片 1 延迟测量」，
+    // 不依赖 rAF 与 waitFor 轮询的先后（50ms 兜底超时仍可独立兑现补偿）。
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
     // 注入真实几何：scroller 矩形固定，片 k 顶 = k*768（与占位一致），
     // 片 1 实测 1200（占位 768）。这样延迟测量兑现后的补偿是可观测的。
     let scrollerEl: HTMLElement | null = null;
@@ -2177,7 +2185,8 @@ describe("DocxViewer 首挂延迟高度测量（#3473）", () => {
     scrollerEl.dispatchEvent(new Event("scroll"));
     await waitForSlice(container, 2);
     // 片 1 在视口上方（片 1 顶 768 < 视口顶 1536）：测量兑现后应补偿 +432。
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    for (const cb of rafQueue.splice(0)) cb(performance.now());
+    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(scrollerEl.scrollTop).toBe(2 * 768 + 432);
     // 布局高度确已更新为实测 1200（否则补偿无从发生）。
     const host1 = container.querySelector<HTMLElement>(
@@ -2207,6 +2216,236 @@ describe("DocxViewer 首挂延迟高度测量（#3473）", () => {
     // 新文档正常挂载，无异常滚动补偿（scrollTop 仍为 0）。
     expect(body.scrollTop).toBe(0);
   }, 15000);
+});
+
+/**
+ * 片 0 高度与占位估算（#3476）。
+ *
+ * #3473 移除同步 recordSliceHeight(container,0) 后 sliceHeightsRef 缺片 0，
+ * estimateSliceHeight 对片 1..N 的估算严重偏小 → 延迟测量补 12k–18k px 并
+ * 补偿滚动 = 大幅跳动。修复：片 0 按自身内容高度（片 1 顶 − body 顶）异步测量，
+ * 片 1..N 的占位估算因此回到合理值（MEASURE delta 应为小量，不再是 12k–18k）。
+ */
+describe("DocxViewer 片 0 高度测量（#3476）", () => {
+  const SLICES = Array.from({ length: 12 }, (_, i) => ({
+    index: i,
+    blockCount: 3,
+    blockIndexStart: i * 3,
+  }));
+
+  function mockTwelveSlices() {
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(manifestFor(SLICES)),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+  }
+
+  function rectAt(top: number, height: number, width = 800): DOMRect {
+    return {
+      x: 0,
+      y: top,
+      top,
+      left: 0,
+      right: width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
+
+  /**
+   * 几何：片 0 内容高 768（片 1 占位顶 = 768），片 1 实测 1200（占位估算 768）。
+   * 片 0 高度入表后，片 2..N 的估算用「片 0 实测 768 / 3 块」的块均高 × 各自
+   * 块数 = 768（合理），片 1 实测 1200 的 delta 仍为 432（小量）。
+   */
+  function installGeometry(scrollerEl: () => HTMLElement | null) {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const scrollTop = scrollerEl()?.scrollTop ?? 0;
+        if (this.getAttribute?.("data-testid") === "scroller") {
+          return rectAt(0, 1000, 1000);
+        }
+        if (this.classList?.contains("docx-body")) {
+          return rectAt(-scrollTop, 12 * 768, 800);
+        }
+        const n = Number(this.getAttribute?.("data-slice"));
+        if (
+          (this.classList?.contains("docx-slice") ||
+            this.classList?.contains("docx-slice-placeholder")) &&
+          Number.isInteger(n) &&
+          n > 0
+        ) {
+          const h = n === 1 ? 1200 : 768;
+          return rectAt(n * 768 - scrollTop, h, 800);
+        }
+        return rectAt(0, 0, 0);
+      },
+    );
+  }
+
+  it("片 0 高度按自身内容测量（片 1 顶），不是 body 整篇高", async () => {
+    mockTwelveSlices();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    let scrollerEl: HTMLElement | null = null;
+    installGeometry(() => scrollerEl);
+    const { container } = render(
+      <div data-testid="scroller" style={{ overflowY: "auto" }}>
+        <DocxViewer filePath="/tmp/q3476-slice0.docx" />
+      </div>,
+    );
+    scrollerEl = container.querySelector<HTMLElement>(
+      '[data-testid="scroller"]',
+    )!;
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    stubScroller(body, 12 * 768, 1000);
+    await waitForSlice(container, 1);
+    // 片 0 测量兑现（片 1 就位后）。
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    // 片 0 高度 = 片 1 顶（768），不是 body 整篇高（9216）。
+    const measureLines = info.mock.calls
+      .map((call) => String(call[0]))
+      .filter((line) => line.includes("MEASURE"));
+    const slice0 = measureLines
+      .map((line) => ({
+        slice: Number(/"slice":(\d+)/.exec(line)?.[1] ?? -1),
+        delta: Number(/"delta":(-?\d+)/.exec(line)?.[1] ?? 0),
+      }))
+      .find((row) => row.slice === 0);
+    expect(slice0).toBeDefined();
+    expect(slice0!.delta).toBe(768);
+    vi.restoreAllMocks();
+  }, 15000);
+
+  it("片 1..N 占位估算用片 0 实测：延迟测量 delta 为小量（非 12k–18k）", async () => {
+    mockTwelveSlices();
+    // 把整屏 fallback 压到 400（低于片 0 实测估算 768），证明占位高度确实由
+    // 片 0 实测重估而来，而不是沿用 window.innerHeight 的 1 屏 fallback。
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(400);
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    let scrollerEl: HTMLElement | null = null;
+    installGeometry(() => scrollerEl);
+    const { container } = render(
+      <div data-testid="scroller" style={{ overflowY: "auto" }}>
+        <DocxViewer filePath="/tmp/q3476-est.docx" />
+      </div>,
+    );
+    scrollerEl = container.querySelector<HTMLElement>(
+      '[data-testid="scroller"]',
+    )!;
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    stubScroller(body, 12 * 768, 1000);
+    await waitForSlice(container, 1);
+    // 片 2 占位高度应接近片 0 实测（768），而不是整屏 fallback（400）或
+    // 缺片 0 时的极端小值。
+    await waitFor(() => {
+      const ph2 = container.querySelector<HTMLElement>(
+        '.docx-slice-placeholder[data-slice="2"]',
+      );
+      expect(ph2).not.toBeNull();
+      expect(
+        Number(ph2!.style.height.replace("px", "")),
+      ).toBeGreaterThanOrEqual(700);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const deltas = info.mock.calls
+      .map((call) => String(call[0]))
+      .filter((line) => line.includes("MEASURE"))
+      .map((line) => Number(/"delta":(-?\d+)/.exec(line)?.[1] ?? 0));
+    // 所有 MEASURE delta 都是小量（< 1000）：不再出现 12k–18k 的补偿。
+    expect(deltas.length).toBeGreaterThan(0);
+    expect(Math.max(...deltas.map((d) => Math.abs(d)))).toBeLessThan(1000);
+    vi.restoreAllMocks();
+  }, 15000);
+
+  it("observer 注册排到绘制后（rAF）：MOUNT 之后才 observe 并输出 OBSERVE 探针", async () => {
+    mockTwelveSlices();
+    MockIntersectionObserver.instances.length = 0;
+    vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
+    const events: string[] = [];
+    const info = vi.spyOn(console, "info").mockImplementation((arg) => {
+      const line = String(arg);
+      if (line.includes("[docx-perf] MOUNT")) {
+        const slice = /"slice":(\d+)/.exec(line)?.[1];
+        if (slice) events.push(`mount:${slice}`);
+      }
+    });
+    const observeOrig = MockIntersectionObserver.prototype.observe;
+    vi.spyOn(MockIntersectionObserver.prototype, "observe").mockImplementation(
+      function (this: MockIntersectionObserver, target: Element) {
+        if (
+          target instanceof HTMLElement &&
+          target.classList.contains("docx-slice")
+        ) {
+          events.push(`observe:${target.getAttribute("data-slice")}`);
+        }
+        return observeOrig.call(this, target);
+      },
+    );
+    const { container } = render(
+      <DocxViewer filePath="/tmp/q3476-observe.docx" />,
+    );
+    await waitForSlice(container, 1);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const mountAt = events.indexOf("mount:1");
+    const observeAt = events.indexOf("observe:1");
+    expect(mountAt).toBeGreaterThanOrEqual(0);
+    expect(observeAt).toBeGreaterThan(mountAt);
+    expect(
+      info.mock.calls.some((call) =>
+        String(call[0]).includes("[docx-perf] OBSERVE"),
+      ),
+    ).toBe(true);
+    vi.restoreAllMocks();
+  }, 15000);
+});
+
+describe("applyUnitsToSliceElementChunked（#3476 回退分块异步）", () => {
+  it("超时间片时让出主线程（异步续跑），全部锚点仍补齐", async () => {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<section class="docx"><article><p>甲</p><p>乙</p></article></section>';
+    const units: DocxStructureUnit[] = [
+      {
+        kind: "paragraph",
+        headingPath: [],
+        blockIndex: 0,
+        contentHash: "p0",
+        blockKey: "paragraph::0:p0",
+        paragraph: { runs: [{ text: "甲" }] },
+      },
+      {
+        kind: "paragraph",
+        headingPath: [],
+        blockIndex: 1,
+        contentHash: "p1",
+        blockKey: "paragraph::1:p1",
+        paragraph: { runs: [{ text: "乙" }] },
+      },
+    ];
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => {
+      now += 20;
+      return now;
+    });
+    const yieldSpy = vi.fn(async () => {});
+    (
+      globalThis as unknown as { scheduler?: { yield?: () => Promise<void> } }
+    ).scheduler = { yield: yieldSpy };
+    try {
+      const pending = applyUnitsToSliceElementChunked(host, units);
+      // 异步续跑：调用返回时尚未同步写入锚点（未一次占满主线程）。
+      expect(host.querySelectorAll("[data-biaoyue-anchor]").length).toBe(0);
+      await pending;
+      expect(yieldSpy).toHaveBeenCalled();
+      expect(host.querySelectorAll("[data-biaoyue-anchor]").length).toBe(2);
+    } finally {
+      delete (
+        globalThis as unknown as { scheduler?: { yield?: () => Promise<void> } }
+      ).scheduler;
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 describe("readDomSliceRects 同片号 host/占位去重（#3453）", () => {
@@ -2363,6 +2602,74 @@ describe("DocxViewer 晚到 units 锚点自愈（#3457）", () => {
     await waitForSlice(container, 1);
     return { ...rendered, body };
   }
+
+  /**
+   * #3476：units 晚到时片 1 先以「无 units」指纹缓存（HTML 缺锚点）。units 到达
+   * 后 backfill 把锚点写进 DOM，同时按当前 units 指纹刷新缓存条目；片 1 出窗
+   * 卸载再回滚重挂时应命中「带锚点」的条目，不再走 ~300ms 的回退重放。
+   */
+  it("units 晚到后缓存条目被刷新：回滚重挂命中带锚点 HTML，跳过同步回退", async () => {
+    const { release } = mockLateStructure();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container, body } = await renderLateViewer("/tmp/late-cache.docx");
+    const host1 = container.querySelector<HTMLElement>(
+      '.docx-slice[data-slice="1"]',
+    )!;
+    expect(host1.querySelectorAll("[data-biaoyue-anchor]").length).toBe(0);
+
+    release(lateUnits);
+    await waitFor(() => {
+      expect(
+        container.querySelector(
+          '.docx-slice[data-slice="1"] [data-biaoyue-anchor]',
+        ),
+      ).not.toBeNull();
+    });
+    const host1Now = container.querySelector<HTMLElement>(
+      '.docx-slice[data-slice="1"]',
+    )!;
+    expect(
+      host1Now.querySelectorAll("[data-biaoyue-anchor]").length,
+    ).toBeGreaterThan(0);
+
+    // 片 1 出窗卸载 → 回滚重挂：应命中刷新后的条目（HTML 带锚点）。
+    scrollToRatio(body, 1);
+    await waitForSlice(container, 11);
+    await waitFor(() => {
+      expect(container.querySelector('.docx-slice[data-slice="1"]')).toBeNull();
+    });
+    const max = body.scrollHeight - body.clientHeight;
+    for (const ratio of [0.7, 0.4, 0.15]) {
+      body.scrollTop = max * ratio;
+      body.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    body.scrollTop = 0;
+    body.dispatchEvent(new Event("scroll"));
+    await waitForSlice(container, 1);
+    const remounted = container.querySelector<HTMLElement>(
+      '.docx-slice[data-slice="1"]',
+    )!;
+    // 命中刷新后的缓存：重放 HTML 自带锚点，无需回退重放。
+    expect(
+      remounted.querySelectorAll("[data-biaoyue-anchor]").length,
+    ).toBeGreaterThan(0);
+    const mounts = info.mock.calls
+      .map((call) => String(call[0]))
+      .filter((line) => line.includes("[docx-perf] MOUNT"));
+    const cacheMount = mounts
+      .map((line) => ({
+        slice: Number(/"slice":(\d+)/.exec(line)?.[1] ?? -1),
+        bytes: /"bytes":([^,]+)/.exec(line)?.[1],
+        fallbackUnitsMs: Number(
+          /"fallbackUnitsMs":(\d+)/.exec(line)?.[1] ?? -1,
+        ),
+      }))
+      .find((row) => row.slice === 1 && row.bytes === "null");
+    expect(cacheMount).toBeDefined();
+    // 命中带锚点条目：回退耗时为 0（未走 applyUnits）。
+    expect(cacheMount!.fallbackUnitsMs).toBe(0);
+  }, 20000);
 
   it("units 晚到（片 1 已挂载）：后续有界 backfill 补齐片 1 锚点，点大纲落到锚点", async () => {
     const { release } = mockLateStructure();
