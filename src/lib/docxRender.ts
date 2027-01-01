@@ -958,16 +958,28 @@ export async function renderDocxToContainer(
   cachedStylesHtml?: string,
 ): Promise<number> {
   const docxPreview = await import("docx-preview");
+  // #3464 真机取证探针：把 renderAsync（含分块让出）与 sanitize/enhance/anchors
+  // 拆成两段，便于下次真机日志区分「残留同步渲染」与「后处理」。仅 DEV 输出。
+  const renderStart = performance.now();
   await docxPreview.renderAsync(
     bytes as unknown as Blob,
     container,
     styleContainer,
     { ...RENDER_OPTIONS, ...(cachedStylesHtml ? { cachedStylesHtml } : {}) },
   );
+  const renderMs = performance.now() - renderStart;
+  const postStart = performance.now();
   sanitizeDocxDom(container);
   applyDocxTableInfo(container, units);
   enhanceDocxLayout(container);
   markDocxThemeColors(container);
+  const postMs = performance.now() - postStart;
+  if (import.meta.env.DEV) {
+    log.info("DocxRender", "[docx-perf] RENDER", {
+      renderMs: Math.round(renderMs),
+      postMs: Math.round(postMs),
+    });
+  }
   if (units.length === 0) return 0;
   return applyDocxAnchors(container, units);
 }
