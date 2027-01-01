@@ -156,3 +156,23 @@ vsdx 默认只读预览、可编辑、退出回预览；图形选择框延迟隐
 |---|---|---|---|---|
 | A-17.1 | exact | 默认侧栏条目中文 | 侧栏 aria-label 含 内部存储/数据存储/水平容器/列表项/曲线/双向箭头/虚线/点线/双向连接线/单向连接线/带标签连接线/带符号连接线/文本框/圆角矩形；除 `draw.io` 外无残留纯英文条目 | 一手观察:三轮#5;决策:D23 |
 | A-17.2 | exact | 分类标题中文 | `.geTitle` 含「剪贴画 / 计算机」「数据流图」，不含 `Clipart / Computer`、`Data Flow Diagram` | 一手观察:三轮#5;决策:D23 |
+
+
+## R-18 第四轮：字体选中框中文名（第四轮对账 #1）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-18.1 | exact | 选中字体后字体框显示中文名 | 选中形状并把 fontFamily 设为 `PingFang SC` 后，`a.geStyleBtn[title="字体"]` 文本 = 「苹方-简」；模型 style 仍为 `fontFamily=PingFang SC` | 一手观察:四轮#1;决策:D24 |
+
+## R-19 第四轮：预览态 ⌘+/-/0 缩放画布（第四轮对账 #2）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-19.1 | state-machine | 预览快捷键缩放画布不改字号 | 只读预览按 Cmd+= 后 `drawio:scale` 增大、Cmd+- 后减小、Cmd+0 复位到 1.0；`--editor-font-size` 前后不变 | 一手观察:四轮#2;决策:D25 |
+
+## R-20 第四轮：图形中文前置 + 词表完善（第四轮对账 #3）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-20.1 | exact | 中文前置与补词 | `zhShapeTitle` 输出：Drop=水滴、Donut=甜甜圈、Sad Smiley=悲伤笑脸、Smiley=笑脸、Neutral Smiley=中性笑脸、Flash=闪电、iOS Icons=图标 iOS、AWS17 / Analytics=分析 / AWS17、Atlassian / Apps=应用 / Atlassian | 一手观察:四轮#3;决策:D26 |
+| A-20.2 | exact | 分类标题中文化前置 | `.geTitle` 含「图标 iOS」「分析 / AWS17」；默认侧栏 aria-label 无残留纯英文（除 `draw.io`） | 一手观察:四轮#3;决策:D26 |

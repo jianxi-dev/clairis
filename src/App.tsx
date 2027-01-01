@@ -779,7 +779,9 @@ function App() {
         (tab.fileKind === "docx" ||
           tab.fileKind === "xlsx" ||
           tab.fileKind === "pptx" ||
-          tab.fileKind === "excalidraw");
+          tab.fileKind === "excalidraw" ||
+          tab.fileKind === "drawio" ||
+          tab.fileKind === "vsdx");
       const viewportPreview =
         tab?.editorMode === "preview" &&
         (tab.fileKind === "image" || tab.fileKind === "html");
@@ -1162,9 +1164,13 @@ function App() {
           return;
         }
         // Cmd/Ctrl+= / - / 0：markdown/文本/编辑态走字号，预览走帧缩放
-        if (meta && (e.key === "=" || e.key === "-" || e.key === "0")) {
+        if (
+          meta &&
+          (e.key === "=" || e.key === "+" || e.key === "-" || e.key === "0")
+        ) {
           e.preventDefault();
-          const delta = e.key === "0" ? 0 : e.key === "=" ? 1 : -1;
+          const delta =
+            e.key === "0" ? 0 : e.key === "=" || e.key === "+" ? 1 : -1;
           handleScaleDelta(delta);
           return;
         }

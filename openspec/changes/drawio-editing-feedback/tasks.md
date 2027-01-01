@@ -1,9 +1,9 @@
 # 任务 — drawio-editing-feedback
 
 > 1 任务 = 1 票；票标题前缀 `[change=drawio-editing-feedback/<任务号>]`。
-> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-17）。
+> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-20）。
 > 依赖：1.1 先行（boot/storage shim 与 locale 基础）；2.1 依赖 1.1；3.1 依赖 2.1；4.1 依赖 1.1；5.1、6.1 可并行无依赖。
-> QG-6 集成 checkpoint：本 change 共 17 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
+> QG-6 集成 checkpoint：本 change 共 20 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1，第四轮增 18.1–20.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
 > 数据面：无（`cw-data-surface.sh` 判定 SKIP；见 design.md `## 数据面`）。
 
 ## 1. 编辑态中文 / 主题 / 全幅画布 / 隐藏文件名
@@ -142,4 +142,29 @@
   - **做什么**: `biaoyue.html` 重写 `zhShapeTitle`：短语表 + 单词术语表 + 官方 zh 单词兜底 + `X with Y` 规则 + `/` 分段 + 逐词组合（保留厂商专有名词）；包装 `Sidebar.prototype.createItem`（参数 1 名称）、`createTitle`、`createSection`，原有 createVertexTemplate* 保留兼容。
   - **为什么**: 第二轮后侧栏仍残留 Internal Storage 等 17 个英文条目，以及 Clipart/Atlassian/AWS 等英文分类。
   - **验收**: 默认可见侧栏条目包含 内部存储/数据存储/水平容器/列表项/曲线/双向箭头/虚线/点线/双向连接线/单向连接线/带标签连接线/带符号连接线/文本框/圆角矩形；除 `draw.io` 外无残留英文字母条目；分类含「剪贴画 / 计算机」「数据流图」，不含 `Clipart / Computer`、`Data Flow Diagram`。
+  - **数据面**: 无
+
+
+## 18. 第四轮：字体选中框显示中文名（对账第四轮 #1）
+
+- [x] 18.1 `[change=drawio-editing-feedback/18.1]` 格式面板字体选择框显示本地化中文名（写入/模型仍用原 family）
+  - **做什么**: `biaoyue.html` 新增 `localizedFontLabel(value)`（family → localized，兼容带引号 family）并包装 `Toolbar.prototype.setMenuText`，让「文本→字体」按钮文本也走映射；`Menus.prototype.styleChange` 复用该 helper；在 install 与 App.main 回调安装。
+  - **为什么**: 字体下拉列表已中文，但选中后字体框仍显示 family 英文名（截图 LingWai SC）；根因是格式面板用 `Toolbar.setMenuText(..., fontFamily)` 显示当前值。
+  - **验收**: 选中形状并在「文本」页签把字体设为 `PingFang SC` 后，字体按钮文本为「苹方-简」，模型 style 仍含 `fontFamily=PingFang SC`。
+  - **数据面**: 无
+
+## 19. 第四轮：预览态 ⌘+/-/0 缩放画布（对账第四轮 #2）
+
+- [x] 19.1 `[change=drawio-editing-feedback/19.1]` 只读预览态 ⌘+/-/0 缩放 drawio 画布内容而非全局字号/按钮
+  - **做什么**: `App.tsx` `handleScaleDelta` 把 `drawio`/`vsdx` 纳入 `viewerScaleKind`（走 `preview-scale` 事件）；键盘处理兼容 `e.key === "+"`；`DrawioViewer` 在非编辑态监听 `preview-scale`（带 paneId 隔离）转发 `handleZoomIn/Out/Reset` 到 viewer iframe（`drawio:zoom` ±1 / `drawio:reset`）。
+  - **为什么**: 之前 drawio/vsdx 落入全局字号分支，⌘+/- 放大界面按钮而不是图像；macOS 原生菜单通过 Rust 转发 `preview-scale`，必须接入该通道。
+  - **验收**: 只读预览按 ⌘+= 后 drawio:scale 变大、⌘+- 变小、⌘+0 回到 1.0；`--editor-font-size` 不变；全量 e2e 通过。
+  - **数据面**: 无
+
+## 20. 第四轮：图形名称中文前置 + 词表完善（对账第四轮 #3）
+
+- [x] 20.1 `[change=drawio-editing-feedback/20.1]` 中英混合名称统一中文前置；补齐 Drop / Sad Smiley / Donut 等非专名并扩充词汇
+  - **做什么**: `zhShapeTitle` 对 `/` 分段与逐词组合结果按「已译中文在前、未译英文/专名在后」重排（如 `iOS 图标`→`图标 iOS`、`AWS17 / Analytics`→`分析 / AWS17`、`Atlassian / Apps`→`应用 / Atlassian`）；映射为自身的专名（iOS/Android/UML 等）不视为已翻译；补充 Drop/Donut/Sad/Smiley/Flash/Sun/Moon 以及通用 UI、网络、BPMN、状态等大批术语与短语；暴露 `__biaoyueZhTitle` 供 e2e 直接断言映射。
+  - **为什么**: 真机看到 Drop / Sad Smiley / Donut 等仍为英文，且混合条目中文排在英文后。
+  - **验收**: `zhShapeTitle` 样例严格等于 水滴 / 甜甜圈 / 悲伤笑脸 / 笑脸 / 中性笑脸 / 闪电 / 图标 iOS / 分析 / AWS17 / 应用 / Atlassian；分类标题含「图标 iOS」「分析 / AWS17」；默认侧栏无残留英文条目（除 draw.io）。
   - **数据面**: 无

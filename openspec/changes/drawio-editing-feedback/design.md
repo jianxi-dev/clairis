@@ -125,3 +125,18 @@ bridge 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonCont
 
 ### D23 图形 / 分类名称汉化扩充
 重写 `zhShapeTitle`：先查 `NAME_PHRASES` 短语表，再查官方 zh 资源精确项，再处理 `X with Y` →「带Y的X」、`A / B` 分段，最后逐词查 `NAME_WORDS` 与官方资源单词并组合（CJK 与拉丁词间留空格；未知词保留原文，厂商专有名词不译）。包装 `Sidebar.prototype.createItem`（参数 1 名称）、`createTitle`、`createSection`，覆盖所有库条目与分类标题。
+
+
+## 第四轮反馈决策（D24–D26）
+
+### D24 字体选中框显示中文名
+`localizedFontLabel(value)` 统一把 family 映射为 `localized`（含去引号兼容）；`Menus.prototype.styleChange` 与 `Toolbar.prototype.setMenuText` 均经此映射，后者负责「文本→字体」按钮当前值文本。存盘/模型仍使用原 family，不改字体匹配语义。
+
+### D25 预览态 ⌘+/-/0 缩放画布
+`App.tsx` 的 `handleScaleDelta` 把 `drawio`/`vsdx` 纳入 `viewerScaleKind`（走 `preview-scale` 事件，不再改 `readerFontSize`）；键盘处理增加 `"+"`。`DrawioViewer` 在非编辑态监听 `preview-scale`（复用 paneId 隔离规则），通过现有 `handleZoomIn/Out/Reset` 向 viewer iframe 发 `drawio:zoom` / `drawio:reset`。编辑态不消费该事件（保持 drawio 编辑器自身交互）。
+
+### D26 图形名称中文前置与词表扩充
+- `/` 分段：中文段与未译英文段分组，中文在前、英文/专名在后（`Atlassian / Apps` → `应用 / Atlassian`、`AWS17 / Analytics` → `分析 / AWS17`）。
+- 逐词组合：已译中文词拼为前半段，未译英文/专名置于后半段（`iOS Icons` → `图标 iOS`）；映射为自身的专名（iOS/Android/UML/BPMN 等）按未译处理。
+- 词表扩充：补齐 Drop/Donut/Sad/Smiley/Flash/Sun/Moon、通用 UI 控件、网络/云/存储、BPMN、状态/操作等大量非专名术语；厂商与产品专名保持原文。
+- 暴露 `window.__biaoyueZhTitle` 只读测试钩子。

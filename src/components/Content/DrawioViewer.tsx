@@ -922,6 +922,7 @@ export default function DrawioViewer({
       document.documentElement.classList.contains("dark"),
   );
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   // 只读预览重载令牌：退出编辑 / 保存后 +1，触发只读读取 effect 重跑。
   const [reloadToken, setReloadToken] = useState(0);
   // 打印取 SVG：requestId → resolve 回调（等 iframe 回 drawio:svg）。
@@ -1278,6 +1279,28 @@ export default function DrawioViewer({
     sendToFrame({ type: "drawio:reset" });
   }, [sendToFrame]);
 
+  // 只读预览态 ⌘+/⌘-/⌘0（App preview-scale 事件，原生菜单与键盘统一通道）：
+  // 缩放 drawio 画布内容，而不是改全局字号（否则会放大按钮/界面）。分屏按 paneId 隔离。
+  useEffect(() => {
+    if (editing) return;
+    const onScale = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail as
+        number | { delta?: number; paneId?: string };
+      const delta = typeof detail === "number" ? detail : detail?.delta;
+      const paneId = typeof detail === "number" ? undefined : detail?.paneId;
+      if (paneId !== undefined) {
+        const paneEl = rootRef.current?.closest("[data-pane-id]");
+        if (!paneEl || paneEl.getAttribute("data-pane-id") !== paneId) return;
+      }
+      if (delta === undefined || !Number.isFinite(delta)) return;
+      if (delta === 0) handleReset();
+      else if (delta > 0) handleZoomIn();
+      else handleZoomOut();
+    };
+    window.addEventListener("preview-scale", onScale);
+    return () => window.removeEventListener("preview-scale", onScale);
+  }, [editing, handleZoomIn, handleZoomOut, handleReset]);
+
   const warnText = useMemo(() => warningText(warnings), [warnings]);
 
   // ── 占位 / 加载 / 错误态 ──
@@ -1393,7 +1416,7 @@ export default function DrawioViewer({
   }
 
   return (
-    <div className="preview-shell" data-testid="drawio-viewer">
+    <div ref={rootRef} className="preview-shell" data-testid="drawio-viewer">
       <div
         className="viewer-scope drawio-readonly"
         data-testid="drawio-viewer-content"

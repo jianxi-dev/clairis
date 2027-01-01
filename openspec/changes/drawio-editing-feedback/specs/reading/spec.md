@@ -2,7 +2,7 @@
 
 ### Requirement: drawio 编辑会话与保存
 
-drawio SHALL 支持 opt-in 编辑态：只读视图的「编辑」入口 SHALL 动态加载官方编辑器（独立 chunk，默认读路径不加载），进入页签级编辑态；编辑态界面 SHALL 默认中文（官方中文语言包，侧栏分类与形状库名随之中文），SHALL 跟随应用亮 / 暗主题；编辑画布 SHALL 全幅显示（不受正文阅读栏宽度限制）且默认 SHALL NOT 显示纸张页面边界；drawio 顶栏 SHALL NOT 显示未同步的文件名。编辑态 SHALL 只手动保存（⌘S / drawio 自身保存动作），SHALL NOT 自动保存；SHALL NOT 渲染宿主编辑按钮区（状态提示 / 保存 / 退出编辑）；「退出编辑」SHALL 位于 drawio 顶栏右上（Share 位置，Share SHALL 不显示）。编辑变更 SHALL 经 200ms 防抖回传宿主 buffer；保存前 SHALL 经 `flush` 同步编辑产物到宿主。保存 SHALL 原子写回原文件（temp + rename），保存前 SHALL 校验 `base_sha256`：磁盘 hash ≠ base 时 SHALL 拒收不覆盖并给出可读冲突提示，编辑仍保持脏状态。保存产物 SHALL 为 editor 序列化的 mxfile XML，多页（含压缩 diagram）SHALL 保持，自定义 `mxfile` 属性 SHALL 保留。编辑态有未保存改动时关闭 / 离开页签 SHALL 被拦截。编辑态 SHALL 在切到其它页签再切回后保持内容（不空白），打开编辑另一个 drawio 文件 SHALL 正常。drawio 的本地存储（设置 / 便笺本 Scratchpad / 更多图例库）SHALL 跨应用重启保留，便笺本 SHALL 默认加载且在重启后恢复；便笺本在无选区时点击添加 SHALL 给非阻塞提示而非模态错误框，画布元素 SHALL 可拖入便笺本且不重复。Visio `.vsdx` SHALL 默认进入只读预览（可点「编辑」进入编辑，退出编辑 SHALL 回到只读预览）。形状选择框 SHALL 在鼠标从悬停箭头移入前保持可见、移入后保持可操作，移出后关闭。侧栏分类标题与图形条目名 SHALL 以中文显示（专有名词可保留原文）；字体菜单中文字体 SHALL 显示本地化中文名，写入仍用原 family，符号/图标字体 SHALL 不显示（避免名称渲染为乱码图标）；drawio 顶栏「折叠 / 展开」按钮 SHALL 隐藏。drawio 标题栏 SHALL 折叠为菜单行单行（退出编辑位于菜单行最右，Share SHALL 永久隐藏）；编辑宿主 SHALL 横向铺满（底部保留状态热区）。drawio 界面的强调色/面板色 SHALL 跟随应用主题变量，字体列表 SHALL 包含本机字体。drawio 文件菜单打印与页签右键打印 SHALL 输出按图形内容包围盒生成的 SVG（fit 纸张、多页分页），关闭打印窗口后 SHALL 无屏幕闪回。vsdx 导入 SHALL 按 stencil 语义不填充无 fill 指令的形状（不出现整页主题蓝底）。加载完成后 SHALL NOT 出现未保存状态条。安全上限 SHALL 为：单文件 16MB、压缩数据 8MB、最多 100 页 / 100,000 个 XML 元素（详见下方场景）。
+drawio SHALL 支持 opt-in 编辑态：只读视图的「编辑」入口 SHALL 动态加载官方编辑器（独立 chunk，默认读路径不加载），进入页签级编辑态；编辑态界面 SHALL 默认中文（官方中文语言包，侧栏分类与形状库名随之中文），SHALL 跟随应用亮 / 暗主题；编辑画布 SHALL 全幅显示（不受正文阅读栏宽度限制）且默认 SHALL NOT 显示纸张页面边界；drawio 顶栏 SHALL NOT 显示未同步的文件名。编辑态 SHALL 只手动保存（⌘S / drawio 自身保存动作），SHALL NOT 自动保存；SHALL NOT 渲染宿主编辑按钮区（状态提示 / 保存 / 退出编辑）；「退出编辑」SHALL 位于 drawio 顶栏右上（Share 位置，Share SHALL 不显示）。编辑变更 SHALL 经 200ms 防抖回传宿主 buffer；保存前 SHALL 经 `flush` 同步编辑产物到宿主。保存 SHALL 原子写回原文件（temp + rename），保存前 SHALL 校验 `base_sha256`：磁盘 hash ≠ base 时 SHALL 拒收不覆盖并给出可读冲突提示，编辑仍保持脏状态。保存产物 SHALL 为 editor 序列化的 mxfile XML，多页（含压缩 diagram）SHALL 保持，自定义 `mxfile` 属性 SHALL 保留。编辑态有未保存改动时关闭 / 离开页签 SHALL 被拦截。编辑态 SHALL 在切到其它页签再切回后保持内容（不空白），打开编辑另一个 drawio 文件 SHALL 正常。drawio 的本地存储（设置 / 便笺本 Scratchpad / 更多图例库）SHALL 跨应用重启保留，便笺本 SHALL 默认加载且在重启后恢复；便笺本在无选区时点击添加 SHALL 给非阻塞提示而非模态错误框，画布元素 SHALL 可拖入便笺本且不重复。Visio `.vsdx` SHALL 默认进入只读预览（可点「编辑」进入编辑，退出编辑 SHALL 回到只读预览）。形状选择框 SHALL 在鼠标从悬停箭头移入前保持可见、移入后保持可操作，移出后关闭。侧栏分类标题与图形条目名 SHALL 以中文显示（专有名词可保留原文），中英混合名称 SHALL 将中文放在英文/专名之前；字体菜单与格式面板选中字体框 SHALL 显示本地化中文名，写入仍用原 family，符号/图标字体 SHALL 不显示（避免名称渲染为乱码图标）；drawio 顶栏「折叠 / 展开」按钮 SHALL 隐藏。只读预览态按下 ⌘+/⌘-/⌘0 SHALL 缩放/复位 drawio 图形画布，SHALL NOT 修改全局字号或放大界面按钮。drawio 标题栏 SHALL 折叠为菜单行单行（退出编辑位于菜单行最右，Share SHALL 永久隐藏）；编辑宿主 SHALL 横向铺满（底部保留状态热区）。drawio 界面的强调色/面板色 SHALL 跟随应用主题变量，字体列表 SHALL 包含本机字体。drawio 文件菜单打印与页签右键打印 SHALL 输出按图形内容包围盒生成的 SVG（fit 纸张、多页分页），关闭打印窗口后 SHALL 无屏幕闪回。vsdx 导入 SHALL 按 stencil 语义不填充无 fill 指令的形状（不出现整页主题蓝底）。加载完成后 SHALL NOT 出现未保存状态条。安全上限 SHALL 为：单文件 16MB、压缩数据 8MB、最多 100 页 / 100,000 个 XML 元素（详见下方场景）。
 
 #### Scenario: 进入编辑态
 
@@ -77,7 +77,12 @@ drawio SHALL 支持 opt-in 编辑态：只读视图的「编辑」入口 SHALL �
 #### Scenario: 侧栏与字体本地化
 
 - **WHEN** 用户查看 drawio 侧栏与字体菜单
-- **THEN** 侧栏分类与图形条目 SHALL 显示中文名（专有名词除外）；中文字体 SHALL 显示中文名（如 苹方-简），符号/图标字体 SHALL 被过滤不显示乱码名称；顶栏「折叠 / 展开」按钮 SHALL 隐藏
+- **THEN** 侧栏分类与图形条目 SHALL 显示中文名（专有名词除外），混合名称 SHALL 中文在前（如 图标 iOS、分析 / AWS17）；字体菜单及选中后的字体框 SHALL 显示中文名（如 苹方-简），写入仍用原 family，符号/图标字体 SHALL 被过滤不显示乱码名称；顶栏「折叠 / 展开」按钮 SHALL 隐藏
+
+#### Scenario: 只读预览缩放快捷键
+
+- **WHEN** 用户在 drawio/vsdx 只读预览态按下 ⌘+ / ⌘- / ⌘0
+- **THEN** SHALL 缩放或复位 drawio 图形画布（⌘0 回到 100%），SHALL NOT 修改全局字号或放大界面按钮
 
 #### Scenario: vsdx 导入配色
 

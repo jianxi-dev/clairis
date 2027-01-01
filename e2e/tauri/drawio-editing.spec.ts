@@ -2862,6 +2862,226 @@ test("drawio 编辑态：第三轮反馈（便笺本轻提示+拖入、折叠按
   expect(frameTitle ?? "").toBe("");
 });
 
+test("drawio 编辑态：第四轮反馈（字体选中框中文名 + 图形中文前置与补词）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(800);
+
+  // 选中一个形状 → 右侧「文本」页签出现字体选择框。
+  await frame.locator("body").evaluate(() => {
+    const ui = (
+      window as unknown as {
+        __drawioEditorUi?: {
+          editor?: {
+            graph?: {
+              model?: {
+                getRoot: () => unknown;
+                getChildCount: (c: unknown) => number;
+                getChildAt: (c: unknown, i: number) => unknown;
+                isVertex: (c: unknown) => boolean;
+              };
+              setSelectionCell: (c: unknown) => void;
+            };
+          };
+        };
+      }
+    ).__drawioEditorUi;
+    const g = ui?.editor?.graph;
+    const m = g?.model;
+    if (!g || !m) return;
+    const root = m.getRoot();
+    const layer = m.getChildCount(root) > 0 ? m.getChildAt(root, 0) : null;
+    if (!layer) return;
+    for (let i = 0; i < m.getChildCount(layer); i += 1) {
+      const c = m.getChildAt(layer, i);
+      if (m.isVertex(c)) {
+        g.setSelectionCell(c);
+        break;
+      }
+    }
+  });
+  await page.waitForTimeout(500);
+  await frame.locator("body").evaluate(() => {
+    const tab = Array.from(document.querySelectorAll(".geFormatTitle")).find(
+      (e) => (e.textContent ?? "").trim() === "文本",
+    ) as HTMLElement | undefined;
+    tab?.click();
+  });
+  await page.waitForTimeout(400);
+  await frame.locator("body").evaluate(() => {
+    const g = (
+      window as unknown as {
+        __drawioEditorUi?: {
+          editor?: {
+            graph?: {
+              setCellStyles: (k: string, v: string, cells: unknown[]) => void;
+              getSelectionCells: () => unknown[];
+            };
+          };
+        };
+      }
+    ).__drawioEditorUi?.editor?.graph;
+    if (g) g.setCellStyles("fontFamily", "PingFang SC", g.getSelectionCells());
+  });
+  await expect
+    .poll(
+      async () =>
+        frame.locator("body").evaluate(() => {
+          const btn = document.querySelector(
+            'a.geStyleBtn[title="字体"]',
+          ) as HTMLElement | null;
+          return (btn?.textContent ?? "").trim();
+        }),
+      { timeout: 5000, message: "选中字体后字体框应显示中文名" },
+    )
+    .toBe("苹方-简");
+  const modelFont = await frame.locator("body").evaluate(() => {
+    const g = (
+      window as unknown as {
+        __drawioEditorUi?: {
+          editor?: {
+            graph?: {
+              getSelectionCells: () => {
+                style?: string;
+              }[];
+            };
+          };
+        };
+      }
+    ).__drawioEditorUi?.editor?.graph;
+    const c = g?.getSelectionCells()[0];
+    const m = /fontFamily=([^;]+)/.exec(c?.style ?? "");
+    return m ? m[1] : "";
+  });
+  expect(modelFont, "写入模型仍是原 family").toBe("PingFang SC");
+
+  const zh = await frame.locator("body").evaluate(() => {
+    const f = (
+      window as unknown as { __biaoyueZhTitle?: (s: string) => string }
+    ).__biaoyueZhTitle;
+    const catTexts = Array.from(document.querySelectorAll(".geTitle")).map(
+      (e) => (e.textContent ?? "").trim(),
+    );
+    return {
+      samples: [
+        "Drop",
+        "Donut",
+        "Sad Smiley",
+        "Smiley",
+        "Neutral Smiley",
+        "Flash",
+        "iOS Icons",
+        "AWS17 / Analytics",
+        "Atlassian / Apps",
+      ].map((x) => f?.(x) ?? ""),
+      cats: catTexts,
+    };
+  });
+  expect(zh.samples).toEqual([
+    "水滴",
+    "甜甜圈",
+    "悲伤笑脸",
+    "笑脸",
+    "中性笑脸",
+    "闪电",
+    "图标 iOS",
+    "分析 / AWS17",
+    "应用 / Atlassian",
+  ]);
+  expect(zh.cats).toContain("图标 iOS");
+  expect(zh.cats).toContain("分析 / AWS17");
+});
+
+test("drawio 只读预览：⌘+/-/0 缩放画布而非界面字号（第四轮 #2）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await expect(page.getByTestId("drawio-frame")).toHaveCount(1);
+  const preview = page.frameLocator('[data-testid="drawio-frame"]');
+  await expect(preview.locator("svg").first()).toBeVisible({ timeout: 20000 });
+  await page.evaluate(() => {
+    const w = window as unknown as { __scales?: number[] };
+    w.__scales = [];
+    window.addEventListener("message", (ev) => {
+      const d = ev.data as { type?: string; scale?: number } | undefined;
+      if (d && d.type === "drawio:scale" && typeof d.scale === "number") {
+        (w.__scales as number[]).push(d.scale);
+      }
+    });
+  });
+  const fontSizeBefore = await page.evaluate(() =>
+    document.documentElement.style.getPropertyValue("--editor-font-size"),
+  );
+
+  await page.keyboard.press("Meta+=");
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __scales?: number[] }).__scales?.length ??
+            0,
+        ),
+      { timeout: 5000 },
+    )
+    .toBeGreaterThanOrEqual(1);
+  const scalePlus = await page.evaluate(() => {
+    const a = (window as unknown as { __scales?: number[] }).__scales ?? [];
+    return a[a.length - 1];
+  });
+
+  await page.keyboard.press("Meta+-");
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __scales?: number[] }).__scales?.length ??
+            0,
+        ),
+      { timeout: 5000 },
+    )
+    .toBeGreaterThanOrEqual(2);
+  const scaleMinus = await page.evaluate(() => {
+    const a = (window as unknown as { __scales?: number[] }).__scales ?? [];
+    return a[a.length - 1];
+  });
+  expect(scalePlus, "⌘+ 应放大画布").toBeGreaterThan(scaleMinus);
+
+  await page.keyboard.press("Meta+=");
+  await page.waitForTimeout(150);
+  await page.keyboard.press("Meta+0");
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __scales?: number[] }).__scales?.length ??
+            0,
+        ),
+      { timeout: 5000 },
+    )
+    .toBeGreaterThanOrEqual(4);
+  const scaleReset = await page.evaluate(() => {
+    const a = (window as unknown as { __scales?: number[] }).__scales ?? [];
+    return a[a.length - 1];
+  });
+  expect(scaleReset, "⌘0 复位到实际大小（100%）").toBeCloseTo(1, 3);
+
+  const fontSizeAfter = await page.evaluate(() =>
+    document.documentElement.style.getPropertyValue("--editor-font-size"),
+  );
+  expect(fontSizeAfter, "不应改全局字号（界面按钮不放大）").toBe(
+    fontSizeBefore,
+  );
+});
+
 test("drawio 编辑态：图形选择框悬停保护（第三轮 #2）", async ({ page }) => {
   await boot(page);
   await openDrawio(page, "/Users/test/sample-fidelity.drawio");

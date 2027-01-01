@@ -382,6 +382,52 @@
           "source": "一手观察:三轮#5;决策:D23"
         }
       ]
+    },
+    {
+      "id": "R-18",
+      "text": "第四轮：字体选中框中文名（第四轮对账 #1）",
+      "anchors": [
+        {
+          "id": "A-18.1",
+          "claim": "选中字体后字体框显示中文名",
+          "kind": "exact",
+          "assert": "选中形状并把 fontFamily 设为 `PingFang SC` 后，`a.geStyleBtn[title=\"字体\"]` 文本 = 「苹方-简」；模型 style 仍为 `fontFamily=PingFang SC`",
+          "source": "一手观察:四轮#1;决策:D24"
+        }
+      ]
+    },
+    {
+      "id": "R-19",
+      "text": "第四轮：预览态 ⌘+/-/0 缩放画布（第四轮对账 #2）",
+      "anchors": [
+        {
+          "id": "A-19.1",
+          "claim": "预览快捷键缩放画布不改字号",
+          "kind": "state-machine",
+          "assert": "只读预览按 Cmd+= 后 `drawio:scale` 增大、Cmd+- 后减小、Cmd+0 复位到 1.0；`--editor-font-size` 前后不变",
+          "source": "一手观察:四轮#2;决策:D25"
+        }
+      ]
+    },
+    {
+      "id": "R-20",
+      "text": "第四轮：图形中文前置 + 词表完善（第四轮对账 #3）",
+      "anchors": [
+        {
+          "id": "A-20.1",
+          "claim": "中文前置与补词",
+          "kind": "exact",
+          "assert": "`zhShapeTitle` 输出：Drop=水滴、Donut=甜甜圈、Sad Smiley=悲伤笑脸、Smiley=笑脸、Neutral Smiley=中性笑脸、Flash=闪电、iOS Icons=图标 iOS、AWS17 / Analytics=分析 / AWS17、Atlassian / Apps=应用 / Atlassian",
+          "source": "一手观察:四轮#3;决策:D26"
+        },
+        {
+          "id": "A-20.2",
+          "claim": "分类标题中文化前置",
+          "kind": "exact",
+          "assert": "`.geTitle` 含「图标 iOS」「分析 / AWS17」；默认侧栏 aria-label 无残留纯英文（除 `draw.io`）",
+          "source": "一手观察:四轮#3;决策:D26"
+        }
+      ]
     }
   ]
 }
