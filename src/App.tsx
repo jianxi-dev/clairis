@@ -1240,6 +1240,11 @@ function App() {
           handleNewFile();
           return;
 
+        case "new-excalidraw-file":
+          e.preventDefault();
+          executeCommand("new-excalidraw-file", {});
+          return;
+
         case "new-tab":
           e.preventDefault();
           store.newTab();

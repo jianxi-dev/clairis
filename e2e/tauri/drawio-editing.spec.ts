@@ -1616,11 +1616,16 @@ test("新建 Excalidraw 白板：首次 ⌘S 另存为落盘 .excalidraw，再�
   );
   await page.mouse.up();
 
-  // 再次 ⌘S：直接覆盖写（不再走另存为）。
+  // 再次 ⌘S：直接覆盖写（不再走另存为；save_excalidraw_document 被调用）。
   const saveAsBefore = await page.evaluate(
     () =>
       (window as unknown as { __biaoyue_saved_files__?: unknown[] })
         .__biaoyue_saved_files__?.length ?? 0,
+  );
+  const overwriteBefore = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_excalidraw_save_calls__?: unknown[] })
+        .__biaoyue_excalidraw_save_calls__?.length ?? 0,
   );
   await page.keyboard.press(`${MOD}+s`);
   await expect
@@ -1632,6 +1637,18 @@ test("新建 Excalidraw 白板：首次 ⌘S 另存为落盘 .excalidraw，再�
       ),
     )
     .toBe(saveAsBefore);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __biaoyue_excalidraw_save_calls__?: unknown[];
+            }
+          ).__biaoyue_excalidraw_save_calls__?.length ?? 0,
+      ),
+    )
+    .toBe(overwriteBefore + 1);
 
   await page.screenshot({ path: `${ART_31}/03-saved-again.png` });
 });

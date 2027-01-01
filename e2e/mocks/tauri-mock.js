@@ -7935,9 +7935,14 @@ async function mockInvoke(cmd, args) {
         defaultName: args.defaultName,
       });
     }
-    return {
-      path: "/Users/test/" + ((args && args.defaultName) || "新文件.md"),
-    };
+    var savePath = "/Users/test/" + ((args && args.defaultName) || "新文件.md");
+    // 另存为落盘 .excalidraw 时同步维护磁盘（否则后续 save_excalidraw_document
+    // 的 base_sha256 冲突校验无磁盘可比，测试会假绿）。
+    if (args && /\.excalidraw$/i.test(savePath) && typeof args.content === "string") {
+      window.__biaoyue_excalidraw_disk__ = args.content;
+      window.__biaoyue_excalidraw_disk_sha__ = sha256Hex(args.content);
+    }
+    return { path: savePath };
   }
   if (cmd === "move_file" && args && args.from && args.toDir) {
     var name = args.from.split("/").pop();

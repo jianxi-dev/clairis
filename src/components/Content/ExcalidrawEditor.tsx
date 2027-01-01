@@ -613,11 +613,24 @@ export default function ExcalidrawEditor({
           useStore.getState().setTabPath(tabId, saved.path);
           useStore.getState().markClean();
         }
+        // 另存为落盘后磁盘 sha 才是冲突校验基线：save_as_file 不返回 sha，
+        // 回读新路径取 baseSha256（否则再次 ⌘S 用空基线必被 Rust 拒收）。
+        let sha = "";
+        try {
+          const source = await invoke<{ baseSha256: string }>(
+            "read_excalidraw_source",
+            { path: saved?.path ?? "" },
+          );
+          sha = source.baseSha256;
+        } catch {
+          // 回读失败不阻塞保存（磁盘已写）；基线留空，下次保存按既有冲突态处理。
+        }
+        baseShaRef.current = sha;
         handleCleanBaseline();
         setDirty(false);
         useStore.getState().setTabDirty?.(tabId, false);
         useStore.getState().setExcalidrawDraft(tabId, null);
-        onSaved("");
+        onSaved(sha);
         return;
       }
       const result = await invoke<{ sha256: string; bytes: number }>(
@@ -637,6 +650,8 @@ export default function ExcalidrawEditor({
       useStore.getState().setExcalidrawDraft(tabId, null);
       onSaved(result.sha256);
     } catch (e: unknown) {
+      // 另存为取消（Rust AppError::Cancelled 序列化为 "Cancelled"）：保持编辑态、不弹错误。
+      if (excalidrawErrorMessage(e, "") === "Cancelled") return;
       log.warn("ExcalidrawEditor", "保存 excalidraw 失败", e);
       setAlert(excalidrawErrorMessage(e, "保存失败，请重试"));
     } finally {
