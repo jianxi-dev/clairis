@@ -611,9 +611,9 @@ describe("DocxViewer 视口虚拟化导航（#3375）", () => {
     });
     await waitForSlice(container, 1);
     const observer = MockIntersectionObserver.instances[0];
-    // 初始窗口 [0,1]：片 2 在窗口外。#3425 后片 2–5 会被空闲预取挂载（上限
-    // 4 片 / 空闲周期，渲染挪进空闲窗口），故取窗口外且未被预取的片 6 作 IO
-    // 反抢探针。
+    // 初始窗口 [0,1]：片 2 在窗口外。#3425 后片 2–3 会被空闲预取挂载（上限
+    // 2 片 / 空闲周期，#3457 从 4 回退；渲染挪进空闲窗口），故取窗口外且未被
+    // 预取的片 6 作 IO 反抢探针。
     const placeholder6 = container.querySelector<HTMLElement>(
       '.docx-slice-placeholder[data-slice="6"]',
     );
@@ -660,6 +660,7 @@ describe("DocxViewer 视口虚拟化导航（#3375）", () => {
     expect(
       container.querySelector('.docx-slice[data-slice="0"]'),
     ).not.toBeNull();
+    // 窗口 [3,5] + 片 0 常驻 + 空闲预取的片 2（上限 2，#3457 从 4 回退）。
     expect(container.querySelectorAll(".docx-slice[data-slice]").length).toBe(
       4,
     );
@@ -960,10 +961,10 @@ describe("DocxViewer 大纲跳转落位（#3423）", () => {
  * 有界空闲预取（#3425）。
  *
  * 大文档（> VIRTUAL_WINDOW_FULL_LIMIT）打开后窗口只挂 [0,1]；挂载完成、队列
- * 排空后经 scheduleIdle 预取「已挂载窗口最高片 + 1」的相邻片，上限 4 片 /
- * 空闲周期（#3445：2 片不够覆盖慢滚动连续步长，首次挂载落在滚动路径上）。
- * 交互（scroll / wheel / pointerdown）清零额度并取消已调度的空闲
- * 回调，故连续滚动不会累积成无界续排（#3203 的根因）。
+ * 排空后经 scheduleIdle 预取「已挂载窗口最高片 + 1」的相邻片，上限 2 片 /
+ * 空闲周期（#3457 从 4 回退：4 片让大纲点击前的空闲预取占住主线程，点击
+ * 响应被拖慢）。交互（scroll / wheel / pointerdown）清零额度并取消已调度的
+ * 空闲回调，故连续滚动不会累积成无界续排（#3203 的根因）。
  *
  * 夹具：12 片（> 8），每片 3 块；片 0 常驻，初始窗口 [0,1]。
  */
@@ -1028,26 +1029,24 @@ describe("DocxViewer 有界空闲预取（#3425）", () => {
     expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
   }, 15000);
 
-  it("有界上限：单个空闲周期最多预取 4 片，第 5 片须等新的交互 + 空闲周期", async () => {
+  it("有界上限：单个空闲周期最多预取 2 片，第 3 片须等新的交互 + 空闲周期", async () => {
     mockTwelveSlices();
     const { container, body } = await renderIdleViewer("/tmp/idle-cap.docx");
 
-    // 一个空闲周期内连挂片 2、3、4、5（达上限 4，#3445）。
+    // 一个空闲周期内连挂片 2、3（达上限 2，#3457 从 4 回退）。
     await waitForSlice(container, 2);
     await waitForSlice(container, 3);
-    await waitForSlice(container, 4);
-    await waitForSlice(container, 5);
-    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
 
-    // 上限已耗尽：继续空闲不得挂片 6。
+    // 上限已耗尽：继续空闲不得挂片 4。
     await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(container.querySelector('.docx-slice[data-slice="6"]')).toBeNull();
-    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(container.querySelector('.docx-slice[data-slice="4"]')).toBeNull();
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
 
-    // 新的交互 + 空闲周期：额度清零后解锁，片 6 才挂。
+    // 新的交互 + 空闲周期：额度清零后解锁，片 4 才挂。
     scrollToRatio(body, 0.2);
-    await waitForSlice(container, 6);
-    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    await waitForSlice(container, 4);
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4]);
   }, 15000);
 
   it("交互取消预取：空闲回调在途时 dispatch 滚动，已调度的相邻片不挂载", async () => {
@@ -1240,37 +1239,35 @@ describe("DocxViewer 滚动静默门禁（#3438）", () => {
     await waitForSlice(container, 2);
   }, 15000);
 
-  it("空闲预取：滚动期间不调度，额度不被滚动事件清零，新空闲周期恢复 ≤4", async () => {
+  it("空闲预取：滚动期间不调度，额度不被滚动事件清零，新空闲周期恢复 ≤2", async () => {
     mockTwelveSlices();
     const { container, body } = await renderViewer("/tmp/q3438-c.docx");
     expect(mountedIndexes(container)).toEqual([0, 1]);
 
-    // 先让一个空闲周期预取 4 片（达上限，#3445）。lookahead 用 250ms 静默延迟，
-    // 故每片都需 waitForSlice 等待其调度完成。
+    // 先让一个空闲周期预取 2 片（达上限，#3457 从 4 回退）。lookahead 用 250ms
+    // 静默延迟，故每片都需 waitForSlice 等待其调度完成。
     await waitForSlice(container, 2);
     await waitForSlice(container, 3);
-    await waitForSlice(container, 4);
-    await waitForSlice(container, 5);
-    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
 
-    // 额度已耗尽：继续空闲不得挂片 6。
+    // 额度已耗尽：继续空闲不得挂片 4。
     await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(container.querySelector('.docx-slice[data-slice="6"]')).toBeNull();
+    expect(container.querySelector('.docx-slice[data-slice="4"]')).toBeNull();
 
-    // 持续滚动：额度不得被滚动事件清零（#3438 修复重点），片 6 仍不得挂载。
+    // 持续滚动：额度不得被滚动事件清零（#3438 修复重点），片 4 仍不得挂载。
     const keepScrolling = startScrolling(body, 60);
     try {
       await new Promise((resolve) => setTimeout(resolve, 600));
-      expect(container.querySelector('.docx-slice[data-slice="6"]')).toBeNull();
+      expect(container.querySelector('.docx-slice[data-slice="4"]')).toBeNull();
     } finally {
       clearInterval(keepScrolling);
     }
 
-    // 停手 250ms 后新空闲周期重置额度，预取恢复（片 2–5 可能已被窗口收敛卸载，
-    // 故断言「片 2 或片 6 至少一个挂载」作为额度恢复信号）。
+    // 停手 250ms 后新空闲周期重置额度，预取恢复（片 2–3 可能已被窗口收敛卸载，
+    // 故断言「片 2 或片 4 至少一个挂载」作为额度恢复信号）。
     await waitFor(() => {
       const mounted = mountedIndexes(container);
-      expect(mounted.includes(2) || mounted.includes(6)).toBe(true);
+      expect(mounted.includes(2) || mounted.includes(4)).toBe(true);
     });
   }, 15000);
 
@@ -2131,4 +2128,255 @@ describe("readDomSliceRects 同片号 host/占位去重（#3453）", () => {
     const rects = readDomSliceRects(body);
     expect(rects.find((r) => r.index === 1)?.height).toBe(500);
   });
+});
+
+/**
+ * 首次打开大纲锚点自愈（#3457）。
+ *
+ * 真机首次打开（无 docxCache）点 4.4 前大纲无反应 / 落片顶：slice0UnitsRef=[]
+ * 先渲染片 0，units 晚到；片 1 在 units 到达前后挂载，若挂载完成时 units 尚未
+ * 就绪则该片缺锚点，点大纲回退到片顶。保证：
+ * - units 到达后，正在挂载的片在挂载完成后仍被补上锚点（后续有界 backfill）；
+ * - 无论走缓存 / 非缓存分支，只要 units 就绪就必须保证该片有锚点；
+ * - 跳转时锚点首次缺失，80ms 后重试一次，不立即落片顶。
+ *
+ * 夹具：12 片（> 8），每片 3 块；片 1 覆盖 14 块（与 fixture 的 14 个顶层块
+ * 对位，锚点可落），标题「晚到章」在片 1 首块。
+ */
+describe("DocxViewer 晚到 units 锚点自愈（#3457）", () => {
+  const TARGET_BLOCK = 0;
+
+  const lateManifest = () =>
+    manifestFor([
+      { index: 0, blockCount: 3, blockIndexStart: 0 },
+      // 片 1 覆盖全部 16 块：fixture 的 docx_stream_slice 对任何片都渲染同一
+      // 份文档（14 个结构块 + 图片 DIV + 分页空 P = 16 个顶层块），只有 units
+      // 区间 = 全部 16 块时锚点才能对位。
+      { index: 1, blockCount: 16, blockIndexStart: 0 },
+      ...Array.from({ length: 10 }, (_, k) => ({
+        index: 2 + k,
+        blockCount: 3,
+        blockIndexStart: 16 + k * 3,
+      })),
+    ]);
+
+  // 片 1 覆盖全部 16 块：units = fixture 真实 14 个结构单元 + 2 个补位单元
+  // （图片 DIV 与分页空 P，文本为空，对位按位置命中）。目标标题取首个标题块。
+  const lateUnits: DocxStructureUnit[] = [
+    ...structure.map((u) => ({ ...u })),
+    {
+      kind: "paragraph",
+      headingPath: [structure[0].headingPath[0] ?? ""],
+      blockIndex: 14,
+      contentHash: "pad-img",
+      blockKey: "paragraph:pad-img:14:pad-img",
+      paragraph: { runs: [] },
+    },
+    {
+      kind: "paragraph",
+      headingPath: [structure[0].headingPath[0] ?? ""],
+      blockIndex: 15,
+      contentHash: "pad-page",
+      blockKey: "paragraph:pad-page:15:pad-page",
+      paragraph: { runs: [] },
+    },
+  ];
+  const TARGET_KEY = lateUnits[0].blockKey;
+  const TARGET_TEXT = (lateUnits[0].heading?.runs ?? [])
+    .map((r) => r.text ?? "")
+    .join("");
+
+  /** 结构 promise 由测试手动放行（模拟 units 晚到）。 */
+  function mockLateStructure() {
+    let release!: (units: DocxStructureUnit[]) => void;
+    const gate = new Promise<DocxStructureUnit[]>((resolve) => {
+      release = resolve;
+    });
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(lateManifest()),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+      read_docx_structure_document: () => gate,
+    });
+    return { release };
+  }
+
+  function mountedIndexes(container: HTMLElement): number[] {
+    return Array.from(
+      container.querySelectorAll<HTMLElement>(".docx-slice[data-slice]"),
+    )
+      .map((el) => Number(el.getAttribute("data-slice")))
+      .filter((n) => Number.isInteger(n))
+      .sort((a, b) => a - b);
+  }
+
+  async function renderLateViewer(path: string) {
+    const rendered = render(<DocxViewer filePath={path} />);
+    const { container } = rendered;
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    stubScroller(body, 12 * 768, 1000);
+    await waitForSlice(container, 1);
+    return { ...rendered, body };
+  }
+
+  it("units 晚到（片 1 已挂载）：后续有界 backfill 补齐片 1 锚点，点大纲落到锚点", async () => {
+    const { release } = mockLateStructure();
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement["scrollIntoView"];
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container, body } = await renderLateViewer("/tmp/late-a.docx");
+
+    // 片 1 已挂载但 units 尚未到达：无锚点、无大纲。
+    const host1 = container.querySelector<HTMLElement>(
+      '.docx-slice[data-slice="1"]',
+    )!;
+    expect(host1).not.toBeNull();
+    expect(host1.querySelectorAll("[data-biaoyue-anchor]").length).toBe(0);
+    expect(
+      container.querySelectorAll('[data-testid="docx-outline-item"]'),
+    ).toHaveLength(0);
+
+    // units 到达：首次 backfill + 120/400ms 后续补偿把片 1 锚点补上。
+    release(lateUnits);
+    await waitFor(() => {
+      expect(
+        container.querySelector(
+          '.docx-slice[data-slice="1"] [data-biaoyue-anchor]',
+        ),
+      ).not.toBeNull();
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll('[data-testid="docx-outline-item"]'),
+      ).toHaveLength(3);
+    });
+
+    // 点片 1 内的标题（第 2 项，blockIndex 6 落在片 1 的 0..16 区间）：滚到
+    // 锚点（scrollIntoView block start），不落片顶。
+    const target = container.querySelectorAll<HTMLElement>(
+      '[data-testid="docx-outline-item"]',
+    )[1];
+    target.click();
+    await waitFor(() => {
+      expect(scrollIntoView).toHaveBeenCalled();
+    });
+    expect(scrollIntoView.mock.calls[0]?.[0]).toEqual({ block: "start" });
+
+    const lines = info.mock.calls.map((call) => String(call[0]));
+    expect(lines.some((line) => line.includes("[docx-anchor] BACKFILL"))).toBe(
+      true,
+    );
+    // 片 1 锚点数 > 0（对位成功）。
+    const backfill = lines
+      .filter((line) => line.includes("[docx-anchor] BACKFILL"))
+      .pop();
+    expect(backfill).toBeDefined();
+    expect(backfill).toMatch(/"1":(\d+)/);
+    expect(Number(/"1":(\d+)/.exec(backfill!)?.[1])).toBeGreaterThan(0);
+    expect(mountedIndexes(container)).toContain(1);
+  }, 15000);
+
+  it("挂载完成时 units 已就绪：mountSlice 兜底保证锚点存在（不依赖 backfill）", async () => {
+    // units 立即就绪，片 1 走非缓存、渲染时 units 尚未就绪的分支（slice0UnitsRef
+    // 先空）→ 渲染完成时 units 已到，mountSlice 必须补上锚点。
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(lateManifest()),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+      read_docx_structure_document: () => Promise.resolve(lateUnits),
+    });
+    const { container } = await renderLateViewer("/tmp/late-b.docx");
+    await waitFor(() => {
+      expect(
+        container.querySelector(
+          '.docx-slice[data-slice="1"] [data-biaoyue-anchor]',
+        ),
+      ).not.toBeNull();
+    });
+    const host1 = container.querySelector<HTMLElement>(
+      '.docx-slice[data-slice="1"]',
+    )!;
+    expect(host1.querySelectorAll("[data-biaoyue-anchor]").length).toBe(16);
+  }, 15000);
+
+  it("跳转重试：目标片已挂载但锚点缺失，80ms 后重试成功，不落片顶", async () => {
+    // 构造「首次 applyUnits 对位失败、80ms 后 DOM 稳定对位成功」的竞态：
+    // 片 1 挂载后先移除 2 个顶层块（14 ≠ 16，对位失败 → 无锚点），点击后
+    // 恢复 DOM（16 块，重试时对位成功 → 锚点出现 → 滚到锚点，不落片顶）。
+    vi.useFakeTimers();
+    try {
+      mockStream({
+        docx_stream_manifest: () => Promise.resolve(lateManifest()),
+        docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+        read_docx_structure_document: () => Promise.resolve(lateUnits),
+      });
+      const scrollIntoView = vi.fn();
+      HTMLElement.prototype.scrollIntoView =
+        scrollIntoView as unknown as HTMLElement["scrollIntoView"];
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      const { container } = render(<DocxViewer filePath="/tmp/late-c.docx" />);
+      await vi.waitFor(() => {
+        expect(container.textContent).toContain("Sample Fidelity Document");
+      });
+      const body = container.querySelector<HTMLElement>(".docx-body")!;
+      stubScroller(body, 12 * 768, 1000);
+      await vi.waitFor(() => {
+        expect(
+          container.querySelector('.docx-slice[data-slice="1"]'),
+        ).not.toBeNull();
+      });
+      await vi.waitFor(() => {
+        expect(
+          container.querySelector(
+            '.docx-slice[data-slice="1"] [data-biaoyue-anchor]',
+          ),
+        ).not.toBeNull();
+      });
+      const host1 = container.querySelector<HTMLElement>(
+        '.docx-slice[data-slice="1"]',
+      )!;
+      // 移除 2 个顶层块 → 14 ≠ 16，applyUnits 对位失败，片 1 无锚点。
+      const kids = Array.from(
+        host1.querySelectorAll("section.docx > article > *"),
+      );
+      kids.slice(-2).forEach((el) => el.remove());
+      host1.querySelectorAll("[data-biaoyue-anchor]").forEach((el) => {
+        el.removeAttribute("data-biaoyue-anchor");
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(
+        container.querySelector(
+          '.docx-slice[data-slice="1"] [data-biaoyue-anchor]',
+        ),
+      ).toBeNull();
+
+      // 点片 1 内的标题（第 2 项）：applyUnits 仍失败 → 走重试路径。
+      const target = container.querySelectorAll<HTMLElement>(
+        '[data-testid="docx-outline-item"]',
+      )[1];
+      target.click();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      // 80ms 内 DOM 恢复 16 块：重试对位成功 → 锚点出现 → 滚到锚点。
+      for (const el of kids.slice(-2)) {
+        host1.querySelector("article")!.appendChild(el);
+      }
+      await vi.advanceTimersByTimeAsync(80);
+      expect(scrollIntoView).toHaveBeenCalled();
+      expect(scrollIntoView.mock.calls[0]?.[0]).toEqual({ block: "start" });
+      expect(
+        container.querySelector(
+          '.docx-slice[data-slice="1"] [data-biaoyue-anchor]',
+        ),
+      ).not.toBeNull();
+      const lines = info.mock.calls.map((call) => String(call[0]));
+      expect(
+        lines.some((line) => line.includes("[docx-anchor] JUMP_RETRY")),
+      ).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 15000);
 });

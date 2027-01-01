@@ -143,13 +143,19 @@ const VIRTUAL_WINDOW_FULL_LIMIT = 8;
  * #3425 有界空闲预取上限：单个空闲周期内最多调度的相邻预取片数。
  * 2 片覆盖「用户读完当前窗口、滚到下一片」的典型步长；更多片在 WKWebView
  * 上仍会背靠背占主线程（#3203 的根因），故硬停。
- * #3445：仍不够——慢滚动时用户连续滚过 2 片后，第 3 片要等新的空闲周期，
- * 首次挂载（sync 93–183ms + layout 32–69ms）直接落在滚动路径上；缓存命中
- * 仅 3–24ms，只有预取才把首次挂载挪出滚动。提到 4 片覆盖「连读 4 片」的
- * 常见步长，仍受单周期上限 + 交互取消 + 新周期重置约束，不会退回 #3203 的
- * 无界续排。
+ * #3445 曾提到 4 片（慢滚动连读 4 片），但 #3458 真机反馈：4 片让大纲点击
+ * 前的空闲预取把主线程占住，点击响应被拖慢。回退到 2——仍受单周期上限 +
+ * 交互取消 + 新周期重置约束，不会退回 #3203 的无界续排；点击延迟优先于
+ * 极限滚动步长的预取覆盖。
  */
-const IDLE_LOOKAHEAD_LIMIT = 4;
+const IDLE_LOOKAHEAD_LIMIT = 2;
+
+/**
+ * #3457 晚到 units 的后续补偿时序：首次 backfill 后，片 1 可能仍在挂载
+ * （sync 93–183ms）。120ms 覆盖典型挂载收尾，400ms 覆盖 WKWebView 上较慢的
+ * 首次挂载；两次都为幂等补齐，不会重复出错。
+ */
+const ANCHOR_BACKFILL_DELAYS = [120, 400] as const;
 
 /**
  * #3438 滚动静默期：scroller 的 scroll/wheel/touchstart/touchmove 事件后，
@@ -455,6 +461,16 @@ function logDocxPerf(message: string, data?: Record<string, unknown>): void {
   log.info("DocxViewer", `[docx-perf] ${message}`, data);
 }
 
+/**
+ * #3457 真机取证探针：晚到 units 的锚点补齐与跳转重试。
+ * BACKFILL 记录每次 backfill 后各已挂载片的锚点数（判断「units 已到但片仍缺
+ * 锚点」的竞态）；JUMP_RETRY 记录跳转重试的 key / 片 / 第几次尝试。
+ */
+function logDocxAnchor(message: string, data?: Record<string, unknown>): void {
+  if (!import.meta.env.DEV) return;
+  log.info("DocxViewer", `[docx-anchor] ${message}`, data);
+}
+
 /** body 内容相对 scroller 内容顶部的偏移（scroller === body 时为 0）。 */
 function bodyOffsetInScroller(
   scroller: HTMLElement,
@@ -627,6 +643,14 @@ export default function DocxViewer({
   const pendingSliceIndexRef = useRef<number | null>(null);
   /** 当前大纲跳转的落位状态（#3423）：窗口钉住 + 邻片优先 + 有界复核。 */
   const activeJumpRef = useRef<OutlineJumpState | null>(null);
+  /**
+   * #3457 跳转重试定时器：目标片已挂载但锚点缺失（units 晚到 / 对位未成）时，
+   * 首次 applyUnits 后仍缺 → 80ms 后重试一次。新跳转 / 切文件时清掉，避免旧
+   * 重试把新文档的片滚走。
+   */
+  const jumpRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** #3457 跳转重试序号：每次 jumpToOutline 递增，定时器回调据此判断是否已过期。 */
+  const jumpRetryTokenRef = useRef(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const styleRef = useRef<HTMLDivElement | null>(null);
   const pendingBytes = useRef<Uint8Array | null>(null);
@@ -670,9 +694,9 @@ export default function DocxViewer({
    */
   const mountTriggerRef = useRef<string>("idle");
   /**
-   * #3425 有界空闲预取：单个空闲周期内已调度的预取片数（上限 4，#3445）。
+   * #3425 有界空闲预取：单个空闲周期内已调度的预取片数（上限 2，#3457 从 4 回退）。
    * 交互事件（pause()）清零并取消已调度的空闲回调，故连续滚动不会累积成
-   * 无界续排；新空闲周期重新获得 4 片额度。
+   * 无界续排；新空闲周期重新获得 2 片额度。
    */
   const idlePrefetchCountRef = useRef(0);
   /** #3438 滚动静默标记：滚动事件后 quiet 窗口内为 true，期间禁止启动挂载。 */
@@ -705,7 +729,15 @@ export default function DocxViewer({
   /** 已挂载片的 IntersectionObserver（rootMargin 200%，提前 2 屏触发）。 */
   const sliceObserverRef = useRef<IntersectionObserver | null>(null);
   /** 结构单元（锚点/表格版面/大纲）晚到时就地补齐已挂载片；由 backfillStructure 同步。 */
-  const backfillStructureRef = useRef<() => void>(() => {});
+  const backfillStructureRef = useRef<() => boolean>(() => false);
+  /**
+   * #3457 晚到 units 的后续补偿定时器：units 到达时片 1 可能正在挂载中，
+   * 挂载完成时 units 尚未就绪 → 该片缺锚点。首次 backfill 后再排 120ms / 400ms
+   * 两次有界补偿，覆盖「挂载完成时 units 刚到」的竞态。切文件 / 卸载时清掉。
+   */
+  const anchorBackfillTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>(
+    [],
+  );
   const { zoom, zoomIn, zoomOut, reset, attachContainer } =
     useViewerZoom(sessionKey);
   const setBodyNode = useCallback(
@@ -754,12 +786,14 @@ export default function DocxViewer({
 
   // 结构单元可能晚于首帧到达：给已挂载的各片补锚点 / 表格版面 / 大纲。
   // 幂等：先到先补、后到再补都不重复出错；仅当片 0 已挂载后生效。
-  const backfillStructure = useCallback(() => {
+  // 返回是否真的做了补齐（units / 容器 / 片 0 就绪），供 #3457 排后续补偿。
+  const backfillStructure = useCallback((): boolean => {
     const container = containerRef.current;
     const manifest = manifestRef.current;
     const units = unitsRef.current;
-    if (!container || !manifest || units.length === 0) return;
-    if (!mountedRef.current.has(0)) return;
+    if (!container || !manifest || units.length === 0) return false;
+    if (!mountedRef.current.has(0)) return false;
+    const anchors: Record<string, number> = {};
     for (const slice of manifest.slices) {
       if (!mountedRef.current.has(slice.index)) continue;
       const el =
@@ -770,13 +804,32 @@ export default function DocxViewer({
             );
       if (!el) continue;
       applyUnitsToSliceElement(el, slice.index);
+      anchors[String(slice.index)] = el.querySelectorAll(
+        "[data-biaoyue-anchor]",
+      ).length;
     }
     rebuildOutline();
+    // #3457 探针：每次补齐后各已挂载片的锚点数，用于判断「units 已到但片仍缺
+    // 锚点」的竞态（0 = 对位失败或 units 区间不覆盖该片）。
+    logDocxAnchor("BACKFILL", {
+      slices: Object.keys(anchors),
+      anchors,
+    });
+    return true;
   }, [applyUnitsToSliceElement, rebuildOutline]);
 
   useEffect(() => {
     backfillStructureRef.current = backfillStructure;
   }, [backfillStructure]);
+
+  /** #3457：清掉在途的跳转重试（新跳转 / 切文件 / 卸载）。 */
+  const clearJumpRetry = useCallback(() => {
+    jumpRetryTokenRef.current += 1;
+    if (jumpRetryTimerRef.current !== null) {
+      clearTimeout(jumpRetryTimerRef.current);
+      jumpRetryTimerRef.current = null;
+    }
+  }, []);
 
   // #3423：结束一次大纲跳转（清定时器 / 释放窗口钉住）。expected 用于避免
   // 旧跳转的定时器误清新跳转。
@@ -798,6 +851,7 @@ export default function DocxViewer({
   const beginActiveJump = useCallback(
     (key: string, sliceIndex: number, targetMounted: boolean) => {
       finishActiveJump();
+      clearJumpRetry();
       pendingOutlineKeyRef.current = null;
       pendingSliceIndexRef.current = null;
       const jump: OutlineJumpState = {
@@ -812,7 +866,7 @@ export default function DocxViewer({
       activeJumpRef.current = jump;
       return jump;
     },
-    [finishActiveJump],
+    [clearJumpRetry, finishActiveJump],
   );
 
   // #3423：落位复核（有界一次）。目标片与 ±1 邻片都挂载完成后，若锚点被邻片
@@ -921,6 +975,49 @@ export default function DocxViewer({
       }, 2000);
     },
     [verifyJumpLanding],
+  );
+
+  /**
+   * #3457：目标片已挂载但锚点缺失时的有界重试。首次 applyUnits 后锚点仍缺，
+   * 80ms 后重试一次（units 可能刚到 / 对位未成）；重试后仍缺才回退片顶。
+   * token 过期（新跳转 / 切文件）即放弃，避免旧重试滚走新文档。
+   */
+  const armJumpAnchorRetry = useCallback(
+    (key: string, sliceIndex: number, token: number, attempt: number) => {
+      if (jumpRetryTimerRef.current !== null) {
+        clearTimeout(jumpRetryTimerRef.current);
+      }
+      jumpRetryTimerRef.current = setTimeout(() => {
+        jumpRetryTimerRef.current = null;
+        if (jumpRetryTokenRef.current !== token) return;
+        const container = containerRef.current;
+        if (!container) return;
+        const host =
+          sliceIndex === 0
+            ? container
+            : container.querySelector<HTMLElement>(
+                `.docx-slice[data-slice="${sliceIndex}"]`,
+              );
+        if (host) applyUnitsToSliceElement(host, sliceIndex);
+        const anchor = host
+          ? findAnchorInSlice(container, sliceIndex, key)
+          : null;
+        logDocxAnchor("JUMP_RETRY", {
+          key,
+          slice: sliceIndex,
+          attempt,
+          anchor: anchor ? "hit" : "miss",
+        });
+        // #3457：统一经 scrollToOutlineKey 滚动——命中则滚到锚点；重试仍缺
+        // （或片已卸载）则由其既有回退落到片顶，恢复原路径行为。
+        scrollToOutlineKeyRef.current(key);
+        const jump = activeJumpRef.current;
+        if (jump && jump.key === key && jump.sliceIndex === sliceIndex) {
+          scheduleJumpVerify(jump, 0);
+        }
+      }, 80);
+    },
+    [applyUnitsToSliceElement, scheduleJumpVerify],
   );
 
   /**
@@ -1443,6 +1540,16 @@ export default function DocxViewer({
           // 仅当渲染时结构单元尚未就绪、渲染完成时已到达，才补锚点/表格版面。
           applyUnitsToSliceElement(host, index);
         }
+        // #3457：无论走哪个分支，只要 units 已就绪就必须保证本片有锚点。
+        // units 晚到时本片可能已挂载完成（renderedWithUnits=false 但 units 为空
+        // → 上面分支不补），或缓存命中但条目缺锚点；统一兜底一次（幂等）。
+        if (
+          host &&
+          unitsRef.current.length > 0 &&
+          host.querySelectorAll("[data-biaoyue-anchor]").length === 0
+        ) {
+          applyUnitsToSliceElement(host, index);
+        }
         sliceObserverRef.current?.observe(host);
         // 大纲跳转等待本片挂载：挂载完成后滚到目标锚点。
         const pendingKey = pendingOutlineKeyRef.current;
@@ -1620,11 +1727,11 @@ export default function DocxViewer({
    * 存在与已挂载窗口相邻的未挂载片、且用户未交互（无交互暂停 / 无在途大纲跳转），
    * 则经 scheduleIdle 调度「一片」相邻预取。
    *
-   * 硬上限 4 片 / 空闲周期：idlePrefetchCountRef 计数，交互立即取消已调度的空闲
-   * 回调，额度只在停手后的新空闲周期（resume 定时器）清零（#3438）。不标
-   * prioritySliceRef、不绕交互暂停——视口优先片仍走单槽队列优先。
+   * 硬上限 2 片 / 空闲周期（#3457 从 4 回退）：idlePrefetchCountRef 计数，交互立即
+   * 取消已调度的空闲回调，额度只在停手后的新空闲周期（resume 定时器）清零（#3438）。
+   * 不标 prioritySliceRef、不绕交互暂停——视口优先片仍走单槽队列优先。
    * 不复现 #3203 的「无后台续排」：那是打开后逐片挂满 33/64 片（33.4s / 1.93GB）
-   * 的根因；此处把空闲时间利用起来，但用 ≤4 上限 + 交互取消把它约束成有界。
+   * 的根因；此处把空闲时间利用起来，但用 ≤2 上限 + 交互取消把它约束成有界。
    */
   const scheduleIdleLookahead = useCallback(() => {
     if (idlePrefetchCountRef.current >= IDLE_LOOKAHEAD_LIMIT) return;
@@ -1721,9 +1828,9 @@ export default function DocxViewer({
       // 33/64 片：33.4s / 1.93GB，点击与切回被阻塞）。下一片只在滚动近底
       // （onScroll 标优先）或重新激活时预取。
       // #3425：改为「有界空闲预取」——队列空时经 scheduleIdle 预取相邻片，
-      // 上限 4 片 / 空闲周期（idlePrefetchCountRef），交互事件（pause()）取消
-      // 已调度的空闲回调，新空闲周期才清零额度（#3438）。既利用阅读空闲时间
-      // 藏掉下一片挂载，又不退回 #3203 的无界续排。详见 scheduleIdleLookahead。
+      // 上限 2 片 / 空闲周期（idlePrefetchCountRef，#3457 从 4 回退），交互事件
+      // （pause()）取消已调度的空闲回调，新空闲周期才清零额度（#3438）。既利用
+      // 阅读空闲时间藏掉下一片挂载，又不退回 #3203 的无界续排。详见 scheduleIdleLookahead。
       // 例外：本次片失败时跳过失败片、再预取下一未挂载片，避免坏片卡住后续补齐。
       if (
         sliceQueueRef.current.length === 0 &&
@@ -1767,7 +1874,8 @@ export default function DocxViewer({
       if (sliceQueueRef.current.length > 0) {
         idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
       } else {
-        // #3425：队列已空时尝试有界空闲预取（≤4 片 / 空闲周期，交互即取消）。
+        // #3425：队列已空时尝试有界空闲预取（≤2 片 / 空闲周期，交互即取消；
+        // #3457 从 4 回退）。
         scheduleIdleLookahead();
       }
     });
@@ -1829,7 +1937,11 @@ export default function DocxViewer({
       clearTimeout(activationTimerRef.current);
       activationTimerRef.current = null;
     }
-  }, []);
+    // #3457：清掉晚到 units 的后续补偿定时器，避免跨文档 / 卸载后仍跑。
+    for (const timer of anchorBackfillTimersRef.current) clearTimeout(timer);
+    anchorBackfillTimersRef.current = [];
+    clearJumpRetry();
+  }, [clearJumpRetry]);
 
   // 活动态切换（keep-alive 隐藏 / 显示）：隐藏立即取消后续分片调度（在途片完成
   // 后也不再续排，见 pumpSliceQueue）；重新可见时预取下一片（#3156/#3203）。
@@ -2101,7 +2213,19 @@ export default function DocxViewer({
             units: nextUnits,
             manifest: loadedManifest,
           });
-          backfillStructureRef.current();
+          // #3457：units 到达时可能有片正在挂载中（其挂载完成时 units 尚未就绪，
+          // 不会补锚点）。首次补齐后，再排 120ms / 400ms 两次有界补偿，让这些
+          // 片在挂载完成后仍能得到锚点；否则首次打开（无 docxCache）点 4.4 前
+          // 大纲会落到片顶 / 无反应。切文件 / 卸载（cleanup）时清掉定时器。
+          if (backfillStructureRef.current()) {
+            for (const delay of ANCHOR_BACKFILL_DELAYS) {
+              const timer = setTimeout(() => {
+                if (cancelled) return;
+                backfillStructureRef.current();
+              }, delay);
+              anchorBackfillTimersRef.current.push(timer);
+            }
+          }
         })
         .catch((e: unknown) => {
           if (cancelled) return;
@@ -2147,17 +2271,17 @@ export default function DocxViewer({
     const pause = () => {
       interactionPauseRef.current = true;
       // #3438：交互即取消已调度的空闲预取回调；但额度（idlePrefetchCountRef）
-      // 不再每个事件清零——否则连续滚动会不断「重置」≤4 上限，使有界约束在
+      // 不再每个事件清零——否则连续滚动会不断「重置」≤2 上限，使有界约束在
       // 滚动期间失效。额度只在真正的新空闲周期（停手 250ms）归零。
       idleLookaheadCancelRef.current?.();
       idleLookaheadCancelRef.current = null;
       if (resumeTimer) clearTimeout(resumeTimer);
       resumeTimer = setTimeout(() => {
         interactionPauseRef.current = false;
-        // #3438：新空闲周期开始才重置预取额度，重新获得 ≤4 片额度。
+        // #3438：新空闲周期开始才重置预取额度，重新获得 ≤2 片额度。
         idlePrefetchCountRef.current = 0;
         // #3425：停手后队列常已空（无在途挂载），pumpSliceQueue 会直接 return，
-        // 故这里补一次有界空闲预取，让「新空闲周期」真正解锁 ≤4 片额度。
+        // 故这里补一次有界空闲预取，让「新空闲周期」真正解锁 ≤2 片额度。
         if (sliceQueueRef.current.length === 0) scheduleIdleLookahead();
         else pumpSliceQueueRef.current();
       }, 250);
@@ -2396,6 +2520,21 @@ export default function DocxViewer({
           applyUnitsToSliceElement(host, sliceIndex);
           const jump = beginActiveJump(entry.key, sliceIndex, true);
           reconcileVirtualWindow(sliceIndex);
+          // #3457：补完 units 仍缺锚点（units 晚到 / 对位未成）→ 80ms 后重试
+          // 一次；重试仍缺才走落位复核 / 片顶回退，不立即落到片顶。
+          const anchorNow = findAnchorInSlice(container, sliceIndex, entry.key);
+          if (!anchorNow) {
+            const retryToken = ++jumpRetryTokenRef.current;
+            logDocxAnchor("JUMP_RETRY", {
+              key: entry.key,
+              slice: sliceIndex,
+              attempt: 0,
+              anchor: "miss",
+            });
+            armJumpAnchorRetry(entry.key, sliceIndex, retryToken, 1);
+            armJumpFallback(jump);
+            return;
+          }
           scrollToOutlineKey(entry.key);
           scheduleJumpVerify(jump, 0);
           armJumpFallback(jump);
@@ -2442,6 +2581,7 @@ export default function DocxViewer({
     },
     [
       applyUnitsToSliceElement,
+      armJumpAnchorRetry,
       armJumpFallback,
       beginActiveJump,
       reconcileVirtualWindow,
