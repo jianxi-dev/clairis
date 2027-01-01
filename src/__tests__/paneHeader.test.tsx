@@ -61,10 +61,11 @@ describe("格头 ⋯ 菜单（数据面默认源对账）", () => {
       .filter((i): i is MenuItem => i !== null && i.group === "pane-header")
       .sort((a, b) => a.order - b.order);
 
-  it("恰好 8 项且预览/编辑切换排在源码模式之前", () => {
+  it("恰好 9 项且预览/编辑切换排在源码模式之前", () => {
     expect(paneItems().map((i) => i.label)).toEqual([
       "新建文件",
       "新建 Excalidraw 白板",
+      "新建 Drawio 图",
       "右分",
       "下分",
       "预览/编辑",

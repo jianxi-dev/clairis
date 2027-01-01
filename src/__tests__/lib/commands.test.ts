@@ -47,6 +47,25 @@ describe("新建 Excalidraw 白板命令（drawio-editing 3.1 / D8）", () => {
   });
 });
 
+describe("新建 Drawio 图命令（drawio-editing 3.2 / D8）", () => {
+  beforeEach(() => {
+    useStore.getState().reset();
+  });
+
+  it("new-drawio-file 建无标题 drawio 页签，种子为最小 mxfile XML", () => {
+    expect(hasCommand("new-drawio-file")).toBe(true);
+    executeCommand("new-drawio-file", {});
+    const tab = Object.values(useStore.getState().tabs)[0];
+    expect(tab).toBeDefined();
+    expect(tab.fileKind).toBe("drawio");
+    expect(tab.title).toBe("未命名");
+    expect(tab.path).toBeNull();
+    expect(tab.content).toContain("<mxfile");
+    expect(tab.content).toContain("<mxGraphModel");
+    expect(tab.content).toContain('<mxCell id="0"');
+  });
+});
+
 describe("命令注册表", () => {
   it("未登记 id 返回 false 且不产生编辑", () => {
     const { view, calls } = viewStub("abc", 0, 3);

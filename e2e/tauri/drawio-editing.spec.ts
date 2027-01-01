@@ -21,7 +21,10 @@ import path from "node:path";
  * - 有未保存改动关闭 / 离开页签被拦截，无改动不拦截；
  * - 多页页数与自定义 mxfile 属性逐字段保留（保真）。
  *
- * 范围红线：本票不做大小上限（1.4）、不做 vsdx 路由（2.1）、不做新建（3.x）。
+ * 范围红线：本票不做大小上限（1.4）、不做 vsdx 路由（2.1）。
+ *
+ * 3.1 / 3.2 新建图表命令：命令面板 + 窗格菜单新建 Excalidraw / Drawio 无标题页签，
+ * 直接进可编辑画布，首次 ⌘S 另存为落盘，再次 ⌘S 覆盖写。
  */
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
@@ -1706,4 +1709,261 @@ test("新建 Excalidraw 白板：⌘N 行为不变（仍新建 Markdown），新
   });
   expect(state.fileKind).toBe("markdown");
   await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
+});
+
+// ── 3.2 新建 Drawio 图命令（命令面板 + 窗格菜单 + 无标题页签 + 首次另存为）──
+
+const ART_32 = path.resolve(process.cwd(), ".artifacts/3434");
+
+mkdirSync(ART_32, { recursive: true });
+
+async function openDrawioPalette(page: Page) {
+  await page.keyboard.press(`${MOD}+p`);
+  await expect(page.locator('[data-testid="quick-open"]')).toBeVisible();
+}
+
+test("新建 Drawio 图：命令面板 → 无标题页签 + 可编辑画布（R-6 / A-6.1）", async ({
+  page,
+}) => {
+  await boot(page);
+  const tabsBefore = await page.locator("[data-tab-id]").count();
+
+  await openDrawioPalette(page);
+  const row = page.locator(
+    '[data-quick-group="command"] [data-quick-id="new-drawio-file"]',
+  );
+  await expect(row).toHaveCount(1);
+  await row.click();
+  await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
+
+  await expect(page.locator("[data-tab-id]")).toHaveCount(tabsBefore + 1);
+  const newTab = page.locator("[data-tab-id]").last();
+  await expect(newTab.getByTestId("tab-title")).toHaveText("未命名");
+
+  // 直接进入可编辑画布（官方引擎真渲染，非只读）。
+  const editorHost = page.getByTestId("drawio-editor-host");
+  await expect(editorHost).toHaveCount(1);
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  const canvas = frame.locator(CANVAS).first();
+  await expect(canvas).toBeVisible({ timeout: 30000 });
+  const box = await canvas.boundingBox();
+  expect(box, "画布容器应有几何盒").not.toBeNull();
+  expect(box!.width, "画布宽应 > 0").toBeGreaterThan(0);
+  expect(box!.height, "画布高应 > 0").toBeGreaterThan(0);
+  const editable = await frame
+    .locator("body")
+    .evaluate(
+      () =>
+        (
+          window as unknown as {
+            __drawioEditorUi?: {
+              editor?: { graph?: { isEnabled?: () => boolean } };
+            };
+          }
+        ).__drawioEditorUi?.editor?.graph?.isEnabled?.() ?? false,
+    )
+    .catch(() => false);
+  expect(editable, "编辑态画布应可编辑（graph.isEnabled() = true）").toBe(true);
+
+  // 真画布可画：从侧栏拖一个形状到画布，元素数增加（空白种子画布无既有图形）。
+  const before = await graphCellCount(frame);
+  const shape = frame
+    .locator(".geSidebarContainer .geItem, .geSidebarContainer .geShape")
+    .first();
+  await expect(shape).toBeVisible({ timeout: 10000 });
+  const shapeBox = await shape.boundingBox();
+  const canvasBox = await frame
+    .locator(".geDiagramContainer")
+    .first()
+    .boundingBox();
+  await page.mouse.move(
+    shapeBox!.x + shapeBox!.width / 2,
+    shapeBox!.y + shapeBox!.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    canvasBox!.x + canvasBox!.width / 2,
+    canvasBox!.y + canvasBox!.height / 2,
+    { steps: 12 },
+  );
+  await page.mouse.up();
+  await expect
+    .poll(() => graphCellCount(frame), {
+      timeout: 10000,
+      message: "拖放后画布节点数应增加",
+    })
+    .toBeGreaterThan(before);
+
+  await page.screenshot({ path: `${ART_32}/01-palette-new-canvas.png` });
+});
+
+test("新建 Drawio 图：首次 ⌘S 另存为落盘 .drawio，再次 ⌘S 直接覆盖（R-6 / A-6.2）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawioPalette(page);
+  await page
+    .locator('[data-quick-group="command"] [data-quick-id="new-drawio-file"]')
+    .click();
+
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+
+  // 首次 ⌘S：走另存为，落盘 .drawio，页签标题变文件名。
+  await page.keyboard.press(`${MOD}+s`);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __lastSaveAs?: { defaultName?: string } })
+            .__lastSaveAs?.defaultName ?? null,
+      ),
+    )
+    .toBe("未命名.drawio");
+  const title = page.locator("[data-tab-id]").last().getByTestId("tab-title");
+  await expect(title).toHaveText("未命名.drawio");
+
+  await page.screenshot({ path: `${ART_32}/02-save-as.png` });
+
+  // 画布可画：从侧栏拖一个形状到画布（真实指针事件），元素数增加。
+  const before = await graphCellCount(frame);
+  const shape = frame
+    .locator(".geSidebarContainer .geItem, .geSidebarContainer .geShape")
+    .first();
+  await expect(shape).toBeVisible({ timeout: 10000 });
+  const shapeBox = await shape.boundingBox();
+  const canvasBox = await frame
+    .locator(".geDiagramContainer")
+    .first()
+    .boundingBox();
+  await page.mouse.move(
+    shapeBox!.x + shapeBox!.width / 2,
+    shapeBox!.y + shapeBox!.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    canvasBox!.x + canvasBox!.width / 2,
+    canvasBox!.y + canvasBox!.height / 2,
+    { steps: 12 },
+  );
+  await page.mouse.up();
+  await expect
+    .poll(() => graphCellCount(frame), {
+      timeout: 10000,
+      message: "拖放后画布节点数应增加",
+    })
+    .toBeGreaterThan(before);
+
+  // 再次 ⌘S：直接覆盖写（不再走另存为；save_drawio_document 被调用）。
+  const saveAsBefore = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_saved_files__?: unknown[] })
+        .__biaoyue_saved_files__?.length ?? 0,
+  );
+  const overwriteBefore = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_drawio_save_calls__?: unknown[] })
+        .__biaoyue_drawio_save_calls__?.length ?? 0,
+  );
+  await page.keyboard.press(`${MOD}+s`);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __biaoyue_saved_files__?: unknown[] })
+            .__biaoyue_saved_files__?.length ?? 0,
+      ),
+    )
+    .toBe(saveAsBefore);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __biaoyue_drawio_save_calls__?: unknown[];
+            }
+          ).__biaoyue_drawio_save_calls__?.length ?? 0,
+      ),
+    )
+    .toBe(overwriteBefore + 1);
+
+  await page.screenshot({ path: `${ART_32}/03-saved-again.png` });
+});
+
+test("新建 Drawio 图：窗格菜单同入口，取消/关闭后无残留（R-6 / A-6.3）", async ({
+  page,
+}) => {
+  await boot(page);
+  const tabsBefore = await page.locator("[data-tab-id]").count();
+
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  const item = page.locator('[data-menu-item="new-drawio-file"]');
+  await expect(item).toHaveCount(1);
+  await item.click();
+
+  await expect(page.locator("[data-tab-id]")).toHaveCount(tabsBefore + 1);
+  // 指针移出菜单触发∪面板并集，按宽限关闭（悬停契约 R3）。
+  await page.mouse.move(5, 5);
+  await expect(page.locator('[data-testid="pane-menu"]')).toHaveCount(0, {
+    timeout: 8000,
+  });
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(1);
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+
+  await page.screenshot({ path: `${ART_32}/04-pane-menu-new-canvas.png` });
+
+  // 关闭页签后无残留（编辑宿主 / 画布卸载）。
+  const newTab = page.locator("[data-tab-id]").last();
+  const closeBtn = newTab.locator('button[title="关闭 (Cmd+W)"]');
+  await newTab.hover();
+  await closeBtn.click();
+  await expect(page.locator("[data-tab-id]")).toHaveCount(tabsBefore);
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+});
+
+test("新建 Drawio 图：退出编辑真正退出（不自动重挂、不丢改动）（R-6 / A-6.3）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawioPalette(page);
+  await page
+    .locator('[data-quick-group="command"] [data-quick-id="new-drawio-file"]')
+    .click();
+
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+
+  // 拖一个形状，制造未保存改动。
+  const before = await graphCellCount(frame);
+  const shape = frame
+    .locator(".geSidebarContainer .geItem, .geSidebarContainer .geShape")
+    .first();
+  const shapeBox = await shape.boundingBox();
+  const canvasBox = await frame
+    .locator(".geDiagramContainer")
+    .first()
+    .boundingBox();
+  await page.mouse.move(
+    shapeBox!.x + shapeBox!.width / 2,
+    shapeBox!.y + shapeBox!.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    canvasBox!.x + canvasBox!.width / 2,
+    canvasBox!.y + canvasBox!.height / 2,
+    { steps: 12 },
+  );
+  await page.mouse.up();
+  await expect
+    .poll(() => graphCellCount(frame), { timeout: 10000 })
+    .toBeGreaterThan(before);
+
+  // 退出编辑：应离开编辑态（编辑宿主卸载），且不再自动重挂。
+  await page.getByTestId("drawio-editor-exit").click();
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  await expect(page.getByTestId("drawio-editor-frame")).toHaveCount(0);
+  await page.waitForTimeout(800);
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
 });

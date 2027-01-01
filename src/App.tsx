@@ -1245,6 +1245,11 @@ function App() {
           executeCommand("new-excalidraw-file", {});
           return;
 
+        case "new-drawio-file":
+          e.preventDefault();
+          executeCommand("new-drawio-file", {});
+          return;
+
         case "new-tab":
           e.preventDefault();
           store.newTab();

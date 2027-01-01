@@ -13,6 +13,13 @@ import {
 const VSD_UNSUPPORTED =
   "离线不支持老式二进制 Visio（.vsd）转换，请另存为 .vsdx 或 .drawio 后再打开";
 
+/**
+ * 新建 Drawio 图的种子：最小 mxfile XML（未压缩、结构完整），可渲染为空白画布。
+ * 与 `builtins.ts` 的 `new-drawio-file` 命令共用（单一真相源）。
+ */
+export const DRAWIO_SEED_XML =
+  '<mxfile><diagram id="page-1" name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>';
+
 /** 判断路径是否为老式二进制 Visio（.vsd）。 */
 function isLegacyVsdPath(filePath: string | null): boolean {
   if (!filePath) return false;
@@ -99,6 +106,8 @@ interface DrawioViewerProps {
   filePath: string | null;
   /** 页签级会话键：切换文件回来仍保持缩放大小，关页签/重启重置。 */
   sessionKey?: string | null;
+  /** 未落盘新建图的种子 mxfile XML；有值时跳过读盘直接进编辑态。 */
+  unsavedContent?: string | null;
 }
 
 /** 宿主 → iframe 的消息类型。 */
@@ -873,6 +882,7 @@ function warningText(warnings: DrawioParseWarning[]): string {
 export default function DrawioViewer({
   filePath,
   sessionKey,
+  unsavedContent,
 }: DrawioViewerProps) {
   const [pages, setPages] = useState<DrawioPage[]>([]);
   const [warnings, setWarnings] = useState<DrawioParseWarning[]>([]);
@@ -955,6 +965,29 @@ export default function DrawioViewer({
     }
   }, [isVsdx, editing, startEditing]);
 
+  // 未落盘新建图：无磁盘源码可读，用种子 mxfile 直接挂编辑宿主（可画）。
+  // 用户显式「退出编辑」后不再自动重挂（否则退出无效且会丢弃未保存改动）。
+  const unsavedDismissedRef = useRef(false);
+  useEffect(() => {
+    if (filePath || !unsavedContent) return;
+    if (editing || unsavedDismissedRef.current) return;
+    let cancelled = false;
+    void (async () => {
+      const mod = await import("./DrawioEditor");
+      if (cancelled) return;
+      setEditSource({
+        xml: unsavedContent,
+        vsdxBase64: null,
+        baseSha256: "",
+      });
+      setEditModule(() => mod);
+      setEditing(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath, unsavedContent, editing]);
+
   const stopEditing = useCallback(() => {
     setEditing(false);
     setEditModule(null);
@@ -963,6 +996,13 @@ export default function DrawioViewer({
     // 退出编辑 → 只读预览刷新（保存成功时磁盘已是新内容）。
     setReloadToken((n) => n + 1);
   }, []);
+
+  // 未落盘新建图的退出：标记 dismissed，避免自动重挂编辑宿主（否则退出无效，
+  // 且新挂载的编辑器从种子重开，会丢弃未保存改动）。
+  const handleExitUnsaved = useCallback(() => {
+    unsavedDismissedRef.current = true;
+    stopEditing();
+  }, [stopEditing]);
 
   // 保存成功留在编辑态（1.3 / A-3.1）：不动 reloadToken —— 只读读取 effect 的
   // setLoading(true) 会先于 editing 分支卸载编辑器（画布回退 + baseSha256 陈旧）。
@@ -1009,6 +1049,12 @@ export default function DrawioViewer({
     // vsdx 无只读预览：直接进编辑表面，不跑只读读取（否则会按 XML 解析 OOXML
     // 字节而误报「不是有效的 Draw.io 图」）。
     if (isVsdx) {
+      return;
+    }
+    // 编辑态（含未落盘新建、首次另存为后 null → path）：只读读取的 setLoading(true)
+    // 会先于 editing 分支卸载编辑宿主（画布回退）。编辑态不跑只读读取；退出编辑时
+    // stopEditing 的 reloadToken 会刷新只读预览。
+    if (editing) {
       return;
     }
     let cancelled = false;
@@ -1076,7 +1122,7 @@ export default function DrawioViewer({
     return () => {
       cancelled = true;
     };
-  }, [filePath, reloadToken, isVsdx]);
+  }, [filePath, reloadToken, isVsdx, editing]);
 
   // ── iframe 消息监听（仅接受来自当前 iframe 的消息） ──
   useEffect(() => {
@@ -1148,7 +1194,7 @@ export default function DrawioViewer({
   const warnText = useMemo(() => warningText(warnings), [warnings]);
 
   // ── 占位 / 加载 / 错误态 ──
-  if (!filePath) {
+  if (!filePath && !(unsavedContent && editSource)) {
     return (
       <div className="preview-shell" data-testid="drawio-viewer">
         <div
@@ -1215,7 +1261,8 @@ export default function DrawioViewer({
     );
   }
 
-  if (editing) {
+  // 编辑态（含未落盘新建图：filePath 为空、以种子内容直挂编辑宿主）。
+  if (editing || (!filePath && unsavedContent)) {
     const EditorHost = editModule?.default ?? null;
     return (
       <div className="preview-shell" data-testid="drawio-viewer">
@@ -1234,12 +1281,12 @@ export default function DrawioViewer({
         ) : EditorHost && editSource ? (
           <EditorHost
             tabId={sessionKey ?? ""}
-            filePath={filePath}
+            filePath={filePath ?? ""}
             initialXml={editSource.xml}
             initialVsdxBase64={editSource.vsdxBase64}
             baseSha256={editSource.baseSha256}
             dark={dark}
-            onExit={stopEditing}
+            onExit={filePath ? stopEditing : handleExitUnsaved}
             onSaved={handleSaved}
           />
         ) : (

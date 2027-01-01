@@ -8,7 +8,10 @@ import {
   registerDrawioSave,
   unregisterDrawioSave,
 } from "./drawioSaveBridge";
+import { readDrawioSource } from "./drawioSource";
 import { useStore } from "../../stores/index";
+import { useEditorStore } from "../../stores/editorStore";
+import { defaultSaveNameFor } from "../../lib/pathName";
 
 /**
  * drawio 编辑态（drawio-editing 1.1 / D3）。
@@ -187,6 +190,45 @@ export default function DrawioEditor({
         };
         tick();
       });
+      // 未落盘新建图（filePath 为空）：走另存为落盘 `.drawio`，回写路径与标题。
+      if (filePath === "") {
+        const tab = useStore.getState().tabs[tabId];
+        let saved: { path: string } | null = null;
+        try {
+          saved = await invoke<{ path: string }>("save_as_file", {
+            content: xml,
+            defaultName: defaultSaveNameFor(tab?.title ?? "", "drawio"),
+            defaultDir:
+              useEditorStore.getState().config.defaultSavePath ?? null,
+          });
+        } catch (e: unknown) {
+          // 取消另存为（Rust AppError::Cancelled 序列化为 "Cancelled"）：保持编辑态、
+          // 不弹错误、不清脏（用户只是放弃落盘，不是保存失败）。
+          if (drawioErrorMessage(e, "") === "Cancelled") return;
+          throw e;
+        }
+        if (saved?.path) {
+          useStore.getState().setTabPath(tabId, saved.path);
+          useStore.getState().markClean();
+        }
+        // 另存为落盘后磁盘 sha 才是冲突校验基线：save_as_file 不返回 sha，
+        // 回读新路径取 baseSha256（否则再次 ⌘S 用空基线必被 Rust 拒收）。
+        // 回读的磁盘内容同时作为新 buffer：桥回传的 mxfile 可能带 XML 声明 /
+        // 规范化差异，与种子原文 sha 不同，用磁盘内容对齐才不会二次保存冲突。
+        let sha = "";
+        try {
+          const source = await readDrawioSource(saved?.path ?? "");
+          sha = source.baseSha256;
+          bufferRef.current = source.content;
+        } catch {
+          // 回读失败不阻塞保存（磁盘已写）；基线留空，下次保存按既有冲突态处理。
+        }
+        baseShaRef.current = sha;
+        setDirty(false);
+        useStore.getState().setTabDirty?.(tabId, false);
+        onSaved();
+        return;
+      }
       // vsdx 是导入源，保存产出 .drawio（另存为到同级 .drawio，绝不回写 .vsdx）。
       const isVsdx = filePath.toLowerCase().endsWith(".vsdx");
       if (isVsdx) {

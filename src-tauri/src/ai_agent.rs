@@ -7892,7 +7892,7 @@ mod tests {
     fn read_data_surface_returns_three_sections_for_all_four() {
         for (id, len) in [
             ("html-toolbar", 12),
-            ("menus", 40),
+            ("menus", 41),
             ("icons", 165),
             ("capsules", 14),
         ] {
@@ -8172,8 +8172,8 @@ mod tests {
         );
         assert_eq!(
             parsed["result"]["effective"].as_array().unwrap().len(),
-            40,
-            "有效集合应回落默认 40 项"
+            41,
+            "有效集合应回落默认 41 项"
         );
     }
 

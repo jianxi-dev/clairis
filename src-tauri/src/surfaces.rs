@@ -2037,12 +2037,13 @@ const RETIRED_PANE_HEADER_IDS: &[&str] = &["pane-share", "pane-locate"];
 const PANE_HEADER_V2_ORDER: &[(&str, u64)] = &[
     ("pane-new-file", 1),
     ("pane-new-excalidraw", 2),
-    ("pane-split-right", 3),
-    ("pane-split-down", 4),
-    ("pane-mode-toggle", 5),
-    ("pane-source", 6),
-    ("pane-presentation", 7),
-    ("pane-close", 8),
+    ("pane-new-drawio", 3),
+    ("pane-split-right", 4),
+    ("pane-split-down", 5),
+    ("pane-mode-toggle", 6),
+    ("pane-source", 7),
+    ("pane-presentation", 8),
+    ("pane-close", 9),
 ];
 
 fn menus_pane_header_v2_marker(base: &Path) -> PathBuf {
@@ -4264,8 +4265,8 @@ mod tests {
     #[test]
     fn menus_内嵌默认_六组齐全且项数与现值一致() {
         let items = embedded_defaults_json(menus_spec());
-        // 8 + 6 + 12 + 4 + 4 + 6 = 40（回归红线：默认集合项数契约）
-        assert_eq!(items.len(), 40);
+        // 9 + 6 + 12 + 4 + 4 + 6 = 41（回归红线：默认集合项数契约）
+        assert_eq!(items.len(), 41);
         let mut groups: Vec<&str> = items
             .iter()
             .filter_map(|i| i.get("group")?.as_str())
@@ -4287,13 +4288,13 @@ mod tests {
     }
 
     #[test]
-    fn menus_格头组_恰好8项且预览编辑切换到源码之前() {
+    fn menus_格头组_恰好9项且预览编辑切换到源码之前() {
         let items = embedded_defaults_json(menus_spec());
         let pane: Vec<&Value> = items
             .iter()
             .filter(|i| i.get("group").and_then(|v| v.as_str()) == Some("pane-header"))
             .collect();
-        assert_eq!(pane.len(), 8);
+        assert_eq!(pane.len(), 9);
         let labels: Vec<&str> = pane
             .iter()
             .filter_map(|i| i.get("label")?.as_str())
@@ -4303,6 +4304,7 @@ mod tests {
             vec![
                 "新建文件",
                 "新建 Excalidraw 白板",
+                "新建 Drawio 图",
                 "右分",
                 "下分",
                 "预览/编辑",
@@ -4320,6 +4322,7 @@ mod tests {
             vec![
                 "file",
                 "excalidraw",
+                "drawio",
                 "splitRight",
                 "splitDown",
                 "eye",
@@ -4337,6 +4340,7 @@ mod tests {
             vec![
                 "new-file",
                 "new-excalidraw-file",
+                "new-drawio-file",
                 "splitRight",
                 "splitDown",
                 "toggleMode",
@@ -4471,7 +4475,7 @@ mod tests {
         let dir = temp_base("menus_materialize");
         let base = dir.path();
         let items = materialize(menus_spec(), base);
-        assert_eq!(items.len(), 40);
+        assert_eq!(items.len(), 41);
         let path = surface_file_path(base, menus_spec());
         assert!(path.exists());
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -4559,7 +4563,7 @@ mod tests {
         );
         assert_eq!(
             source.get("order").and_then(|v| v.as_u64()),
-            Some(6),
+            Some(7),
             "未覆盖字段保持默认 order"
         );
         assert_eq!(loaded.warnings, Vec::<String>::new());
@@ -4868,7 +4872,7 @@ mod tests {
         let filler = "x".repeat(SURFACE_OVERRIDE_MAX_BYTES as usize + 1024);
         write_menus_user(base, &format!(r#"{{"items":[],"filler":"{filler}"}}"#));
         let loaded = load_surface(menus_spec(), base);
-        assert_eq!(loaded.items.len(), 40, "超限覆盖应被忽略，回落默认 40 项");
+        assert_eq!(loaded.items.len(), 41, "超限覆盖应被忽略，回落默认 41 项");
     }
 
     fn rp_spec() -> &'static SurfaceSpec {
@@ -5636,12 +5640,12 @@ mod tests {
             .find(|i| i["id"] == "pane-mode-toggle")
             .unwrap();
         let source = items.iter().find(|i| i["id"] == "pane-source").unwrap();
-        assert_eq!(toggle["order"], 5);
-        assert_eq!(source["order"], 6);
+        assert_eq!(toggle["order"], 6);
+        assert_eq!(source["order"], 7);
         assert_eq!(source["label"], "查看源码", "自定义文案保持");
         assert_eq!(
             items.iter().filter(|i| i["group"] == "pane-header").count(),
-            8
+            9
         );
         assert!(items.iter().any(|i| i["id"] == "preview-open-folder"));
         assert!(base.join("user").join(".menus-pane-header-v2").exists());
@@ -5753,7 +5757,7 @@ mod tests {
         write_menus_user(base, r#"{"items":[]}"#);
         let loaded = load_surface(menus_spec(), base);
         assert_eq!(loaded.items, defaults);
-        assert_eq!(loaded.items.len(), 40);
+        assert_eq!(loaded.items.len(), 41);
     }
 
     #[test]
@@ -5769,8 +5773,8 @@ mod tests {
         value["items"][1].as_object_mut().unwrap().remove("label");
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
         let loaded = load_surface(menus_spec(), base);
-        // 两项被过滤，其余 38 项保留
-        assert_eq!(loaded.items.len(), 38);
+        // 两项被过滤，其余 39 项保留
+        assert_eq!(loaded.items.len(), 39);
         assert_eq!(loaded.warnings.len(), 1);
         assert!(loaded.warnings[0].contains("pane-new-file"));
         assert!(loaded.warnings[0].contains("pane-new-excalidraw"));
@@ -5785,7 +5789,7 @@ mod tests {
         std::fs::write(&path, "not-json").unwrap();
         let items = materialize(menus_spec(), base);
         assert_eq!(items, embedded_defaults_json(menus_spec()));
-        assert_eq!(items.len(), 40);
+        assert_eq!(items.len(), 41);
     }
 
     #[test]
