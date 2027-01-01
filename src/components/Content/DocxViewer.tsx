@@ -6,6 +6,7 @@ import {
   applyDocxAnchors,
   applyDocxTableInfo,
   applySliceCounterOffsets,
+  applyUnitsToSliceElementChunked,
   buildDocxOutline,
   buildOutlineFromUnits,
   captureDocxStyleSnapshot,
@@ -485,6 +486,27 @@ function bodyOffsetInScroller(
 }
 
 /**
+ * #3476 片 0 自身内容高度：片 0 宿主是 body 本体，其矩形覆盖整篇（高度 = 全篇
+ * 内容），不能当片 0 高度用（#3473 移除了 recordSliceHeight(container,0) 后
+ * sliceHeightsRef 缺片 0 → estimateSliceHeight 对片 1..N 的估算严重偏小 →
+ * 延迟测量补 12k–18k px 并补偿滚动 = 大幅跳动）。
+ *
+ * 取「片 1 占位 / 宿主相对 body 顶的实测顶」作为片 0 内容高度（与 #3453
+ * readDomSliceRects 的几何口径一致：片 0 高 = 第一片子片顶）。片 1 尚未挂载 /
+ * 无占位时返回 null（保持旧估算，不猜）。
+ */
+function measureSlice0Height(body: HTMLElement): number | null {
+  const slice1 = body.querySelector<HTMLElement>(
+    '.docx-slice[data-slice="1"], .docx-slice-placeholder[data-slice="1"]',
+  );
+  if (!slice1) return null;
+  const bodyTop = body.getBoundingClientRect().top;
+  const top = slice1.getBoundingClientRect().top - bodyTop;
+  if (!Number.isFinite(top) || top <= 0) return null;
+  return Math.round(top);
+}
+
+/**
  * 估算未挂载片高度（D1）：优先用该片实测值；无实测时用已挂载片的
  * 平均块高（总实测高度 / 总块数）乘该片块数；无任何实测时回退 1 屏高。
  */
@@ -614,6 +636,41 @@ function cacheSliceHtml(
     if (oldest === undefined) break;
     sliceHtmlCache.delete(oldest);
   }
+}
+
+/**
+ * #3476：units 就绪后刷新该片的 HTML 缓存条目。
+ *
+ * 缓存键含片内块 contentHash（由 units 计算）。若条目以「无 units」的指纹写入
+ * （首帧 units 未就绪），其键与当前 units 指纹不同；这里按当前 units 重算键，
+ * 把已补锚点的 innerHTML 写回去，使后续命中直接拿到带锚点的 HTML，跳过回退重放。
+ * 旧的「无 units」指纹条目一并删除，避免残留在 LRU 里占位。
+ *
+ * 已存在「当前指纹且 HTML 带锚点」的条目时跳过序列化（避免对已正确缓存的片
+ * 反复做 innerHTML 规范化 / 重写，大 DOM 上这是同步长任务）。片 0 常驻 body，
+ * 不参与重挂命中，同样跳过。
+ */
+function refreshSliceHtmlCacheAfterUnits(
+  filePath: string | null,
+  index: number,
+  host: HTMLElement,
+  manifest: DocxStreamManifest,
+  units: DocxStructureUnit[],
+  anchorCount: number,
+): void {
+  if (index === 0) return;
+  if (anchorCount <= 0) return;
+  const slice = manifest.slices[index];
+  if (!slice) return;
+  const hash = sliceContentHash(units, slice);
+  const key = sliceHtmlCacheKey(filePath, index, hash);
+  const prefix = `${filePath ?? ""}#${index}:`;
+  for (const [k] of Array.from(sliceHtmlCache.entries())) {
+    if (k !== key && k.startsWith(prefix)) sliceHtmlCache.delete(k);
+  }
+  const existing = sliceHtmlCache.get(key);
+  if (existing && existing.html.includes("data-biaoyue-anchor")) return;
+  cacheSliceHtml(filePath, index, hash, host);
 }
 
 function cacheDocx(path: string, entry: DocxCacheEntry): void {
@@ -785,6 +842,29 @@ export default function DocxViewer({
     [],
   );
 
+  /**
+   * #3476 分块异步版：与 `applyUnitsToSliceElement` 同一组逻辑，但按块让出主线程。
+   * 用于「缓存 HTML 缺锚点」的回退路径——旧同步实现在 33MB 文档上约 300ms 长任务
+   * （真机 cache-hit MOUNT duration 286–429ms 而 syncMs 仅 12–29ms 的未计时缺口）。
+   * 返回耗时（ms），供挂载探针把这段工作计入 syncMs。
+   */
+  const applyUnitsToSliceElementAsync = useCallback(
+    async (el: HTMLElement, index: number): Promise<number> => {
+      const manifest = manifestRef.current;
+      const units = unitsRef.current;
+      if (!manifest || units.length === 0) return 0;
+      const slice = manifest.slices[index];
+      if (!slice) return 0;
+      const sliceUnits = unitsForSlice(units, slice);
+      const start = typeof performance !== "undefined" ? performance.now() : 0;
+      await applyUnitsToSliceElementChunked(el, sliceUnits);
+      return typeof performance !== "undefined"
+        ? Math.round(performance.now() - start)
+        : 0;
+    },
+    [],
+  );
+
   // 结构单元可能晚于首帧到达：给已挂载的各片补锚点 / 表格版面 / 大纲。
   // 幂等：先到先补、后到再补都不重复出错；仅当片 0 已挂载后生效。
   // 返回是否真的做了补齐（units / 容器 / 片 0 就绪），供 #3457 排后续补偿。
@@ -805,9 +885,19 @@ export default function DocxViewer({
             );
       if (!el) continue;
       applyUnitsToSliceElement(el, slice.index);
-      anchors[String(slice.index)] = el.querySelectorAll(
-        "[data-biaoyue-anchor]",
-      ).length;
+      const anchorCount = el.querySelectorAll("[data-biaoyue-anchor]").length;
+      anchors[String(slice.index)] = anchorCount;
+      // #3476：该片若曾因 units 未就绪被缓存（HTML 缺锚点），现在 units 已补齐
+      // 且锚点已写入 DOM —— 用当前 units 指纹重写缓存条目，后续命中即带锚点，
+      // 不再走 ~300ms 的回退重放。
+      refreshSliceHtmlCacheAfterUnits(
+        filePath,
+        slice.index,
+        el,
+        manifest,
+        units,
+        anchorCount,
+      );
     }
     rebuildOutline();
     // #3457 探针：每次补齐后各已挂载片的锚点数，用于判断「units 已到但片仍缺
@@ -817,7 +907,7 @@ export default function DocxViewer({
       anchors,
     });
     return true;
-  }, [applyUnitsToSliceElement, rebuildOutline]);
+  }, [applyUnitsToSliceElement, filePath, rebuildOutline]);
 
   useEffect(() => {
     backfillStructureRef.current = backfillStructure;
@@ -1050,6 +1140,23 @@ export default function DocxViewer({
   const pendingMeasureRef = useRef<
     Map<number, { timer: ReturnType<typeof setTimeout>; raf: number | null }>
   >(new Map());
+  /**
+   * #3476 片 0 延迟测量的重试状态：片 0 高度取「片 1 顶 − body 顶」，必须等
+   * 片 1 的占位 / 宿主已插入 DOM 才能测。首帧渲染时片 1 尚未挂载，测量会返回
+   * null（无效）；此时按 50ms 间隔重试（上限 20 次 = 1s），片 1 挂载后即测到，
+   * 避免过早用旧几何（片 1 未就位时量到错误高度）触发滚动补偿把片 1 推走。
+   */
+  const slice0MeasureRetryRef = useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    raf: number | null;
+    attempts: number;
+  }>({ timer: null, raf: null, attempts: 0 });
+  /**
+   * #3476：片 0 高度是否已测过。首测只是把缺失的片 0 高度补上（修正占位估算），
+   * 此时若按 #3375 补偿滚动，会把用户刚预滚 / 跳转到的位置推走（真机即「点大纲
+   * 后视图上跳」）。故首测只写高度、不补偿滚动；后续真实高度变化才补偿。
+   */
+  const slice0HeightMeasuredRef = useRef(false);
 
   const cancelPendingMeasure = useCallback((index?: number) => {
     const pending = pendingMeasureRef.current;
@@ -1154,6 +1261,110 @@ export default function DocxViewer({
   const observePlaceholder = useCallback((placeholder: HTMLElement) => {
     sliceObserverRef.current?.observe(placeholder);
   }, []);
+
+  /** #3476：清掉片 0 高度测量的重试定时器与 rAF（切文件 / 卸载）。 */
+  const cancelSlice0MeasureRetry = useCallback(() => {
+    const retry = slice0MeasureRetryRef.current;
+    if (retry.timer !== null) {
+      clearTimeout(retry.timer);
+      retry.timer = null;
+    }
+    if (retry.raf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(retry.raf);
+      retry.raf = null;
+    }
+    retry.attempts = 0;
+  }, []);
+
+  /**
+   * #3476 片 0 高度测量：片 1 占位 / 宿主就位后按「片 1 顶 − body 顶」量片 0
+   * 自身内容高度（非 body 整篇高）。片 1 未就位时按 50ms 重试（上限 20 次），
+   * 避免首帧过早测量拿到旧几何、触发滚动补偿把片 1 占位推走。
+   */
+  const scheduleSlice0Measure = useCallback(() => {
+    const token = renderToken.current;
+    cancelSlice0MeasureRetry();
+    const body = containerRef.current;
+    const manifestAtStart = manifestRef.current;
+    if (!body || !manifestAtStart || manifestAtStart.slices.length <= 1) {
+      return;
+    }
+    const retry = slice0MeasureRetryRef.current;
+    const attempt = () => {
+      if (token !== renderToken.current) return;
+      if (retry.timer !== null) {
+        clearTimeout(retry.timer);
+        retry.timer = null;
+      }
+      if (retry.raf !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(retry.raf);
+      }
+      retry.raf = null;
+      const start = typeof performance !== "undefined" ? performance.now() : 0;
+      const height = measureSlice0Height(body);
+      if (height === null) {
+        // 片 1 尚未挂载：有界重试，等占位 / 宿主就位。
+        if (retry.attempts >= 20) return;
+        retry.attempts += 1;
+        retry.timer = setTimeout(attempt, 50);
+        return;
+      }
+      retry.attempts = 0;
+      const prev = sliceLayoutRef.current.get(0) ?? 0;
+      if (typeof performance !== "undefined") {
+        logDocxPerf("MEASURE", {
+          slice: 0,
+          duration: Math.round(performance.now() - start),
+          delta: Math.round(height - prev),
+        });
+      }
+      sliceHeightsRef.current.set(0, height);
+      sliceLayoutRef.current.set(0, height);
+      const firstMeasure = !slice0HeightMeasuredRef.current;
+      slice0HeightMeasuredRef.current = true;
+      // #3476：用片 0 实测均块高重估 1..N 占位高度。占位在 #3473 后只能拿到
+      // 1 屏 fallback（片 0 高度缺失 → estimateSliceHeight 无均块高），不重估
+      // 则延迟测量仍会补 12k–18k px 并补偿滚动。校正排在首帧渲染后的 rAF 内
+      // （不阻塞渲染主链）；已实测片/已挂载片不覆盖。
+      const manifestNow = manifestRef.current;
+      if (manifestNow && firstMeasure) {
+        const fallback =
+          typeof window !== "undefined" ? Math.round(window.innerHeight) : 800;
+        for (const [idx, placeholder] of placeholderRefs.current) {
+          if (idx <= 0) continue;
+          const measured = sliceHeightsRef.current.get(idx);
+          if (measured !== undefined && measured > 0) continue;
+          const slice = manifestNow.slices[idx];
+          if (!slice) continue;
+          const next = Math.max(
+            1,
+            Math.round(
+              estimateSliceHeight(
+                sliceHeightsRef.current,
+                manifestNow,
+                slice,
+                fallback,
+              ),
+            ),
+          );
+          if (next === (sliceLayoutRef.current.get(idx) ?? 0)) continue;
+          placeholder.style.height = `${next}px`;
+          sliceLayoutRef.current.set(idx, next);
+        }
+      }
+      if (prev === height) return;
+      // 片 0 首测是补缺（#3473 移除同步量高后 prev=0，并不代表片 0 在视口
+      // 上方）：若补偿会把 scrollTop 加上片 0 高度、把文档顶离视口，故只写
+      // 高度不补偿；后续真实高度变化才按 #3375 补偿。
+      if (firstMeasure) return;
+      compensateScrollForHeight(0, prev, height);
+    };
+    // 首帧绘制后先试一次（rAF 优先，50ms 超时兜底）。
+    if (typeof requestAnimationFrame === "function") {
+      retry.raf = requestAnimationFrame(attempt);
+    }
+    retry.timer = setTimeout(attempt, 50);
+  }, [cancelSlice0MeasureRetry, compensateScrollForHeight]);
 
   const makeSlicePlaceholder = useCallback(
     (index: number): HTMLElement | null => {
@@ -1412,10 +1623,29 @@ export default function DocxViewer({
       const perfTrigger = mountTriggerRef.current;
       let ipcMs = 0;
       let syncMs = 0;
-      // #3473 起首挂不再同步量高（layoutMs 恒 0），延迟测量另报 MEASURE 探针。
-      const layoutMs = 0;
+      // #3473 起首挂不再同步量高；延迟测量另报 MEASURE 探针。缓存命中复用已存
+      // 高度时仍可能走 compensateScrollForHeight 读取几何（#3476 计时进 layoutMs）。
+      let layoutMs = 0;
+      let compensateMs = 0;
+      // #3476 缓存命中路径的分段计时：真机 cache-hit MOUNT duration 286–429ms
+      // 而 syncMs 仅 12–29ms，~300ms 同步工作未计时。逐段计时定位元凶。
+      let insertHostMs = 0;
+      let innerHtmlMs = 0;
+      let anchorCheckMs = 0;
+      let placeholderRemoveMs = 0;
+      let fallbackUnitsMs = 0;
       let bytes: Uint8Array | null = null;
       let host: HTMLElement | null = null;
+      let didFallback = false;
+      // #3476：锚点存在性检查也计时（querySelectorAll 对刚重放的大 DOM 可能不便宜）。
+      const countAnchors = (el: HTMLElement): number => {
+        const s = typeof performance !== "undefined" ? performance.now() : 0;
+        const n = el.querySelectorAll("[data-biaoyue-anchor]").length;
+        if (typeof performance !== "undefined") {
+          anchorCheckMs += Math.round(performance.now() - s);
+        }
+        return n;
+      };
       // 命中缓存时不再取字节 / 不渲染，只插回缓存 HTML 并重放结构属性；后续
       // 挂载 bookkeeping（高度 / 占位 / 滚动补偿 / pending）与常规路径一致。
       let cached: SliceHtmlCacheEntry | null = null;
@@ -1431,9 +1661,15 @@ export default function DocxViewer({
       try {
         // 补偿前置：占位高度（#3375 补偿口径由 compensateScrollForHeight 统一计算）。
         const oldHeight = sliceLayoutRef.current.get(index) ?? 0;
+        const insertStart =
+          typeof performance !== "undefined" ? performance.now() : 0;
         host = document.createElement("div");
         host.className = "docx-slice";
         insertSliceHost(container, host, index);
+        if (typeof performance !== "undefined") {
+          insertHostMs = Math.round(performance.now() - insertStart);
+          syncMs += insertHostMs;
+        }
         const sliceUnits = unitsForSlice(unitsRef.current, slice);
         const renderedWithUnits = sliceUnits.length > 0;
         const hash = sliceContentHash(unitsRef.current, slice);
@@ -1452,7 +1688,8 @@ export default function DocxViewer({
           // 选择器识别（重挂会静默失效）。
           host.setAttribute("data-slice", String(index));
           if (typeof performance !== "undefined") {
-            syncMs += Math.round(performance.now() - syncStart);
+            innerHtmlMs = Math.round(performance.now() - syncStart);
+            syncMs += innerHtmlMs;
           }
         } else {
           const ipcStart =
@@ -1630,42 +1867,107 @@ export default function DocxViewer({
             () => measuredHost.getBoundingClientRect().height,
           );
         }
+        const placeholderStart =
+          typeof performance !== "undefined" ? performance.now() : 0;
         const placeholder = placeholderRefs.current.get(index);
         if (placeholder) {
           sliceObserverRef.current?.unobserve(placeholder);
           placeholder.remove();
           placeholderRefs.current.delete(index);
         }
+        if (typeof performance !== "undefined") {
+          placeholderRemoveMs = Math.round(
+            performance.now() - placeholderStart,
+          );
+          syncMs += placeholderRemoveMs;
+        }
         // 缓存命中且复用已存实测高度时，占位 → 实测的高度差仍需按 #3375 补偿；
         // 其余情形由延迟测量回调补偿（见 scheduleSliceMeasure）。
         if (cached && storedHeight !== undefined && storedHeight > 0) {
           if (token === renderToken.current) {
+            const compStart =
+              typeof performance !== "undefined" ? performance.now() : 0;
             compensateScrollForHeight(index, oldHeight, storedHeight);
+            if (typeof performance !== "undefined") {
+              compensateMs = Math.round(performance.now() - compStart);
+              layoutMs += compensateMs;
+            }
           }
         }
         const remountAt = remountQueueRef.current.indexOf(index);
         if (remountAt >= 0) remountQueueRef.current.splice(remountAt, 1);
-        // 缓存命中：结构属性已随 innerHTML 重放；仅当仍缺锚点（老条目 / 块数
-        // 不等）时回退到 units 直算，保证锚点一定在。
+        // 缓存命中：结构属性已随 innerHTML 重放；仅当仍缺锚点（老条目 / 首帧
+        // units 未就绪时缓存的条目 / 块数不等）时回退到 units 直算。
+        // #3476：回退走分块异步（旧同步版在 33MB 文档约 300ms 长任务，正是
+        // cache-hit MOUNT duration 286–429ms 而 syncMs 仅 12–29ms 的未计时缺口）。
         if (cached) {
-          if (host.querySelectorAll("[data-biaoyue-anchor]").length === 0) {
-            applyUnitsToSliceElement(host, index);
+          if (host && countAnchors(host) === 0) {
+            didFallback = true;
+            const ms = await applyUnitsToSliceElementAsync(host, index);
+            fallbackUnitsMs += ms;
+            syncMs += ms;
           }
         } else if (!renderedWithUnits && host) {
           // 仅当渲染时结构单元尚未就绪、渲染完成时已到达，才补锚点/表格版面。
-          applyUnitsToSliceElement(host, index);
+          // 同样是「渲染后回补」路径，走分块异步避免同步长任务。
+          didFallback = true;
+          const ms = await applyUnitsToSliceElementAsync(host, index);
+          fallbackUnitsMs += ms;
+          syncMs += ms;
         }
+        // 分块回退让出主线程期间用户可能切文件 / 滚出窗口：放弃后续 bookkeeping。
+        if (token !== renderToken.current) return;
+        if (host && !host.isConnected) return;
         // #3457：无论走哪个分支，只要 units 已就绪就必须保证本片有锚点。
         // units 晚到时本片可能已挂载完成（renderedWithUnits=false 但 units 为空
         // → 上面分支不补），或缓存命中但条目缺锚点；统一兜底一次（幂等）。
-        if (
-          host &&
-          unitsRef.current.length > 0 &&
-          host.querySelectorAll("[data-biaoyue-anchor]").length === 0
-        ) {
-          applyUnitsToSliceElement(host, index);
+        if (host && unitsRef.current.length > 0 && countAnchors(host) === 0) {
+          didFallback = true;
+          const ms = await applyUnitsToSliceElementAsync(host, index);
+          fallbackUnitsMs += ms;
+          syncMs += ms;
+          if (token !== renderToken.current) return;
+          if (!host.isConnected) return;
         }
-        sliceObserverRef.current?.observe(host);
+        // #3476：回退补齐后按当前 units 指纹刷新缓存，下次命中直接带锚点。
+        if (didFallback && host && unitsRef.current.length > 0) {
+          const manifestNow = manifestRef.current;
+          if (manifestNow) {
+            refreshSliceHtmlCacheAfterUnits(
+              filePath,
+              index,
+              host,
+              manifestNow,
+              unitsRef.current,
+              countAnchors(host),
+            );
+          }
+        }
+        // #3476：observer.observe 会强制 WKWebView 对刚重放的大块 DOM 做一次同步
+        // 样式 / 布局计算（真机 cache-hit 未计时缺口的一部分）。排到绘制之后
+        // （rAF 优先，回退 setTimeout 0），不阻塞挂载关键路径；卸载由 observer
+        // 的 disconnect 统一处理，延迟注册不改变窗口语义。耗费单独报 OBSERVE 探针。
+        const observeHost = () => {
+          if (token !== renderToken.current) return;
+          if (!host || !host.isConnected) return;
+          const obsStart =
+            typeof performance !== "undefined" ? performance.now() : 0;
+          sliceObserverRef.current?.observe(host);
+          const observerMs =
+            typeof performance !== "undefined"
+              ? Math.round(performance.now() - obsStart)
+              : 0;
+          logDocxPerf("OBSERVE", {
+            slice: index,
+            trigger: perfTrigger,
+            observerMs,
+          });
+        };
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(observeHost);
+        } else {
+          setTimeout(observeHost, 0);
+        }
         // 大纲跳转等待本片挂载：挂载完成后滚到目标锚点。
         const pendingKey = pendingOutlineKeyRef.current;
         const pendingTargetSlice = pendingSliceIndexRef.current;
@@ -1738,7 +2040,11 @@ export default function DocxViewer({
         // #3425 探针：挂载 + bookkeeping 全部落定后输出，duration 覆盖
         // render/cache 重放 + insert + 高度测量 + 滚动补偿。
         // #3438：附加 ipcMs（异步等待）/ syncMs（主线程同步渲染 + 缓存重放）/
-        // layoutMs（recordSliceHeight 强制布局），三段均为整数 ms。
+        // layoutMs（recordSliceHeight / 补偿滚动读取几何），三段均为整数 ms。
+        // #3476：缓存命中路径追加 insertHostMs / innerHtmlMs / anchorCheckMs /
+        // placeholderRemoveMs / fallbackUnitsMs / compensateMs 分段；observer 注册
+        // 已排到绘制后，另报 OBSERVE 探针。各段并入 syncMs/layoutMs，缺口可查。
+        syncMs += anchorCheckMs;
         logDocxPerf("MOUNT", {
           slice: index,
           duration: Math.round(
@@ -1750,6 +2056,12 @@ export default function DocxViewer({
           ipcMs,
           syncMs,
           layoutMs,
+          insertHostMs,
+          innerHtmlMs,
+          anchorCheckMs,
+          placeholderRemoveMs,
+          fallbackUnitsMs,
+          compensateMs,
         });
       } catch (e: unknown) {
         // 渲染到一半失败：移除半成品片容器，避免空白 / 残缺区块残留。
@@ -1825,6 +2137,7 @@ export default function DocxViewer({
     },
     [
       applyUnitsToSliceElement,
+      applyUnitsToSliceElementAsync,
       armJumpFallback,
       beginActiveJump,
       filePath,
@@ -2058,8 +2371,10 @@ export default function DocxViewer({
     anchorBackfillTimersRef.current = [];
     // #3473：清掉未兑现的延迟高度测量，避免切文件 / 卸载后仍改高度 / 补偿滚动。
     cancelPendingMeasure();
+    // #3476：片 0 高度测量的有界重试同样在切文件 / 卸载时清掉。
+    cancelSlice0MeasureRetry();
     clearJumpRetry();
-  }, [clearJumpRetry, cancelPendingMeasure]);
+  }, [cancelSlice0MeasureRetry, clearJumpRetry, cancelPendingMeasure]);
 
   // 活动态切换（keep-alive 隐藏 / 显示）：隐藏立即取消后续分片调度（在途片完成
   // 后也不再续排，见 pumpSliceQueue）；重新可见时预取下一片（#3156/#3203）。
@@ -2132,9 +2447,12 @@ export default function DocxViewer({
           sliceStyleSnapshotRef.current =
             captureDocxStyleSnapshot(styleContainer);
           mountedRef.current.add(0);
-          // 片 0 不单独测高度：它没有占位（首帧容器），其高度由子片几何隐式
-          // 决定（readDomSliceRects 用片 1 顶作为片 0 高）。若在此写 sliceLayout，
-          // 会把整篇 body 高当成片 0 高，破坏 #3453 的几何映射与 #3473 补偿。
+          // #3476：片 0 高度按「自身内容」异步测量（片 1 顶 − body 顶，非 body
+          // 整篇高）。#3473 移除同步 recordSliceHeight(container,0) 后
+          // sliceHeightsRef 缺片 0，estimateSliceHeight 对片 1..N 的估算严重偏小，
+          // 延迟测量补 12k–18k px 并补偿滚动 = 大幅跳动。排到绘制后测量（与 #3473
+          // 首挂延迟量高同策略），有界、切文件 / token 变化时清掉。
+          scheduleSlice0Measure();
           sliceObserverRef.current?.observe(container);
           const manifest = manifestRef.current;
           if (manifest && manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT) {
@@ -2181,6 +2499,7 @@ export default function DocxViewer({
     ensureVirtualPlaceholders,
     reconcileVirtualWindow,
     rebuildOutline,
+    scheduleSlice0Measure,
     startSliceProgression,
   ]);
 
@@ -2208,6 +2527,7 @@ export default function DocxViewer({
     finishActiveJump();
     sliceHeightsRef.current = new Map();
     sliceLayoutRef.current = new Map();
+    slice0HeightMeasuredRef.current = false;
     placeholderRefs.current = new Map();
     remountQueueRef.current = [];
     sliceHtmlCache.clear();
