@@ -7727,19 +7727,27 @@ async function mockInvoke(cmd, args) {
         "不是有效的 Draw.io 图（缺少 mxGraphModel / mxfile）",
       );
     }
-    var srcOverride = window.__biaoyue_drawio_source__;
+    // 磁盘优先（与 Rust read_drawio_source_sync 从磁盘读同口径，4.1 重开链）：
+    // 保存后磁盘是新值，重开编辑源必须读回新值而非夹具原文。
+    // __biaoyue_drawio_source__ 为无磁盘注入场景（1.4 上限 / 畸形 / 保真）的
+    // 原文来源；都没有时回落保真夹具。
     var text;
-    if (typeof srcOverride === "string") {
-      text = srcOverride;
-    } else if (srcOverride && typeof srcOverride === "object") {
-      if (typeof srcOverride[args.path] === "string") {
-        text = srcOverride[args.path];
+    if (typeof w.__biaoyue_drawio_disk__ === "string") {
+      text = w.__biaoyue_drawio_disk__;
+    } else {
+      var srcOverride = window.__biaoyue_drawio_source__;
+      if (typeof srcOverride === "string") {
+        text = srcOverride;
+      } else if (srcOverride && typeof srcOverride === "object") {
+        if (typeof srcOverride[args.path] === "string") {
+          text = srcOverride[args.path];
+        }
       }
-    }
-    if (typeof text !== "string") {
-      text = window.FIDELITY_DRAWIO_BASE64
-        ? atob(window.FIDELITY_DRAWIO_BASE64)
-        : "<mxfile><diagram id=\"page1\" name=\"Page-1\"/></mxfile>";
+      if (typeof text !== "string") {
+        text = window.FIDELITY_DRAWIO_BASE64
+          ? atob(window.FIDELITY_DRAWIO_BASE64)
+          : "<mxfile><diagram id=\"page1\" name=\"Page-1\"/></mxfile>";
+      }
     }
     // 磁盘模型（drawio-editing 1.3）：read_drawio_source 把磁盘同步为原文，
     // 供 save_drawio_document 做 base_sha256 冲突校验；外部改写经

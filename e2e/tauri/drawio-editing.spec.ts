@@ -32,12 +32,14 @@ const ART = path.resolve(process.cwd(), ".artifacts/3428");
 const ART_12 = path.resolve(process.cwd(), ".artifacts/3430");
 const ART_13 = path.resolve(process.cwd(), ".artifacts/3431");
 const ART_14 = path.resolve(process.cwd(), ".artifacts/3432");
+const ART_41 = path.resolve(process.cwd(), ".artifacts/3435");
 
 mkdirSync(ART_12, { recursive: true });
 
 mkdirSync(ART, { recursive: true });
 mkdirSync(ART_13, { recursive: true });
 mkdirSync(ART_14, { recursive: true });
+mkdirSync(ART_41, { recursive: true });
 
 /** 画布容器定位器（官方 EditorUi 自建 UI 的画布节点）。 */
 const CANVAS = ".geDiagramContainer, .geGraphContainer, .geBackground";
@@ -1966,4 +1968,106 @@ test("新建 Drawio 图：退出编辑真正退出（不自动重挂、不丢改
   await expect(page.getByTestId("drawio-editor-frame")).toHaveCount(0);
   await page.waitForTimeout(800);
   await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+});
+
+// ── 4.1 全链重开（QG-6 集成 checkpoint）：保存 → 关闭 → 重开 → 内容为新值 ──────
+
+test("drawio 全链：保存 → 关闭页签 → 重新打开同一路径 → 内容与画布均为新值（4.1）", async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("pageerror", (err) => consoleErrors.push(String(err)));
+
+  const filePath = "/Users/test/reopen-fidelity.drawio";
+  await boot(page);
+  await openDrawio(page, filePath);
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await waitForEditorUi(frame);
+
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__drawio_changed__ = [];
+    window.addEventListener("message", (ev) => {
+      const d = ev.data as { type?: string; xml?: string } | undefined;
+      if (
+        d &&
+        d.type === "drawio:editor:changed" &&
+        typeof d.xml === "string"
+      ) {
+        (w.__drawio_changed__ as string[]).push(d.xml);
+      }
+    });
+  });
+
+  // 编辑：插入带唯一标记的顶点 → 防抖回传 → ⌘S 落盘。
+  await addLabeledShape(page, frame, "重开验收顶点");
+  await waitForChangedXml(page);
+  const before = await drawioDiskText(page);
+  await page.keyboard.press("Meta+s");
+  await expect
+    .poll(async () => drawioDiskText(page), {
+      timeout: 5000,
+      message: "⌘S 后磁盘字节应变化",
+    })
+    .not.toBe(before);
+  const savedText = await drawioDiskText(page);
+  expect(savedText, "磁盘应含新顶点").toContain("重开验收顶点");
+  await expect(page.getByTestId("drawio-editor-status")).toContainText(
+    "已保存",
+  );
+
+  // 关闭页签（已保存 → 不触发脏拦截）。
+  const tab = page.locator("[data-tab-id]", {
+    hasText: "reopen-fidelity.drawio",
+  });
+  const closeBtn = tab.first().locator('button[title="关闭 (Cmd+W)"]');
+  await tab.first().hover();
+  await closeBtn.click();
+  await expect(
+    page.locator("[data-tab-id]", { hasText: "reopen-fidelity.drawio" }),
+  ).toHaveCount(0);
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+
+  // 重新打开同一路径：默认只读视图应渲染出新顶点（磁盘内容 = 新值）。
+  await openDrawio(page, filePath);
+  await expect(page.getByTestId("drawio-edit-entry")).toHaveCount(1);
+  const readonlyFrame = page.frameLocator('[data-testid="drawio-frame"]');
+  await expect
+    .poll(
+      async () =>
+        readonlyFrame
+          .locator("svg")
+          .first()
+          .textContent()
+          .catch(() => ""),
+      { timeout: 10000, message: "重开后只读画布应渲染新顶点" },
+    )
+    .toContain("重开验收顶点");
+
+  // 再进编辑态：官方画布同样应含新顶点（编辑源取自磁盘新值）。
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame2 = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame2.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await waitForEditorUi(frame2);
+  await expect
+    .poll(
+      async () =>
+        frame2
+          .locator(".geDiagramContainer svg")
+          .first()
+          .textContent()
+          .catch(() => ""),
+      { timeout: 10000, message: "重开后编辑画布应含新顶点" },
+    )
+    .toContain("重开验收顶点");
+
+  // 退出 / 关闭全链零 console error（票面 AC：退出/关闭全链零 console error）。
+  expect(consoleErrors, "全链 console error 应为 0").toEqual([]);
+
+  await page.screenshot({ path: `${ART_41}/01-drawio-reopen-newvalue.png` });
 });
