@@ -261,8 +261,18 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       1,
     );
     expect(host.getAttribute("data-slice")).toBe("1");
-    // 片 1 只含 3 块，渲染出的 DOM 顶层块是 14 个 → 数量不等，锚点跳过。
-    expect(anchors).toBe(0);
+    // 片 1 只含 3 块，但整份夹具渲染进片容器会产出 14 个顶层块（数量不等）。
+    // #3462：按序对位应跳过前 3 个非本片块，把 3 个单元锚到对应段落。
+    expect(anchors).toBe(3);
+    expect(
+      Array.from(host.querySelectorAll("[data-biaoyue-anchor]")).map((el) =>
+        el.getAttribute("data-biaoyue-anchor"),
+      ),
+    ).toEqual([
+      structure[3].blockKey,
+      structure[4].blockKey,
+      structure[5].blockKey,
+    ]);
     host.remove();
     style.remove();
   });
