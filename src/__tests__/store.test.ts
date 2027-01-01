@@ -317,6 +317,17 @@ describe("新建默认与标题联动（P-7）", () => {
     expect(tab.title).toBe("未命名");
   });
 
+  it("新建 Drawio 页签：fileKind=drawio 且种子 XML 原样保留", () => {
+    const seed =
+      '<mxfile><diagram id="page-1" name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>';
+    useStore.getState().newTabWith("未命名", seed, "drawio");
+    const tab = Object.values(useStore.getState().tabs)[0];
+    expect(tab.fileKind).toBe("drawio");
+    expect(tab.content).toBe(seed);
+    expect(tab.path).toBeNull();
+    expect(tab.title).toBe("未命名");
+  });
+
   it("缺省 fileKind 仍为 markdown（既有行为不变）", () => {
     useStore.getState().newTabWith("笔记", "# 正文");
     const tab = Object.values(useStore.getState().tabs)[0];

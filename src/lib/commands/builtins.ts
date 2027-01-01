@@ -1,5 +1,6 @@
 import { registerCommand } from "./registry";
 import { useStore } from "../../stores/index";
+import { DRAWIO_SEED_XML } from "../../components/Content/DrawioViewer";
 
 export const INSERT_SNIPPET_ID = "insert-snippet";
 
@@ -44,6 +45,17 @@ registerCommand({
   scope: "global",
   run: () => {
     useStore.getState().newTabWith("未命名", EXCALIDRAW_SEED, "excalidraw");
+    return true;
+  },
+});
+
+registerCommand({
+  id: "new-drawio-file",
+  label: "新建 Drawio 图",
+  icon: "drawio",
+  scope: "global",
+  run: () => {
+    useStore.getState().newTabWith("未命名", DRAWIO_SEED_XML, "drawio");
     return true;
   },
 });

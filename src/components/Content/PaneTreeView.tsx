@@ -765,6 +765,9 @@ function PaneHeader({
         case "new-excalidraw-file":
           executeCommand("new-excalidraw-file", {});
           return;
+        case "new-drawio-file":
+          executeCommand("new-drawio-file", {});
+          return;
         case "share": {
           if (!tab) return;
           const text = tab.path ? `${tab.title} ${tab.path}` : tab.content;

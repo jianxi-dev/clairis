@@ -393,6 +393,37 @@ describe("DrawioViewer 官方 viewer 沙箱渲染", () => {
   });
 });
 
+describe("DrawioViewer 未落盘新建（drawio-editing 3.2 / D8）", () => {
+  const SEED =
+    '<mxfile><diagram id="page-1" name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>';
+
+  it("无路径 + 种子内容：直接挂载编辑宿主，不读盘", async () => {
+    const { container } = render(
+      <DrawioViewer filePath={null} sessionKey="t-new" unsavedContent={SEED} />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="drawio-editor-host"]'),
+      ).not.toBeNull();
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("无路径无种子：仍显示占位，不挂载编辑宿主", () => {
+    const { container } = render(
+      <DrawioViewer
+        filePath={null}
+        sessionKey="t-empty"
+        unsavedContent={null}
+      />,
+    );
+    expect(container.textContent).toContain("文件路径缺失");
+    expect(
+      container.querySelector('[data-testid="drawio-editor-host"]'),
+    ).toBeNull();
+  });
+});
+
 describe("DrawioViewer 编辑态安全上限错误态（drawio-editing 1.4）", () => {
   it("超限时显示 Rust 可读中文提示（非通用文案），不挂载编辑宿主", async () => {
     mockRead();

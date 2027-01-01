@@ -228,6 +228,15 @@
       "surfaces": ["palette"]
     },
     {
+      "id": "new-drawio-file",
+      "label": "新建 Drawio 图",
+      "icon": "drawio",
+      "scope": "global",
+      "description": "新建一个空白的 Drawio 图",
+      "keywords": ["流程图", "drawio", "diagram", "图表"],
+      "surfaces": ["palette"]
+    },
+    {
       "id": "openFolder",
       "label": "打开所在文件夹",
       "icon": "folder",

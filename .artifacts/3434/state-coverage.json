@@ -1,0 +1,32 @@
+{
+  "states": [
+    {
+      "state": "palette-new-canvas",
+      "screenshot": ".artifacts/3434/01-palette-new-canvas.png",
+      "assertion": "passed",
+      "recorded_at": "2027-01-01T03:44:53Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "save-as-drawio",
+      "screenshot": ".artifacts/3434/02-save-as.png",
+      "assertion": "passed",
+      "recorded_at": "2027-01-01T03:44:53Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "saved-again-overwrite",
+      "screenshot": ".artifacts/3434/03-saved-again.png",
+      "assertion": "passed",
+      "recorded_at": "2027-01-01T03:44:53Z",
+      "runner": "mason@MMBP"
+    },
+    {
+      "state": "pane-menu-new-canvas",
+      "screenshot": ".artifacts/3434/04-pane-menu-new-canvas.png",
+      "assertion": "passed",
+      "recorded_at": "2027-01-01T03:44:53Z",
+      "runner": "mason@MMBP"
+    }
+  ]
+}
