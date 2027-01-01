@@ -411,7 +411,10 @@ describe("DrawioViewer 未落盘新建（drawio-editing 3.2 / D8）", () => {
         container.querySelector('[data-testid="drawio-editor-host"]'),
       ).not.toBeNull();
     });
-    expect(invokeMock).not.toHaveBeenCalled();
+    const readCalls = invokeMock.mock.calls.filter(
+      ([cmd]) => typeof cmd === "string" && cmd.startsWith("read_"),
+    );
+    expect(readCalls).toEqual([]);
   });
 
   it("无路径无种子：仍显示占位，不挂载编辑宿主", () => {

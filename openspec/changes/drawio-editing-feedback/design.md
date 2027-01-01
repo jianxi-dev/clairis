@@ -81,3 +81,24 @@ bridge 修复 action 覆盖：`save` → `post({type:'drawio:editor:saveRequest'
 ## 数据面
 
 无（不新增设置字段 / 前端菜单数据源 / 主题 token / 键盘绑定；宿主 localStorage 快照为内部运行时存储缓存，不提供用户设置入口）。机检：`./scripts/cw-data-surface.sh new drawio-editing-feedback`（验收时附原始输出）。
+
+
+## 第二轮反馈决策（D13–D18）
+
+### D13 暗色首帧 + 清未保存提示 + 长菜单限高
+`DrawioEditor.tsx` 把 iframe `src` 设为 `/viewers/drawio/editor/biaoyue.html?dark=1|0`；loader 将 `urlParams.dark` 注入首屏。`drawio:editor:load` / `importVsdx` 完成后调用 `ui.clearStatus()` 与 `ui.editor.modified=false`。`biaoyue.html` 覆盖样式给 `.mxPopupMenu` 加 `max-height: calc(100vh - 8px); overflow-y: auto`。
+
+### D14 标题栏折叠 + 退出编辑入菜单行 + Share 永久隐藏 + 全幅
+bridge 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonContainer`（含内联 `!important`），`.geMenubarContainer` 高 30px、`.geMenubar` top 0；`decorateUi` 把 `.biaoyue-exit-edit` 追加到 `.geMenubar` 并 `margin-left:auto`；Share 标记 `data-biaoyue-hide` display none 每次 updateUi 后重设。宿主 `.viewer-scope.drawio-editor-host` padding 0（真全幅）；官方页签行 `.geTabContainer` 上移 16px 让出状态热区，避免页签被 hotzone 挡住。
+
+### D15 便笺本默认加载 + 重启保留 + 拖入
+根因：官方 `EditorUi.prototype.init` 仅在 `mxSettings.settings.isNew || version <= 8` 时 `toggleScratchpad()`；已有 `.drawio-config` 后重启不再加载，便笺本消失。修复：App.main 回调与加载后调用 `ensureScratchpad(ui)`，若启用且 `ui.scratchpad` 为空则 `ui.loadScratchpad()`。拖入走官方 `addSelectionToScratchpad`，数据经 localStorage shim 同步宿主快照。
+
+### D16 形状名中文补全 + 主题色变量 + 本地字体
+`zhShapeTitle` 增加空格规范化与补充词表（圆角矩形 / 文本框等）；新增 `src/lib/drawioTheme.ts` 读应用主题 token 计算 drawio 变量（`--primary-color` / `--accent-color` / `--dark-*` 等），boot 与 theme 消息注入 iframe 根元素；`DrawioEditor` 调 `list_system_fonts` 发 `drawio:editor:fonts`，loader 把字体写入 `Menus.prototype.defaultFonts`。
+
+### D17 vsdx 泳道图色差
+官方 v32.8.8 导入器对 `shape=stencil(...)` 中不含 `<fill>`/`<fillstroke>` 指令的形状仍用 `fillColor` 填满，导致 Visio 容器（阶段列表）整页呈主题蓝。`importVsdx` 在 `setFileData` 前调用 `normalizeVsdxStencilFills(root)`：无 fill 指令的 stencil 形状把 style `fillColor` 置 `none`。并重建 `sample-content.vsdx` 为无自定义 Geometry 的两形状夹具。
+
+### D18 打印适配 + 关闭不闪
+`currentSvg` 改用官方 `graph.getSvg(null, 1, 8, false, null, true, null, null, null, false, null, theme)` 内容包围盒输出（viewBox/width/height），失败回退旧画布序列化；`printDrawioSvg` 支持 `string | string[]` 并包 `.drawio-print-page`；`print.css` 每页分页、SVG `max-height: 277mm`；`afterprint` 后双 rAF + 120ms 延迟移除打印根，消除关闭打印窗口时的屏幕闪回。

@@ -17277,6 +17277,29 @@ html
     <style type="text/css">
         html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
     </style>
+<style id="biaoyue-host-overrides">
+/* 编辑态默认折叠标题栏（logo/文件名行）——把菜单行提到顶行 */
+.geEditor > .geMenubarContainer { height: 30px !important; margin-top: 0 !important; }
+.geEditor > .geMenubarContainer > .geAppIcon,
+.geEditor > .geMenubarContainer > .geFilenameContainer,
+.geEditor > .geMenubarContainer > .geButtonContainer,
+.geMenubar .geButtonContainer { display: none !important; }
+.geEditor > .geMenubarContainer > .geMenubar { top: 0 !important; padding-left: 8px !important; }
+/* 退出编辑按钮：菜单行最右 */
+.geMenubar .biaoyue-exit-edit {
+  margin-left: auto !important; margin-right: 8px !important;
+  height: 26px !important; min-height: 0 !important;
+  padding: 0 12px !important; font-size: 13px; line-height: 1;
+  border-radius: 6px;
+  background-color: var(--primary-color) !important;
+  color: var(--dark-accent-text-color);
+}
+.geMenubar .biaoyue-exit-edit:hover { background-color: var(--primary-hover-color) !important; }
+/* 长菜单适配视口高度：超出内部滚动，不顶出/被截断 */
+.mxPopupMenu { max-height: calc(100vh - 8px) !important; overflow-y: auto !important; overscroll-behavior: contain; }
+/* 底部页签行上移 16px：让出宿主底部状态热区，保持全幅画布（无宿主 padding）*/
+.geTabContainer { transform: translateY(-16px) !important; }
+</style>
 </head>
 <body class="geEditor geClassic">
 <script>
@@ -17410,6 +17433,29 @@ window.__biaoyueBridgeStart = function () {
     post({ type: "drawio:editor:changed", xml: xml, seq: flushSeq });
   }
 
+  // Visio 导入后处理：stencil 里没有 <fill>/<fillstroke> 指令的形状在 Visio 中
+  // 不填充；官方 v32.8.8 仍按 style 的 fillColor 填满（如「阶段列表」容器整页变
+  // 主题蓝）。这里按 stencil 语义把这些形状改为 fillColor=none。
+  function normalizeVsdxStencilFills(root) {
+    try {
+      var cells = root.getElementsByTagName("mxCell");
+      for (var i = 0; i < cells.length; i += 1) {
+        var el = cells[i];
+        var style = el.getAttribute("style");
+        if (!style) continue;
+        var idx = style.indexOf("shape=stencil(");
+        if (idx < 0) continue;
+        var end = style.indexOf(");", idx);
+        var stencil = end > idx ? style.substring(idx + 15, end) : style.substring(idx + 15);
+        if (/<fill(\s|\/|>)/.test(stencil) || /<fillstroke/.test(stencil)) continue;
+        style = /(^|;)fillColor=[^;]*/.test(style)
+          ? style.replace(/(^|;)fillColor=[^;]*/, "$1fillColor=none")
+          : style + ";fillColor=none";
+        el.setAttribute("style", style);
+      }
+    } catch (e) {}
+  }
+
   // Visio .vsdx 离线导入（drawio-editing 2.1）：把原始 OOXML 字节喂给官方
   // editor 的 importVisio（extensions.min.js 内联 mxVsdxCodec + JSZip，零远程），
   // 成功回调拿到 mxfile XML → 走与 load 相同的 setFileData 路径渲染。
@@ -17430,6 +17476,7 @@ window.__biaoyueBridgeStart = function () {
           loading = true;
           try {
             expandCompressedDiagrams(doc);
+            normalizeVsdxStencilFills(root);
             sanitizeModel(root);
             var expanded = mxUtils.getXml(doc);
             ui.setFileData(expanded);
@@ -17442,6 +17489,7 @@ window.__biaoyueBridgeStart = function () {
             loadedOnce = true;
             settleUntil = Date.now() + 50;
           }
+          try { if (ui && typeof ui.clearStatus === "function") ui.clearStatus(); } catch (e) {}
           post({ type: "drawio:editor:loaded" });
         } catch (e) {
           post({ type: "drawio:editor:error", message: String(e && e.message ? e.message : e) });
@@ -17482,15 +17530,28 @@ window.__biaoyueBridgeStart = function () {
     } catch (e) {}
   }
 
-  // 编辑态 chrome：隐藏 Share / 文件名，注入「退出编辑」按钮（Share 原位）。
+  // 续读便笺本：drawio 官方只在「首次运行 / 旧配置版本」时 toggleScratchpad；
+  // 已有 .drawio-config 后的重启不再加载，导致勾选的便笺本消失（第 10 条）。
+  function ensureScratchpad(ui) {
+    try {
+      if (!ui || ui.scratchpad) return;
+      if (typeof ui.isScratchpadEnabled === "function" && !ui.isScratchpadEnabled()) return;
+      if (typeof ui.loadScratchpad === "function") ui.loadScratchpad();
+    } catch (e) {}
+  }
+
+  // 编辑态 chrome：隐藏 Share / 文件名，在菜单行最右注入「退出编辑」。
   function decorateUi(ui) {
     if (!ui) return;
     try { if (ui.fnameWrapper) ui.fnameWrapper.style.display = "none"; } catch (e) {}
     try { if (ui.fname) ui.fname.style.display = "none"; } catch (e) {}
-    try { if (ui.shareButton) ui.shareButton.style.display = "none"; } catch (e) {}
+    try { if (ui.shareButton) { ui.shareButton.style.display = "none"; ui.shareButton.setAttribute("data-biaoyue-hide", "1"); } } catch (e) {}
     try {
-      var container = ui.buttonContainer;
-      if (container && !container.querySelector(".biaoyue-exit-edit")) {
+      var menubar = document.querySelector(".geMenubar");
+      if (!menubar && ui.menubarContainer && ui.menubarContainer.querySelector) {
+        menubar = ui.menubarContainer.querySelector(".geMenubar");
+      }
+      if (menubar && !menubar.querySelector(".biaoyue-exit-edit")) {
         var btn = document.createElement("button");
         btn.type = "button";
         btn.className = "geBtn gePrimaryBtn biaoyue-exit-edit";
@@ -17500,8 +17561,67 @@ window.__biaoyueBridgeStart = function () {
           try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
           post({ type: "drawio:editor:exitRequest" });
         });
-        container.insertBefore(btn, container.firstChild);
+        menubar.appendChild(btn);
       }
+    } catch (e) {}
+  }
+
+  // 侧栏形状条目名中文：官方 dia_zh 有 rectangle/ellipse/text 等词条，但条目名
+  // 多为硬编码英文；在 Sidebar 创建条目时按资源词条映射（缺译名保留英文）。
+  function zhShapeTitle(name) {
+    if (typeof name !== "string" || name.length === 0) return name;
+    try {
+      var res = (window.mxResources && mxResources.resources) || {};
+      var extras = {
+        roundedrectangle: "圆角矩形",
+        textbox: "文本框",
+        text: "文本",
+        label: "标签",
+        textarea: "多行文本",
+        actor: "角色",
+        boundary: "边界",
+        controls: "控件",
+        entity: "实体",
+        note: "注释"
+      };
+      var compact = name.replace(/\s+/g, "").toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(extras, compact)) return extras[compact];
+      var candidates = [
+        name.toLowerCase(),
+        compact,
+        name.charAt(0).toLowerCase() + name.slice(1)
+      ];
+      for (var i = 0; i < candidates.length; i++) {
+        if (Object.prototype.hasOwnProperty.call(res, candidates[i])) {
+          var val = mxResources.get(candidates[i]);
+          if (val && val !== candidates[i]) return val;
+        }
+      }
+    } catch (e) {}
+    return name;
+  }
+  function translateSidebarTitles() {
+    try {
+      var Sidebar = window.Sidebar;
+      if (!Sidebar || !Sidebar.prototype) return;
+      function wrap(method, indexes) {
+        var orig = Sidebar.prototype[method];
+        if (typeof orig !== "function" || orig.__biaoyueZh) return;
+        var wrapped = function () {
+          var args = Array.prototype.slice.call(arguments);
+          for (var i = 0; i < indexes.length; i++) {
+            var idx = indexes[i];
+            if (args.length > idx) args[idx] = zhShapeTitle(args[idx]);
+          }
+          return orig.apply(this, args);
+        };
+        wrapped.__biaoyueZh = true;
+        Sidebar.prototype[method] = wrapped;
+      }
+      wrap("createVertexTemplateEntry", [4]);
+      wrap("createEdgeTemplateEntry", [4, 6]);
+      wrap("createVertexTemplate", [4]);
+      wrap("createEdgeTemplate", [4, 6]);
     } catch (e) {}
   }
 
@@ -17560,7 +17680,16 @@ window.__biaoyueBridgeStart = function () {
   function currentSvg() {
     try {
       var g = window.__drawioEditorUi && window.__drawioEditorUi.editor && window.__drawioEditorUi.editor.graph;
-      var container = g && g.container;
+      if (!g) return "";
+      // 打印/导出用：官方 getSvg 按图形内容包围盒（含边距）生成独立 SVG，
+      // 不依赖当前视口缩放/滚动。
+      var theme = "light";
+      try { theme = (window.Editor && typeof window.Editor.isDarkMode === "function" && window.Editor.isDarkMode()) ? "dark" : "light"; } catch (e) {}
+      try {
+        var content = g.getSvg(null, 1, 8, false, null, true, null, null, null, false, null, theme);
+        if (content) return mxUtils.getXml(content);
+      } catch (e) {}
+      var container = g.container;
       var svgEl = null;
       if (container && container.querySelectorAll) {
         var list = container.querySelectorAll("svg");
@@ -17620,6 +17749,8 @@ window.__biaoyueBridgeStart = function () {
         return origGet.apply(this, arguments);
       };
     } catch (e) {}
+    try { if (window.__biaoyueApplyFonts) window.__biaoyueApplyFonts(window.__BI_FONTS__ || []); } catch (e) {}
+    try { translateSidebarTitles(); } catch (e) {}
     var orig = window.App.main;
     var wrapped = false;
     window.App.main = function (a, b) {
@@ -17632,6 +17763,7 @@ window.__biaoyueBridgeStart = function () {
           installFlush(ui);
           try { if (window.mxLanguage && typeof mxClient !== "undefined") mxClient.language = window.mxLanguage; } catch (e) {}
           decorateUi(ui);
+          ensureScratchpad(ui);
           attachActions(ui);
         } catch (e) {}
         post({ type: "drawio:editor:ready" });
@@ -17682,11 +17814,13 @@ window.__biaoyueBridgeStart = function () {
             settleUntil = Date.now() + 50;
           }
           applyDark(!!data.dark);
+          try { if (ui && typeof ui.clearStatus === "function") ui.clearStatus(); } catch (e) {}
           post({ type: "drawio:editor:loaded" });
         } catch (e) {
           post({ type: "drawio:editor:error", message: String(e && e.message ? e.message : e) });
         }
       } else if (data.type === "drawio:editor:theme") {
+        if (data.colors && window.__biaoyueApplyColors) window.__biaoyueApplyColors(data.colors);
         applyDark(!!data.dark);
       } else if (data.type === "drawio:editor:saved") {
         try {
@@ -17742,6 +17876,29 @@ window.__biaoyueBridgeStart = function () {
     try { Object.defineProperty(api, "length", { get: function () { return Object.keys(data).length; } }); } catch (e) {}
     return api;
   }
+  function applyColorVars(vars) {
+    try {
+      if (!vars || typeof vars !== "object") return;
+      for (var k in vars) {
+        if (Object.prototype.hasOwnProperty.call(vars, k) && typeof vars[k] === "string") {
+          document.documentElement.style.setProperty(k, vars[k]);
+        }
+      }
+    } catch (e) {}
+  }
+  window.__biaoyueApplyColors = applyColorVars;
+  window.__biaoyueApplyFonts = function (fonts) {
+    try {
+      window.__BI_FONTS__ = Array.isArray(fonts) ? fonts : [];
+      var Menus = window.Menus;
+      if (!Menus || !Menus.prototype || !Array.isArray(Menus.prototype.defaultFonts)) return;
+      var arr = Menus.prototype.defaultFonts;
+      for (var i = 0; i < window.__BI_FONTS__.length; i++) {
+        var f = window.__BI_FONTS__[i];
+        if (typeof f === "string" && f.length > 0 && arr.indexOf(f) < 0) arr.push(f);
+      }
+    } catch (e) {}
+  };
   function loadScript(src, done) {
     var s = document.createElement("script");
     s.src = src;
@@ -17755,6 +17912,9 @@ window.__biaoyueBridgeStart = function () {
     started = true;
     var lang = data && data.lang === "en" ? "en" : "zh";
     try { window.mxLanguage = lang; } catch (e) {}
+    try { window.__BI_BOOT_DARK__ = !!(data && data.dark); } catch (e) {}
+    try { window.__biaoyueApplyColors(data && data.colors); } catch (e) {}
+    try { window.__biaoyueApplyFonts((data && data.fonts) || []); } catch (e) {}
     try {
       var shim = makeStorage(data && data.storage);
       Object.defineProperty(window, "localStorage", { value: shim, configurable: true });
@@ -17795,6 +17955,7 @@ window.__biaoyueBridgeStart = function () {
           try {
             var up = window.urlParams;
             if (up) {
+              if (typeof up.dark === "undefined") up.dark = (data && data.dark) ? "1" : "0";
               up.gapi = "0";
               up.od = "0";
               up.gh = "0";
@@ -17815,6 +17976,8 @@ window.__biaoyueBridgeStart = function () {
     var data = ev.data;
     if (!data || typeof data !== "object" || typeof data.type !== "string") return;
     if (data.type === "drawio:editor:boot") boot(data);
+    else if (data.type === "drawio:editor:fonts") window.__biaoyueApplyFonts(data.fonts);
+    else if (data.type === "drawio:editor:theme" && data.colors) applyColorVars(data.colors);
   });
   post({ type: "drawio:editor:hello" });
 })();

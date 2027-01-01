@@ -1,9 +1,9 @@
 # 任务 — drawio-editing-feedback
 
 > 1 任务 = 1 票；票标题前缀 `[change=drawio-editing-feedback/<任务号>]`。
-> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-6）。
+> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-12）。
 > 依赖：1.1 先行（boot/storage shim 与 locale 基础）；2.1 依赖 1.1；3.1 依赖 2.1；4.1 依赖 1.1；5.1、6.1 可并行无依赖。
-> QG-6 集成 checkpoint：本 change 共 6 票（≥6）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
+> QG-6 集成 checkpoint：本 change 共 12 票（第二轮增 7.1–12.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
 > 数据面：无（`cw-data-surface.sh` 判定 SKIP；见 design.md `## 数据面`）。
 
 ## 1. 编辑态中文 / 主题 / 全幅画布 / 隐藏文件名
@@ -52,4 +52,53 @@
   - **做什么**: 新增内容型 vsdx 夹具（如 `e2e/fixtures/viewers/sample-content.vsdx` + mock 数据），e2e 断言导入后的画布出现文字/形状（如文本包含 "Start" 等），更新 `e2e/tauri/drawio-editing.spec.ts` 的 vsdx 用例；现有 minimal.vsdx 保留。
   - **为什么**: 用户反馈 vsdx 可以打开但预置文件无内容，无法验证格式显示。
   - **验收**: 打开新 vsdx 夹具后官方导入渲染出至少 1 个文本框与 1 条连线（画布文本不含/非空断言，文本严格等于夹具内文字）；原 vsdx 字节保持不变；取消退出无残留。
+  - **数据面**: 无
+
+
+## 7. 第二轮：暗色首帧 / 未保存提示 / 长菜单限高（对账 #1 #2）
+
+- [x] 7.1 `[change=drawio-editing-feedback/7.1]` 编辑态首帧即暗色（iframe src 带 `?dark=`）且加载后清掉「修改未保存」红条；长菜单限高可滚
+  - **做什么**: `DrawioEditor.tsx` 把 `?dark=1|0` 拼进 iframe src，boot 带 dark；`biaoyue.html` 在 `drawio:editor:load` 与 `importVsdx` 成功后 `ui.clearStatus()`；宿主样式 `.mxPopupMenu { max-height: calc(100vh - 8px); overflow-y:auto }`。
+  - **为什么**: 真机进入编辑态会先闪亮色再变暗；打开 drawio/vsdx 就带「修改未保存」红条；长下拉菜单顶出视口。
+  - **验收**: 编辑态加载后 `.geStatusAlert` 节点数 0 且 `ui.editor.modified === false`；暗色下 iframe 首帧 `.geEditor` 含 `geDarkMode`；`.mxPopupMenu` 计算 `max-height` 非 none、`overflow-y` 为 auto。e2e 见第二轮反馈用例。
+  - **数据面**: 无
+
+## 8. 第二轮：标题栏折叠 / 退出编辑入菜单行 / Share 隐藏 / 全幅（对账 #3 #4）
+
+- [x] 8.1 `[change=drawio-editing-feedback/8.1]` 折叠 drawio 标题栏（logo/文件名行）把菜单行提到顶行；退出编辑移到菜单行最右；Share 容器永久隐藏；编辑宿主画布全幅（官方页签行上移 16px 让出状态热区）
+  - **做什么**: `biaoyue.html` 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonContainer`，`.geMenubarContainer` 高 30px、`.geMenubar` top 0；退出编辑按钮追加进 `.geMenubar`；`.viewer-scope.drawio-editor-host` padding 0；官方页签行 `.geTabContainer` transform translateY(-16px) 让出状态热区。
+  - **为什么**: 退出编辑占两行、标题栏占高度、共享按钮在每次更新 UI 后又冒出来、画布左右有留白。
+  - **验收**: `.geMenubarContainer` 高 ≤32px；`.geMenubar` 含 `.biaoyue-exit-edit` 且 top 对齐（≤ menubarTop+4）；`.geMenubar .geButtonContainer` display none 且 `[data-biaoyue-hide]` 的 Share display none；宿主 `padding-left/right/bottom=0px`；官方页签行 `.geTabContainer` 上移 16px。
+  - **数据面**: 无
+
+## 9. 第二轮：便笺本默认加载 + 拖入 + 重启保留（对账 #5 #10）
+
+- [x] 9.1 `[change=drawio-editing-feedback/9.1]` 便笺本默认加载、可拖入图形、重启后仍加载并保留内容
+  - **做什么**: `biaoyue.html` 在 `App.main` 回调与加载后 `ensureScratchpad(ui)`（`ui.scratchpad` 为空且启用时调用 `ui.loadScratchpad()`，修复官方只在首次运行/旧配置版本 toggle、已有 `.drawio-config` 后重启消失的根因）；拖入走官方 `addSelectionToScratchpad` + `.scratchpad` 存储 shim。
+  - **为什么**: 真机默认没有勾选便笺本；拖入无反应；重启后便笺本消失。
+  - **验收**: 编辑态 `ui.scratchpad` 存在、侧栏出现「便笺本」；拖图形到 `.geDropTarget` 后 `scratchpad.getData()` 长度增长且含 `mxGraphModel`；reload 后仍加载、`.scratchpad` 内容保留。
+  - **数据面**: 无
+
+## 10. 第二轮：形状名中文补全 + 主题色变量 + 本地字体（对账 #6 #7 #8）
+
+- [x] 10.1 `[change=drawio-editing-feedback/10.1]` 形状条目名默认中文补全；drawio CSS 变量跟随应用主题色（亮/暗/暖）；本机字体注入 drawio 字体列表
+  - **做什么**: `biaoyue.html` 增加 `zhShapeTitle` 候选（规范化空格 + Extra 词表：圆角矩形/文本框等）；新增 `src/lib/drawioTheme.ts` 读取应用 `--app-accent*`/面板色并映射 drawio `--primary-*`/`--accent-*`/`--dark-*` 变量，经 boot/theme 消息注入；`DrawioEditor` 调 `list_system_fonts` 发 `drawio:editor:fonts` 写入 `Menus.prototype.defaultFonts`。
+  - **为什么**: 侧栏仍有英文形状名（Rounded Rectangle/Textbox）；暗色/暖色主题下 drawio 按钮仍是默认蓝；drawio 字体列表只有内置字体。
+  - **验收**: 侧栏 aria-label 含 矩形/圆角矩形/文本框/椭圆形/正方形/流程/文本；iframe `--primary-color` 严格等于宿主 `--app-accent-fill`、`--accent-color` 严格等于 `--app-accent-soft`；`Menus.prototype.defaultFonts.length > 9` 且含本机字体（mock：PingFang SC）。
+  - **数据面**: 无
+
+## 11. 第二轮：vsdx 泳道图色差（对账 #9）
+
+- [x] 11.1 `[change=drawio-editing-feedback/11.1]` 修复 vsdx 导入后大片主题蓝底/泳道配色与本地 drawio 不一致；重建含内容夹具
+  - **做什么**: `biaoyue.html` 的 `importVsdx` 在 `setFileData` 前运行 `normalizeVsdxStencilFills(root)`：`shape=stencil(...)` 中无 `<fill>`/`<fillstroke>` 指令的形状（如 Visio「阶段列表」容器）把 style 的 `fillColor` 置 `none`；重建 `e2e/fixtures/viewers/sample-content.vsdx`（无自定义 Geometry 的两个形状夹具）。
+  - **为什么**: 真机打开用户 vsdx 时阶段列表容器整块呈主题蓝、说明文字难读；本地 drawio 同一文件为白底；根因是 v32.8.8 官方导入器对无 fill 指令 stencil 仍施加 fillColor。
+  - **验收**: 导入含此类形状的 vsdx 后该 cell style 含 `fillColor=none`，整页蓝底消失；含内容夹具 e2e 仍断言文字 Start/End 与形状数 ≥2；原 vsdx 字节不变。
+  - **数据面**: 无
+
+## 12. 第二轮：打印适配 + 关闭打印窗不闪（对账 #11 #12）
+
+- [x] 12.1 `[change=drawio-editing-feedback/12.1]` 打印输出按图形内容包围盒生成、fit 纸宽/纸高、多页分页；关闭打印窗口延迟清理避免闪回
+  - **做什么**: `biaoyue.html` / DrawioViewer srcdoc 的 `currentSvg` 改为 `graph.getSvg(null,1,8,false,null,true,...,theme)` 内容包围盒 SVG（失败回退旧画布序列化）；`printDrawioSvg` 接受 `string | string[]`，每页包 `.drawio-print-page`；`print.css` 限制 svg `max-height:277mm` 且逐页分页；`afterprint` 后双 rAF + 120ms 再移除打印根。
+  - **为什么**: 真机打印截取的是视口画布（只显示当前视口部分/缩放不对）；多页只打印当前视口；关闭打印窗时屏幕闪一下。
+  - **验收**: 打印根包含 `.drawio-print-page` 且 SVG 含 `viewBox=`（内容包围盒）；`afterprint` 后打印根异步移除直到最终残留 0；单页/多页 CSS 分页与 fit 生效。
   - **数据面**: 无

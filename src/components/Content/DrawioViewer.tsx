@@ -586,8 +586,16 @@ function buildFrameBootstrap(): string {
     } else if (data.type === "drawio:get-svg") {
       var svg = "";
       try {
-        var svgEl = container && container.querySelector("svg");
-        if (svgEl) svg = new XMLSerializer().serializeToString(svgEl);
+        // 打印用：官方 getSvg 输出内容包围盒 SVG（不依赖当前视口缩放/居中）。
+        var g = currentViewer && currentViewer.graph;
+        var theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
+        var content = g && g.getSvg ? g.getSvg(null, 1, 8, false, null, true, null, null, null, false, null, theme) : null;
+        if (content) {
+          svg = mxUtils.getXml(content);
+        } else {
+          var svgEl = container && container.querySelector("svg");
+          if (svgEl) svg = new XMLSerializer().serializeToString(svgEl);
+        }
       } catch (e) { /* 忽略 */ }
       post({ type: "drawio:svg", requestId: data.requestId, svg: svg });
     }

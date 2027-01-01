@@ -58,3 +58,60 @@ drawio 文件菜单打印 / ⌘P 与页签右键「打印」输出图形（SVG�
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-6.1 | exact | 含内容 vsdx 渲染可见 | 打开含内容 vsdx 夹具进入画布后，画布 `geDiagramContainer svg` 文本包含夹具内文字（如 `Start`），且存在 ≥ 1 个形状；原 vsdx 磁盘字节不变 | 一手观察:对账#11;决策:D10 |
+
+
+## R-7 第二轮：暗色首帧 / 未保存提示 / 长菜单限高（对账第二轮 #1 #2）
+
+进入编辑态首帧即暗色、加载后无未保存红条、长菜单不超过视口并可滚动。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-7.1 | exact | 加载后无未保存提示 | 打开 drawio 或 vsdx 编辑态后 `.geStatusAlert` 节点数 = 0 且 `ui.editor.modified === false` | 一手观察:二轮对账#1;决策:D13 |
+| A-7.2 | exact | 首帧暗色 | 暗色主题下 iframe src 含 `dark=1` 且加载后 `.geEditor` classList 含 `geDarkMode` | 一手观察:二轮对账#1;决策:D13 |
+| A-7.3 | exact | 长菜单限高 | `.mxPopupMenu` 计算 `max-height` 非 none 且 `overflow-y` = auto | 一手观察:二轮对账#2;决策:D13 |
+
+## R-8 第二轮：标题栏折叠 / 退出入菜单行 / Share 隐藏 / 全幅（对账第二轮 #3 #4）
+
+drawio 标题栏折叠为单行菜单行，退出编辑位于菜单行最右；Share 永久隐藏；编辑宿主横向全幅。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-8.1 | exact | 标题栏折叠与 Share 隐藏 | `.geMenubarContainer` 高 ≤32px；`.geMenubar .geButtonContainer` 计算 display = none；隐藏 Share 的 display = none | 一手观察:二轮对账#3;决策:D14 |
+| A-8.2 | exact | 退出编辑在菜单行 | `.biaoyue-exit-edit` 在 `.geMenubar` 内且 top ≤ menubarTop+4；点击退出回只读 | 一手观察:二轮对账#3;决策:D14 |
+| A-8.3 | exact | 宿主横向全幅 | `.drawio-editor-host` padding = 0px；官方页签行 `.geTabContainer` 上移 16px 让出状态热区 | 一手观察:二轮对账#4;决策:D14 |
+
+## R-9 第二轮：便笺本默认加载 / 拖入 / 重启保留（对账第二轮 #5 #10）
+
+便笺本默认显示并可拖入图形，重启后仍加载并保留内容。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-9.1 | state-machine | 便笺本加载与重启恢复 | 编辑态 `ui.scratchpad` 存在且侧栏含「便笺本」；reload 后 `ui.scratchpad` 仍存在且 `.scratchpad` 内容保留（含 `mxGraphModel`） | 一手观察:二轮对账#5,#10;决策:D15 |
+| A-9.2 | state-machine | 拖图形进便笺本 | 把画布形状拖到 `.geDropTarget` 后 `scratchpad.getData()` 长度增长且含 `mxGraphModel` | 一手观察:二轮对账#5;决策:D15 |
+
+## R-10 第二轮：形状名中文 / 主题色变量 / 本地字体（对账第二轮 #6 #7 #8）
+
+侧栏形状名默认中文；drawio 强调色变量跟随应用主题；本机字体注入字体列表。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-10.1 | exact | 形状条目名中文 | 侧栏 aria-label 含 矩形、圆角矩形、文本框、椭圆形、正方形、流程、文本 | 一手观察:二轮对账#6;决策:D16 |
+| A-10.2 | exact | 主题色变量映射 | iframe `--primary-color` 严格等于宿主 `--app-accent-fill`；`--accent-color` 严格等于宿主 `--app-accent-soft` | 一手观察:二轮对账#7;决策:D16 |
+| A-10.3 | exact | 本地字体注入 | `Menus.prototype.defaultFonts.length > 9` 且包含 `PingFang SC` | 一手观察:二轮对账#8;决策:D16 |
+
+## R-11 第二轮：vsdx 泳道图色差（对账第二轮 #9）
+
+导入 vsdx 时无 fill 指令的 stencil 形状不再填主题色；含内容夹具可渲染。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-11.1 | exact | 无 fill 的 stencil 不填充 | 导入后此类 cell 的 style 含 `fillColor=none`；含内容 vsdx 夹具仍渲染 Start/End 文本且形状数 ≥2 | 一手观察:二轮对账#9;决策:D17 |
+
+## R-12 第二轮：打印适配 / 关闭不闪（对账第二轮 #11 #12）
+
+打印输出内容包围盒 SVG 并 fit 纸张/分页；关闭打印窗口延迟清理不闪回。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-12.1 | exact | 打印内容包围盒 SVG | `#biaoyue-print-root` 含 `.drawio-print-page` 且 SVG 含 `viewBox=` 属性；打印根不含 `<mxfile` | 一手观察:二轮对账#11;决策:D18 |
+| A-12.2 | state-machine | afterprint 延迟清理 | 触发 `afterprint` 后打印根在下一帧后异步移除，最终残留 = 0 | 一手观察:二轮对账#12;决策:D18 |

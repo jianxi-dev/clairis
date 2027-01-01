@@ -1548,6 +1548,7 @@ html.warm .excalidraw {
 .viewer-scope.drawio-editor-host {
   max-width: none;
   margin-inline: 0;
+  padding: 0;
 }
 
 .drawio-readonly {

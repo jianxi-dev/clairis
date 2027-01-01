@@ -157,14 +157,18 @@ export function printMarkdownPreview(
 }
 
 /**
- * 打印 drawio 渲染结果（drawio-editing-feedback 3.1 / 对账 #10）。
+ * 打印 drawio 渲染结果（drawio-editing-feedback 3.1 / 对账 #10 + 第二轮 #11/#12）。
  *
  * 与 printMarkdownPreview 同一打印根 / 清理协议，但内容改为官方渲染出的 SVG
  * （不是 markdown，也不是 XML 源码）。SVG 来自 sandbox iframe 内官方
- * viewer / editor 的画布序列化结果，经宿主传入。
+ * viewer / editor 的 `graph.getSvg()` 内容包围盒结果，经宿主传入。
+ *
+ * `svg` 可为单页字符串或多页数组（多页逐页分页，每页 fit 到纸宽/纸高）。
  */
-export function printDrawioSvg(svg: string): void {
-  if (typeof document === "undefined" || !svg) return;
+export function printDrawioSvg(svg: string | string[]): void {
+  if (typeof document === "undefined") return;
+  const pages = (Array.isArray(svg) ? svg : [svg]).filter((s) => !!s);
+  if (pages.length === 0) return;
 
   const root = document.createElement("div");
   root.id = PRINT_ROOT_ID;
@@ -173,32 +177,48 @@ export function printDrawioSvg(svg: string): void {
   shell.className = "preview-shell";
   const content = document.createElement("div");
   content.className = "preview-content drawio-print";
-  content.innerHTML = svg;
+  for (const pageSvg of pages) {
+    const page = document.createElement("div");
+    page.className = "drawio-print-page";
+    page.innerHTML = pageSvg;
+    content.appendChild(page);
+  }
   shell.appendChild(content);
   root.appendChild(shell);
   document.body.appendChild(root);
 
   let cleaned = false;
   let safetyTimer: number | undefined;
-
-  const cleanup = (): void => {
+  /** 清理延迟到打印窗口关闭后的下一帧：WKWebView 在 afterprint 触发时对话框
+   *  尚未完全退场，立即移除打印根会出现一帧「屏幕内容闪回」。 */
+  const cleanupSoon = (): void => {
     if (cleaned) return;
     cleaned = true;
-    window.removeEventListener("afterprint", cleanup);
+    window.removeEventListener("afterprint", cleanupSoon);
     if (safetyTimer !== undefined) window.clearTimeout(safetyTimer);
-    root.remove();
-    document.documentElement.removeAttribute(PRINT_MARKER_ATTR);
+    const remove = (): void => {
+      root.remove();
+      document.documentElement.removeAttribute(PRINT_MARKER_ATTR);
+    };
+    try {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => window.setTimeout(remove, 120));
+      });
+    } catch {
+      window.setTimeout(remove, 150);
+    }
   };
 
-  window.addEventListener("afterprint", cleanup);
+  window.addEventListener("afterprint", cleanupSoon);
   document.documentElement.setAttribute(PRINT_MARKER_ATTR, "true");
   try {
     window.print();
   } catch (error) {
     log.error("PrintPreview", "调用 window.print 失败", error);
-    cleanup();
+    root.remove();
+    document.documentElement.removeAttribute(PRINT_MARKER_ATTR);
     return;
   }
   if (cleaned) return;
-  safetyTimer = window.setTimeout(cleanup, CLEANUP_SAFETY_MS);
+  safetyTimer = window.setTimeout(cleanupSoon, CLEANUP_SAFETY_MS);
 }

@@ -14,6 +14,7 @@ import { useEditorStore } from "../../stores/editorStore";
 import { defaultSaveNameFor } from "../../lib/pathName";
 import { printDrawioSvg } from "../../lib/printPreview";
 import { preferredDrawioLang } from "../../lib/drawioLocale";
+import { readDrawioThemeVars } from "../../lib/drawioTheme";
 import { readDrawioStorage, writeDrawioStorage } from "../../lib/drawioStorage";
 import {
   registerDrawioSvgProvider,
@@ -62,16 +63,23 @@ interface DrawioEditorProps {
 type HostMessage =
   | { type: "drawio:editor:load"; xml: string; dark: boolean }
   | { type: "drawio:editor:import-vsdx"; base64: string; fileName: string }
-  | { type: "drawio:editor:theme"; dark: boolean }
   | { type: "drawio:editor:flush"; seq: number }
   | {
       type: "drawio:editor:boot";
       lang: "zh" | "en";
       dark: boolean;
       storage: Record<string, string>;
+      colors?: Record<string, string>;
+      fonts?: string[];
     }
   | { type: "drawio:editor:saved" }
-  | { type: "drawio:get-svg"; requestId: number };
+  | { type: "drawio:get-svg"; requestId: number }
+  | {
+      type: "drawio:editor:theme";
+      dark: boolean;
+      colors?: Record<string, string>;
+    }
+  | { type: "drawio:editor:fonts"; fonts: string[] };
 
 /** iframe → 宿主的消息类型。 */
 type FrameMessage =
@@ -140,6 +148,61 @@ export default function DrawioEditor({
   darkRef.current = dark;
   const svgPendingRef = useRef(new Map<number, (svg: string | null) => void>());
   const svgReqRef = useRef(0);
+  const fontsRef = useRef<string[]>([]);
+  // 首帧主题：iframe 地址带 ?dark=0/1，drawio 初始化就按应用主题（避免系统暗色先闪）。
+  const entrySrcRef = useRef<string>(
+    `${EDITOR_ENTRY_PATH}?dark=${dark ? "1" : "0"}`,
+  );
+  const [themeRev, setThemeRev] = useState(0);
+  useEffect(() => {
+    if (
+      typeof document === "undefined" ||
+      typeof MutationObserver === "undefined"
+    ) {
+      return;
+    }
+    const obs = new MutationObserver(() => setThemeRev((n) => n + 1));
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    return () => obs.disconnect();
+  }, []);
+  // 本机字体（复用 list_system_fonts；失败静默降级默认字体）。
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const raw = await invoke<unknown>("list_system_fonts");
+        if (cancelled) return;
+        const list: string[] = [];
+        if (Array.isArray(raw)) {
+          for (const item of raw) {
+            if (typeof item === "string" && item.trim()) list.push(item);
+            else if (item && typeof item === "object") {
+              const family = (item as { family?: unknown }).family;
+              if (typeof family === "string" && family.trim())
+                list.push(family);
+            }
+          }
+        }
+        fontsRef.current = Array.from(new Set(list));
+        const frame = iframeRef.current;
+        frame?.contentWindow?.postMessage(
+          {
+            type: "drawio:editor:fonts",
+            fonts: fontsRef.current,
+          } satisfies HostMessage,
+          "*",
+        );
+      } catch {
+        /* 枚举失败：降级默认字体 */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // 消息监听闭包稳定（[] 依赖）：用 ref 读 vsdx 模式，避免把模式变化重挂监听。
   const isVsdxRef = useRef(false);
   isVsdxRef.current = initialVsdxBase64 != null;
@@ -161,6 +224,8 @@ export default function DrawioEditor({
       ),
       dark: darkRef.current,
       storage: readDrawioStorage(),
+      colors: readDrawioThemeVars(),
+      fonts: fontsRef.current,
     };
     try {
       iframe.contentWindow.postMessage(msg, "*");
@@ -488,13 +553,17 @@ export default function DrawioEditor({
     iframe.contentWindow?.postMessage(msg, "*");
   }, [readyNonce, sanitizedXml, initialVsdxBase64, filePath, dark]);
 
-  // 主题切换 → 通知 iframe。
+  // 主题切换（含亮/暗/暖等 html class 变化）→ 通知 iframe dark + 主题色变量。
   useEffect(() => {
     const iframe = iframeRef.current;
     if (!iframe || !loaded) return;
-    const msg: HostMessage = { type: "drawio:editor:theme", dark };
+    const msg: HostMessage = {
+      type: "drawio:editor:theme",
+      dark,
+      colors: readDrawioThemeVars(),
+    };
     iframe.contentWindow?.postMessage(msg, "*");
-  }, [dark, loaded]);
+  }, [dark, loaded, themeRev]);
 
   const handleExit = useCallback(() => {
     setLoaded(false);
@@ -565,7 +634,7 @@ export default function DrawioEditor({
             data-testid="drawio-editor-frame"
             title="Draw.io 编辑器"
             sandbox="allow-scripts"
-            src={EDITOR_ENTRY_PATH}
+            src={entrySrcRef.current}
             onLoad={() => sendBoot()}
           />
         )}

@@ -36,3 +36,8 @@
 - 静态资源：`public/viewers/drawio/editor/biaoyue.html`（boot 握手 / 语言选择 / bridge 改造）、新增 `public/viewers/drawio/editor/resources/dia_zh.js`（官方 zh 包 v32.8.8）、`PROVENANCE.md` 记录。
 - 数据面：无（不新增设置字段/前端菜单/主题 token；宿主 localStorage 快照为运行时缓存，不是用户可改的设置面）。`cw-data-surface.sh` 判定结果见 design.md。
 - 测试：`src/__tests__/**`（drawio 相关）、`e2e/tauri/drawio-editing.spec.ts`、vsdx 夹具。
+
+
+## 第二轮反馈（2027-01-01，spec #3466）
+
+基于首轮真机复测的 12 条反馈（## 输入对账（第二轮），用户确认：全按默认），补齐：暗色首帧与无未保存提示、长菜单限高、标题栏折叠/退出编辑入菜单行/Share 永久隐藏/全幅、便笺本默认加载与拖入及重启保留、形状名中文补全、主题色变量完全跟随、本机字体、vsdx 泳道色差（stencil 无 fill 不填充）、打印内容包围盒与分页、关闭打印不闪。验收锚点 R-7..R-12。

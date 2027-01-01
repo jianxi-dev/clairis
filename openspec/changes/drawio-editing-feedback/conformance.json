@@ -141,6 +141,140 @@
           "source": "一手观察:对账#11;决策:D10"
         }
       ]
+    },
+    {
+      "id": "R-7",
+      "text": "第二轮：暗色首帧 / 未保存提示 / 长菜单限高（对账第二轮 #1 #2）",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "加载后无未保存提示",
+          "kind": "exact",
+          "assert": "打开 drawio 或 vsdx 编辑态后 `.geStatusAlert` 节点数 = 0 且 `ui.editor.modified === false`",
+          "source": "一手观察:二轮对账#1;决策:D13"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "首帧暗色",
+          "kind": "exact",
+          "assert": "暗色主题下 iframe src 含 `dark=1` 且加载后 `.geEditor` classList 含 `geDarkMode`",
+          "source": "一手观察:二轮对账#1;决策:D13"
+        },
+        {
+          "id": "A-7.3",
+          "claim": "长菜单限高",
+          "kind": "exact",
+          "assert": "`.mxPopupMenu` 计算 `max-height` 非 none 且 `overflow-y` = auto",
+          "source": "一手观察:二轮对账#2;决策:D13"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "第二轮：标题栏折叠 / 退出入菜单行 / Share 隐藏 / 全幅（对账第二轮 #3 #4）",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "标题栏折叠与 Share 隐藏",
+          "kind": "exact",
+          "assert": "`.geMenubarContainer` 高 ≤32px；`.geMenubar .geButtonContainer` 计算 display = none；隐藏 Share 的 display = none",
+          "source": "一手观察:二轮对账#3;决策:D14"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "退出编辑在菜单行",
+          "kind": "exact",
+          "assert": "`.biaoyue-exit-edit` 在 `.geMenubar` 内且 top ≤ menubarTop+4；点击退出回只读",
+          "source": "一手观察:二轮对账#3;决策:D14"
+        },
+        {
+          "id": "A-8.3",
+          "claim": "宿主横向全幅",
+          "kind": "exact",
+          "assert": "`.drawio-editor-host` padding = 0px；官方页签行 `.geTabContainer` 上移 16px 让出状态热区",
+          "source": "一手观察:二轮对账#4;决策:D14"
+        }
+      ]
+    },
+    {
+      "id": "R-9",
+      "text": "第二轮：便笺本默认加载 / 拖入 / 重启保留（对账第二轮 #5 #10）",
+      "anchors": [
+        {
+          "id": "A-9.1",
+          "claim": "便笺本加载与重启恢复",
+          "kind": "state-machine",
+          "assert": "编辑态 `ui.scratchpad` 存在且侧栏含「便笺本」；reload 后 `ui.scratchpad` 仍存在且 `.scratchpad` 内容保留（含 `mxGraphModel`）",
+          "source": "一手观察:二轮对账#5,#10;决策:D15"
+        },
+        {
+          "id": "A-9.2",
+          "claim": "拖图形进便笺本",
+          "kind": "state-machine",
+          "assert": "把画布形状拖到 `.geDropTarget` 后 `scratchpad.getData()` 长度增长且含 `mxGraphModel`",
+          "source": "一手观察:二轮对账#5;决策:D15"
+        }
+      ]
+    },
+    {
+      "id": "R-10",
+      "text": "第二轮：形状名中文 / 主题色变量 / 本地字体（对账第二轮 #6 #7 #8）",
+      "anchors": [
+        {
+          "id": "A-10.1",
+          "claim": "形状条目名中文",
+          "kind": "exact",
+          "assert": "侧栏 aria-label 含 矩形、圆角矩形、文本框、椭圆形、正方形、流程、文本",
+          "source": "一手观察:二轮对账#6;决策:D16"
+        },
+        {
+          "id": "A-10.2",
+          "claim": "主题色变量映射",
+          "kind": "exact",
+          "assert": "iframe `--primary-color` 严格等于宿主 `--app-accent-fill`；`--accent-color` 严格等于宿主 `--app-accent-soft`",
+          "source": "一手观察:二轮对账#7;决策:D16"
+        },
+        {
+          "id": "A-10.3",
+          "claim": "本地字体注入",
+          "kind": "exact",
+          "assert": "`Menus.prototype.defaultFonts.length > 9` 且包含 `PingFang SC`",
+          "source": "一手观察:二轮对账#8;决策:D16"
+        }
+      ]
+    },
+    {
+      "id": "R-11",
+      "text": "第二轮：vsdx 泳道图色差（对账第二轮 #9）",
+      "anchors": [
+        {
+          "id": "A-11.1",
+          "claim": "无 fill 的 stencil 不填充",
+          "kind": "exact",
+          "assert": "导入后此类 cell 的 style 含 `fillColor=none`；含内容 vsdx 夹具仍渲染 Start/End 文本且形状数 ≥2",
+          "source": "一手观察:二轮对账#9;决策:D17"
+        }
+      ]
+    },
+    {
+      "id": "R-12",
+      "text": "第二轮：打印适配 / 关闭不闪（对账第二轮 #11 #12）",
+      "anchors": [
+        {
+          "id": "A-12.1",
+          "claim": "打印内容包围盒 SVG",
+          "kind": "exact",
+          "assert": "`#biaoyue-print-root` 含 `.drawio-print-page` 且 SVG 含 `viewBox=` 属性；打印根不含 `<mxfile`",
+          "source": "一手观察:二轮对账#11;决策:D18"
+        },
+        {
+          "id": "A-12.2",
+          "claim": "afterprint 延迟清理",
+          "kind": "state-machine",
+          "assert": "触发 `afterprint` 后打印根在下一帧后异步移除，最终残留 = 0",
+          "source": "一手观察:二轮对账#12;决策:D18"
+        }
+      ]
     }
   ]
 }

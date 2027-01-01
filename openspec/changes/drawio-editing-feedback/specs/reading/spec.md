@@ -2,7 +2,7 @@
 
 ### Requirement: drawio 编辑会话与保存
 
-drawio SHALL 支持 opt-in 编辑态：只读视图的「编辑」入口 SHALL 动态加载官方编辑器（独立 chunk，默认读路径不加载），进入页签级编辑态；编辑态界面 SHALL 默认中文（官方中文语言包，侧栏分类与形状库名随之中文），SHALL 跟随应用亮 / 暗主题；编辑画布 SHALL 全幅显示（不受正文阅读栏宽度限制）且默认 SHALL NOT 显示纸张页面边界；drawio 顶栏 SHALL NOT 显示未同步的文件名。编辑态 SHALL 只手动保存（⌘S / drawio 自身保存动作），SHALL NOT 自动保存；SHALL NOT 渲染宿主编辑按钮区（状态提示 / 保存 / 退出编辑）；「退出编辑」SHALL 位于 drawio 顶栏右上（Share 位置，Share SHALL 不显示）。编辑变更 SHALL 经 200ms 防抖回传宿主 buffer；保存前 SHALL 经 `flush` 同步编辑产物到宿主。保存 SHALL 原子写回原文件（temp + rename），保存前 SHALL 校验 `base_sha256`：磁盘 hash ≠ base 时 SHALL 拒收不覆盖并给出可读冲突提示，编辑仍保持脏状态。保存产物 SHALL 为 editor 序列化的 mxfile XML，多页（含压缩 diagram）SHALL 保持，自定义 `mxfile` 属性 SHALL 保留。编辑态有未保存改动时关闭 / 离开页签 SHALL 被拦截。编辑态 SHALL 在切到其它页签再切回后保持内容（不空白），打开编辑另一个 drawio 文件 SHALL 正常。drawio 的本地存储（设置 / 便笺本 Scratchpad / 更多图例库）SHALL 跨应用重启保留。drawio File→Save / Save As / Print 与页签右键打印 SHALL 可用：打印 SHALL 输出图形结果而非 XML 源码。安全上限 SHALL 为：单文件 16MB、压缩数据 8MB、最多 100 页 / 100,000 个 XML 元素（详见下方场景）。
+drawio SHALL 支持 opt-in 编辑态：只读视图的「编辑」入口 SHALL 动态加载官方编辑器（独立 chunk，默认读路径不加载），进入页签级编辑态；编辑态界面 SHALL 默认中文（官方中文语言包，侧栏分类与形状库名随之中文），SHALL 跟随应用亮 / 暗主题；编辑画布 SHALL 全幅显示（不受正文阅读栏宽度限制）且默认 SHALL NOT 显示纸张页面边界；drawio 顶栏 SHALL NOT 显示未同步的文件名。编辑态 SHALL 只手动保存（⌘S / drawio 自身保存动作），SHALL NOT 自动保存；SHALL NOT 渲染宿主编辑按钮区（状态提示 / 保存 / 退出编辑）；「退出编辑」SHALL 位于 drawio 顶栏右上（Share 位置，Share SHALL 不显示）。编辑变更 SHALL 经 200ms 防抖回传宿主 buffer；保存前 SHALL 经 `flush` 同步编辑产物到宿主。保存 SHALL 原子写回原文件（temp + rename），保存前 SHALL 校验 `base_sha256`：磁盘 hash ≠ base 时 SHALL 拒收不覆盖并给出可读冲突提示，编辑仍保持脏状态。保存产物 SHALL 为 editor 序列化的 mxfile XML，多页（含压缩 diagram）SHALL 保持，自定义 `mxfile` 属性 SHALL 保留。编辑态有未保存改动时关闭 / 离开页签 SHALL 被拦截。编辑态 SHALL 在切到其它页签再切回后保持内容（不空白），打开编辑另一个 drawio 文件 SHALL 正常。drawio 的本地存储（设置 / 便笺本 Scratchpad / 更多图例库）SHALL 跨应用重启保留，便笺本 SHALL 默认加载且在重启后恢复。drawio 标题栏 SHALL 折叠为菜单行单行（退出编辑位于菜单行最右，Share SHALL 永久隐藏）；编辑宿主 SHALL 横向铺满（底部保留状态热区）。drawio 界面的强调色/面板色 SHALL 跟随应用主题变量，字体列表 SHALL 包含本机字体。drawio 文件菜单打印与页签右键打印 SHALL 输出按图形内容包围盒生成的 SVG（fit 纸张、多页分页），关闭打印窗口后 SHALL 无屏幕闪回。vsdx 导入 SHALL 按 stencil 语义不填充无 fill 指令的形状（不出现整页主题蓝底）。加载完成后 SHALL NOT 出现未保存状态条。安全上限 SHALL 为：单文件 16MB、压缩数据 8MB、最多 100 页 / 100,000 个 XML 元素（详见下方场景）。
 
 #### Scenario: 进入编辑态
 
@@ -52,7 +52,17 @@ drawio SHALL 支持 opt-in 编辑态：只读视图的「编辑」入口 SHALL �
 #### Scenario: 打印图形
 
 - **WHEN** 用户触发 drawio 文件菜单的打印（⌘P）或本应用页签右键菜单「打印」（drawio 页签）
-- **THEN** 打印视图 SHALL 输出渲染图形（SVG），SHALL NOT 输出 XML 源码文本
+- **THEN** 打印视图 SHALL 输出按图形内容包围盒生成的渲染 SVG（含 viewBox），SHALL NOT 输出 XML 源码文本；多页 SHALL 逐页分页并 fit 纸张高度；关闭打印窗口后 SHALL 延迟清理打印根、无闪回
+
+#### Scenario: 便笺本默认加载与拖入
+
+- **WHEN** 用户进入 drawio 编辑态并打开侧栏便笺本
+- **THEN** 便笺本 SHALL 默认加载可见，用户可把画布图形拖入便笺本（数据增长），重启应用后便笺本 SHALL 仍加载且条目保留
+
+#### Scenario: vsdx 导入配色
+
+- **WHEN** 用户打开包含无 fill 指令 stencil 形状（如 Visio「阶段列表」容器）的 `.vsdx`
+- **THEN** 该形状 SHALL NOT 被填充为主题色，泳道/说明区配色与本地 drawio 一致，文字保持可读
 
 #### Scenario: 超限整体失败
 
