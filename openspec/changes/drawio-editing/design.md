@@ -102,13 +102,23 @@ spec issue: #3426（https://github.com/jianxi-dev/clairis/issues/3426）。输�
 
 本 change 有两个真实数据面：`commands`（命令目录，⌘P 命令面板数据源）与 `menus`（窗格菜单项集）。两者默认集合的唯一来源都是仓库内 `resources/<id>.default.json`；新增命令 / 菜单项须同步登记命令目录（菜单 action 必须命中命令目录 id 才合法，见 `menu_action_allowed`）。
 
+> 机检口径（`scripts/cw-data-surface.sh diff`）：每格单值——位置一个路径、载体一个可 grep 字面符号；多落点拆多行，不串 `；`。
+
 | 落点 | 位置 | 载体/符号 | 判据 |
 |---|---|---|---|
-| 规格 | `design-system:§6`;`design-system:§2.3` | — | 新增 `vsdx` 文件类型色与图标语义先有条款；命令 / 菜单项文案不复制像素值 |
-| 存储 | `src-tauri/src/resources/commands.default.json`；`src-tauri/src/resources/menus.default.json` | `new-excalidraw-file`；`new-drawio-file`；`pane-header` | 命令目录含两条新命令（id/label/icon/scope）；菜单 `pane-header` 组含两项，action 命中命令目录 id |
-| 校验 | `src-tauri/src/surfaces.rs` | `validate_menu_item`；`menu_action_allowed` | 菜单 group ∈ `MENU_GROUPS`、action 命中 `command_catalog_ids`；未知 action / 缺字段过滤并聚合告警 |
-| 桥接 | `src/lib/dataSurfaces/store.ts` | `getMenuItems`；`useMenuItems` | 菜单按 group 取生效项、按 order 排序；命令目录经 `list_extensions` 投影到 `useCommandCatalogStore` |
-| 消费 | `src/components/Content/PaneTreeView.tsx`；`src/components/QuickOpen.tsx`；`src/App.tsx` | `runMenu`；`executeCommand` | 菜单项从数据面渲染、代码只按 action 分派；命令面板条目经 `executeCommand(id)` 派发；新命令执行体在 `src/lib/commands/builtins.ts` 注册 |
+| 规格 | `design-system:§6` | — | 新增 `vsdx` 文件类型色与图标语义先有条款；命令 / 菜单项文案不复制像素值 |
+| 存储 | `src-tauri/src/resources/commands.default.json` | `new-excalidraw-file` | 命令目录含新命令（id/label/icon/scope） |
+| 存储 | `src-tauri/src/resources/commands.default.json` | `new-drawio-file` | 命令目录含新命令（id/label/icon/scope） |
+| 存储 | `src-tauri/src/resources/menus.default.json` | `pane-new-excalidraw` | 菜单 `pane-header` 组含该项，action 命中命令目录 id |
+| 存储 | `src-tauri/src/resources/menus.default.json` | `pane-new-drawio` | 菜单 `pane-header` 组含该项，action 命中命令目录 id |
+| 校验 | `src-tauri/src/surfaces.rs` | `validate_menu_item` | 缺字段 / 类型错 / 未知 group → None 并聚合告警 |
+| 校验 | `src-tauri/src/surfaces.rs` | `menu_action_allowed` | action 命中 `command_catalog_ids`（`preset:` 前缀放行）；未知 action 过滤 |
+| 桥接 | `src/lib/dataSurfaces/store.ts` | `getMenuItems` | 菜单按 group 取生效项、按 order 排序 |
+| 桥接 | `src/lib/dataSurfaces/store.ts` | `useMenuItems` | 订阅面版本，热更新后重渲染 |
+| 桥接 | `src/stores/commandCatalog.ts` | `useCommandCatalogStore` | 命令目录经 `list_extensions` 投影到 catalog store |
+| 消费 | `src/components/Content/PaneTreeView.tsx` | `runMenu` | 菜单项从数据面渲染、代码只按 action 分派 |
+| 消费 | `src/components/QuickOpen.tsx` | `executeCommand` | 命令面板条目经 `executeCommand(id)` 派发 |
+| 消费 | `src/App.tsx` | `executeCommand` | 键位 / 原生菜单派发经命令处理器表转 `executeCommand` |
 | 回滚 | `src-tauri/src/config.rs` | `restore_surface_snapshot` | 命令 / 菜单面写前快照（`save_surface_override`），可一步恢复 |
 
 ## Risks / Trade-offs

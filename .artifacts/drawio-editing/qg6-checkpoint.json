@@ -1,0 +1,45 @@
+{
+  "change": "drawio-editing",
+  "checkpoint": "QG-6",
+  "issue": "#3435",
+  "recorded_at": "2027-01-01",
+  "segments": [
+    {
+      "segment": "1.1–1.4",
+      "tickets": ["#3428", "#3430", "#3431", "#3432"],
+      "user_can_now": "打开一个 .drawio 文件时，默认是只读预览（官方 viewer 沙箱离线渲染，多页可切）；只读视图上出现「编辑」入口，点进去官方 draw.io 编辑器在沙箱 iframe 内可编辑——能拖形状、双击输字、撤销重做、多页切页、上游菜单（File→Save 等）改为回传宿主而非弹官方窗口。编辑变更 200ms 防抖回传宿主并置脏。⌘S 把图原子写回原文件（磁盘字节变化、只读预览刷新、外部改文件后保存被拒收并给可读冲突提示）；多页页数与自定义 mxfile 属性逐字段保留；超大（16MB/8MB/100 页/10 万元素）或畸形文件整体失败、显示可读错误态且源文不被改写；编辑态全程零远程请求、CSP 零违规。",
+      "evidence": [
+        "e2e/tauri/drawio-editing.spec.ts 用例 1–15（编辑入口 / chunk 按需 / 拖形状 / 多页 / 菜单 flush / ⌘S 保存 / 冲突拒收 / 脏守卫 / 保真 / 四类上限 / 无效文件 / 断网零远程）",
+        ".artifacts/3428/ 01-drawio-readonly.png / 02-drawio-editing.png / 03-drawio-exit-back-readonly.png",
+        ".artifacts/3431/ 06-drawio-saved-clean.png / 07-drawio-conflict-error.png / 08-drawio-dirty-close-guard.png / 09-drawio-fidelity-saved.png",
+        ".artifacts/3432/ 10-drawio-limit-*.png / 12-drawio-offline-edit.png",
+        ".artifacts/drawio-editing/offline-probe.md（编辑+保存全链远程请求 0）"
+      ]
+    },
+    {
+      "segment": "2.1–3.1",
+      "tickets": ["#3433", "#3429"],
+      "user_can_now": "打开一个 .vsdx（Visio OOXML）文件会直接进入可编辑画布——官方导入模块在沙箱内离线把 OOXML 转成 mxfile，原始 .vsdx 字节不变，保存产出同级 .drawio；打开老式 .vsd 显示可读中文提示（离线不支持），不进入编辑表面；最近文件扫描里 .vsdx 作为可打开类型出现（类型色/图标与 drawio 同族）。命令面板（⌘P）与窗格菜单都新增「新建 Excalidraw 白板」：点它开一个无标题页签，直接进可编辑画布，首次 ⌘S 走系统另存为落盘 .excalidraw，再次 ⌘S 直接覆盖；⌘N 仍新建 Markdown（新命令不占快捷键）。",
+      "evidence": [
+        "e2e/tauri/drawio-editing.spec.ts 用例 16–23（vsdx 打开/保存/vsd 提示/最近扫描 + 新建 Excalidraw 四用例）",
+        ".artifacts/3433/ 13-vsdx-edit.png / 14-vsd-unsupported.png / 15-vsdx-recent.png",
+        ".artifacts/3429/ 04-pane-menu-new-canvas.png",
+        ".artifacts/drawio-editing/vsdx-spike.md（vsdx 离线导入可行性 spike）"
+      ]
+    },
+    {
+      "segment": "3.2–4.1",
+      "tickets": ["#3434", "#3435"],
+      "user_can_now": "命令面板与窗格菜单再增「新建 Drawio 图」：无标题页签直接进可编辑画布（种子最小 mxfile），首次 ⌘S 另存为落盘 .drawio，再次 ⌘S 覆盖；「退出编辑」真正退出（不自动重挂、不丢改动）。全链闭合：打开 .drawio → 编辑 → ⌘S 保存 → 关闭页签 → 重新打开同一路径，只读画布与编辑画布都显示保存后的新内容（内容为新值，不回退）。全链 28 用例全绿；编辑态+保存态远程请求严格为 0；数据面 diff 机检与 openspec 严格校验通过。",
+      "evidence": [
+        "e2e/tauri/drawio-editing.spec.ts 用例 24–28（新建 Drawio 四用例 + 4.1 全链重开用例）",
+        ".artifacts/3434/ 新建 Drawio 证据",
+        ".artifacts/3435/01-drawio-reopen-newvalue.png（保存→关闭→重开→新值）",
+        ".artifacts/drawio-editing/offline-probe.md（编辑+保存全链远程请求 0）",
+        ".artifacts/drawio-editing/real-device-checklist.md（WKWebView 真机确认清单）",
+        "cw-data-surface.sh diff drawio-editing 退 0；openspec validate drawio-editing --strict 通过"
+      ]
+    }
+  ],
+  "notes": "每段观察为「用户现在能看到什么」的可感知描述，证据指针指向 e2e 用例与 .artifacts 截图。WKWebView 真机项（包体/内存/首帧/vsdx/另存为）见 real-device-checklist.md，本机 headless 不能替代。"
+}

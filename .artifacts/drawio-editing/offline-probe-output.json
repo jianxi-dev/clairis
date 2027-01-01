@@ -1,0 +1,32 @@
+{
+  "total": 0,
+  "phases": [
+    {
+      "phase": "boot",
+      "remote": 0
+    },
+    {
+      "phase": "open-readonly",
+      "remote": 0
+    },
+    {
+      "phase": "enter-edit",
+      "remote": 0
+    },
+    {
+      "phase": "edit-shape",
+      "remote": 0
+    },
+    {
+      "phase": "save",
+      "remote": 0
+    },
+    {
+      "phase": "exit-edit",
+      "remote": 0
+    }
+  ],
+  "remote": [],
+  "consoleErrors": [],
+  "cspViolations": []
+}
