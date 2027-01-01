@@ -2066,6 +2066,149 @@ describe("DocxViewer DOM 几何优先（#3453）", () => {
   }, 15000);
 });
 
+/**
+ * 首挂延迟高度测量（#3473）。
+ *
+ * 真机 33MB docx 的 MOUNT layoutMs 83–273ms 来自 recordSliceHeight 的同步
+ * getBoundingClientRect（强制整片布局），卡住滚动 / 停手。修复后：
+ * - 首次真实挂载的 MOUNT layoutMs = 0（测量排到绘制之后）；
+ * - 延迟测量回调更新 sliceLayoutRef，并在片位于视口上方 / 贴底时补偿滚动；
+ * - 切文件 / 卸载时清掉未兑现的测量，不再改高度。
+ */
+describe("DocxViewer 首挂延迟高度测量（#3473）", () => {
+  const SLICES = Array.from({ length: 12 }, (_, i) => ({
+    index: i,
+    blockCount: 3,
+    blockIndexStart: i * 3,
+  }));
+
+  function mockTwelveSlices() {
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(manifestFor(SLICES)),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+  }
+
+  function rectAt(top: number, height: number, width = 800): DOMRect {
+    return {
+      x: 0,
+      y: top,
+      left: 0,
+      right: width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
+
+  it("首次真实挂载 MOUNT layoutMs=0，测量在绘制后异步完成", async () => {
+    mockTwelveSlices();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container } = render(<DocxViewer filePath="/tmp/q3473-a.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    stubScroller(body, 12 * 768, 1000);
+    await waitForSlice(container, 1);
+    // 延迟测量已兑现（rAF 回退 setTimeout 0）。
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const lines = info.mock.calls.map((call) => String(call[0]));
+    const mount1 = lines
+      .filter((line) => line.includes("[docx-perf] MOUNT"))
+      .map((line) => ({
+        slice: Number(/"slice":(\d+)/.exec(line)?.[1]),
+        bytes: /"bytes":([^,]+)/.exec(line)?.[1],
+        layoutMs: Number(/"layoutMs":(\d+)/.exec(line)?.[1]),
+      }))
+      .find((row) => row.slice === 1 && row.bytes !== "null");
+    expect(mount1).toBeDefined();
+    expect(mount1?.layoutMs).toBe(0);
+    // 片 1 的测量在挂载之后异步兑现（MEASURE 探针的 slice=1）。
+    expect(
+      lines.some(
+        (line) => line.includes('"slice":1') && line.includes("MEASURE"),
+      ),
+    ).toBe(true);
+  }, 15000);
+
+  it("延迟测量后片在视口上方：更新布局高度并补偿滚动", async () => {
+    mockTwelveSlices();
+    // 注入真实几何：scroller 矩形固定，片 k 顶 = k*768（与占位一致），
+    // 片 1 实测 1200（占位 768）。这样延迟测量兑现后的补偿是可观测的。
+    let scrollerEl: HTMLElement | null = null;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const scrollTop = scrollerEl?.scrollTop ?? 0;
+        if (this.getAttribute?.("data-testid") === "scroller") {
+          return rectAt(0, 1000, 1000);
+        }
+        if (this.classList?.contains("docx-body")) {
+          return rectAt(-scrollTop, 12 * 768, 800);
+        }
+        const n = Number(this.getAttribute?.("data-slice"));
+        if (
+          (this.classList?.contains("docx-slice") ||
+            this.classList?.contains("docx-slice-placeholder")) &&
+          Number.isInteger(n) &&
+          n > 0
+        ) {
+          const h = n === 1 ? 1200 : 768;
+          return rectAt(n * 768 - scrollTop, h, 800);
+        }
+        return rectAt(0, 0, 0);
+      },
+    );
+    const { container } = render(
+      <div data-testid="scroller" style={{ overflowY: "auto" }}>
+        <DocxViewer filePath="/tmp/q3473-b.docx" />
+      </div>,
+    );
+    scrollerEl = container.querySelector<HTMLElement>(
+      '[data-testid="scroller"]',
+    )!;
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    // 几何与 scrollHeight 一致（12×768），避免贴底钳制把设置值夹回。
+    stubScroller(body, 12 * 768, 1000);
+    await waitForSlice(container, 1);
+    // 片 1 测量兑现前先滚到片 2 区域，使片 1 落在视口上方。
+    scrollerEl.scrollTop = 2 * 768;
+    scrollerEl.dispatchEvent(new Event("scroll"));
+    await waitForSlice(container, 2);
+    // 片 1 在视口上方（片 1 顶 768 < 视口顶 1536）：测量兑现后应补偿 +432。
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(scrollerEl.scrollTop).toBe(2 * 768 + 432);
+    // 布局高度确已更新为实测 1200（否则补偿无从发生）。
+    const host1 = container.querySelector<HTMLElement>(
+      '.docx-slice[data-slice="1"]',
+    )!;
+    expect(host1.getBoundingClientRect().height).toBe(1200);
+    vi.restoreAllMocks();
+  }, 15000);
+
+  it("切文件清掉未兑现测量：旧文档的测量不得改新文档几何", async () => {
+    mockTwelveSlices();
+    const { container, rerender } = render(
+      <DocxViewer filePath="/tmp/q3473-c-a.docx" />,
+    );
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    stubScroller(body, 12 * 768, 1000);
+    await waitForSlice(container, 1);
+    // 立刻切到另一文件（同一夹具，模拟路径切换）。
+    rerender(<DocxViewer filePath="/tmp/q3473-c-b.docx" />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // 新文档正常挂载，无异常滚动补偿（scrollTop 仍为 0）。
+    expect(body.scrollTop).toBe(0);
+  }, 15000);
+});
+
 describe("readDomSliceRects 同片号 host/占位去重（#3453）", () => {
   function rectAt(top: number, height: number): DOMRect {
     return {

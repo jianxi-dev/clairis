@@ -455,6 +455,7 @@ function logDocxJump(message: string, data?: unknown): void {
  * duration 在挂载 bookkeeping（高度 / 占位 / 滚动补偿 / 结构属性）之后输出，覆盖
  * render + insert + 高度测量的完整主线程占用；#3438 追加 ipcMs（异步等待
  * invoke / 缓存）/ syncMs（主线程同步渲染或缓存重放）/ layoutMs（强制布局）。
+ * #3473：首挂不再同步量高（layoutMs 恒 0），改报 `MEASURE {slice,duration,delta}`。
  */
 function logDocxPerf(message: string, data?: Record<string, unknown>): void {
   if (!import.meta.env.DEV) return;
@@ -1040,6 +1041,116 @@ export default function DocxViewer({
     [],
   );
 
+  /**
+   * #3473 延迟高度测量：首挂不再同步读 getBoundingClientRect（真机 83–273ms
+   * 的强制整片布局，卡住滚动 / 停手）。首帧用占位 / 旧高度先挂上，测量排到
+   * 绘制之后（rAF 优先，回退 setTimeout 0），有界、切文件 / token 变化 / 卸载
+   * 时清掉。
+   */
+  const pendingMeasureRef = useRef<
+    Map<number, { timer: ReturnType<typeof setTimeout>; raf: number | null }>
+  >(new Map());
+
+  const cancelPendingMeasure = useCallback((index?: number) => {
+    const pending = pendingMeasureRef.current;
+    if (pending.size === 0) return;
+    const cancelOne = (i: number) => {
+      const entry = pending.get(i);
+      if (!entry) return;
+      clearTimeout(entry.timer);
+      if (entry.raf !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(entry.raf);
+      }
+      pending.delete(i);
+    };
+    if (index === undefined) {
+      for (const key of Array.from(pending.keys())) cancelOne(key);
+      return;
+    }
+    cancelOne(index);
+  }, []);
+
+  /**
+   * 高度变化时的滚动补偿（#3375）：片在视口上方或贴底时才动 scrollTop，
+   * 否则用户正在看的位置会被高度差推走。挂载期与 #3473 延迟测量回调共用。
+   */
+  const compensateScrollForHeight = useCallback(
+    (index: number, oldHeight: number, newHeight: number): void => {
+      const delta = newHeight - oldHeight;
+      if (delta === 0) return;
+      const container = containerRef.current;
+      if (!container) return;
+      const scroller = scrollAncestorOf(container);
+      const bodyTop = bodyOffsetInScroller(scroller, container);
+      const sliceTop = sliceOffset(sliceLayoutRef.current, index);
+      const prevScrollTop = scroller.scrollTop;
+      const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+      const atBottom = maxScroll - prevScrollTop <= 2;
+      const aboveViewport = sliceTop + oldHeight <= prevScrollTop - bodyTop + 1;
+      if (atBottom || aboveViewport) {
+        scroller.scrollTop = Math.max(0, prevScrollTop + delta);
+      }
+    },
+    [],
+  );
+
+  /**
+   * 排一次延迟测量：`measure` 在绘制后执行，返回实测高度（0 / NaN 视为无效）。
+   * 同一片重复排期时先清掉前一次，避免叠加。
+   */
+  const scheduleSliceMeasure = useCallback(
+    (index: number, measure: () => number): void => {
+      const token = renderToken.current;
+      cancelPendingMeasure(index);
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let raf: number | null = null;
+      const clearPending = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (raf !== null && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(raf);
+          raf = null;
+        }
+        pendingMeasureRef.current.delete(index);
+      };
+      const run = () => {
+        // rAF 与兜底超时二选一：先到者兑现，后到者必须成为空操作，避免
+        // 同一片测两次 / 补偿两次。
+        if (done) return;
+        done = true;
+        clearPending();
+        if (token !== renderToken.current) return;
+        const start =
+          typeof performance !== "undefined" ? performance.now() : 0;
+        const prev = sliceLayoutRef.current.get(index) ?? 0;
+        const height = measure();
+        if (typeof performance !== "undefined") {
+          logDocxPerf("MEASURE", {
+            slice: index,
+            duration: Math.round(performance.now() - start),
+            delta: Math.round(height - prev),
+          });
+        }
+        if (!Number.isFinite(height) || height <= 0) return;
+        sliceHeightsRef.current.set(index, height);
+        sliceLayoutRef.current.set(index, height);
+        if (prev === height) return;
+        compensateScrollForHeight(index, prev, height);
+      };
+      // rAF 优先（绘制后测量）；同时排一个 50ms 有界超时兜底——rAF 在后台
+      // 标签页 / WKWebView 节流时可能迟迟不触发，超时保证高度终会被修正。
+      if (typeof requestAnimationFrame === "function") {
+        raf = requestAnimationFrame(run);
+      }
+      timer = setTimeout(run, 50);
+      pendingMeasureRef.current.set(index, { timer, raf });
+    },
+    [cancelPendingMeasure, compensateScrollForHeight],
+  );
+
   const observePlaceholder = useCallback((placeholder: HTMLElement) => {
     sliceObserverRef.current?.observe(placeholder);
   }, []);
@@ -1119,6 +1230,8 @@ export default function DocxViewer({
         return;
       }
       sliceObserverRef.current?.unobserve(host);
+      // #3473：该片即将卸载，未兑现的延迟测量不得再改高度 / 补偿滚动。
+      cancelPendingMeasure(index);
       // 卸载前记录实测高度：占位高度 = 实测（delta 0），重挂不跳。
       const hostHeight = host.getBoundingClientRect().height;
       if (hostHeight > 0) {
@@ -1138,7 +1251,13 @@ export default function DocxViewer({
         remountQueueRef.current.push(index);
       }
     },
-    [cancelQueuedSlice, filePath, makeSlicePlaceholder, observePlaceholder],
+    [
+      cancelPendingMeasure,
+      cancelQueuedSlice,
+      filePath,
+      makeSlicePlaceholder,
+      observePlaceholder,
+    ],
   );
 
   // 占位保留到真实 DOM 渲染成功后才移除，避免挂载期间高度塌陷 / 滚动跳动。
@@ -1293,7 +1412,8 @@ export default function DocxViewer({
       const perfTrigger = mountTriggerRef.current;
       let ipcMs = 0;
       let syncMs = 0;
-      let layoutMs = 0;
+      // #3473 起首挂不再同步量高（layoutMs 恒 0），延迟测量另报 MEASURE 探针。
+      const layoutMs = 0;
       let bytes: Uint8Array | null = null;
       let host: HTMLElement | null = null;
       // 命中缓存时不再取字节 / 不渲染，只插回缓存 HTML 并重放结构属性；后续
@@ -1309,16 +1429,8 @@ export default function DocxViewer({
         ),
       );
       try {
-        // 补偿前置：占位高度、滚动状态、片相对视口位置（#3375）。
+        // 补偿前置：占位高度（#3375 补偿口径由 compensateScrollForHeight 统一计算）。
         const oldHeight = sliceLayoutRef.current.get(index) ?? 0;
-        const scroller = scrollAncestorOf(container);
-        const prevScrollTop = scroller.scrollTop;
-        const maxScroll = scroller.scrollHeight - scroller.clientHeight;
-        const atBottom = maxScroll - prevScrollTop <= 2;
-        const bodyTop = bodyOffsetInScroller(scroller, container);
-        const sliceTop = sliceOffset(sliceLayoutRef.current, index);
-        const aboveViewport =
-          sliceTop + oldHeight <= prevScrollTop - bodyTop + 1;
         host = document.createElement("div");
         host.className = "docx-slice";
         insertSliceHost(container, host, index);
@@ -1508,10 +1620,15 @@ export default function DocxViewer({
         const storedHeight = sliceHeightsRef.current.get(index);
         if (cached && storedHeight !== undefined && storedHeight > 0) {
           sliceLayoutRef.current.set(index, storedHeight);
-        } else {
-          const layoutOut = { layoutMs: 0 };
-          recordSliceHeight(host, index, layoutOut);
-          layoutMs += layoutOut.layoutMs;
+        } else if (host) {
+          // #3473：首次真实挂载（及缓存命中但无实测高度的老条目）不再同步读
+          // getBoundingClientRect（真机 83–273ms 强制整片布局）。首帧沿用占位 /
+          // 旧高度，测量排到绘制之后；高度差的滚动补偿在测量回调里按 #3375 口径做。
+          const measuredHost = host;
+          scheduleSliceMeasure(
+            index,
+            () => measuredHost.getBoundingClientRect().height,
+          );
         }
         const placeholder = placeholderRefs.current.get(index);
         if (placeholder) {
@@ -1519,13 +1636,11 @@ export default function DocxViewer({
           placeholder.remove();
           placeholderRefs.current.delete(index);
         }
-        // 占位 → 实测高度变化时补偿滚动：贴底或片在视口上方才动，
-        // 否则用户正在看的位置会被高度差推走（#3375）。
-        if (token === renderToken.current) {
-          const newHeight = sliceLayoutRef.current.get(index) ?? 0;
-          const delta = newHeight - oldHeight;
-          if (delta !== 0 && (atBottom || aboveViewport)) {
-            scroller.scrollTop = Math.max(0, prevScrollTop + delta);
+        // 缓存命中且复用已存实测高度时，占位 → 实测的高度差仍需按 #3375 补偿；
+        // 其余情形由延迟测量回调补偿（见 scheduleSliceMeasure）。
+        if (cached && storedHeight !== undefined && storedHeight > 0) {
+          if (token === renderToken.current) {
+            compensateScrollForHeight(index, oldHeight, storedHeight);
           }
         }
         const remountAt = remountQueueRef.current.indexOf(index);
@@ -1714,9 +1829,10 @@ export default function DocxViewer({
       beginActiveJump,
       filePath,
       finishActiveJump,
+      compensateScrollForHeight,
       makeSlicePlaceholder,
-      recordSliceHeight,
       scheduleJumpVerify,
+      scheduleSliceMeasure,
     ],
   );
 
@@ -1940,8 +2056,10 @@ export default function DocxViewer({
     // #3457：清掉晚到 units 的后续补偿定时器，避免跨文档 / 卸载后仍跑。
     for (const timer of anchorBackfillTimersRef.current) clearTimeout(timer);
     anchorBackfillTimersRef.current = [];
+    // #3473：清掉未兑现的延迟高度测量，避免切文件 / 卸载后仍改高度 / 补偿滚动。
+    cancelPendingMeasure();
     clearJumpRetry();
-  }, [clearJumpRetry]);
+  }, [clearJumpRetry, cancelPendingMeasure]);
 
   // 活动态切换（keep-alive 隐藏 / 显示）：隐藏立即取消后续分片调度（在途片完成
   // 后也不再续排，见 pumpSliceQueue）；重新可见时预取下一片（#3156/#3203）。
@@ -2014,7 +2132,9 @@ export default function DocxViewer({
           sliceStyleSnapshotRef.current =
             captureDocxStyleSnapshot(styleContainer);
           mountedRef.current.add(0);
-          recordSliceHeight(container, 0);
+          // 片 0 不单独测高度：它没有占位（首帧容器），其高度由子片几何隐式
+          // 决定（readDomSliceRects 用片 1 顶作为片 0 高）。若在此写 sliceLayout，
+          // 会把整篇 body 高当成片 0 高，破坏 #3453 的几何映射与 #3473 补偿。
           sliceObserverRef.current?.observe(container);
           const manifest = manifestRef.current;
           if (manifest && manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT) {
@@ -2061,7 +2181,6 @@ export default function DocxViewer({
     ensureVirtualPlaceholders,
     reconcileVirtualWindow,
     rebuildOutline,
-    recordSliceHeight,
     startSliceProgression,
   ]);
 
