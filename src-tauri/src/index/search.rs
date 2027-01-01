@@ -9,8 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::index::{cjk, scan};
 use crate::index::service::IndexStatusError;
+use crate::index::{cjk, scan};
 use crate::sources::{Source, SourceLookup};
 
 pub const DEFAULT_LIMIT: usize = 30;
@@ -135,7 +135,7 @@ pub fn kind_of_path(path: &Path) -> &'static str {
         "mp3" | "wav" | "m4a" | "flac" | "ogg" | "aac" => "audio",
         "xmind" => "xmind",
         "excalidraw" => "excalidraw",
-        "drawio" => "drawio",
+        "drawio" | "vsdx" => "drawio",
         "docx" => "docx",
         "xlsx" => "xlsx",
         "pptx" => "pptx",
@@ -252,7 +252,13 @@ pub fn workspace_search(
     let mut hits: Vec<WorkspaceHit> = Vec::new();
     for target in &selected {
         if target.indexed {
-            hits.extend(search_indexed(conn, target, &query, &kinds, req.time.as_deref()));
+            hits.extend(search_indexed(
+                conn,
+                target,
+                &query,
+                &kinds,
+                req.time.as_deref(),
+            ));
         } else {
             hits.extend(search_fallback(target, &query, &kinds, req.time.as_deref()));
         }
@@ -834,7 +840,11 @@ mod tests {
         let base = dir.path().to_path_buf();
         let root = base.join("root");
         fs::create_dir_all(root.join("指南")).unwrap();
-        fs::write(root.join("指南").join("隐患治理.md"), "# 隐患治理\n\n隐患排查治理制度全文。").unwrap();
+        fs::write(
+            root.join("指南").join("隐患治理.md"),
+            "# 隐患治理\n\n隐患排查治理制度全文。",
+        )
+        .unwrap();
         fs::write(root.join("safety.md"), "safe 隐患 manual").unwrap();
         let source = make_source("s1", "安全源", &root);
         write_sources(&base, &[source.clone()]);
@@ -857,7 +867,11 @@ mod tests {
             ).unwrap();
             for chunk in &extracted.chunks {
                 let heading = cjk::normalize(&chunk.heading_path);
-                let title = chunk.table_header.as_deref().map(cjk::normalize).unwrap_or_default();
+                let title = chunk
+                    .table_header
+                    .as_deref()
+                    .map(cjk::normalize)
+                    .unwrap_or_default();
                 let body = cjk::normalize(&chunk.text);
                 conn.execute(
                     "INSERT INTO chunks(doc_key, unit_id, heading_path, table_header, text) VALUES(?1, ?2, ?3, ?4, ?5)",
@@ -1038,7 +1052,8 @@ mod tests {
         let base = dir.path();
         let root = base.join("root");
         fs::create_dir_all(&root).unwrap();
-        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/index/testdata/ocr_sample.png");
+        let sample =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/index/testdata/ocr_sample.png");
         fs::copy(&sample, root.join("ocr_sample.png")).unwrap();
         let source = make_source("s1", "安全源", &root);
         write_sources(base, &[source.clone()]);
@@ -1060,7 +1075,8 @@ mod tests {
 
         let hits = workspace_search(&conn, base, &req("HELLO")).expect("搜索应成功");
         assert!(
-            hits.iter().any(|h| h.rel_path == "ocr_sample.png" && h.kind == "image"),
+            hits.iter()
+                .any(|h| h.rel_path == "ocr_sample.png" && h.kind == "image"),
             "图片 OCR 文本应可命中：{hits:?}"
         );
     }
@@ -1071,8 +1087,11 @@ mod tests {
         let base = dir.path();
         let root = base.join("root");
         fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("page.html"), "<html><body><p>隐患排查</p></body></html>")
-            .unwrap();
+        fs::write(
+            root.join("page.html"),
+            "<html><body><p>隐患排查</p></body></html>",
+        )
+        .unwrap();
         fs::write(
             root.join("board.excalidraw"),
             r#"{"type":"excalidraw","version":2,"elements":[{"type":"text","id":"t1","x":0,"y":0,"width":10,"height":10,"text":"画板正文"}]}"#,
@@ -1086,7 +1105,9 @@ mod tests {
 
         let html_hits = workspace_search(&conn, base, &req("隐患排查")).unwrap();
         assert!(
-            html_hits.iter().any(|h| h.rel_path == "page.html" && h.kind == "html"),
+            html_hits
+                .iter()
+                .any(|h| h.rel_path == "page.html" && h.kind == "html"),
             "HTML 正文应可命中：{html_hits:?}"
         );
         let ex_hits = workspace_search(&conn, base, &req("画板正文")).unwrap();
@@ -1131,7 +1152,9 @@ mod tests {
 
         let xm_hits = workspace_search(&conn, base, &req("思维导图子题")).unwrap();
         assert!(
-            xm_hits.iter().any(|h| h.rel_path == "map.xmind" && h.kind == "xmind"),
+            xm_hits
+                .iter()
+                .any(|h| h.rel_path == "map.xmind" && h.kind == "xmind"),
             "XMIND 标题树应可命中：{xm_hits:?}"
         );
         let zip_hits = workspace_search(&conn, base, &req("包内正文")).unwrap();
@@ -1194,8 +1217,14 @@ mod tests {
         r.source_ids = Some(vec!["a".into(), "b".into()]);
         let hits = workspace_search(&conn, base, &r).unwrap();
         assert_eq!(hits.len(), 2, "两个源同 root 各自命中同一文件");
-        assert!(hits.iter().all(|h| h.source_name == "A" || h.source_name == "B"));
-        assert!(hits.iter().any(|h| h.source_id == "a" && h.source_name == "A"));
-        assert!(hits.iter().any(|h| h.source_id == "b" && h.source_name == "B"));
+        assert!(hits
+            .iter()
+            .all(|h| h.source_name == "A" || h.source_name == "B"));
+        assert!(hits
+            .iter()
+            .any(|h| h.source_id == "a" && h.source_name == "A"));
+        assert!(hits
+            .iter()
+            .any(|h| h.source_id == "b" && h.source_name == "B"));
     }
 }

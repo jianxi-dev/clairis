@@ -113,9 +113,7 @@ describe("railView —— 有源 / 无源段选择", () => {
   });
 
   it("有源默认段 = 资料；无源默认段 = 最近", () => {
-    expect(resolveActiveSection(resolveRailSections(true), "now")).toBe(
-      "data",
-    );
+    expect(resolveActiveSection(resolveRailSections(true), "now")).toBe("data");
     expect(resolveActiveSection(resolveRailSections(false), "data")).toBe(
       "now",
     );
@@ -193,9 +191,9 @@ describe("planRailDragRelease —— 分隔线拖拽松手判定", () => {
 });
 
 describe("fileTypeChips —— 分类 chips", () => {
-  it("恒为 15 个：全部 + 14 类", () => {
+  it("恒为 16 个：全部 + 15 类", () => {
     const chips = fileTypeChips(SAMPLE);
-    expect(chips).toHaveLength(15);
+    expect(chips).toHaveLength(16);
     expect(chips[0]).toEqual({ kind: "all", label: "全部", count: 7 });
     expect(chips.map((c) => c.kind)).toEqual([
       "all",
@@ -210,6 +208,7 @@ describe("fileTypeChips —— 分类 chips", () => {
       "xmind",
       "excalidraw",
       "drawio",
+      "vsdx",
       "docx",
       "xlsx",
       "pptx",
@@ -229,9 +228,9 @@ describe("fileTypeChips —— 分类 chips", () => {
     expect(byKind.get("audio")).toBe(0);
   });
 
-  it("空列表也有 15 个 chip，全部计数为 0", () => {
+  it("空列表也有 16 个 chip，全部计数为 0", () => {
     const chips = fileTypeChips([]);
-    expect(chips).toHaveLength(15);
+    expect(chips).toHaveLength(16);
     expect(chips.every((c) => c.count === 0)).toBe(true);
   });
 });
@@ -420,25 +419,28 @@ describe("filterWorkspaceHits —— 源内检索过滤", () => {
         folderPath: "",
       }),
     ];
-    const out = filterWorkspaceHits(hits, { chip: "markdown", query: "关键词" });
+    const out = filterWorkspaceHits(hits, {
+      chip: "markdown",
+      query: "关键词",
+    });
     expect(out.map((m) => m.hit.title)).toEqual(["甲文档"]);
   });
 
   it("标题与片段各自计算高亮区间", () => {
-    const out = filterWorkspaceHits(
-      [workspaceHit({ title: "甲文档" })],
-      { chip: "all", query: "关键词" },
-    );
+    const out = filterWorkspaceHits([workspaceHit({ title: "甲文档" })], {
+      chip: "all",
+      query: "关键词",
+    });
     expect(out).toHaveLength(1);
     expect(out[0].ranges).toEqual([]);
     expect(out[0].excerptRanges.length).toBeGreaterThan(0);
   });
 
   it("query 在标题与片段都无命中时剔除该条", () => {
-    const out = filterWorkspaceHits(
-      [workspaceHit({ excerpt: "无关内容" })],
-      { chip: "all", query: "不存在的词" },
-    );
+    const out = filterWorkspaceHits([workspaceHit({ excerpt: "无关内容" })], {
+      chip: "all",
+      query: "不存在的词",
+    });
     expect(out).toHaveLength(0);
   });
 
@@ -473,7 +475,10 @@ describe("groupWorkspaceHits —— 全源分组", () => {
 
     expect(groups.map((g) => g.sourceId)).toEqual(["alpha", "beta"]);
     expect(groups[0].sourceName).toBe("甲");
-    expect(groups[0].matches.map((m) => m.hit.relPath)).toEqual(["a.md", "c.md"]);
+    expect(groups[0].matches.map((m) => m.hit.relPath)).toEqual([
+      "a.md",
+      "c.md",
+    ]);
   });
 
   it("空输入 → 空分组", () => {
@@ -523,7 +528,7 @@ describe("railView —— 自动默认态（data-sources-local-index / design D6
     expect(readRailHidden()).toBe(false);
   });
 
-  it("脏值降级：非 \"1\" 视为未隐藏", () => {
+  it('脏值降级：非 "1" 视为未隐藏', () => {
     localStorage.setItem(RAIL_HIDDEN_STORAGE_KEY, "true");
     expect(readRailHidden()).toBe(false);
   });

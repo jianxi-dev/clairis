@@ -467,8 +467,8 @@ function App() {
       if (save) await save();
       return;
     }
-    // drawio 编辑态：⌘S 转调编辑画布的保存桥（模块级注册表，按 tabId）。
-    if (activeTab.fileKind === "drawio") {
+    // drawio / vsdx 编辑态：⌘S 转调编辑画布的保存桥（模块级注册表，按 tabId）。
+    if (activeTab.fileKind === "drawio" || activeTab.fileKind === "vsdx") {
       const save = getDrawioSave(activeTab.id);
       if (save) await save();
       return;

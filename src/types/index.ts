@@ -23,6 +23,8 @@ export type FileKind =
   | "xmind"
   | "excalidraw"
   | "drawio"
+  | "vsdx"
+  | "vsd"
   | "browser";
 
 export type TranslationProvider = "ollama" | "openai";

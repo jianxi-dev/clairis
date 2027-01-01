@@ -2444,6 +2444,12 @@ window.FIDELITY_DOCX_STRUCTURE = [
 window.FIDELITY_DRAWIO_BASE64 =
   "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPG14ZmlsZSBob3N0PSJhcHAuZGlhZ3JhbXMubmV0IiB0eXBlPSJkZXZpY2UiPgogIDxkaWFncmFtIGlkPSJwYWdlMSIgbmFtZT0iUGFnZS0xIj4mbHQ7bXhHcmFwaE1vZGVsIGR4PSIxMjAwIiBkeT0iODAwIiBncmlkPSIxIiBncmlkU2l6ZT0iMTAiIGd1aWRlcz0iMSIgdG9vbHRpcHM9IjEiIGNvbm5lY3Q9IjEiIGFycm93cz0iMSIgZm9sZD0iMSIgcGFnZT0iMSIgcGFnZVNjYWxlPSIxIiBwYWdlV2lkdGg9Ijg1MCIgcGFnZUhlaWdodD0iMTEwMCIgbWF0aD0iMCIgc2hhZG93PSIwIiZndDsmbHQ7cm9vdCZndDsKJmx0O214Q2VsbCBpZD0iMCIvJmd0OwombHQ7bXhDZWxsIGlkPSIxIiBwYXJlbnQ9IjAiLyZndDsKJmx0O214Q2VsbCBpZD0iMiIgdmFsdWU9IlN0YXJ0IiBzdHlsZT0icm91bmRlZD0xO3doaXRlU3BhY2U9d3JhcDtodG1sPTE7ZmlsbENvbG9yPSNkNWU4ZDQ7c3Ryb2tlQ29sb3I9IzgyYjM2NjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSIxMDAiIHk9IjEwMCIgd2lkdGg9IjEyMCIgaGVpZ2h0PSI2MCIgYXM9Imdlb21ldHJ5Ii8mZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjMiIHZhbHVlPSJEYXRhYmFzZSIgc3R5bGU9InNoYXBlPWN5bGluZGVyMzt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2JvdW5kZWRMYmw9MTtiYWNrZ3JvdW5kT3V0bGluZT0xO3NpemU9MTU7ZmlsbENvbG9yPSNkYWU4ZmM7c3Ryb2tlQ29sb3I9IzZjOGViZjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSI0MDAiIHk9IjkwIiB3aWR0aD0iODAiIGhlaWdodD0iODAiIGFzPSJnZW9tZXRyeSIvJmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7bXhDZWxsIGlkPSI0IiB2YWx1ZT0iRG9jdW1lbnQiIHN0eWxlPSJzaGFwZT1kb2N1bWVudDt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2JvdW5kZWRMYmw9MTtmaWxsQ29sb3I9I2ZmZjJjYztzdHJva2VDb2xvcj0jZDZiNjU2OyIgdmVydGV4PSIxIiBwYXJlbnQ9IjEiJmd0OyZsdDtteEdlb21ldHJ5IHg9IjQwMCIgeT0iMjYwIiB3aWR0aD0iODAiIGhlaWdodD0iNjAiIGFzPSJnZW9tZXRyeSIvJmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7bXhDZWxsIGlkPSI1IiB2YWx1ZT0iQ29udGFpbmVyIiBzdHlsZT0ic3dpbWxhbmU7d2hpdGVTcGFjZT13cmFwO2h0bWw9MTtzdGFydFNpemU9MzA7ZmlsbENvbG9yPSNmNWY1ZjU7c3Ryb2tlQ29sb3I9IzY2NjY2NjsiIHZlcnRleD0iMSIgcGFyZW50PSIxIiZndDsmbHQ7bXhHZW9tZXRyeSB4PSI4MCIgeT0iMjQwIiB3aWR0aD0iMjQwIiBoZWlnaHQ9IjE2MCIgYXM9Imdlb21ldHJ5Ii8mZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjYiIHZhbHVlPSJDaGlsZCIgc3R5bGU9InJvdW5kZWQ9MTt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2ZpbGxDb2xvcj0jZTFkNWU3O3N0cm9rZUNvbG9yPSM5NjczYTY7IiB2ZXJ0ZXg9IjEiIHBhcmVudD0iNSImZ3Q7Jmx0O214R2VvbWV0cnkgeD0iNDAiIHk9IjYwIiB3aWR0aD0iMTAwIiBoZWlnaHQ9IjUwIiBhcz0iZ2VvbWV0cnkiLyZndDsmbHQ7L214Q2VsbCZndDsKJmx0O214Q2VsbCBpZD0iNyIgdmFsdWU9IkNoaWxkMiIgc3R5bGU9InJvdW5kZWQ9MTt3aGl0ZVNwYWNlPXdyYXA7aHRtbD0xO2ZpbGxDb2xvcj0jZTFkNWU3O3N0cm9rZUNvbG9yPSM5NjczYTY7IiB2ZXJ0ZXg9IjEiIHBhcmVudD0iNSImZ3Q7Jmx0O214R2VvbWV0cnkgeD0iMTYwIiB5PSI2MCIgd2lkdGg9IjYwIiBoZWlnaHQ9IjUwIiBhcz0iZ2VvbWV0cnkiLyZndDsmbHQ7L214Q2VsbCZndDsKJmx0O214Q2VsbCBpZD0iOCIgc3R5bGU9ImVkZ2VTdHlsZT1vcnRob2dvbmFsRWRnZVN0eWxlO3JvdW5kZWQ9MDtvcnRob2dvbmFsTG9vcD0xO2pldHR5U2l6ZT1hdXRvO2h0bWw9MTsiIGVkZ2U9IjEiIHBhcmVudD0iMSIgc291cmNlPSIyIiB0YXJnZXQ9IjMiJmd0OyZsdDtteEdlb21ldHJ5IHJlbGF0aXZlPSIxIiBhcz0iZ2VvbWV0cnkiJmd0OyZsdDtBcnJheSBhcz0icG9pbnRzIiZndDsmbHQ7bXhQb2ludCB4PSIzMDAiIHk9IjEzMCIvJmd0OyZsdDtteFBvaW50IHg9IjMwMCIgeT0iMTMwIi8mZ3Q7Jmx0Oy9BcnJheSZndDsmbHQ7L214R2VvbWV0cnkmZ3Q7Jmx0Oy9teENlbGwmZ3Q7CiZsdDtteENlbGwgaWQ9IjkiIHN0eWxlPSJlZGdlU3R5bGU9b3J0aG9nb25hbEVkZ2VTdHlsZTtyb3VuZGVkPTA7b3J0aG9nb25hbExvb3A9MTtqZXR0eVNpemU9YXV0bztodG1sPTE7IiBlZGdlPSIxIiBwYXJlbnQ9IjEiIHNvdXJjZT0iMiIgdGFyZ2V0PSI0IiZndDsmbHQ7bXhHZW9tZXRyeSByZWxhdGl2ZT0iMSIgYXM9Imdlb21ldHJ5IiZndDsmbHQ7QXJyYXkgYXM9InBvaW50cyImZ3Q7Jmx0O214UG9pbnQgeD0iMjYwIiB5PSIxMzAiLyZndDsmbHQ7bXhQb2ludCB4PSIyNjAiIHk9IjI5MCIvJmd0OyZsdDsvQXJyYXkmZ3Q7Jmx0Oy9teEdlb21ldHJ5Jmd0OyZsdDsvbXhDZWxsJmd0OwombHQ7L3Jvb3QmZ3Q7Jmx0Oy9teEdyYXBoTW9kZWwmZ3Q7PC9kaWFncmFtPgogIDxkaWFncmFtIGlkPSJwYWdlMiIgbmFtZT0iQ29tcHJlc3NlZC1QYWdlIiBjb21wcmVzc2VkPSJUcnVlIj4xWlpOYzlvd0VJWi9qZSt5QllRY2dkTDBrRTQ3dzZGbklTMjJHdG5ya2RjQjk5ZFh4dklYaHBaT2srbjBoUFJxVjFvOXJ5UVQ4RTE2ZXJJaVR6NmpBaE5FVEowQy9pR0lvakJpelAzVVN0VW95MWFJclZZK3FCZDIrZ2Q0c1EwcnRZSmlGRWlJaG5RK0ZpVm1HVWdhYWNKYVBJN0REbWpHcStZaWhvbXdrOEpNMVc5YVVlSjNNV2U5L2dsMG5MUXJoKzMrVXRFR2U2RkloTUxqUU9MYmdHOHNJdFV0dGdwcWloc3dOYjhXVFpQNjhYWkFWNTZGak83TjhRVzlDbFA2WGE1TW5naGZKbFh0M2wyYXcrdzY2Mk9pQ1hhNWtQWEkwVG50dElSUzQzcWhheDYwTVJzMGFNOTUvTENVSUtYVEM3TDRBb09SL1hJK2MrajQybGNBbHVCMGN5ZGhSOGtkTDhBVXlGWXVwRDliVFVwMTBULzJQblZhTXZCbzZUWGhqMGJjVGQxeTR4dlg4Tnh1WXd3bkdOZEFVNHJPOTd4dXlzcm9USUhsditlNXg5SkZxdWQ5SndqNUV0dGEvVktTbXdhOFhqVDNKWnhQVGRpSFNoM1lOUk5DOXNBZjRXMU1tTjFod3ZJZFBZZ21IanlKTkwxdGdrSlpwdWU5L2JFSGw0ZjhBSXZyaDF3OVBPNFpleCsrbk4zSGQvRkdmUG4wVVZEdWZmUmR0SlJnakprdzIxNWQyNGFjRzY4aDlESFBpTGxuK1IySUt2L1lpNUp3akw1WnMxN28xOVJjWFZoYWVmSEZJR0Zqb09FZG5kSzFZQVRwMS9IODExaWRVMWZXaW1vUWtLUE9xQmpNL0xVV2V0UDQ1YVZZc0F2dXpZeTlDMTFwZHhzeis0K01DYThZRS8wTFkyYUxzVEhSN0crTmNVcjdCVzh6K3Y5QmZQc1Q8L2RpYWdyYW0+CjwvbXhmaWxlPgo=";
 
+// 最小 Visio OOXML 夹具（drawio-editing 2.1）：含 [Content_Types].xml +
+// visio/document.xml + visio/pages/pages.xml + visio/pages/page1.xml，
+// 与 .artifacts/drawio-editing/minimal.vsdx 同结构（spike 验过的导入路径）。
+window.__MINIMAL_VSDX_BASE64__ =
+  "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";
+
 // ── AI entry (C4) mock state ─────────────────────────────────
 // config 持久化到 localStorage：模拟真实「配置文件在重启后仍在」，
 // 否则 reload 后 load_config 又回到默认响应，无法测持久化。
@@ -4681,6 +4687,13 @@ function sha256Hex(text) {
   return sha256Bytes(bytes);
 }
 
+function base64ToBytes(b64) {
+  var bin = atob(b64);
+  var out = [];
+  for (var i = 0; i < bin.length; i += 1) out.push(bin.charCodeAt(i));
+  return out;
+}
+
 function sha256Bytes(bytes) {
   var K = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
@@ -6895,6 +6908,13 @@ async function mockInvoke(cmd, args) {
       }
       return window.FIDELITY_DRAWIO_BASE64;
     }
+    // Visio .vsdx：返回原始 OOXML 字节（只读预览 / 导入源共用）。
+    if (/\.vsdx$/i.test(args.path)) {
+      if (typeof w.__biaoyue_vsdx_disk_b64__ === "string") {
+        return w.__biaoyue_vsdx_disk_b64__;
+      }
+      return window.__MINIMAL_VSDX_BASE64__ || "UEsDBBQAAAAIAAAAAAEAAAAAAAAAAAAAAAATABwAW0NvbnRlbnRfVHlwZXNdLnhtbFVUCQAD7Gs2a3V4CwABBPUBAAAEAAAAAFBLAQIeAxQAAAAIAAAAAAEAAAAAAAAAAAAAAAATABgAAAAAAAAAEADtQQAAAABbQ29udGVudF9UeXBlc10ueG1sVVQFAAPsazZrdXgLAAEE9QEAAAQAAAAAUEsFBgAAAAABAAEAMgAAADgAAAAAAA==";
+    }
     return "AAECAwQ=";
   }
   if (cmd === "read_docx_structure_document" && args && args.path) {
@@ -7704,11 +7724,50 @@ async function mockInvoke(cmd, args) {
       editable: true,
     };
   }
+  if (cmd === "read_vsdx_source" && args && args.path) {
+    // Visio .vsdx 源码读取 mock（drawio-editing 2.1 / D7）：返回原始 OOXML 字节
+    // 的 base64 + 读取时 sha256，与 Rust read_vsdx_source 同契约。字节经
+    // __biaoyue_vsdx_bytes__（base64）注入；缺省用最小 OOXML 夹具。
+    var w = typeof window !== "undefined" ? window : globalThis;
+    var b64 = null;
+    if (typeof w.__biaoyue_vsdx_bytes__ === "string") {
+      b64 = w.__biaoyue_vsdx_bytes__;
+    } else if (
+      w.__biaoyue_vsdx_bytes__ &&
+      typeof w.__biaoyue_vsdx_bytes__ === "object" &&
+      typeof w.__biaoyue_vsdx_bytes__[args.path] === "string"
+    ) {
+      b64 = w.__biaoyue_vsdx_bytes__[args.path];
+    }
+    if (!b64) {
+      b64 = window.__MINIMAL_VSDX_BASE64__ || "";
+    }
+    if (!b64) {
+      return Promise.reject("不是有效的 Visio 图（缺少 OOXML 容器）");
+    }
+    var bytes = base64ToBytes(b64);
+    if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+      return Promise.reject("不是有效的 Visio 图（缺少 OOXML 容器）");
+    }
+    var sha = sha256Bytes(bytes);
+    w.__biaoyue_vsdx_disk_b64__ = b64;
+    w.__biaoyue_vsdx_disk_sha__ = sha;
+    return {
+      format: "vsdx",
+      content: b64,
+      baseSha256: sha,
+      editable: true,
+    };
+  }
   if (cmd === "save_drawio_document" && args) {
     // drawio 编辑态手动保存 mock（drawio-editing 1.3 / A-3.1）：先校验磁盘
     // sha256 == base_sha256（否则冲突拒收、不写盘），再把 content 原子写回
     // 磁盘模型并返回新 sha256。调用记录供 e2e 断言 path / content / baseSha256。
+    // 与 Rust `detect_drawio` 同口径：仅接受 .drawio 路径（vsdx 走另存为 .drawio）。
     var w = typeof window !== "undefined" ? window : globalThis;
+    if (!/\.drawio$/i.test(args.path || "")) {
+      return Promise.reject("不是有效的 Draw.io 图（扩展名须为 .drawio）");
+    }
     w.__biaoyue_drawio_save_calls__ = w.__biaoyue_drawio_save_calls__ || [];
     w.__biaoyue_drawio_save_calls__.push({
       path: args.path,
@@ -7833,6 +7892,15 @@ async function mockInvoke(cmd, args) {
         content: copySource,
         path: args.path,
         file_size: copySource.length,
+      };
+    }
+    // Visio .vsdx / 老式 .vsd：字节走二进制分支（content 为空），由查看器按
+    // 路径读取；.vsd 只给可读提示，不进入编辑表面。
+    if (/\.vsdx$/i.test(args.path) || /\.vsd$/i.test(args.path)) {
+      return {
+        content: "",
+        path: args.path,
+        file_size: 2484,
       };
     }
     return {

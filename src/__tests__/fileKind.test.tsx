@@ -67,6 +67,16 @@ describe("detectFileKind（经 openFile 验证）", () => {
     expect(kindOf("/a.DRAWIO")).toBe("drawio");
   });
 
+  it("vsdx 归类（大小写不敏感）", () => {
+    expect(kindOf("/a.vsdx")).toBe("vsdx");
+    expect(kindOf("/a.VSDX")).toBe("vsdx");
+  });
+
+  it("vsd 归类（大小写不敏感）", () => {
+    expect(kindOf("/a.vsd")).toBe("vsd");
+    expect(kindOf("/a.VSD")).toBe("vsd");
+  });
+
   it("复合扩展名 .excalidraw.md 归 excalidraw（不被末段 md 误判）", () => {
     expect(kindOf("/a.excalidraw.md")).toBe("excalidraw");
     expect(kindOf("/a.EXCALIDRAW.MD")).toBe("excalidraw");
@@ -192,6 +202,16 @@ describe("isMediaKind", () => {
     expect(isMediaKind("drawio")).toBe(false);
     expect(isReadonlyPreviewKind("excalidraw")).toBe(true);
     expect(isReadonlyPreviewKind("drawio")).toBe(true);
+  });
+
+  it("vsdx 不是媒体类，但属只读预览类", () => {
+    expect(isMediaKind("vsdx")).toBe(false);
+    expect(isReadonlyPreviewKind("vsdx")).toBe(true);
+  });
+
+  it("vsd 不是媒体类，但属只读预览类", () => {
+    expect(isMediaKind("vsd")).toBe(false);
+    expect(isReadonlyPreviewKind("vsd")).toBe(true);
   });
 });
 

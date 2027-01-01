@@ -7729,7 +7729,7 @@ mod tests {
         assert!(result["effective"].as_array().is_some(), "got {raw}");
         assert!(result["defaults"].as_array().is_some(), "got {raw}");
         assert!(result["warnings"].as_array().is_some(), "got {raw}");
-        assert_eq!(result["effective"].as_array().unwrap().len(), 163);
+        assert_eq!(result["effective"].as_array().unwrap().len(), 165);
     }
 
     #[test]
@@ -7893,7 +7893,7 @@ mod tests {
         for (id, len) in [
             ("html-toolbar", 12),
             ("menus", 39),
-            ("icons", 163),
+            ("icons", 165),
             ("capsules", 14),
         ] {
             let dir = temp_base(&format!("read_all_{id}"));
@@ -8179,7 +8179,7 @@ mod tests {
 
     #[test]
     fn patch_data_surface_reset_icons_and_capsules_restore_defaults() {
-        for (id, default_len) in [("icons", 163usize), ("capsules", 14usize)] {
+        for (id, default_len) in [("icons", 165usize), ("capsules", 14usize)] {
             let dir = temp_base(&format!("reset_{id}"));
             let base = dir.path();
             let before = surface_snapshot_count(base, id);

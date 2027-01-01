@@ -36,8 +36,10 @@ const EDITOR_ENTRY_PATH = "/viewers/drawio/editor/biaoyue.html";
 interface DrawioEditorProps {
   tabId: string;
   filePath: string;
-  /** 原始 mxfile XML（净化前）。 */
-  initialXml: string;
+  /** 原始 mxfile XML（净化前）；vsdx 编辑态为 null。 */
+  initialXml: string | null;
+  /** vsdx 原始字节 base64（仅 format=vsdx 时非空）。 */
+  initialVsdxBase64?: string | null;
   /** 打开时的磁盘 sha256（保存冲突校验基线）。 */
   baseSha256: string;
   dark: boolean;
@@ -49,6 +51,7 @@ interface DrawioEditorProps {
 /** 宿主 → iframe 的消息类型。 */
 type HostMessage =
   | { type: "drawio:editor:load"; xml: string; dark: boolean }
+  | { type: "drawio:editor:import-vsdx"; base64: string; fileName: string }
   | { type: "drawio:editor:theme"; dark: boolean }
   | { type: "drawio:editor:flush"; seq: number };
 
@@ -81,6 +84,7 @@ export default function DrawioEditor({
   tabId,
   filePath,
   initialXml,
+  initialVsdxBase64,
   baseSha256,
   dark,
   onExit,
@@ -94,7 +98,7 @@ export default function DrawioEditor({
   const [saving, setSaving] = useState(false);
   const [alert, setAlert] = useState<string | null>(null);
   // 编辑变更 200ms 防抖回传的 mxfile 暂存（1.3 保存路径消费）。
-  const bufferRef = useRef<string>(initialXml);
+  const bufferRef = useRef<string>(initialXml ?? "");
   // 保存成功后 Rust 返回的新磁盘 sha256：作为下一次保存的冲突校验基线。
   const baseShaRef = useRef(baseSha256);
   const savingRef = useRef(false);
@@ -104,9 +108,15 @@ export default function DrawioEditor({
   const lastChangedAtRef = useRef(0);
   // 消息监听在 save 之前挂载：用 ref 暴露最新 save 供 saveRequest 调用。
   const saveRef = useRef<() => Promise<void>>(async () => {});
+  // 消息监听闭包稳定（[] 依赖）：用 ref 读 vsdx 模式，避免把模式变化重挂监听。
+  const isVsdxRef = useRef(false);
+  isVsdxRef.current = initialVsdxBase64 != null;
 
-  const sanitizedXml = useMemo(() => sanitizeXmlText(initialXml), [initialXml]);
-  const xmlInvalid = ready && sanitizedXml === null;
+  const sanitizedXml = useMemo(
+    () => (initialXml === null ? null : sanitizeXmlText(initialXml)),
+    [initialXml],
+  );
+  const xmlInvalid = ready && initialXml !== null && sanitizedXml === null;
 
   // iframe 消息监听（仅接受来自当前 iframe 的消息）。
   useEffect(() => {
@@ -131,7 +141,12 @@ export default function DrawioEditor({
         void saveRef.current();
       } else if (data.type === "drawio:editor:error") {
         log.warn("DrawioEditor", "编辑器初始化失败", data.message);
-        setError("无法加载 Draw.io 编辑器，请重试");
+        // vsdx 导入失败：引导另存为 .drawio（reading 规格「不可用时降级为可读提示」）。
+        setError(
+          isVsdxRef.current
+            ? "无法离线导入该 Visio 图，请另存为 .drawio 后重试"
+            : "无法加载 Draw.io 编辑器，请重试",
+        );
       }
     };
     window.addEventListener("message", onMessage);
@@ -172,6 +187,24 @@ export default function DrawioEditor({
         };
         tick();
       });
+      // vsdx 是导入源，保存产出 .drawio（另存为到同级 .drawio，绝不回写 .vsdx）。
+      const isVsdx = filePath.toLowerCase().endsWith(".vsdx");
+      if (isVsdx) {
+        const stem = filePath.replace(/\.vsdx$/i, "");
+        const saved = await invoke<{ path: string }>("save_as_file", {
+          content: xml,
+          defaultName: `${stem.split("/").pop() ?? "未命名"}.drawio`,
+          defaultDir: filePath.split("/").slice(0, -1).join("/") || null,
+        });
+        if (saved?.path) {
+          useStore.getState().setTabPath(tabId, saved.path);
+          useStore.getState().markClean();
+        }
+        setDirty(false);
+        useStore.getState().setTabDirty?.(tabId, false);
+        onSaved();
+        return;
+      }
       const result = await invoke<{ sha256: string; bytes: number }>(
         "save_drawio_document",
         {
@@ -211,18 +244,28 @@ export default function DrawioEditor({
     };
   }, [tabId]);
 
-  // iframe 就绪 → 发送净化后的 mxfile XML。
+  // iframe 就绪 → 发送净化后的 mxfile XML，或 vsdx 字节走官方离线导入。
   useEffect(() => {
     if (!ready) return;
     const iframe = iframeRef.current;
-    if (!iframe || sanitizedXml === null) return;
+    if (!iframe) return;
+    if (initialVsdxBase64) {
+      const msg: HostMessage = {
+        type: "drawio:editor:import-vsdx",
+        base64: initialVsdxBase64,
+        fileName: filePath.split("/").pop() ?? "import.vsdx",
+      };
+      iframe.contentWindow?.postMessage(msg, "*");
+      return;
+    }
+    if (sanitizedXml === null) return;
     const msg: HostMessage = {
       type: "drawio:editor:load",
       xml: sanitizedXml,
       dark,
     };
     iframe.contentWindow?.postMessage(msg, "*");
-  }, [ready, sanitizedXml, dark]);
+  }, [ready, sanitizedXml, initialVsdxBase64, filePath, dark]);
 
   const statusText = xmlInvalid
     ? "不是有效的 Draw.io 图（XML 解析失败）"

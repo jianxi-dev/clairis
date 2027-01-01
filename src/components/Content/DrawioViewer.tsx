@@ -9,6 +9,17 @@ import {
   setDrawioScaleMemory,
 } from "../../lib/viewerZoomMemory";
 
+/** 老式二进制 Visio（.vsd）：官方客户端无离线转换路径，给可读提示。 */
+const VSD_UNSUPPORTED =
+  "离线不支持老式二进制 Visio（.vsd）转换，请另存为 .vsdx 或 .drawio 后再打开";
+
+/** 判断路径是否为老式二进制 Visio（.vsd）。 */
+function isLegacyVsdPath(filePath: string | null): boolean {
+  if (!filePath) return false;
+  const name = filePath.split("/").pop() ?? filePath;
+  return name.toLowerCase().endsWith(".vsd");
+}
+
 /**
  * drawio 只读查看（format-fidelity-a 票 4.2 / #2796）。
  *
@@ -888,22 +899,45 @@ export default function DrawioViewer({
     typeof import("./DrawioEditor") | null
   >(null);
   const [editSource, setEditSource] = useState<{
-    xml: string;
+    xml: string | null;
+    vsdxBase64: string | null;
     baseSha256: string;
   } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const startingRef = useRef(false);
+
+  // vsdx（Visio OOXML）：无只读 viewer，打开即进编辑表面（官方导入模块离线转换）。
+  const isVsdx = useMemo(() => {
+    if (!filePath) return false;
+    const name = filePath.split("/").pop() ?? filePath;
+    return name.toLowerCase().endsWith(".vsdx");
+  }, [filePath]);
 
   const startEditing = useCallback(async () => {
     if (startingRef.current || !filePath) return;
     startingRef.current = true;
     setEditError(null);
     try {
-      const source = await (
-        await import("./drawioSource")
-      ).readDrawioSource(filePath);
       const mod = await import("./DrawioEditor");
-      setEditSource({ xml: source.content, baseSha256: source.baseSha256 });
+      if (isVsdx) {
+        const source = await (
+          await import("./drawioSource")
+        ).readVsdxSource(filePath);
+        setEditSource({
+          xml: null,
+          vsdxBase64: source.content,
+          baseSha256: source.baseSha256,
+        });
+      } else {
+        const source = await (
+          await import("./drawioSource")
+        ).readDrawioSource(filePath);
+        setEditSource({
+          xml: source.content,
+          vsdxBase64: null,
+          baseSha256: source.baseSha256,
+        });
+      }
       setEditModule(() => mod);
       setEditing(true);
     } catch (e: unknown) {
@@ -912,7 +946,14 @@ export default function DrawioViewer({
     } finally {
       startingRef.current = false;
     }
-  }, [filePath]);
+  }, [filePath, isVsdx]);
+
+  // vsdx 打开即进编辑态（无只读预览可停留）。
+  useEffect(() => {
+    if (isVsdx && !editing && !startingRef.current) {
+      void startEditing();
+    }
+  }, [isVsdx, editing, startEditing]);
 
   const stopEditing = useCallback(() => {
     setEditing(false);
@@ -963,6 +1004,11 @@ export default function DrawioViewer({
     }
     if (!isTauriEnv()) {
       setError("无法预览：非桌面环境");
+      return;
+    }
+    // vsdx 无只读预览：直接进编辑表面，不跑只读读取（否则会按 XML 解析 OOXML
+    // 字节而误报「不是有效的 Draw.io 图」）。
+    if (isVsdx) {
       return;
     }
     let cancelled = false;
@@ -1030,7 +1076,7 @@ export default function DrawioViewer({
     return () => {
       cancelled = true;
     };
-  }, [filePath, reloadToken]);
+  }, [filePath, reloadToken, isVsdx]);
 
   // ── iframe 消息监听（仅接受来自当前 iframe 的消息） ──
   useEffect(() => {
@@ -1119,6 +1165,23 @@ export default function DrawioViewer({
     );
   }
 
+  // 老式二进制 Visio（.vsd）：不挂载编辑器、不渲染画布，只给可读提示。
+  if (isLegacyVsdPath(filePath)) {
+    return (
+      <div className="preview-shell" data-testid="drawio-viewer">
+        <div className="viewer-scope drawio-readonly">
+          <div
+            className="drawio-decode-failed"
+            data-testid="drawio-vsd-unsupported"
+            role="alert"
+          >
+            {VSD_UNSUPPORTED}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="preview-shell" data-testid="drawio-viewer">
@@ -1173,6 +1236,7 @@ export default function DrawioViewer({
             tabId={sessionKey ?? ""}
             filePath={filePath}
             initialXml={editSource.xml}
+            initialVsdxBase64={editSource.vsdxBase64}
             baseSha256={editSource.baseSha256}
             dark={dark}
             onExit={stopEditing}

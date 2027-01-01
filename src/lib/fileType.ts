@@ -20,6 +20,8 @@ export type FileTypeKind =
   | "xmind"
   | "excalidraw"
   | "drawio"
+  | "vsdx"
+  | "vsd"
   | "docx"
   | "xlsx"
   | "pptx";
@@ -37,6 +39,9 @@ export const TYPE_COLORS: Record<FileTypeKind, string> = {
   xmind: "#0f766e",
   excalidraw: "#0369a1",
   drawio: "#6d28d9",
+  // Visio OOXML 与 drawio 同为「流程图」类型，复用同一识别色（design-system:§6）。
+  vsdx: "#6d28d9",
+  vsd: "#6d28d9",
   docx: "#2b579a",
   xlsx: "#217346",
   pptx: "#b7472a",
@@ -84,6 +89,8 @@ const EXT: Record<string, FileTypeKind> = {
   xmind: "xmind",
   excalidraw: "excalidraw",
   drawio: "drawio",
+  vsdx: "vsdx",
+  vsd: "vsd",
   docx: "docx",
   xlsx: "xlsx",
   pptx: "pptx",

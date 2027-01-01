@@ -1326,3 +1326,199 @@ test("drawio 编辑态：断网编辑零远程请求 + CSP 零违规（R-4 / A-4
 
   await page.screenshot({ path: `${ART_14}/12-drawio-offline-edit.png` });
 });
+
+// ── 2.1 Visio：.vsdx 登记 + 路由编辑表面 + .vsd 可读提示（R-5 / A-5.x）──────────
+
+const ART_21 = path.resolve(process.cwd(), ".artifacts/3433");
+
+mkdirSync(ART_21, { recursive: true });
+
+test("Visio：打开 .vsdx 进入可编辑画布 + 原文件字节不变（R-5 / A-5.1）", async ({
+  page,
+}) => {
+  const external: string[] = [];
+  page.on("request", (r) => {
+    const url = r.url();
+    if (
+      !url.startsWith("http://localhost") &&
+      !url.startsWith("http://127.0.0.1") &&
+      !url.startsWith("data:") &&
+      !url.startsWith("blob:")
+    ) {
+      external.push(url);
+    }
+  });
+  await boot(page);
+  await openDrawio(page, "/Users/test/diagram.vsdx");
+
+  // vsdx 无只读预览：打开即进编辑表面（编辑宿主出现，无「编辑」入口）。
+  const editorHost = page.getByTestId("drawio-editor-host");
+  await expect(editorHost).toHaveCount(1);
+  await expect(page.getByTestId("drawio-edit-entry")).toHaveCount(0);
+
+  // 官方导入模块离线转换 → 真画布渲染（frameLocator 穿透）。
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  const canvas = frame.locator(CANVAS).first();
+  await expect(canvas).toBeVisible({ timeout: 30000 });
+  const box = await canvas.boundingBox();
+  expect(box, "vsdx 导入后画布应有几何盒").not.toBeNull();
+  expect(box!.width, "画布宽应 > 0").toBeGreaterThan(0);
+  expect(box!.height, "画布高应 > 0").toBeGreaterThan(0);
+
+  // 可编辑：官方 editor 图模型启用。
+  const editable = await frame
+    .locator("body")
+    .evaluate(
+      () =>
+        (
+          window as unknown as {
+            __drawioEditorUi?: {
+              editor?: { graph?: { isEnabled?: () => boolean } };
+            };
+          }
+        ).__drawioEditorUi?.editor?.graph?.isEnabled?.() ?? false,
+    )
+    .catch(() => false);
+  expect(editable, "vsdx 导入后画布应可编辑").toBe(true);
+
+  // 原始 .vsdx 字节严格不变：磁盘 base64 仍是最小夹具。
+  const diskB64 = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_vsdx_disk_b64__?: string })
+        .__biaoyue_vsdx_disk_b64__ ?? "",
+  );
+  expect(diskB64.length, "vsdx 磁盘字节应可读").toBeGreaterThan(0);
+  const diskBytes = await page.evaluate((b64) => {
+    const bin = atob(b64);
+    return bin.length;
+  }, diskB64);
+  expect(diskBytes, "vsdx 磁盘字节长度应保持 2484").toBe(2484);
+
+  await page.screenshot({ path: `${ART_21}/13-vsdx-editing.png` });
+
+  // 断网导入：零远程请求。
+  expect(external, "vsdx 导入远程请求数应为 0").toEqual([]);
+});
+
+test("Visio：.vsdx 保存产出 .drawio，原 .vsdx 字节不变（R-5 / A-5.4）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/diagram.vsdx");
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await waitForEditorUi(frame);
+
+  // 宿主监听 changed（200ms 防抖回传）。
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__drawio_changed__ = [];
+    window.addEventListener("message", (ev) => {
+      const d = ev.data as { type?: string; xml?: string } | undefined;
+      if (
+        d &&
+        d.type === "drawio:editor:changed" &&
+        typeof d.xml === "string"
+      ) {
+        (w.__drawio_changed__ as string[]).push(d.xml);
+      }
+    });
+  });
+
+  // 记录打开时的原始 .vsdx 字节。
+  const beforeB64 = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_vsdx_disk_b64__?: string })
+        .__biaoyue_vsdx_disk_b64__ ?? "",
+  );
+  expect(beforeB64.length).toBeGreaterThan(0);
+
+  // 编辑：插入一个顶点 → 触发防抖回传 + dirty。
+  await addLabeledShape(page, frame, "vsdx 保存顶点");
+  await waitForChangedXml(page);
+  await expect(page.getByTestId("drawio-editor-status")).toContainText(
+    "有改动",
+  );
+
+  // ⌘S：vsdx 走另存为，产出 .drawio（mxfile），原 .vsdx 字节严格不变。
+  await page.keyboard.press("Meta+s");
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __lastSaveAs?: { defaultName?: string } })
+              .__lastSaveAs?.defaultName ?? "",
+        ),
+      { timeout: 8000, message: "应触发另存为" },
+    )
+    .toContain(".drawio");
+  const savedName = await page.evaluate(
+    () =>
+      (window as unknown as { __lastSaveAs?: { defaultName?: string } })
+        .__lastSaveAs?.defaultName ?? "",
+  );
+  expect(savedName, "另存为文件名应为 .drawio").toMatch(/\.drawio$/);
+
+  // 原 .vsdx 字节严格不变（未被改写为 mxfile）。
+  const afterB64 = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_vsdx_disk_b64__?: string })
+        .__biaoyue_vsdx_disk_b64__ ?? "",
+  );
+  expect(afterB64, "原 .vsdx 字节应保持不变").toBe(beforeB64);
+
+  await page.screenshot({ path: `${ART_21}/16-vsdx-saved-drawio.png` });
+});
+
+test("Visio：打开 .vsd 显示可读提示，不进入编辑表面（R-5 / A-5.2）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/legacy-diagram.vsd");
+
+  // 可读中文提示出现，编辑表面与画布均不挂载。
+  const notice = page.getByTestId("drawio-vsd-unsupported");
+  await expect(notice).toBeVisible({ timeout: 10000 });
+  await expect(notice).toContainText("离线不支持老式二进制");
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  await expect(page.getByTestId("drawio-editor-frame")).toHaveCount(0);
+  await expect(page.getByTestId("drawio-frame")).toHaveCount(0);
+
+  await page.screenshot({ path: `${ART_21}/14-vsd-unsupported.png` });
+
+  // 取消后无残留：关掉页签不产生编辑宿主 / 画布 / 提示。
+  const tab = page.locator("[data-tab-id]", {
+    hasText: "legacy-diagram.vsd",
+  });
+  const closeBtn = tab.first().locator('button[title="关闭 (Cmd+W)"]');
+  await tab.first().hover();
+  await closeBtn.click();
+  await expect(
+    page.locator("[data-tab-id]", { hasText: "legacy-diagram.vsd" }),
+  ).toHaveCount(0);
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  await expect(page.getByTestId("drawio-vsd-unsupported")).toHaveCount(0);
+});
+
+test("Visio：最近扫描出现 .vsdx（R-5 / A-5.3）", async ({ page }) => {
+  await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
+  await page.addInitScript({
+    content: `
+      window.__biaoyue_recent_documents__ = [
+        { path: "/Users/test/Documents/架构图.vsdx", title: "架构图.vsdx", openedAt: new Date().toISOString(), excerpt: "" },
+        { path: "/Users/test/Documents/笔记.md", title: "笔记.md", openedAt: new Date().toISOString(), excerpt: "" },
+      ];
+    `,
+  });
+  await page.goto(APP_URL, { waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+
+  // 最近扫描出现 .vsdx：门户最近文件卡可见（类型色 / 图标按 design-system:§6）。
+  const portalCard = page.locator(
+    '[data-recent-path="/Users/test/Documents/架构图.vsdx"]',
+  );
+  await expect(portalCard.first()).toBeVisible({ timeout: 10000 });
+
+  await page.screenshot({ path: `${ART_21}/15-vsdx-recent.png` });
+});
