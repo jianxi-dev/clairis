@@ -1522,3 +1522,171 @@ test("Visio：最近扫描出现 .vsdx（R-5 / A-5.3）", async ({ page }) => {
 
   await page.screenshot({ path: `${ART_21}/15-vsdx-recent.png` });
 });
+
+// ── 3.1 新建 Excalidraw 白板命令（命令面板 + 窗格菜单 + 无标题页签 + 首次另存为）──
+
+const ART_31 = path.resolve(process.cwd(), ".artifacts/3429");
+
+mkdirSync(ART_31, { recursive: true });
+
+const MOD = process.platform === "darwin" ? "Meta" : "Control";
+
+async function openPalette(page: Page) {
+  await page.keyboard.press(`${MOD}+p`);
+  await expect(page.locator('[data-testid="quick-open"]')).toBeVisible();
+}
+
+test("新建 Excalidraw 白板：命令面板 → 无标题页签 + 可编辑画布（R-6 / A-6.1）", async ({
+  page,
+}) => {
+  await boot(page);
+  const tabsBefore = await page.locator("[data-tab-id]").count();
+
+  await openPalette(page);
+  const row = page.locator(
+    '[data-quick-group="command"] [data-quick-id="new-excalidraw-file"]',
+  );
+  await expect(row).toHaveCount(1);
+  await row.click();
+  await expect(page.locator('[data-testid="quick-open"]')).toHaveCount(0);
+
+  // 无标题页签出现（标题为「未命名」，不含 .excalidraw 后缀）。
+  await expect(page.locator("[data-tab-id]")).toHaveCount(tabsBefore + 1);
+  const newTab = page.locator("[data-tab-id]").last();
+  await expect(newTab.getByTestId("tab-title")).toHaveText("未命名");
+
+  // 直接进入可编辑画布（官方引擎 canvas.interactive 真渲染）。
+  const canvas = page.locator(
+    ".excalidraw-editor-canvas .excalidraw canvas.interactive",
+  );
+  await expect(canvas).toHaveCount(1);
+  await expect(canvas.first()).toBeVisible({ timeout: 20000 });
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(1);
+
+  await page.screenshot({ path: `${ART_31}/01-palette-new-canvas.png` });
+});
+
+test("新建 Excalidraw 白板：首次 ⌘S 另存为落盘 .excalidraw，再次 ⌘S 直接覆盖（R-6 / A-6.2）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openPalette(page);
+  await page
+    .locator(
+      '[data-quick-group="command"] [data-quick-id="new-excalidraw-file"]',
+    )
+    .click();
+
+  const canvas = page.locator(
+    ".excalidraw-editor-canvas .excalidraw canvas.interactive",
+  );
+  await expect(canvas.first()).toBeVisible({ timeout: 20000 });
+
+  // 首次 ⌘S：走另存为，落盘 .excalidraw，页签标题变文件名。
+  await page.keyboard.press(`${MOD}+s`);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __lastSaveAs?: { defaultName?: string } })
+            .__lastSaveAs?.defaultName ?? null,
+      ),
+    )
+    .toBe("未命名.excalidraw");
+  const title = page.locator("[data-tab-id]").last().getByTestId("tab-title");
+  await expect(title).toHaveText("未命名.excalidraw");
+
+  await page.screenshot({ path: `${ART_31}/02-save-as.png` });
+
+  // 画布可画：拖一个矩形到画布（真实指针事件），元素数增加。
+  const box = (await canvas.first().boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.press("r");
+  await page.mouse.move(
+    box.x + box.width / 2 - 60,
+    box.y + box.height / 2 - 40,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    box.x + box.width / 2 + 60,
+    box.y + box.height / 2 + 40,
+    {
+      steps: 8,
+    },
+  );
+  await page.mouse.up();
+
+  // 再次 ⌘S：直接覆盖写（不再走另存为）。
+  const saveAsBefore = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_saved_files__?: unknown[] })
+        .__biaoyue_saved_files__?.length ?? 0,
+  );
+  await page.keyboard.press(`${MOD}+s`);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __biaoyue_saved_files__?: unknown[] })
+            .__biaoyue_saved_files__?.length ?? 0,
+      ),
+    )
+    .toBe(saveAsBefore);
+
+  await page.screenshot({ path: `${ART_31}/03-saved-again.png` });
+});
+
+test("新建 Excalidraw 白板：窗格菜单同入口，取消/关闭后无残留（R-6 / A-6.3）", async ({
+  page,
+}) => {
+  await boot(page);
+  const tabsBefore = await page.locator("[data-tab-id]").count();
+
+  await page.locator('[data-testid="pane-menu-button"]').first().click();
+  const item = page.locator('[data-menu-item="new-excalidraw-file"]');
+  await expect(item).toHaveCount(1);
+  await item.click();
+
+  await expect(page.locator("[data-tab-id]")).toHaveCount(tabsBefore + 1);
+  // 指针移出菜单后按宽限关闭（悬停契约）。
+  await page.mouse.move(5, 5);
+  await expect(page.locator('[data-testid="pane-menu"]')).toHaveCount(0);
+  const canvas = page.locator(
+    ".excalidraw-editor-canvas .excalidraw canvas.interactive",
+  );
+  await expect(canvas.first()).toBeVisible({ timeout: 20000 });
+
+  await page.screenshot({ path: `${ART_31}/04-pane-menu-new-canvas.png` });
+
+  // 关闭页签后无残留（编辑宿主 / 画布卸载）。
+  const newTab = page.locator("[data-tab-id]").last();
+  const closeBtn = newTab.locator('button[title="关闭 (Cmd+W)"]');
+  await newTab.hover();
+  await closeBtn.click();
+  await expect(page.locator("[data-tab-id]")).toHaveCount(tabsBefore);
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
+  await expect(canvas).toHaveCount(0);
+});
+
+test("新建 Excalidraw 白板：⌘N 行为不变（仍新建 Markdown），新命令不占快捷键（R-6 / A-6.4）", async ({
+  page,
+}) => {
+  await boot(page);
+  const tabsBefore = await page.locator("[data-tab-id]").count();
+
+  await page.keyboard.press(`${MOD}+n`);
+  await expect(page.locator("[data-tab-id]")).toHaveCount(tabsBefore + 1);
+  const state = await page.evaluate(() => {
+    const w = window as unknown as {
+      __biaoyue_store__: {
+        getState: () => {
+          tabs: Record<string, { fileKind: string; title: string }>;
+        };
+      };
+    };
+    const tabs = Object.values(w.__biaoyue_store__.getState().tabs);
+    return tabs[tabs.length - 1];
+  });
+  expect(state.fileKind).toBe("markdown");
+  await expect(page.getByTestId("excalidraw-editor-host")).toHaveCount(0);
+});

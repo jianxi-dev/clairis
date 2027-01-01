@@ -46,6 +46,9 @@ const EL = (over: Partial<ExcalidrawElement>): ExcalidrawElement => ({
   ...over,
 });
 
+const SEED =
+  '{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}';
+
 const SCENE: ExcalidrawScene = {
   elements: [
     EL({ id: "r1", kind: "rectangle", x: 10, y: 20, width: 100, height: 50 }),
@@ -103,7 +106,9 @@ describe("ExcalidrawViewer 官方只读预览", () => {
         container.querySelector('[data-testid="excalidraw-readonly-host"]'),
       ).not.toBeNull();
     });
-    expect(container.querySelector("svg[data-testid='excalidraw-svg']")).toBeNull();
+    expect(
+      container.querySelector("svg[data-testid='excalidraw-svg']"),
+    ).toBeNull();
     expect(container.textContent ?? "").not.toContain("项不支持元素");
   });
 
@@ -156,6 +161,22 @@ describe("ExcalidrawViewer 官方只读预览", () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
+  it("无路径白板（未落盘新建）直接进入可编辑画布，不读盘", async () => {
+    const { container } = render(
+      <ExcalidrawViewer
+        filePath={null}
+        sessionKey="t-new"
+        unsavedContent={SEED}
+      />,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="excalidraw-editor-host"]'),
+      ).not.toBeNull();
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
   it("预览态无顶部独立编辑按钮（编辑入口已移入官方菜单）", async () => {
     invokeMock.mockResolvedValue(SCENE);
     const { container } = render(
@@ -166,9 +187,7 @@ describe("ExcalidrawViewer 官方只读预览", () => {
         container.querySelector('[data-testid="excalidraw-readonly-host"]'),
       ).not.toBeNull();
     });
-    expect(
-      container.querySelector(".excalidraw-edit-entry"),
-    ).toBeNull();
+    expect(container.querySelector(".excalidraw-edit-entry")).toBeNull();
     expect(
       container.querySelector('[data-testid="excalidraw-edit-entry"]'),
     ).toBeNull();
@@ -180,9 +199,7 @@ describe("ExcalidrawViewer 官方只读预览", () => {
       <ExcalidrawViewer filePath="/tmp/a.excalidraw" />,
     );
     await waitFor(() => {
-      expect(
-        container.querySelector(".excalidraw-readonly"),
-      ).not.toBeNull();
+      expect(container.querySelector(".excalidraw-readonly")).not.toBeNull();
     });
   });
 });

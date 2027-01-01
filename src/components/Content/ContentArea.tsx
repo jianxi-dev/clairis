@@ -2238,6 +2238,7 @@ function ContentArea({
                   key={keptId}
                   filePath={keptTab.path}
                   sessionKey={keptId}
+                  unsavedContent={keptTab.path ? null : keptTab.content || null}
                 />
               ) : keptTab.fileKind === "drawio" ||
                 keptTab.fileKind === "vsdx" ||

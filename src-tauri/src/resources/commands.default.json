@@ -219,6 +219,15 @@
       "description": "新建一个空白文档"
     },
     {
+      "id": "new-excalidraw-file",
+      "label": "新建 Excalidraw 白板",
+      "icon": "excalidraw",
+      "scope": "global",
+      "description": "新建一个空白的 Excalidraw 白板",
+      "keywords": ["白板", "excalidraw", "画布", "diagram"],
+      "surfaces": ["palette"]
+    },
+    {
       "id": "openFolder",
       "label": "打开所在文件夹",
       "icon": "folder",

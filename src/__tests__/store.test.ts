@@ -306,6 +306,23 @@ describe("新建默认与标题联动（P-7）", () => {
     expect(tab.content).toBe("# 正文");
   });
 
+  it("新建白板页签：fileKind=excalidraw 且内容原样保留（不补 frontmatter）", () => {
+    const seed =
+      '{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}';
+    useStore.getState().newTabWith("未命名", seed, "excalidraw");
+    const tab = Object.values(useStore.getState().tabs)[0];
+    expect(tab.fileKind).toBe("excalidraw");
+    expect(tab.content).toBe(seed);
+    expect(tab.path).toBeNull();
+    expect(tab.title).toBe("未命名");
+  });
+
+  it("缺省 fileKind 仍为 markdown（既有行为不变）", () => {
+    useStore.getState().newTabWith("笔记", "# 正文");
+    const tab = Object.values(useStore.getState().tabs)[0];
+    expect(tab.fileKind).toBe("markdown");
+  });
+
   it("打开既有文档不补写 frontmatter", () => {
     useStore.getState().openFile("/x.md", "# 只有正文");
     const tab = Object.values(useStore.getState().tabs)[0];
@@ -313,9 +330,7 @@ describe("新建默认与标题联动（P-7）", () => {
   });
 
   it("页签重命名回写 frontmatter 标题；无 frontmatter 不写", () => {
-    useStore
-      .getState()
-      .newTabWith("笔记", "---\ntitle: 旧标题\n---\n\n正文\n");
+    useStore.getState().newTabWith("笔记", "---\ntitle: 旧标题\n---\n\n正文\n");
     const id = Object.keys(useStore.getState().tabs)[0];
     useStore.getState().renameTab(id, "会议纪要");
     const tab = useStore.getState().tabs[id];
@@ -353,7 +368,9 @@ describe("新建默认与标题联动（P-7）", () => {
   });
 
   it("setTabTitle 空值保留当前文件名", () => {
-    useStore.getState().newTabWith("笔记.md", "---\ncreated: 2026-01-01\n---\n");
+    useStore
+      .getState()
+      .newTabWith("笔记.md", "---\ncreated: 2026-01-01\n---\n");
     const id = Object.keys(useStore.getState().tabs)[0];
     useStore.getState().setTabTitle(id, "  ");
     expect(useStore.getState().tabs[id].title).toBe("笔记.md");

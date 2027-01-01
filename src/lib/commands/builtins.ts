@@ -1,6 +1,16 @@
 import { registerCommand } from "./registry";
+import { useStore } from "../../stores/index";
 
 export const INSERT_SNIPPET_ID = "insert-snippet";
+
+/** 新建 Excalidraw 白板的种子场景 JSON（与 Rust `ensure_scene_json` 契约一致）。 */
+const EXCALIDRAW_SEED = JSON.stringify({
+  type: "excalidraw",
+  version: 2,
+  elements: [],
+  appState: {},
+  files: {},
+});
 
 /**
  * 第一条声明式命令：把选区替换为引用片段。
@@ -23,6 +33,17 @@ registerCommand({
       selection: { anchor: from + insert.length },
     });
     view.focus();
+    return true;
+  },
+});
+
+registerCommand({
+  id: "new-excalidraw-file",
+  label: "新建 Excalidraw 白板",
+  icon: "excalidraw",
+  scope: "global",
+  run: () => {
+    useStore.getState().newTabWith("未命名", EXCALIDRAW_SEED, "excalidraw");
     return true;
   },
 });

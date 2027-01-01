@@ -32,6 +32,7 @@ import {
   paneDegradationOn,
 } from "../../lib/paneResizeDegradation";
 import { nextPaneMode, type PaneMenuAction } from "../../lib/paneHeaderMenu";
+import { executeCommand } from "../../lib/commands/registry";
 import {
   RAIL_HOVER_DWELL_MS,
   RAIL_HOVER_GRACE_MS,
@@ -760,6 +761,9 @@ function PaneHeader({
       switch (action) {
         case "new-file":
           store.newTab();
+          return;
+        case "new-excalidraw-file":
+          executeCommand("new-excalidraw-file", {});
           return;
         case "share": {
           if (!tab) return;
