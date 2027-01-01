@@ -10,10 +10,7 @@ import { excalidrawErrorMessage } from "./excalidrawSaveBridge";
 import ExcalidrawReadonlyView, {
   type ExcalidrawReadonlyZoom,
 } from "./ExcalidrawReadonlyView";
-import {
-  eventTargetInside,
-  normalizeExcalidrawZoom,
-} from "./excalidrawZoom";
+import { eventTargetInside, normalizeExcalidrawZoom } from "./excalidrawZoom";
 import {
   resolveAppTheme,
   type ExcalidrawAppTheme,
@@ -60,12 +57,14 @@ interface ExcalidrawViewerProps {
   filePath: string | null;
   /** 页签级会话键：切换文件回来仍保持缩放，关页签/重启重置。 */
   sessionKey?: string | null;
+  /** 未落盘新建白板的种子场景 JSON；有值时跳过读盘直接进编辑态。 */
+  unsavedContent?: string | null;
 }
-
 
 export default function ExcalidrawViewer({
   filePath,
   sessionKey,
+  unsavedContent,
 }: ExcalidrawViewerProps) {
   const [scene, setScene] = useState<ExcalidrawScene | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +109,35 @@ export default function ExcalidrawViewer({
     void startEditing();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storeEditing]);
+
+  // 未落盘新建白板：无磁盘源码可读，用种子内容直接进编辑态（可画）。
+  useEffect(() => {
+    if (filePath || !unsavedContent) return;
+    if (editingRef.current) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const mod = await import("./ExcalidrawEditor");
+        if (cancelled) return;
+        setEditSource({
+          initialData: ignoreStoredViewport(
+            JSON.parse(unsavedContent) as Record<string, unknown>,
+          ),
+          baseSha256: "",
+          format: "excalidraw",
+        });
+        setEditorModule(() => mod);
+        setEditing(true);
+      } catch (e) {
+        if (cancelled) return;
+        log.warn("ExcalidrawViewer", "新建白板进入编辑失败", e);
+        setEditorError("无法加载编辑引擎，请重试");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath, unsavedContent, setEditing]);
   // 锁定（excalidraw-plugin: locked）文档只读：无编辑入口，给可读提示。
   const [readonlyReason, setReadonlyReason] = useState<string | null>(null);
   // 图片容器（`.excalidraw.svg` / `.excalidraw.png`）无内嵌 scene：降级为普通
@@ -122,7 +150,13 @@ export default function ExcalidrawViewer({
     return tab?.content ?? null;
   });
   // 换文件 / 退出编辑时重置编辑态，避免把上一张图的编辑状态带到新画布。
+  // 首次另存为（null → path）不算换文件：保存后必须留在编辑态，否则画布会因
+  // filePath 变化被卸载。
+  const prevFilePathRef = useRef(filePath);
   useEffect(() => {
+    const prev = prevFilePathRef.current;
+    prevFilePathRef.current = filePath;
+    if (prev === null && filePath !== null) return;
     setEditing(false);
     setEditorModule(null);
     setEditorError(null);
@@ -135,11 +169,8 @@ export default function ExcalidrawViewer({
   // 切换时重挂载只读视图以换背景色。应用主题由 useConfig.applyTheme 落到 html
   // 的 class（dark / warm）：记录整个 class 串作为签名（亮→暖背景色也变，只看
   // dark 布尔会漏掉暖主题切换）。
-  const [themeSignature, setThemeSignature] = useState(
-    () =>
-      typeof document === "undefined"
-        ? ""
-        : document.documentElement.className,
+  const [themeSignature, setThemeSignature] = useState(() =>
+    typeof document === "undefined" ? "" : document.documentElement.className,
   );
   const resolvedTheme: ExcalidrawAppTheme =
     typeof document === "undefined"
@@ -391,10 +422,52 @@ export default function ExcalidrawViewer({
   // 保存成功留在编辑态（1.4 / D5）：只把新磁盘 sha 记为冲突校验基线，
   // 不清编辑态、不刷新只读预览；取消 / 退出仍走 stopEditing。
   const handleSaved = useCallback((sha256: string) => {
-    setEditSource((prev) =>
-      prev ? { ...prev, baseSha256: sha256 } : prev,
-    );
+    setEditSource((prev) => (prev ? { ...prev, baseSha256: sha256 } : prev));
   }, []);
+
+  // 未落盘新建白板：无路径可读，直接用种子内容挂载编辑宿主（可画，首次 ⌘S 另存为）。
+  if (!filePath && unsavedContent) {
+    const EditorHost = editorModule?.default ?? null;
+    return (
+      <div className="preview-shell" data-testid="excalidraw-viewer">
+        {editorError ? (
+          <div
+            className="viewer-scope excalidraw-readonly"
+            style={{
+              padding: "24px",
+              textAlign: "center",
+              color: "var(--app-danger)",
+            }}
+            role="alert"
+          >
+            {editorError}
+          </div>
+        ) : EditorHost && editSource ? (
+          <EditorHost
+            tabId={sessionKey ?? ""}
+            filePath=""
+            initialData={editSource.initialData}
+            theme={resolvedTheme}
+            baseSha256={editSource.baseSha256}
+            format={editSource.format}
+            onExit={stopEditing}
+            onSaved={handleSaved}
+          />
+        ) : (
+          <div
+            className="viewer-scope excalidraw-readonly"
+            style={{
+              padding: "24px",
+              textAlign: "center",
+              color: "var(--viewer-ink-3)",
+            }}
+          >
+            正在加载编辑引擎…
+          </div>
+        )}
+      </div>
+    );
+  }
 
   if (!filePath) {
     return (
@@ -447,13 +520,18 @@ export default function ExcalidrawViewer({
               marginBottom: "8px",
             }}
           >
-            该图片没有内嵌 Excalidraw 场景（在 Excalidraw 中开启「Embed scene」后导出即可编辑）
+            该图片没有内嵌 Excalidraw 场景（在 Excalidraw 中开启「Embed
+            scene」后导出即可编辑）
           </div>
           <img
             src={convertFileSrc(filePath)}
             alt={filePath.split("/").pop() ?? ""}
             data-testid="excalidraw-plain-image-el"
-            style={{ maxWidth: "100%", maxHeight: "80vh", objectFit: "contain" }}
+            style={{
+              maxWidth: "100%",
+              maxHeight: "80vh",
+              objectFit: "contain",
+            }}
           />
         </div>
       </div>

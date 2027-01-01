@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   defaultSaveName,
+  defaultSaveNameFor,
   joinStemExt,
   splitStemExt,
   stripDocExt,
@@ -24,6 +25,21 @@ describe("pathName（#1263）", () => {
     expect(defaultSaveName("x")).toBe("x.md");
     expect(defaultSaveName("x.md")).toBe("x.md");
     expect(defaultSaveName("")).toBe("未命名.md");
+  });
+
+  it("defaultSaveNameFor：按页签类型给扩展名（excalidraw / drawio）", () => {
+    expect(defaultSaveNameFor("未命名", "excalidraw")).toBe(
+      "未命名.excalidraw",
+    );
+    expect(defaultSaveNameFor("架构图", "drawio")).toBe("架构图.drawio");
+    expect(defaultSaveNameFor("笔记", "markdown")).toBe("笔记.md");
+    expect(defaultSaveNameFor("", "excalidraw")).toBe("未命名.excalidraw");
+  });
+
+  it("defaultSaveNameFor：已带同扩展名不重复拼", () => {
+    expect(defaultSaveNameFor("白板.excalidraw", "excalidraw")).toBe(
+      "白板.excalidraw",
+    );
   });
 
   it("stripDocExt：只剥文档扩展名，不误伤版本号", () => {

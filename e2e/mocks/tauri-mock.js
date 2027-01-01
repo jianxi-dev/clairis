@@ -2550,9 +2550,18 @@ var DEFAULT_MENU_ITEMS = [
     enabled: true,
   },
   {
-    id: "pane-split-right",
+    id: "pane-new-excalidraw",
     group: "pane-header",
     order: 2,
+    label: "新建 Excalidraw 白板",
+    icon: "excalidraw",
+    action: "new-excalidraw-file",
+    enabled: true,
+  },
+  {
+    id: "pane-split-right",
+    group: "pane-header",
+    order: 3,
     label: "右分",
     icon: "splitRight",
     action: "splitRight",
@@ -2561,7 +2570,7 @@ var DEFAULT_MENU_ITEMS = [
   {
     id: "pane-split-down",
     group: "pane-header",
-    order: 3,
+    order: 4,
     label: "下分",
     icon: "splitDown",
     action: "splitDown",
@@ -2570,7 +2579,7 @@ var DEFAULT_MENU_ITEMS = [
   {
     id: "pane-mode-toggle",
     group: "pane-header",
-    order: 4,
+    order: 5,
     label: "预览/编辑",
     icon: "eye",
     action: "toggleMode",
@@ -2579,7 +2588,7 @@ var DEFAULT_MENU_ITEMS = [
   {
     id: "pane-source",
     group: "pane-header",
-    order: 5,
+    order: 6,
     label: "源码模式",
     icon: "code",
     action: "source",
@@ -2588,7 +2597,7 @@ var DEFAULT_MENU_ITEMS = [
   {
     id: "pane-presentation",
     group: "pane-header",
-    order: 6,
+    order: 7,
     label: "演示",
     icon: "play",
     action: "presentation",
@@ -2597,7 +2606,7 @@ var DEFAULT_MENU_ITEMS = [
   {
     id: "pane-close",
     group: "pane-header",
-    order: 7,
+    order: 8,
     label: "关闭此格",
     icon: "close",
     action: "closePane",
@@ -3763,6 +3772,15 @@ var BUILTIN_COMMAND_CATALOG = [
     scope: "global",
     description: "查看浏览器全局历史记录",
     keywords: ["历史", "history", "浏览器"],
+    surfaces: ["palette"],
+  },
+  {
+    id: "new-excalidraw-file",
+    label: "新建 Excalidraw 白板",
+    icon: "excalidraw",
+    scope: "global",
+    description: "新建一个空白的 Excalidraw 白板",
+    keywords: ["白板", "excalidraw", "画布", "diagram"],
     surfaces: ["palette"],
   },
 ];
@@ -7917,9 +7935,14 @@ async function mockInvoke(cmd, args) {
         defaultName: args.defaultName,
       });
     }
-    return {
-      path: "/Users/test/" + ((args && args.defaultName) || "新文件.md"),
-    };
+    var savePath = "/Users/test/" + ((args && args.defaultName) || "新文件.md");
+    // 另存为落盘 .excalidraw 时同步维护磁盘（否则后续 save_excalidraw_document
+    // 的 base_sha256 冲突校验无磁盘可比，测试会假绿）。
+    if (args && /\.excalidraw$/i.test(savePath) && typeof args.content === "string") {
+      window.__biaoyue_excalidraw_disk__ = args.content;
+      window.__biaoyue_excalidraw_disk_sha__ = sha256Hex(args.content);
+    }
+    return { path: savePath };
   }
   if (cmd === "move_file" && args && args.from && args.toDir) {
     var name = args.from.split("/").pop();

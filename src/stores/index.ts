@@ -460,11 +460,8 @@ interface AppStore {
    */
   openFileSkeleton: (path: string) => string;
   newTab: () => void;
-  newTabWith: (
-    title: string,
-    content: string,
-    frontmatterTitle?: string,
-  ) => void;
+  /** 新建无标题页签；`fileKind` 缺省 markdown，传入图表类型时内容原样保留。 */
+  newTabWith: (title: string, content: string, fileKind?: FileKind) => void;
   /** 在当前窗格新建浏览器页签；url 省略时用默认起始页；title 有值时
    * 覆盖域名初始标题（重启恢复回填，BR-10）。 */
   newBrowserTab: (url?: string, title?: string) => string;
@@ -1320,16 +1317,22 @@ export const useStore = create<AppStore>((set, get) => ({
     get().newTabWith(title, spec.initialContent);
   },
 
-  newTabWith: (title: string, content: string) => {
+  newTabWith: (
+    title: string,
+    content: string,
+    fileKind: FileKind = "markdown",
+  ) => {
     const state = get();
     const id = generateId();
     const body =
-      content.trim() === "" ? newDocFrontmatter(new Date()) : content;
+      fileKind === "markdown" && content.trim() === ""
+        ? newDocFrontmatter(new Date())
+        : content;
     const tab: Tab = {
       id,
       title,
       path: null,
-      fileKind: "markdown",
+      fileKind,
       content: body,
       dirty: false,
       editorMode: "edit",

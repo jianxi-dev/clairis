@@ -197,11 +197,12 @@ test("⋯ 菜单含新建/分栏/模式切换/源码/演示（单格无分享定
   const menu = page.locator('[data-testid="pane-menu"]');
   await expect(menu).toBeVisible();
   const items = menu.locator("[data-menu-item]");
-  await expect(items).toHaveCount(6);
+  await expect(items).toHaveCount(7);
 
   const labels = (await items.allInnerTexts()).map((t) => t.trim());
   expect(labels).toEqual([
     "新建文件",
+    "新建 Excalidraw 白板",
     "右分",
     "下分",
     "预览/编辑",

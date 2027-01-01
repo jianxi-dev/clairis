@@ -123,17 +123,18 @@ test.describe("导出子菜单就地展开", () => {
 });
 
 test.describe("格头 ⋯ 菜单只剩格级动作", () => {
-  test("恰好 6 项且不含导出 / 重新加载 / 打开文件位置", async ({ page }) => {
+  test("恰好 7 项且不含导出 / 重新加载 / 打开文件位置", async ({ page }) => {
     await boot(page);
     await page.locator('[data-testid="pane-menu-button"]').first().click();
     const menu = page.locator('[data-testid="pane-menu"]');
     await expect(menu).toBeVisible();
 
     const items = menu.locator("[data-menu-item]");
-    await expect(items).toHaveCount(6);
+    await expect(items).toHaveCount(7);
     const labels = (await items.allInnerTexts()).map((t) => t.trim());
     expect(labels).toEqual([
       "新建文件",
+      "新建 Excalidraw 白板",
       "分享",
       "右分",
       "下分",

@@ -27,6 +27,7 @@ import {
   type ExcalidrawImageFormat,
 } from "./excalidrawExport";
 import { preferredExcalidrawLang } from "../../lib/excalidrawLocale";
+import { defaultSaveNameFor } from "../../lib/pathName";
 import {
   applyViewBackgroundColor,
   resolveCanvasBackgroundColor,
@@ -345,26 +346,28 @@ function ExcalidrawCanvas({
               >
                 退出编辑
               </MainMenu.Item>
-            <MainMenu.DefaultItems.LoadScene />
-            <MainMenu.DefaultItems.SaveToActiveFile />
-            <MainMenu.DefaultItems.SaveAsImage />
-            <MainMenu.DefaultItems.SearchMenu />
-            <MainMenu.DefaultItems.Help />
-            <MainMenu.DefaultItems.ClearCanvas />
-            <MainMenu.Separator />
-            <MainMenu.Group title="Excalidraw links">
-              <MainMenu.DefaultItems.Socials />
-            </MainMenu.Group>
-            <MainMenu.Separator />
-            <MainMenu.DefaultItems.ToggleTheme />
-            <MainMenu.DefaultItems.ChangeCanvasBackground />
-          </MainMenu>
-        ) : null;
+              <MainMenu.DefaultItems.LoadScene />
+              <MainMenu.DefaultItems.SaveToActiveFile />
+              <MainMenu.DefaultItems.SaveAsImage />
+              <MainMenu.DefaultItems.SearchMenu />
+              <MainMenu.DefaultItems.Help />
+              <MainMenu.DefaultItems.ClearCanvas />
+              <MainMenu.Separator />
+              <MainMenu.Group title="Excalidraw links">
+                <MainMenu.DefaultItems.Socials />
+              </MainMenu.Group>
+              <MainMenu.Separator />
+              <MainMenu.DefaultItems.ToggleTheme />
+              <MainMenu.DefaultItems.ChangeCanvasBackground />
+            </MainMenu>
+          ) : null;
           root.render(
             <Excalidraw
               initialData={themedInitialData as never}
               theme={resolveEngineTheme(theme)}
-              langCode={preferredExcalidrawLang(useEditorStore.getState().config)}
+              langCode={preferredExcalidrawLang(
+                useEditorStore.getState().config,
+              )}
               UIOptions={
                 {
                   canvasActions: {
@@ -598,6 +601,38 @@ export default function ExcalidrawEditor({
     setSaving(true);
     setAlert(null);
     try {
+      // 未落盘新建白板（filePath 为空）：走另存为落盘 `.excalidraw`，回写路径与标题。
+      if (filePath === "") {
+        const tab = useStore.getState().tabs[tabId];
+        const saved = await invoke<{ path: string }>("save_as_file", {
+          content: payload,
+          defaultName: defaultSaveNameFor(tab?.title ?? "", "excalidraw"),
+          defaultDir: useEditorStore.getState().config.defaultSavePath ?? null,
+        });
+        if (saved?.path) {
+          useStore.getState().setTabPath(tabId, saved.path);
+          useStore.getState().markClean();
+        }
+        // 另存为落盘后磁盘 sha 才是冲突校验基线：save_as_file 不返回 sha，
+        // 回读新路径取 baseSha256（否则再次 ⌘S 用空基线必被 Rust 拒收）。
+        let sha = "";
+        try {
+          const source = await invoke<{ baseSha256: string }>(
+            "read_excalidraw_source",
+            { path: saved?.path ?? "" },
+          );
+          sha = source.baseSha256;
+        } catch {
+          // 回读失败不阻塞保存（磁盘已写）；基线留空，下次保存按既有冲突态处理。
+        }
+        baseShaRef.current = sha;
+        handleCleanBaseline();
+        setDirty(false);
+        useStore.getState().setTabDirty?.(tabId, false);
+        useStore.getState().setExcalidrawDraft(tabId, null);
+        onSaved(sha);
+        return;
+      }
       const result = await invoke<{ sha256: string; bytes: number }>(
         "save_excalidraw_document",
         {
@@ -615,6 +650,8 @@ export default function ExcalidrawEditor({
       useStore.getState().setExcalidrawDraft(tabId, null);
       onSaved(result.sha256);
     } catch (e: unknown) {
+      // 另存为取消（Rust AppError::Cancelled 序列化为 "Cancelled"）：保持编辑态、不弹错误。
+      if (excalidrawErrorMessage(e, "") === "Cancelled") return;
       log.warn("ExcalidrawEditor", "保存 excalidraw 失败", e);
       setAlert(excalidrawErrorMessage(e, "保存失败，请重试"));
     } finally {
@@ -641,30 +678,27 @@ export default function ExcalidrawEditor({
 
   // 1.7 / D7b：把库 URL 导入当前编辑器。官方 `updateLibrary` 接受 Blob 作
   // source（与官方 `useHandleLibrary` 同路径）；fetch 失败给可读错误。
-  const importLibrary = useCallback(
-    async (libraryUrl: string) => {
-      // 挂载早期 API 可能未就绪（Canvas 异步挂载）：有界等待，避免导入请求
-      // 在 apiRef 为 null 时被静默丢弃。
-      const api = await waitForApi(apiRef, 2000);
-      if (!api) return;
-      setAlert(null);
-      try {
-        const res = await fetch(libraryUrl);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const blob = await res.blob();
-        await api.updateLibrary({
-          libraryItems: blob,
-          merge: true,
-          defaultStatus: "published",
-          openLibraryMenu: true,
-        });
-      } catch (e: unknown) {
-        log.warn("ExcalidrawEditor", "导入素材库失败", e);
-        setAlert(excalidrawErrorMessage(e, "无法导入素材库，请重试"));
-      }
-    },
-    [],
-  );
+  const importLibrary = useCallback(async (libraryUrl: string) => {
+    // 挂载早期 API 可能未就绪（Canvas 异步挂载）：有界等待，避免导入请求
+    // 在 apiRef 为 null 时被静默丢弃。
+    const api = await waitForApi(apiRef, 2000);
+    if (!api) return;
+    setAlert(null);
+    try {
+      const res = await fetch(libraryUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      await api.updateLibrary({
+        libraryItems: blob,
+        merge: true,
+        defaultStatus: "published",
+        openLibraryMenu: true,
+      });
+    } catch (e: unknown) {
+      log.warn("ExcalidrawEditor", "导入素材库失败", e);
+      setAlert(excalidrawErrorMessage(e, "无法导入素材库，请重试"));
+    }
+  }, []);
 
   useEffect(() => {
     registerExcalidrawLibraryImport(tabId, importLibrary);

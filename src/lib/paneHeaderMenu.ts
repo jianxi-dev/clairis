@@ -10,6 +10,7 @@ import type { EditorMode } from "../types";
 
 export type PaneMenuAction =
   | "new-file"
+  | "new-excalidraw-file"
   | "share"
   | "splitRight"
   | "splitDown"

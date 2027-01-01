@@ -35,3 +35,17 @@ export function stripDocExt(name: string): string {
 export function defaultSaveName(name: string): string {
   return `${splitStemExt(name || "未命名").stem}.md`;
 }
+
+/** 页签类型 → 另存为扩展名（新建图表文件首次保存落盘用）。 */
+const KIND_SAVE_EXT: Record<string, string> = {
+  markdown: ".md",
+  excalidraw: ".excalidraw",
+  drawio: ".drawio",
+};
+
+/** 按页签类型给另存为预填名：剥既有扩展名后拼该类型扩展名，避免重复拼。 */
+export function defaultSaveNameFor(name: string, kind: string): string {
+  const ext = KIND_SAVE_EXT[kind] ?? ".md";
+  const stem = splitStemExt(name || "未命名").stem;
+  return `${stem}${ext}`;
+}
