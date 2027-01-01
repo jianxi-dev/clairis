@@ -70,7 +70,7 @@ type HostMessage =
       dark: boolean;
       storage: Record<string, string>;
       colors?: Record<string, string>;
-      fonts?: string[];
+      fonts?: DrawioFont[];
     }
   | { type: "drawio:editor:saved" }
   | { type: "drawio:get-svg"; requestId: number }
@@ -79,7 +79,12 @@ type HostMessage =
       dark: boolean;
       colors?: Record<string, string>;
     }
-  | { type: "drawio:editor:fonts"; fonts: string[] };
+  | { type: "drawio:editor:fonts"; fonts: DrawioFont[] };
+
+export interface DrawioFont {
+  family: string;
+  localized: string;
+}
 
 /** iframe → 宿主的消息类型。 */
 type FrameMessage =
@@ -148,7 +153,7 @@ export default function DrawioEditor({
   darkRef.current = dark;
   const svgPendingRef = useRef(new Map<number, (svg: string | null) => void>());
   const svgReqRef = useRef(0);
-  const fontsRef = useRef<string[]>([]);
+  const fontsRef = useRef<DrawioFont[]>([]);
   // 首帧主题：iframe 地址带 ?dark=0/1，drawio 初始化就按应用主题（避免系统暗色先闪）。
   const entrySrcRef = useRef<string>(
     `${EDITOR_ENTRY_PATH}?dark=${dark ? "1" : "0"}`,
@@ -175,18 +180,35 @@ export default function DrawioEditor({
       try {
         const raw = await invoke<unknown>("list_system_fonts");
         if (cancelled) return;
-        const list: string[] = [];
+        const seen = new Set<string>();
+        const list: DrawioFont[] = [];
         if (Array.isArray(raw)) {
           for (const item of raw) {
-            if (typeof item === "string" && item.trim()) list.push(item);
-            else if (item && typeof item === "object") {
-              const family = (item as { family?: unknown }).family;
-              if (typeof family === "string" && family.trim())
-                list.push(family);
+            let family = "";
+            let localized = "";
+            if (typeof item === "string") {
+              family = item.trim();
+              localized = family;
+            } else if (item && typeof item === "object") {
+              const rec = item as { family?: unknown; localized?: unknown };
+              if (typeof rec.family === "string") family = rec.family.trim();
+              if (typeof rec.localized === "string")
+                localized = rec.localized.trim();
             }
+            if (!family || seen.has(family)) continue;
+            // 符号/图标字体在其自身字体下会把名称渲染成图标，过滤兜底。
+            if (
+              /(wingdings|webdings|dingbats|\bsymbol\b|emoji|ornament|braille|marlett)/i.test(
+                family,
+              )
+            )
+              continue;
+            if (!localized) localized = family;
+            seen.add(family);
+            list.push({ family, localized });
           }
         }
-        fontsRef.current = Array.from(new Set(list));
+        fontsRef.current = list;
         const frame = iframeRef.current;
         frame?.contentWindow?.postMessage(
           {
@@ -632,7 +654,8 @@ export default function DrawioEditor({
             ref={iframeRef}
             className="drawio-frame"
             data-testid="drawio-editor-frame"
-            title="Draw.io 编辑器"
+            title=""
+            aria-label="Draw.io 编辑器"
             sandbox="allow-scripts"
             src={entrySrcRef.current}
             onLoad={() => sendBoot()}

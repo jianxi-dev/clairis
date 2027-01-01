@@ -39,6 +39,12 @@ fn contains_cjk(value: &str) -> bool {
     })
 }
 
+/// 符号 / 图标字体判定：NSFontSymbolicTraits 高 4 位字体类别 = 12（symbolic）。
+/// drawio 字体菜单会用字体自身渲染字体名，Wingdings/Webdings 等会把名字显示成图标。
+fn is_symbolic_font_traits(traits: usize) -> bool {
+    (traits & 0xF000_0000) == 0xC000_0000
+}
+
 /// 去重（按 `family`）+ 排序，供命令实现与单测共用。
 fn normalize_fonts(items: Vec<FontFamily>) -> Vec<FontFamily> {
     let mut seen = BTreeSet::new();
@@ -88,6 +94,17 @@ fn enumerate_native() -> Result<Vec<FontFamily>, String> {
                 Ok(name) if !name.is_empty() => name.to_string(),
                 _ => continue,
             };
+            // 过滤 Symbolic 类别的符号/图标字体（名称会在字体自身下变成乱码图标）。
+            let font: id = objc::msg_send![manager, fontWithFamily: item traits: 0usize weight: 5isize size: 12.0f64];
+            if !font.is_null() {
+                let descriptor: id = objc::msg_send![font, fontDescriptor];
+                if !descriptor.is_null() {
+                    let traits: u32 = objc::msg_send![descriptor, symbolicTraits];
+                    if is_symbolic_font_traits(traits as usize) {
+                        continue;
+                    }
+                }
+            }
             let localized: id =
                 objc::msg_send![manager, localizedNameForFamily: item face: no_face];
             let localized = if localized.is_null() {
@@ -146,6 +163,14 @@ mod tests {
     }
 
     #[test]
+    fn symbolic_font_traits_are_filtered() {
+        assert!(is_symbolic_font_traits(0xC000_0000));
+        assert!(is_symbolic_font_traits(0xC000_2000));
+        assert!(!is_symbolic_font_traits(0x0000_0000));
+        assert!(!is_symbolic_font_traits(0x1000_0000));
+    }
+
+    #[test]
     fn localized_falls_back_to_family_when_empty() {
         assert_eq!(
             make_font_family("Menlo".into(), None),
@@ -179,6 +204,22 @@ mod tests {
         let mut sorted = keys.clone();
         sorted.sort();
         assert_eq!(keys, sorted);
+        for blocked in [
+            "Wingdings",
+            "Wingdings 2",
+            "Wingdings 3",
+            "Webdings",
+            "Zapf Dingbats",
+            "Symbol",
+            "Apple Braille",
+            "Bodoni Ornaments",
+            "Apple Color Emoji",
+        ] {
+            assert!(
+                fonts.iter().all(|f| f.family != blocked),
+                "符号字体 {blocked} 应被过滤"
+            );
+        }
     }
 
     #[cfg(not(target_os = "macos"))]

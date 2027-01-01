@@ -1349,7 +1349,7 @@ const ART_21 = path.resolve(process.cwd(), ".artifacts/3433");
 
 mkdirSync(ART_21, { recursive: true });
 
-test("Visio：打开 .vsdx 进入可编辑画布 + 原文件字节不变（R-5 / A-5.1）", async ({
+test("Visio：.vsdx 默认只读预览 → 编辑 → 退出回预览 + 原文件字节不变（R-5 / A-5.1 / 第三轮 #2）", async ({
   page,
 }) => {
   const external: string[] = [];
@@ -1367,12 +1367,20 @@ test("Visio：打开 .vsdx 进入可编辑画布 + 原文件字节不变（R-5 /
   await boot(page);
   await openDrawio(page, "/Users/test/diagram.vsdx");
 
-  // vsdx 无只读预览：打开即进编辑表面（编辑宿主出现，无「编辑」入口）。
-  const editorHost = page.getByTestId("drawio-editor-host");
-  await expect(editorHost).toHaveCount(1);
-  await expect(page.getByTestId("drawio-edit-entry")).toHaveCount(0);
+  // 默认只读预览：无编辑宿主，出现「编辑」入口，只读 viewer 渲染出图内容。
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
+    timeout: 15000,
+  });
+  const preview = page.frameLocator('[data-testid="drawio-frame"]');
+  await expect(page.getByTestId("drawio-frame")).toHaveCount(1);
+  await expect(preview.locator("svg").first()).toBeVisible({
+    timeout: 20000,
+  });
 
-  // 官方导入模块离线转换 → 真画布渲染（frameLocator 穿透）。
+  // 点「编辑」→ 进入可编辑画布。
+  await page.getByTestId("drawio-edit-entry").click();
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(1);
   const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
   const canvas = frame.locator(CANVAS).first();
   await expect(canvas).toBeVisible({ timeout: 30000 });
@@ -1381,7 +1389,6 @@ test("Visio：打开 .vsdx 进入可编辑画布 + 原文件字节不变（R-5 /
   expect(box!.width, "画布宽应 > 0").toBeGreaterThan(0);
   expect(box!.height, "画布高应 > 0").toBeGreaterThan(0);
 
-  // 可编辑：官方 editor 图模型启用。
   const editable = await frame
     .locator("body")
     .evaluate(
@@ -1396,6 +1403,16 @@ test("Visio：打开 .vsdx 进入可编辑画布 + 原文件字节不变（R-5 /
     )
     .catch(() => false);
   expect(editable, "vsdx 导入后画布应可编辑").toBe(true);
+
+  // 退出编辑 → 回到只读预览（不是空白/关闭）。
+  await exitDrawioEditing(page);
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(preview.locator("svg").first()).toBeVisible({
+    timeout: 15000,
+  });
 
   // 原始 .vsdx 字节严格不变：磁盘 base64 仍是最小夹具。
   const diskB64 = await page.evaluate(
@@ -1421,6 +1438,10 @@ test("Visio：.vsdx 保存产出 .drawio，原 .vsdx 字节不变（R-5 / A-5.4�
 }) => {
   await boot(page);
   await openDrawio(page, "/Users/test/diagram.vsdx");
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
+    timeout: 15000,
+  });
+  await page.getByTestId("drawio-edit-entry").click();
   const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
   await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
   await waitForEditorUi(frame);
@@ -2671,6 +2692,247 @@ test("drawio 打印：页签右键与 drawio print 动作输出 SVG 而非 XML �
   await expect(page.locator("#biaoyue-print-root")).toHaveCount(0);
 });
 
+test("drawio 编辑态：第三轮反馈（便笺本轻提示+拖入、折叠按钮隐藏、字体中文名、图形/分类名中文）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(800);
+
+  const info = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __BI_FONT_LABELS__?: Record<string, string>;
+      Menus?: {
+        prototype?: {
+          defaultFonts?: string[];
+          styleChange?: { __biaoyueLabel?: boolean };
+        };
+      };
+      __drawioEditorUi?: { scratchpad?: unknown };
+    };
+    const labelSet = new Set<string>();
+    for (const el of Array.from(document.querySelectorAll("[aria-label]"))) {
+      const v = el.getAttribute("aria-label");
+      if (v) labelSet.add(v);
+    }
+    const labels = Array.from(labelSet);
+    const cats = Array.from(
+      new Set(
+        Array.from(document.querySelectorAll(".geTitle")).map((el) =>
+          (el.textContent ?? "").trim(),
+        ),
+      ),
+    ).filter(Boolean);
+    const collapse = Array.from(
+      document.querySelectorAll(".geToolbarContainer .geButton"),
+    ).find((b) => (b.getAttribute("title") ?? "").includes("折叠")) as
+      HTMLElement | undefined;
+    const fullscreen = Array.from(
+      document.querySelectorAll(".geToolbarContainer .geButton"),
+    ).find((b) => (b.getAttribute("title") ?? "") === "全屏") as
+      HTMLElement | undefined;
+    return {
+      labels,
+      cats,
+      collapseDisplay: collapse
+        ? getComputedStyle(collapse).display
+        : "missing",
+      fullscreenDisplay: fullscreen
+        ? getComputedStyle(fullscreen).display
+        : "missing",
+      fontLabel: w.__BI_FONT_LABELS__?.["PingFang SC"] ?? "",
+      hasFontFamily:
+        !!w.Menus?.prototype?.defaultFonts?.includes("PingFang SC"),
+      stylePatch: !!w.Menus?.prototype?.styleChange?.__biaoyueLabel,
+    };
+  });
+  for (const zh of [
+    "内部存储",
+    "数据存储",
+    "水平容器",
+    "列表项",
+    "曲线",
+    "双向箭头",
+    "虚线",
+    "点线",
+    "双向连接线",
+    "单向连接线",
+    "带标签连接线",
+    "带符号连接线",
+    "文本框",
+    "圆角矩形",
+  ]) {
+    expect(info.labels, `形状条目应有中文名：${zh}`).toContain(zh);
+  }
+  const untranslated = info.labels.filter(
+    (x) =>
+      /^[\x20-\x7e]+$/.test(x) && /[A-Za-z]/.test(x) && !/^draw\.io$/i.test(x),
+  );
+  expect(untranslated, "默认库形状名不应残留英文").toEqual([]);
+  expect(info.cats).toContain("剪贴画 / 计算机");
+  expect(info.cats).toContain("数据流图");
+  expect(info.cats).not.toContain("Clipart / Computer");
+  expect(info.cats).not.toContain("Data Flow Diagram");
+  expect(info.collapseDisplay, "折叠 / 展开按钮应隐藏").toBe("none");
+  expect(info.fullscreenDisplay, "全屏按钮保留").not.toBe("none");
+  expect(info.fontLabel, "中文字体显示中文名").toBe("苹方-简");
+  expect(info.hasFontFamily, "字体仍按 family 写入").toBe(true);
+  expect(info.stylePatch).toBe(true);
+
+  // 未选中点「添加」→ 轻提示，不出现官方错误弹窗。
+  await frame.locator(".geLibraryButton[title='添加']").first().click();
+  const addRes = await frame.locator("body").evaluate(() => ({
+    toast:
+      (document.querySelector(".biaoyue-toast") as HTMLElement | null)
+        ?.textContent ?? "",
+    errDialog: (document.body.textContent ?? "").includes("未选择任何内容"),
+  }));
+  expect(addRes.toast).toContain("请先在画布中选中元素");
+  expect(addRes.errDialog, "不应出现官方错误弹窗").toBe(false);
+
+  // 拖一个图形到便笺本 → 只新增 1 个条目（无重复）。
+  const off = await page.evaluate(() => {
+    const r = document
+      .querySelector('[data-testid="drawio-editor-frame"]')!
+      .getBoundingClientRect();
+    return { x: r.x, y: r.y };
+  });
+  const pts = await frame.locator("body").evaluate(() => {
+    const svg = document.querySelector(".geDiagramContainer svg");
+    const dt = document.querySelector(".geDropTarget") as HTMLElement | null;
+    if (!svg || !dt) return null;
+    const shape = Array.from(svg.querySelectorAll("rect"))
+      .map((e) => (e as Element).getBoundingClientRect())
+      .find(
+        (r) =>
+          r.width > 40 &&
+          r.width < 400 &&
+          r.height > 20 &&
+          r.height < 300 &&
+          r.x > 240 &&
+          r.x < 900 &&
+          r.y > 70 &&
+          r.y < 700,
+      );
+    if (!shape) return null;
+    const dr = dt.getBoundingClientRect();
+    return {
+      sx: Math.round(shape.x + shape.width / 2),
+      sy: Math.round(shape.y + shape.height / 2),
+      tx: Math.round(dr.x + dr.width / 2),
+      ty: Math.round(dr.y + dr.height / 2),
+    };
+  });
+  expect(pts, "应定位可见图形与便笺本放置区").not.toBeNull();
+  const sx = off.x + pts!.sx;
+  const sy = off.y + pts!.sy;
+  const tx = off.x + pts!.tx;
+  const ty = off.y + pts!.ty;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx + 6, sy + 6, { steps: 3 });
+  await page.mouse.move(tx, ty, { steps: 25 });
+  await page.mouse.up();
+  await expect
+    .poll(
+      async () =>
+        frame.locator("body").evaluate(() => {
+          const data = String(
+            (
+              window as unknown as {
+                __drawioEditorUi?: {
+                  scratchpad?: { getData?: () => string };
+                };
+              }
+            ).__drawioEditorUi?.scratchpad?.getData?.() ?? "",
+          );
+          return data.split('"xml"').length - 1;
+        }),
+      { timeout: 5000, message: "拖入后便笺本应新增且仅新增 1 个条目" },
+    )
+    .toBe(1);
+
+  // iframe 无 title 悬浮提示（保留 aria-label 可访问名）。
+  const frameTitle = await page
+    .getByTestId("drawio-editor-frame")
+    .getAttribute("title");
+  expect(frameTitle ?? "").toBe("");
+});
+
+test("drawio 编辑态：图形选择框悬停保护（第三轮 #2）", async ({ page }) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  const res = await frame.locator("body").evaluate(async () => {
+    const w = window as unknown as {
+      __drawioEditorUi?: {
+        editor: {
+          graph: {
+            model: {
+              getRoot: () => unknown;
+              getChildCount: (c: unknown) => number;
+              getChildAt: (c: unknown, i: number) => unknown;
+              isVertex: (c: unknown) => boolean;
+            };
+          };
+        };
+        showShapePicker: (
+          x: number,
+          y: number,
+          cell: unknown,
+          cb: () => void,
+          horizontal?: boolean,
+        ) => unknown;
+        hideShapePicker: (force?: boolean) => void;
+      };
+    };
+    const ui = w.__drawioEditorUi;
+    if (!ui) return null;
+    const m = ui.editor.graph.model;
+    const root = m.getRoot();
+    const layer = m.getChildCount(root) > 0 ? m.getChildAt(root, 0) : null;
+    let cell: unknown = null;
+    if (layer) {
+      for (let i = 0; i < m.getChildCount(layer); i += 1) {
+        const c = m.getChildAt(layer, i);
+        if (m.isVertex(c)) {
+          cell = c;
+          break;
+        }
+      }
+    }
+    ui.showShapePicker(300, 200, cell, () => undefined, true);
+    const appeared = !!document.querySelector(".geShapePicker");
+    // 模拟 hoverIcons reset 触发的立即隐藏：应延迟，不立刻消失。
+    ui.hideShapePicker(true);
+    const stillAfterImmediate = !!document.querySelector(".geShapePicker");
+    const el = document.querySelector(".geShapePicker") as HTMLElement | null;
+    el?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 350));
+    const stillAfterHover = !!document.querySelector(".geShapePicker");
+    el?.dispatchEvent(
+      new MouseEvent("mouseout", {
+        bubbles: true,
+        relatedTarget: document.body,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 80));
+    const goneAfterOut = !document.querySelector(".geShapePicker");
+    return { appeared, stillAfterImmediate, stillAfterHover, goneAfterOut };
+  });
+  expect(res, "编辑器应已就绪").not.toBeNull();
+  expect(res!.appeared, "图形选择框应能显示").toBe(true);
+  expect(res!.stillAfterImmediate, "触发隐藏时应延迟而非立即消失").toBe(true);
+  expect(res!.stillAfterHover, "鼠标进入选择框后应保持可见").toBe(true);
+  expect(res!.goneAfterOut, "鼠标离开选择框后应正常关闭").toBe(true);
+});
+
 test("Visio：含内容 vsdx 夹具导入渲染出形状与文字（R-6 / 对账 #11）", async ({
   page,
 }) => {
@@ -2686,6 +2948,28 @@ test("Visio：含内容 vsdx 夹具导入渲染出形状与文字（R-6 / 对账
     };
   }, b64);
   await openDrawio(page, "/Users/test/diagram.vsdx");
+  // 默认只读预览即渲染出导入后的形状与文字（第三轮 #2）。
+  const preview = page.frameLocator('[data-testid="drawio-frame"]');
+  await expect
+    .poll(
+      async () =>
+        (await preview
+          .locator("body")
+          .textContent()
+          .catch(() => "")) ?? "",
+      { timeout: 20000, message: "vsdx 预览应出现夹具文字 Start/End" },
+    )
+    .toContain("Start");
+  const previewText =
+    (await preview
+      .locator("body")
+      .textContent()
+      .catch(() => "")) ?? "";
+  expect(previewText).toContain("Start");
+  expect(previewText).toContain("End");
+
+  // 进入编辑后仍可渲染形状。
+  await page.getByTestId("drawio-edit-entry").click();
   const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
   await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
   await expect

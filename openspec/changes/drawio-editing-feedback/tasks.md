@@ -1,9 +1,9 @@
 # 任务 — drawio-editing-feedback
 
 > 1 任务 = 1 票；票标题前缀 `[change=drawio-editing-feedback/<任务号>]`。
-> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-12）。
+> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-17）。
 > 依赖：1.1 先行（boot/storage shim 与 locale 基础）；2.1 依赖 1.1；3.1 依赖 2.1；4.1 依赖 1.1；5.1、6.1 可并行无依赖。
-> QG-6 集成 checkpoint：本 change 共 12 票（第二轮增 7.1–12.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
+> QG-6 集成 checkpoint：本 change 共 17 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
 > 数据面：无（`cw-data-surface.sh` 判定 SKIP；见 design.md `## 数据面`）。
 
 ## 1. 编辑态中文 / 主题 / 全幅画布 / 隐藏文件名
@@ -101,4 +101,45 @@
   - **做什么**: `biaoyue.html` / DrawioViewer srcdoc 的 `currentSvg` 改为 `graph.getSvg(null,1,8,false,null,true,...,theme)` 内容包围盒 SVG（失败回退旧画布序列化）；`printDrawioSvg` 接受 `string | string[]`，每页包 `.drawio-print-page`；`print.css` 限制 svg `max-height:277mm` 且逐页分页；`afterprint` 后双 rAF + 120ms 再移除打印根。
   - **为什么**: 真机打印截取的是视口画布（只显示当前视口部分/缩放不对）；多页只打印当前视口；关闭打印窗时屏幕闪一下。
   - **验收**: 打印根包含 `.drawio-print-page` 且 SVG 含 `viewBox=`（内容包围盒）；`afterprint` 后打印根异步移除直到最终残留 0；单页/多页 CSS 分页与 fit 生效。
+  - **数据面**: 无
+
+
+## 13. 第三轮：便笺本轻提示 + 拖入兜底（对账第三轮 #1）
+
+- [x] 13.1 `[change=drawio-editing-feedback/13.1]` 便笺本「+」无选中不再弹官方模态错误框，改为应用内轻提示；图形拖入便笺本加独立兜底与防重复
+  - **做什么**: `biaoyue.html` 捕获点击 `.geLibraryButton[title=添加]`：无选中时 `stopImmediatePropagation` + `.biaoyue-toast` 提示「请先在画布中选中元素，再点击添加或拖入便笺本」；加 document 级 mousedown/mouseup 捕获：落点在便笺本区域且官方未同步新增 `.geItem` 时，`setTimeout 0` 补调 `ui.addSelectionToScratchpad(event)`，按 `.geItem` 数量与事件消费状态去重。
+  - **为什么**: 真机点击 `+` 弹「未选择任何内容」模态报错；WKWebView 下拖入可能被 GraphHandler 复位导致官方 mouseup 不生效。
+  - **验收**: 无选中点击 `+` 出现 toast 且无「未选择任何内容」文本；拖图形入便笺本后 `scratchpad.getData()` 中 `"xml"` 条目数精确 +1（不重复）。
+  - **数据面**: 无
+
+## 14. 第三轮：vsdx 默认只读预览 / 退出回预览 / 形状选择框悬停保护（对账第三轮 #2）
+
+- [x] 14.1 `[change=drawio-editing-feedback/14.1]` vsdx 打开默认只读预览（点「编辑」再进编辑、退出编辑回预览）；修复「下一个图形」选择框鼠标滑入前消失；去掉 WebKit iframe title 悬浮提示
+  - **做什么**: 新增 `src/lib/vsdxImport.ts`：离屏 iframe 经 `import-vsdx` 桥官方离线转 mxfile XML（缓存按 sha）；`DrawioViewer` vsdx 走只读 effect（本地合成页清单送 viewer 渲染），移除自动进编辑 effect；退出编辑 `reloadToken` 复用缓存回预览；`biaoyue.html` 包装 `hideShapePicker` 延迟 240ms，指针进入 `.geShapePicker` 取消、离开才隐藏；编辑 iframe 去掉 `title` 改 `aria-label`。
+  - **为什么**: 用户反馈 vsdx 自动出现的图形选择框鼠标滑入前消失；希望 vsdx 与 drawio 一样默认预览，退出编辑能回到预览。
+  - **验收**: 打开 vsdx 后无编辑宿主、有「编辑」入口、只读 viewer 输出 SVG；点编辑进入编辑画布；退出编辑回只读预览且 SVG 仍在；`showShapePicker` 后 `hideShapePicker(true)` 不立即消失、鼠标移入保持可见、移出关闭；iframe `title` 为空。
+  - **数据面**: 无
+
+## 15. 第三轮：去除「折叠 / 展开」按钮（对账第三轮 #3）
+
+- [x] 15.1 `[change=drawio-editing-feedback/15.1]` 隐藏 drawio 顶栏右侧「折叠 / 展开」按钮（保留全屏与格式按钮）
+  - **做什么**: `biaoyue.html` `hideCollapseExpandButton()` 在 `decorateUi`/App.main 回调中查找 `.geToolbarContainer .geButton` 标题为 `mxResources.get('collapseExpand')`（「折叠 / 展开」）设 `display:none` + `data-biaoyue-hide`。
+  - **为什么**: 用户要求去除折叠/展开按钮。
+  - **验收**: 工具栏中标题含「折叠」的按钮 `display:none`；「全屏」按钮仍可见。
+  - **数据面**: 无
+
+## 16. 第三轮：字体中文显示名 + 符号字体过滤（对账第三轮 #4）
+
+- [x] 16.1 `[change=drawio-editing-feedback/16.1]` 字体菜单中文字体显示中文名（写入仍用 family）；过滤符号/图标字体（乱码名称消失）
+  - **做什么**: `DrawioEditor` 把 `list_system_fonts` 的 `{family,localized}` 传给 iframe（过滤 symbol 名称兜底）；`biaoyue.html` `__biaoyueApplyFonts` 建 `__BI_FONT_LABELS__` 映射并包装 `Menus.prototype.styleChange` 替换 label（值不变）；Rust `list_system_fonts` 用 NSFont symbolicTraits 过滤 symbolic class 字体（Wingdings/Webdings/Zapf Dingbats/Apple Braille/Bodoni Ornaments/Symbol/Apple Color Emoji）。
+  - **为什么**: 中文字体显示英文名；符号字体在字体菜单里把名称渲染成图标（乱码）。
+  - **验收**: `__BI_FONT_LABELS__["PingFang SC"] === "苹方-简"`；`Menus.prototype.defaultFonts` 仍含 `PingFang SC`；`styleChange` 已包装；`cargo test fonts` 通过且枚举结果不含 Wingdings/Webdings 等符号字体。
+  - **数据面**: 无
+
+## 17. 第三轮：图形/分类名称汉化扩充（对账第三轮 #5）
+
+- [x] 17.1 `[change=drawio-editing-feedback/17.1]` 侧栏图形条目与分类标题大范围汉化（术语短语/单词组合，专有名词保留）
+  - **做什么**: `biaoyue.html` 重写 `zhShapeTitle`：短语表 + 单词术语表 + 官方 zh 单词兜底 + `X with Y` 规则 + `/` 分段 + 逐词组合（保留厂商专有名词）；包装 `Sidebar.prototype.createItem`（参数 1 名称）、`createTitle`、`createSection`，原有 createVertexTemplate* 保留兼容。
+  - **为什么**: 第二轮后侧栏仍残留 Internal Storage 等 17 个英文条目，以及 Clipart/Atlassian/AWS 等英文分类。
+  - **验收**: 默认可见侧栏条目包含 内部存储/数据存储/水平容器/列表项/曲线/双向箭头/虚线/点线/双向连接线/单向连接线/带标签连接线/带符号连接线/文本框/圆角矩形；除 `draw.io` 外无残留英文字母条目；分类含「剪贴画 / 计算机」「数据流图」，不含 `Clipart / Computer`、`Data Flow Diagram`。
   - **数据面**: 无

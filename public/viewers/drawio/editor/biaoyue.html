@@ -17299,6 +17299,17 @@ html
 .mxPopupMenu { max-height: calc(100vh - 8px) !important; overflow-y: auto !important; overscroll-behavior: contain; }
 /* 底部页签行上移 16px：让出宿主底部状态热区，保持全幅画布（无宿主 padding）*/
 .geTabContainer { transform: translateY(-16px) !important; }
+/* 应用内轻提示（便笺本无选中时替代官方模态错误弹窗）*/
+.biaoyue-toast {
+  position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%);
+  z-index: 100000; max-width: 78%; padding: 8px 14px;
+  border-radius: 8px; border: 1px solid var(--border-color);
+  background: light-dark(#1f2328, #f3f4f6);
+  color: light-dark(#ffffff, #111827);
+  font-size: 13px; line-height: 1.4; box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+  pointer-events: none; opacity: 0; transition: opacity 120ms ease;
+}
+.biaoyue-toast.is-shown { opacity: 1; }
 </style>
 </head>
 <body class="geEditor geClassic">
@@ -17564,41 +17575,197 @@ window.__biaoyueBridgeStart = function () {
         menubar.appendChild(btn);
       }
     } catch (e) {}
+    hideCollapseExpandButton();
   }
 
-  // 侧栏形状条目名中文：官方 dia_zh 有 rectangle/ellipse/text 等词条，但条目名
-  // 多为硬编码英文；在 Sidebar 创建条目时按资源词条映射（缺译名保留英文）。
+  // 图形/分类名称中文：官方 zh 资源（精确 + 单词） → 术语对照表 → 短语规则 / 逐词组合。
+  // 未知词与厂商专有名词保留原文，避免生硬机翻。
+  var NAME_PHRASES = {
+    "internal storage": "内部存储",
+    "wedge callout": "楔形标注",
+    "data storage": "数据存储",
+    "horizontal container": "水平容器",
+    "list item": "列表项",
+    "bidirectional arrow": "双向箭头",
+    "dashed line": "虚线",
+    "dotted line": "点线",
+    "bidirectional connector": "双向连接线",
+    "directional connector": "单向连接线",
+    "connector with label": "带标签连接线",
+    "connector with labels": "带多标签连接线",
+    "connector with symbol": "带符号连接线",
+    "rounded rectangle": "圆角矩形",
+    "text box": "文本框",
+    "text box": "文本框",
+    "or": "或",
+    "and": "与",
+    "curve": "曲线",
+    "list": "列表",
+    "predefined process": "预定义流程",
+    "manual input": "手动输入",
+    "preparation": "准备",
+    "off-page connector": "跨页连接线",
+    "direct access storage": "直接存取存储",
+    "sequential access storage": "顺序存取存储",
+    "summing junction": "汇总节点",
+    "loop limit": "循环限制",
+    "use case": "用例",
+    "data flow diagram": "数据流图",
+    "entity relationship": "实体关系",
+    "flow chart": "流程图",
+    "organization chart": "组织结构图",
+    "swimlane": "泳道",
+    "swim lane": "泳道",
+    "active directory": "活动目录",
+    "mockup buttons": "原型按钮",
+    "mockup containers": "原型容器",
+    "mockup forms": "原型表单",
+    "data flow": "数据流",
+    "clip art": "剪贴画",
+    "clipart": "剪贴画"
+  };
+  var NAME_WORDS = {
+    rectangle: "矩形", rounded: "圆角", ellipse: "椭圆形", circle: "圆形",
+    square: "正方形", diamond: "菱形", rhombus: "菱形", parallelogram: "平行四边形",
+    hexagon: "六边形", pentagon: "五边形", octagon: "八边形", triangle: "三角形",
+    trapezoid: "梯形", cylinder: "圆柱", cloud: "云朵", document: "文档",
+    cube: "立方体", step: "步骤", tape: "纸带", note: "备注", notes: "备注",
+    card: "卡片", callout: "标注", actor: "参与者", container: "容器",
+    horizontal: "水平", vertical: "垂直", arrow: "箭头", arrows: "箭头",
+    line: "线条", lines: "线条", dashed: "虚线", dotted: "点线",
+    curve: "曲线", curved: "曲线", connector: "连接线", connectors: "连接线",
+    bidirectional: "双向", directional: "单向", label: "标签", labels: "标签",
+    symbol: "符号", with: "带", and: "与", or: "或", list: "列表",
+    item: "项", items: "项", group: "组", groups: "组", process: "流程",
+    processes: "流程", decision: "判定", start: "开始", begin: "开始",
+    end: "结束", terminator: "终结符", input: "输入", output: "输出",
+    data: "数据", storage: "存储", internal: "内部", wedge: "楔形",
+    database: "数据库", server: "服务器", user: "用户", users: "用户",
+    system: "系统", box: "框", text: "文本", textbox: "文本框", title: "标题", heading: "标题",
+    analytics: "分析", application: "应用", applications: "应用", services: "服务",
+    service: "服务", security: "安全", compute: "计算", computing: "计算",
+    media: "媒体", wireless: "无线", industry: "行业", platform: "平台",
+    platforms: "平台", product: "产品", products: "产品", artificial: "人工",
+    intelligence: "智能", game: "游戏", development: "开发", messaging: "消息",
+    converter: "转换器", converters: "转换器", technology: "技术", tools: "工具",
+    enterprise: "企业", clients: "客户端", monitoring: "监控", management: "管理",
+    infrastructure: "基础设施", integration: "集成", machine: "机器",
+    learning: "学习", foundation: "基础", frameworks: "框架", business: "业务",
+    productivity: "生产力", design: "设计", developer: "开发者", developers: "开发者",
+    badge: "徽章", button: "按钮", buttons: "按钮", menu: "菜单",
+    tab: "标签页", panel: "面板", panels: "面板", window: "窗口",
+    dialog: "对话框", table: "表格", grid: "网格", column: "列",
+    columns: "列", row: "行", rows: "行", chart: "图表", bar: "柱",
+    pie: "饼", draw: "绘图", drawing: "绘图", custom: "自定义",
+    basic: "基本", general: "通用", flowchart: "流程图", flow: "流程",
+    diagram: "图", diagrams: "图", mockup: "原型", mockups: "原型",
+    icon: "图标", icons: "图标", logo: "徽标", logos: "徽标",
+    computer: "计算机", computers: "计算机", finance: "财务",
+    various: "杂项", networking: "网络", people: "人物", person: "人物",
+    telecommunication: "电信", apps: "应用", app: "应用", work: "工作",
+    types: "类型", containers: "容器", forms: "表单", active: "活动",
+    directory: "目录", entity: "实体", relationship: "关系", relationships: "关系",
+    clipart: "剪贴画", iconset: "图标集", ui: "界面", device: "设备",
+    devices: "设备", computer: "计算机", person: "人物", queue: "队列",
+    stack: "栈", folder: "文件夹", file: "文件", laptop: "笔记本电脑",
+    mobile: "手机", phone: "电话", tablet: "平板", router: "路由器",
+    switch: "交换机", firewall: "防火墙", internet: "互联网", network: "网络",
+    message: "消息", mail: "邮件", email: "电子邮件", calendar: "日历",
+    clock: "时钟", gear: "齿轮", settings: "设置", search: "搜索",
+    lock: "锁", key: "钥匙", shield: "盾牌", star: "星形", heart: "心形",
+    check: "勾选", cross: "叉", plus: "加号", minus: "减号",
+    warning: "警告", info: "信息", help: "帮助", error: "错误",
+    success: "成功", preparation: "准备", delay: "延迟", display: "显示",
+    disk: "磁盘", sort: "排序", merge: "合并", extract: "提取",
+    collate: "排序", class: "类", interface: "接口", package: "包",
+    component: "组件", node: "节点", nodes: "节点", artifact: "制品",
+    state: "状态", initial: "初始", final: "终止", fork: "分叉",
+    join: "汇合", object: "对象", objects: "对象", boundary: "边界",
+    control: "控制", relation: "关系", attribute: "属性", field: "字段",
+    fields: "字段", layer: "图层", layers: "图层", page: "页面",
+    pages: "页面", frame: "框架", section: "区域", divider: "分隔符",
+    separator: "分隔符", handle: "手柄", ribbon: "丝带", banner: "横幅",
+    tooltip: "提示", popover: "浮层", modal: "模态框", checkbox: "复选框",
+    radio: "单选按钮", dropdown: "下拉框", progress: "进度",
+    slider: "滑块", toggle: "开关", action: "操作", actions: "操作",
+    alert: "提醒", alerts: "提醒", notification: "通知", notifications: "通知",
+    signal: "信号", power: "电源", energy: "能源", factory: "工厂",
+    building: "建筑", house: "房屋", home: "首页", car: "汽车",
+    truck: "卡车", plane: "飞机", ship: "船", train: "火车",
+    timeline: "时间线", roadmap: "路线图", mindmap: "思维导图",
+    matrix: "矩阵", es: "ES", er: "ER", uml: "UML", bpmn: "BPMN",
+    ios: "iOS", android: "Android", bootstrap: "Bootstrap"
+  };
+  function hasCJK(v) {
+    return /[\u2E80-\u2FFF\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]/.test(v);
+  }
+  function joinTranslated(parts) {
+    var out = "";
+    for (var i = 0; i < parts.length; i++) {
+      var tok = parts[i];
+      if (!tok) continue;
+      if (out && (/[\x00-\x7F]$/.test(out) && /^[\u4e00-\u9fff]/.test(tok) || /[\u4e00-\u9fff]$/.test(out) && /^[\x00-\x7F]/.test(tok))) out += " ";
+      out += tok;
+    }
+    return out;
+  }
+  var resCache = null;
+  function zhWord(word) {
+    if (Object.prototype.hasOwnProperty.call(NAME_WORDS, word)) return NAME_WORDS[word];
+    try {
+      if (!resCache) resCache = (window.mxResources && mxResources.resources) || {};
+      var val = resCache[word];
+      if (typeof val === "string" && val && val !== word) return val;
+    } catch (e) {}
+    return "";
+  }
   function zhShapeTitle(name) {
     if (typeof name !== "string" || name.length === 0) return name;
     try {
+      if (hasCJK(name)) return name;
+      var trimmed = name.trim().replace(/\s+/g, " ");
+      if (!trimmed) return name;
+      var lower = trimmed.toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(NAME_PHRASES, lower)) return NAME_PHRASES[lower];
+      // 资源精确匹配（保留既有行为：round 1 已翻译项）
       var res = (window.mxResources && mxResources.resources) || {};
-      var extras = {
-        roundedrectangle: "圆角矩形",
-        textbox: "文本框",
-        text: "文本",
-        label: "标签",
-        textarea: "多行文本",
-        actor: "角色",
-        boundary: "边界",
-        controls: "控件",
-        entity: "实体",
-        note: "注释"
-      };
-      var compact = name.replace(/\s+/g, "").toLowerCase();
-      if (Object.prototype.hasOwnProperty.call(extras, compact)) return extras[compact];
-      var candidates = [
-        name.toLowerCase(),
-        compact,
-        name.charAt(0).toLowerCase() + name.slice(1)
-      ];
-      for (var i = 0; i < candidates.length; i++) {
-        if (Object.prototype.hasOwnProperty.call(res, candidates[i])) {
-          var val = mxResources.get(candidates[i]);
-          if (val && val !== candidates[i]) return val;
+      var compact = lower.replace(/\s+/g, "");
+      var exact = [lower, compact, lower.charAt(0).toLowerCase() + lower.slice(1)];
+      for (var i = 0; i < exact.length; i++) {
+        if (Object.prototype.hasOwnProperty.call(res, exact[i]) && /^[a-z]/.test(exact[i])) {
+          var v = mxResources.get(exact[i]);
+          if (typeof v === "string" && v && v !== exact[i]) return v;
         }
       }
-    } catch (e) {}
-    return name;
+      // X with Y → 带Y的X
+      var m = /^(.+?)\s+with\s+(.+)$/i.exec(trimmed);
+      if (m) {
+        var left = zhShapeTitle(m[1]);
+        var right = zhShapeTitle(m[2]);
+        if (left !== m[1] || right !== m[2]) return "带" + right + "的" + left;
+      }
+      // A / B 分段翻译
+      if (trimmed.indexOf(" / ") >= 0) {
+        var segs = trimmed.split(" / ");
+        var mapped = segs.map(function (seg) { return zhShapeTitle(seg); });
+        if (mapped.some(function (x, idx) { return x !== segs[idx]; })) return mapped.join(" / ");
+      }
+      var words = trimmed.split(/\s+/);
+      var outWords = [];
+      var any = false;
+      for (var w = 0; w < words.length; w++) {
+        var raw = words[w];
+        var core = raw.replace(/^[("'“”]+|[)"'“”:,.;!?]+$/g, "");
+        var prefix = raw.slice(0, raw.indexOf(core));
+        var suffix = raw.slice(raw.indexOf(core) + core.length);
+        var key = core.toLowerCase();
+        var tr = zhWord(key);
+        if (!tr && /s$/i.test(key) && key.length > 3) tr = zhWord(key.slice(0, -1));
+        if (tr) { any = true; outWords.push(prefix + tr + suffix); }
+        else outWords.push(raw);
+      }
+      return any ? joinTranslated(outWords) : name;
+    } catch (e) { return name; }
   }
   function translateSidebarTitles() {
     try {
@@ -17611,17 +17778,227 @@ window.__biaoyueBridgeStart = function () {
           var args = Array.prototype.slice.call(arguments);
           for (var i = 0; i < indexes.length; i++) {
             var idx = indexes[i];
-            if (args.length > idx) args[idx] = zhShapeTitle(args[idx]);
+            if (args.length > idx && typeof args[idx] === "string") args[idx] = zhShapeTitle(args[idx]);
           }
           return orig.apply(this, args);
         };
         wrapped.__biaoyueZh = true;
         Sidebar.prototype[method] = wrapped;
       }
+      // 所有侧栏条目最终经 createItem(title 在参数 1) 生成 aria-label/可见名称；
+      // 分类标题经 createTitle / createSection；早期方法保持兼容。
+      wrap("createItem", [1]);
+      wrap("createTitle", [0]);
+      wrap("createSection", [0]);
       wrap("createVertexTemplateEntry", [4]);
-      wrap("createEdgeTemplateEntry", [4, 6]);
       wrap("createVertexTemplate", [4]);
+      wrap("createEdgeTemplateEntry", [4, 6]);
       wrap("createEdgeTemplate", [4, 6]);
+    } catch (e) {}
+  }
+
+  // 隐藏顶栏「折叠 / 展开」按钮（第二轮保留全屏/格式，第三轮反馈 #3）。
+  function hideCollapseExpandButton() {
+    try {
+      var label = (window.mxResources && mxResources.get) ? mxResources.get("collapseExpand") : "折叠 / 展开";
+      if (!label) label = "折叠 / 展开";
+      var buttons = document.querySelectorAll(".geToolbarContainer .geButton");
+      for (var i = 0; i < buttons.length; i++) {
+        var b = buttons[i];
+        var title = b.getAttribute("title") || b.getAttribute("aria-label") || "";
+        if (title === label || title === "折叠 / 展开" || title === "Collapse / Expand") {
+          b.style.display = "none";
+          b.setAttribute("data-biaoyue-hide", "1");
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 应用内轻提示（替代未选中时官方模态错误框）。
+  var toastTimer = null;
+  function showToast(message) {
+    try {
+      var el = document.querySelector(".biaoyue-toast");
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "biaoyue-toast";
+        el.setAttribute("role", "status");
+        document.body.appendChild(el);
+      }
+      el.textContent = message;
+      el.classList.add("is-shown");
+      if (toastTimer !== null) window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () {
+        toastTimer = null;
+        try { el.classList.remove("is-shown"); } catch (e) {}
+      }, 2200);
+    } catch (e) {}
+  }
+
+  // 便笺本（第三轮反馈 #1）：
+  // - 官方「+」在无选中时弹模态错误框；这里改为轻提示且不弹窗。
+  // - 拖入依赖官方 G mouseup 闭包里的 T.isMouseDown；WKWebView 下可能被
+  //   GraphHandler 提前复位导致静默无效。加独立兜底：拖拽起点在画布、
+  //   落点在便笺本区域时，若官方未写入则补调 addSelectionToScratchpad。
+  function scratchpadRoot() {
+    try {
+      var drop = document.querySelector(".geDropTarget");
+      if (drop) {
+        var content = drop.closest && drop.closest(".geSidebar");
+        return content && content.parentElement ? content.parentElement : drop.parentElement;
+      }
+      var btns = document.querySelectorAll(".geLibraryButton");
+      for (var i = 0; i < btns.length; i++) {
+        var t = btns[i].getAttribute("title") || "";
+        if (t === "添加" || t === "Add") {
+          var el = btns[i].parentElement;
+          while (el && el !== document.body) {
+            if (el.querySelector && el.querySelector(".geSidebar")) return el;
+            el = el.parentElement;
+          }
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+  function ensureScratchpadBehavior(ui) {
+    if (ui.__biaoyueScratchInstalled) return;
+    ui.__biaoyueScratchInstalled = true;
+    // 1) 「+」无选中 → 轻提示（拦截 capture，阻止官方 na 弹窗）
+    document.addEventListener("click", function (ev) {
+      try {
+        var t = ev.target;
+        if (!t || !t.closest) return;
+        var btn = t.closest(".geLibraryButton");
+        if (!btn) return;
+        var addTitle = (window.mxResources && mxResources.get) ? mxResources.get("add") : "添加";
+        var btnTitle = btn.getAttribute("title") || "";
+        if (btnTitle !== addTitle && btnTitle !== "添加") return;
+        var g = ui.editor && ui.editor.graph;
+        if (g && typeof g.isSelectionEmpty === "function" && g.isSelectionEmpty()) {
+          if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+          ev.preventDefault();
+          showToast("请先在画布中选中元素，再点击添加或拖入便笺本");
+        }
+      } catch (e) {}
+    }, true);
+    // 2) 拖入兜底
+    var dragStartedInGraph = false;
+    var downAt = 0;
+    document.addEventListener("mousedown", function (ev) {
+      try {
+        dragStartedInGraph = !!(ev.target && ev.target.closest && ev.target.closest(".geDiagramContainer"));
+        downAt = Date.now();
+      } catch (e) { dragStartedInGraph = false; }
+    }, true);
+    document.addEventListener("mouseup", function (ev) {
+      try {
+        if (!dragStartedInGraph || Date.now() - downAt > 15000) return;
+        dragStartedInGraph = false;
+        var g = ui.editor && ui.editor.graph;
+        if (!g || typeof g.isSelectionEmpty !== "function" || g.isSelectionEmpty()) return;
+        var root = scratchpadRoot();
+        if (!root) return;
+        var x = ev.clientX, y = ev.clientY;
+        var el = document.elementFromPoint ? document.elementFromPoint(x, y) : ev.target;
+        var inside = false;
+        if (el && root.contains && root.contains(el)) inside = true;
+        if (!inside) {
+          var r = root.getBoundingClientRect();
+          inside = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+        }
+        if (!inside) return;
+        var countItems = function () {
+          try { return root.querySelectorAll(".geItem").length; } catch (e) { return 0; }
+        };
+        var before = countItems();
+        var savedEvent = ev;
+        window.setTimeout(function () {
+          try {
+            // 官方添加会同步 append 新条目到便笺本 DOM（.geItem）；数量已涨说明官方已处理，
+            // 未涨才走兜底（WKWebView 下官方 mouseup 被提前复位导致静默无效）。
+            if (savedEvent.defaultPrevented || savedEvent.cancelBubble) return;
+            if (countItems() > before) return;
+            if (typeof ui.addSelectionToScratchpad === "function") ui.addSelectionToScratchpad(savedEvent);
+          } catch (e) {}
+        }, 0);
+      } catch (e) {}
+    }, true);
+  }
+
+  // 形状选择框（悬停图标弹出的「下一个图形」）：官方 hoverIcons reset 会立刻
+  // hideShapePicker(true)，鼠标从箭头移入弹层前就消失；这里延迟隐藏并在指针进入
+  // 弹层后取消，保留离开弹层立即关闭。
+  function ensureShapePickerGrace(ui) {
+    if (ui.__biaoyuePickerGrace) return;
+    ui.__biaoyuePickerGrace = true;
+    var origHide = ui.hideShapePicker;
+    if (typeof origHide !== "function") return;
+    var hideTimer = null;
+    var insidePicker = false;
+    function cancel() {
+      if (hideTimer !== null) { window.clearTimeout(hideTimer); hideTimer = null; }
+    }
+    ui.hideShapePicker = function () {
+      var args = arguments;
+      if (insidePicker) return;
+      if (!ui.shapePicker) { cancel(); return origHide.apply(ui, args); }
+      cancel();
+      hideTimer = window.setTimeout(function () {
+        hideTimer = null;
+        if (!insidePicker) origHide.apply(ui, args);
+      }, 240);
+    };
+    document.addEventListener("mouseover", function (ev) {
+      try {
+        if (ev.target && ev.target.closest && ev.target.closest(".geShapePicker")) {
+          insidePicker = true;
+          cancel();
+        }
+      } catch (e) {}
+    }, true);
+    document.addEventListener("mouseout", function (ev) {
+      try {
+        var from = ev.target && ev.target.closest ? ev.target.closest(".geShapePicker") : null;
+        var to = ev.relatedTarget && ev.relatedTarget.closest ? ev.relatedTarget.closest(".geShapePicker") : null;
+        if (from && !to) {
+          insidePicker = false;
+          cancel();
+          origHide.call(ui, false);
+        }
+      } catch (e) {}
+    }, true);
+    document.addEventListener("mousedown", function (ev) {
+      try {
+        if (!(ev.target && ev.target.closest && ev.target.closest(".geShapePicker"))) {
+          insidePicker = false;
+          cancel();
+        }
+      } catch (e) {}
+    }, true);
+  }
+
+  // 字体菜单显示中文名（写入仍用 family）——拦截 styleChange 的 label 参数。
+  function installFontLabelPatch() {
+    try {
+      var Menus = window.Menus;
+      if (!Menus || !Menus.prototype || Menus.prototype.styleChange.__biaoyueLabel) return;
+      var orig = Menus.prototype.styleChange;
+      if (typeof orig !== "function") return;
+      var wrapped = function () {
+        try {
+          var args = Array.prototype.slice.call(arguments);
+          if (typeof args[1] === "string") {
+            var map = window.__BI_FONT_LABELS__ || {};
+            if (Object.prototype.hasOwnProperty.call(map, args[1]) && map[args[1]]) args[1] = map[args[1]];
+          }
+          return orig.apply(this, args);
+        } catch (e) {
+          return orig.apply(this, arguments);
+        }
+      };
+      wrapped.__biaoyueLabel = true;
+      Menus.prototype.styleChange = wrapped;
     } catch (e) {}
   }
 
@@ -17751,6 +18128,7 @@ window.__biaoyueBridgeStart = function () {
     } catch (e) {}
     try { if (window.__biaoyueApplyFonts) window.__biaoyueApplyFonts(window.__BI_FONTS__ || []); } catch (e) {}
     try { translateSidebarTitles(); } catch (e) {}
+    try { installFontLabelPatch(); } catch (e) {}
     var orig = window.App.main;
     var wrapped = false;
     window.App.main = function (a, b) {
@@ -17764,6 +18142,10 @@ window.__biaoyueBridgeStart = function () {
           try { if (window.mxLanguage && typeof mxClient !== "undefined") mxClient.language = window.mxLanguage; } catch (e) {}
           decorateUi(ui);
           ensureScratchpad(ui);
+          ensureScratchpadBehavior(ui);
+          ensureShapePickerGrace(ui);
+          installFontLabelPatch();
+          hideCollapseExpandButton();
           attachActions(ui);
         } catch (e) {}
         post({ type: "drawio:editor:ready" });
@@ -17889,13 +18271,33 @@ window.__biaoyueBridgeStart = function () {
   window.__biaoyueApplyColors = applyColorVars;
   window.__biaoyueApplyFonts = function (fonts) {
     try {
-      window.__BI_FONTS__ = Array.isArray(fonts) ? fonts : [];
+      var src = Array.isArray(fonts) ? fonts : [];
+      var list = [];
+      var labels = {};
+      for (var i = 0; i < src.length; i++) {
+        var item = src[i];
+        var family = "";
+        var localized = "";
+        if (typeof item === "string") { family = item; localized = item; }
+        else if (item && typeof item === "object") {
+          family = typeof item.family === "string" ? item.family : "";
+          localized = typeof item.localized === "string" ? item.localized : family;
+        }
+        family = String(family || "").trim();
+        localized = String(localized || family).trim();
+        if (!family) continue;
+        if (/(wingdings|webdings|dingbats|\bsymbol\b|emoji|ornament|braille|marlett)/i.test(family)) continue;
+        labels[family] = localized || family;
+        list.push({ family: family, localized: localized || family });
+      }
+      window.__BI_FONTS__ = list;
+      window.__BI_FONT_LABELS__ = labels;
       var Menus = window.Menus;
       if (!Menus || !Menus.prototype || !Array.isArray(Menus.prototype.defaultFonts)) return;
       var arr = Menus.prototype.defaultFonts;
-      for (var i = 0; i < window.__BI_FONTS__.length; i++) {
-        var f = window.__BI_FONTS__[i];
-        if (typeof f === "string" && f.length > 0 && arr.indexOf(f) < 0) arr.push(f);
+      for (var j = 0; j < list.length; j++) {
+        var fam = list[j].family;
+        if (fam && arr.indexOf(fam) < 0) arr.push(fam);
       }
     } catch (e) {}
   };

@@ -115,3 +115,44 @@ drawio 标题栏折叠为单行菜单行，退出编辑位于菜单行最右；S
 |---|---|---|---|---|
 | A-12.1 | exact | 打印内容包围盒 SVG | `#biaoyue-print-root` 含 `.drawio-print-page` 且 SVG 含 `viewBox=` 属性；打印根不含 `<mxfile` | 一手观察:二轮对账#11;决策:D18 |
 | A-12.2 | state-machine | afterprint 延迟清理 | 触发 `afterprint` 后打印根在下一帧后异步移除，最终残留 = 0 | 一手观察:二轮对账#12;决策:D18 |
+
+
+## R-13 第三轮：便笺本轻提示 / 拖入兜底（第三轮对账 #1）
+
+便笺本「+」无选中给轻提示不弹官方错误框；图形拖入新增且不重复。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-13.1 | state-machine | 无选中点添加不弹错误 | 无选中点击便笺本添加按钮后 `.biaoyue-toast` 文本含「请先在画布中选中元素」，body 文本不含「未选择任何内容」 | 一手观察:三轮#1;决策:D19 |
+| A-13.2 | state-machine | 拖图形入便笺本仅新增一条 | 拖可见图形到 `.geDropTarget` 后 `scratchpad.getData()` 中 `"xml"` 出现次数 = 1（从 0 → 1） | 一手观察:三轮#1;决策:D19 |
+
+## R-14 第三轮：vsdx 默认预览 / 退出回预览 / 图形选择框悬停保护（第三轮对账 #2）
+
+vsdx 默认只读预览、可编辑、退出回预览；图形选择框延迟隐藏且可滑入；iframe 无 title 提示。
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-14.1 | state-machine | vsdx 默认预览 | 打开 vsdx 后 `drawio-editor-host` 数 = 0、`drawio-edit-entry` 可见、只读 iframe 中存在可见 svg | 一手观察:三轮#2;决策:D20 |
+| A-14.2 | state-machine | vsdx 编辑与退出回预览 | 点编辑后编辑宿主数 = 1 且画布可编辑；点退出编辑后宿主数 = 0、编辑入口可见、只读 iframe svg 可见 | 一手观察:三轮#2;决策:D20 |
+| A-14.3 | state-machine | 图形选择框可滑入 | `showShapePicker` 后 `hideShapePicker(true)` 不立即移除；mouseover 350ms 后仍在；mouseout 后关闭 | 一手观察:三轮#2;决策:D20 |
+| A-14.4 | exact | iframe title 悬浮提示去除 | 编辑 iframe `title` 属性为空且保留 `aria-label` | 一手观察:三轮#2;决策:D20 |
+
+## R-15 第三轮：去除折叠 / 展开按钮（第三轮对账 #3）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-15.1 | exact | 折叠 / 展开按钮隐藏 | 顶栏标题含「折叠」的按钮计算 display = none；「全屏」按钮 display 不等于 none | 一手观察:三轮#3;决策:D21 |
+
+## R-16 第三轮：字体中文名 / 符号字体过滤（第三轮对账 #4）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-16.1 | exact | 中文字体显示中文名 | `__BI_FONT_LABELS__["PingFang SC"]` = 「苹方-简」；`Menus.prototype.defaultFonts` 仍含 `PingFang SC`；styleChange 已包装 | 一手观察:三轮#4;决策:D22 |
+| A-16.2 | exact | 符号字体过滤 | `cargo test fonts` 通过；本机字体枚举不含 Wingdings/Webdings/Wingdings 2/Wingdings 3/Zapf Dingbats/Symbol/Apple Braille/Bodoni Ornaments/Apple Color Emoji | 一手观察:三轮#4;决策:D22 |
+
+## R-17 第三轮：图形 / 分类名称汉化扩充（第三轮对账 #5）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-17.1 | exact | 默认侧栏条目中文 | 侧栏 aria-label 含 内部存储/数据存储/水平容器/列表项/曲线/双向箭头/虚线/点线/双向连接线/单向连接线/带标签连接线/带符号连接线/文本框/圆角矩形；除 `draw.io` 外无残留纯英文条目 | 一手观察:三轮#5;决策:D23 |
+| A-17.2 | exact | 分类标题中文 | `.geTitle` 含「剪贴画 / 计算机」「数据流图」，不含 `Clipart / Computer`、`Data Flow Diagram` | 一手观察:三轮#5;决策:D23 |

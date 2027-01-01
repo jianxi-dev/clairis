@@ -102,3 +102,26 @@ bridge 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonCont
 
 ### D18 打印适配 + 关闭不闪
 `currentSvg` 改用官方 `graph.getSvg(null, 1, 8, false, null, true, null, null, null, false, null, theme)` 内容包围盒输出（viewBox/width/height），失败回退旧画布序列化；`printDrawioSvg` 支持 `string | string[]` 并包 `.drawio-print-page`；`print.css` 每页分页、SVG `max-height: 277mm`；`afterprint` 后双 rAF + 120ms 延迟移除打印根，消除关闭打印窗口时的屏幕闪回。
+
+
+## 第三轮反馈决策（D19–D23）
+
+### D19 便笺本轻提示 + 拖入兜底
+- 「+」按钮点击捕获：仅当目标是 `title` 为「添加」的 `.geLibraryButton` 且画布无选区时，阻止官方 `na` 弹窗并展示 `.biaoyue-toast` 轻提示（2.2s 自消）。
+- 拖入兜底：document 捕获 mousedown（须落在 `.geDiagramContainer`）与 mouseup（落点须在便笺本库容器/投放区）；mouseup 后用 `setTimeout 0` 检查便笺本 DOM 的 `.geItem` 数量（官方新增同步 append），未增长且事件未被消费时调用 `ui.addSelectionToScratchpad(savedEvent)`；官方成功时不会重复。
+
+### D20 vsdx 默认只读预览 + 退出回预览 + 图形选择框悬停保护
+- 新增 `src/lib/vsdxImport.ts`：离屏 iframe 走 `biaoyue.html` boot 握手 → `import-vsdx` → `loaded` → `flush` 收 `changed.xml`，按 `baseSha256` 缓存转换结果。
+- `DrawioViewer`：移除 vsdx 自动 `startEditing` effect；只读 effect 对 vsdx 用转换 XML 本地合成页清单（diagram id/name）并送 viewer 渲染；编辑入口 `startEditing` 保持用 `readVsdxSource` + 编辑器导入；`stopEditing` 递增 reloadToken 复用缓存回只读预览。
+- 图形选择框：包装 `ui.hideShapePicker`，当弹层存在且指针不在 `.geShapePicker` 内时延迟 240ms 再真正隐藏；document capture mouseover 进入弹层取消计时并置 inside，mouseout 离开立即隐藏；240ms 裕量足够从悬停箭头滑入（悬停弹出仍由官方 300ms 延迟逻辑触发）。同时编辑 iframe 的 `title` 置空、以 `aria-label` 保留可访问名，避免 WebKit 的 title 悬浮提示干扰。
+
+### D21 隐藏「折叠 / 展开」按钮
+`hideCollapseExpandButton()` 在 `decorateUi` 与 App.main 回调执行：遍历 `.geToolbarContainer .geButton`，title 等于 `mxResources.get("collapseExpand")`（或中文「折叠 / 展开」/英文 Collapse / Expand）时设 `display:none` + `data-biaoyue-hide`；不动「全屏」「格式」。
+
+### D22 字体中文名 + 符号字体过滤
+- 字体列表携带 `{family, localized}`；`__biaoyueApplyFonts` 建立 `__BI_FONT_LABELS__` 并继续把 family 加入 `Menus.prototype.defaultFonts`。
+- 包装 `Menus.prototype.styleChange`：只替换菜单 label 参数为 localized 显示名，值数组仍为 family，保证选字体写入原 family。
+- Rust `list_system_fonts`：对每个 family 取 NSFont 的 `fontDescriptor.symbolicTraits`，高 4 位类别为 `0xC0000000`（symbolic）时过滤；前端另按字体名黑名单兜底。
+
+### D23 图形 / 分类名称汉化扩充
+重写 `zhShapeTitle`：先查 `NAME_PHRASES` 短语表，再查官方 zh 资源精确项，再处理 `X with Y` →「带Y的X」、`A / B` 分段，最后逐词查 `NAME_WORDS` 与官方资源单词并组合（CJK 与拉丁词间留空格；未知词保留原文，厂商专有名词不译）。包装 `Sidebar.prototype.createItem`（参数 1 名称）、`createTitle`、`createSection`，覆盖所有库条目与分类标题。

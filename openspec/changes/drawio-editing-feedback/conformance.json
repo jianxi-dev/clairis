@@ -275,6 +275,113 @@
           "source": "一手观察:二轮对账#12;决策:D18"
         }
       ]
+    },
+    {
+      "id": "R-13",
+      "text": "第三轮：便笺本轻提示 / 拖入兜底（第三轮对账 #1）",
+      "anchors": [
+        {
+          "id": "A-13.1",
+          "claim": "无选中点添加不弹错误",
+          "kind": "state-machine",
+          "assert": "无选中点击便笺本添加按钮后 `.biaoyue-toast` 文本含「请先在画布中选中元素」，body 文本不含「未选择任何内容」",
+          "source": "一手观察:三轮#1;决策:D19"
+        },
+        {
+          "id": "A-13.2",
+          "claim": "拖图形入便笺本仅新增一条",
+          "kind": "state-machine",
+          "assert": "拖可见图形到 `.geDropTarget` 后 `scratchpad.getData()` 中 `\"xml\"` 出现次数 = 1（从 0 → 1）",
+          "source": "一手观察:三轮#1;决策:D19"
+        }
+      ]
+    },
+    {
+      "id": "R-14",
+      "text": "第三轮：vsdx 默认预览 / 退出回预览 / 图形选择框悬停保护（第三轮对账 #2）",
+      "anchors": [
+        {
+          "id": "A-14.1",
+          "claim": "vsdx 默认预览",
+          "kind": "state-machine",
+          "assert": "打开 vsdx 后 `drawio-editor-host` 数 = 0、`drawio-edit-entry` 可见、只读 iframe 中存在可见 svg",
+          "source": "一手观察:三轮#2;决策:D20"
+        },
+        {
+          "id": "A-14.2",
+          "claim": "vsdx 编辑与退出回预览",
+          "kind": "state-machine",
+          "assert": "点编辑后编辑宿主数 = 1 且画布可编辑；点退出编辑后宿主数 = 0、编辑入口可见、只读 iframe svg 可见",
+          "source": "一手观察:三轮#2;决策:D20"
+        },
+        {
+          "id": "A-14.3",
+          "claim": "图形选择框可滑入",
+          "kind": "state-machine",
+          "assert": "`showShapePicker` 后 `hideShapePicker(true)` 不立即移除；mouseover 350ms 后仍在；mouseout 后关闭",
+          "source": "一手观察:三轮#2;决策:D20"
+        },
+        {
+          "id": "A-14.4",
+          "claim": "iframe title 悬浮提示去除",
+          "kind": "exact",
+          "assert": "编辑 iframe `title` 属性为空且保留 `aria-label`",
+          "source": "一手观察:三轮#2;决策:D20"
+        }
+      ]
+    },
+    {
+      "id": "R-15",
+      "text": "第三轮：去除折叠 / 展开按钮（第三轮对账 #3）",
+      "anchors": [
+        {
+          "id": "A-15.1",
+          "claim": "折叠 / 展开按钮隐藏",
+          "kind": "exact",
+          "assert": "顶栏标题含「折叠」的按钮计算 display = none；「全屏」按钮 display 不等于 none",
+          "source": "一手观察:三轮#3;决策:D21"
+        }
+      ]
+    },
+    {
+      "id": "R-16",
+      "text": "第三轮：字体中文名 / 符号字体过滤（第三轮对账 #4）",
+      "anchors": [
+        {
+          "id": "A-16.1",
+          "claim": "中文字体显示中文名",
+          "kind": "exact",
+          "assert": "`__BI_FONT_LABELS__[\"PingFang SC\"]` = 「苹方-简」；`Menus.prototype.defaultFonts` 仍含 `PingFang SC`；styleChange 已包装",
+          "source": "一手观察:三轮#4;决策:D22"
+        },
+        {
+          "id": "A-16.2",
+          "claim": "符号字体过滤",
+          "kind": "exact",
+          "assert": "`cargo test fonts` 通过；本机字体枚举不含 Wingdings/Webdings/Wingdings 2/Wingdings 3/Zapf Dingbats/Symbol/Apple Braille/Bodoni Ornaments/Apple Color Emoji",
+          "source": "一手观察:三轮#4;决策:D22"
+        }
+      ]
+    },
+    {
+      "id": "R-17",
+      "text": "第三轮：图形 / 分类名称汉化扩充（第三轮对账 #5）",
+      "anchors": [
+        {
+          "id": "A-17.1",
+          "claim": "默认侧栏条目中文",
+          "kind": "exact",
+          "assert": "侧栏 aria-label 含 内部存储/数据存储/水平容器/列表项/曲线/双向箭头/虚线/点线/双向连接线/单向连接线/带标签连接线/带符号连接线/文本框/圆角矩形；除 `draw.io` 外无残留纯英文条目",
+          "source": "一手观察:三轮#5;决策:D23"
+        },
+        {
+          "id": "A-17.2",
+          "claim": "分类标题中文",
+          "kind": "exact",
+          "assert": "`.geTitle` 含「剪贴画 / 计算机」「数据流图」，不含 `Clipart / Computer`、`Data Flow Diagram`",
+          "source": "一手观察:三轮#5;决策:D23"
+        }
+      ]
     }
   ]
 }

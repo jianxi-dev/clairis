@@ -12,6 +12,7 @@ import {
   registerDrawioSvgProvider,
   unregisterDrawioSvgProvider,
 } from "../../lib/drawioSvgRegistry";
+import { importVsdxToMxfile } from "../../lib/vsdxImport";
 
 /** 老式二进制 Visio（.vsd）：官方客户端无离线转换路径，给可读提示。 */
 const VSD_UNSUPPORTED =
@@ -939,8 +940,10 @@ export default function DrawioViewer({
   } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const startingRef = useRef(false);
+  // vsdx 转换缓存（第三轮反馈 #2）：只读预览与退出编辑后复用同一份转换结果。
+  const vsdxCacheRef = useRef<{ sha: string; xml: string } | null>(null);
 
-  // vsdx（Visio OOXML）：无只读 viewer，打开即进编辑表面（官方导入模块离线转换）。
+  // vsdx（Visio OOXML）：默认只读预览（官方导入模块离线转 mxfile 后走 viewer）；点编辑再进编辑表面。
   const isVsdx = useMemo(() => {
     if (!filePath) return false;
     const name = filePath.split("/").pop() ?? filePath;
@@ -981,13 +984,6 @@ export default function DrawioViewer({
       startingRef.current = false;
     }
   }, [filePath, isVsdx]);
-
-  // vsdx 打开即进编辑态（无只读预览可停留）。
-  useEffect(() => {
-    if (isVsdx && !editing && !startingRef.current) {
-      void startEditing();
-    }
-  }, [isVsdx, editing, startEditing]);
 
   // 未落盘新建图：无磁盘源码可读，用种子 mxfile 直接挂编辑宿主（可画）。
   // 用户显式「退出编辑」后不再自动重挂（否则退出无效且会丢弃未保存改动）。
@@ -1070,11 +1066,6 @@ export default function DrawioViewer({
       setError("无法预览：非桌面环境");
       return;
     }
-    // vsdx 无只读预览：直接进编辑表面，不跑只读读取（否则会按 XML 解析 OOXML
-    // 字节而误报「不是有效的 Draw.io 图」）。
-    if (isVsdx) {
-      return;
-    }
     // 编辑态（含未落盘新建、首次另存为后 null → path）：只读读取的 setLoading(true)
     // 会先于 editing 分支卸载编辑宿主（画布回退）。编辑态不跑只读读取；退出编辑时
     // stopEditing 的 reloadToken 会刷新只读预览。
@@ -1095,15 +1086,50 @@ export default function DrawioViewer({
 
     void (async () => {
       try {
-        const [result, base64, script] = await Promise.all([
-          invoke<DrawioPages>("read_drawio_pages", { path: filePath }),
-          invoke<string>("read_file_base64", { path: filePath }),
-          loadViewerScript(),
-        ]);
+        const script = await loadViewerScript();
+        let result: DrawioPages | null = null;
+        let rawText: string;
+        if (isVsdx) {
+          // vsdx 默认只读预览：官方导入器离线转成 mxfile XML 后再走只读 viewer。
+          const source = await (
+            await import("./drawioSource")
+          ).readVsdxSource(filePath);
+          let converted =
+            vsdxCacheRef.current?.sha === source.baseSha256
+              ? vsdxCacheRef.current.xml
+              : "";
+          if (!converted) {
+            converted = await importVsdxToMxfile(
+              source.content,
+              filePath.split("/").pop() ?? "import.vsdx",
+            );
+            vsdxCacheRef.current = { sha: source.baseSha256, xml: converted };
+          }
+          rawText = converted;
+        } else {
+          const [resultPages, base64] = await Promise.all([
+            invoke<DrawioPages>("read_drawio_pages", { path: filePath }),
+            invoke<string>("read_file_base64", { path: filePath }),
+          ]);
+          result = resultPages;
+          rawText = new TextDecoder("utf-8").decode(base64ToBytes(base64));
+        }
         if (cancelled) return;
-        const rawText = new TextDecoder("utf-8").decode(base64ToBytes(base64));
         let pageList = result?.pages ?? [];
         const rawDoc = parseXmlDocument(rawText);
+        if (isVsdx && pageList.length === 0) {
+          const diagrams = rawDoc?.getElementsByTagName("diagram") ?? [];
+          for (let di = 0; di < diagrams.length; di += 1) {
+            const d = diagrams[di];
+            pageList.push({
+              pageId: d.getAttribute("id") || `page-${di + 1}`,
+              name: d.getAttribute("name") || `Page-${di + 1}`,
+              nodes: [],
+              edges: [],
+              decodeFailed: false,
+            });
+          }
+        }
         // 裸 mxGraphModel 文件（无 <diagram>）：Rust 页清单为空，补合成单页。
         if (
           pageList.length === 0 &&
