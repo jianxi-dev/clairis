@@ -81,6 +81,8 @@ export const TOKEN_NAMES = [
   "type-pptx",
   "type-text",
   "type-video",
+  "type-vsd",
+  "type-vsdx",
   "type-xlsx",
   "type-xmind",
   "viewer-selected-shadow",
