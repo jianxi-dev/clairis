@@ -3111,6 +3111,11 @@ test("drawio 编辑态：第五轮反馈（BPMN / ER / Mockup 等图形名汉化
       "VPN",
       "WiFi",
       "Transfer",
+      "Compensation-Event Sub-Process, Interrupting, Collapsed",
+      "Join/Fork Node",
+      "Prev/next button",
+      "Provided/Required Interface",
+      "Call Sub-Conversation",
     ];
     return titles.map((t) => [t, f?.(t) ?? ""]);
   });
@@ -3132,6 +3137,12 @@ test("drawio 编辑态：第五轮反馈（BPMN / ER / Mockup 等图形名汉化
     VPN: "虚拟专用网络",
     WiFi: "无线网络",
     Transfer: "传输",
+    "Compensation-Event Sub-Process, Interrupting, Collapsed":
+      "补偿事件子流程，中断，已折叠",
+    "Join/Fork Node": "汇合/分叉节点",
+    "Prev/next button": "上一个/下一个按钮",
+    "Provided/Required Interface": "提供/必填接口",
+    "Call Sub-Conversation": "呼叫子会话",
   });
 });
 
@@ -3252,11 +3263,39 @@ test("vsdx 预览加载优化：转换结果缓存 + 离屏导入引擎单例复
           .length,
     );
 
+  await page.evaluate(() => {
+    const w = window as unknown as { __sawLoadingText?: boolean };
+    w.__sawLoadingText = false;
+    const check = () => {
+      const text = document.body?.textContent ?? "";
+      if (
+        text.includes("正在读取 Draw.io 图") ||
+        text.includes("正在加载渲染器")
+      ) {
+        w.__sawLoadingText = true;
+      }
+    };
+    const obs = new MutationObserver(check);
+    obs.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    check();
+  });
   await open("/Users/test/a.vsdx");
   await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
     timeout: 15000,
   });
   await expect.poll(cacheKeys, { timeout: 20000 }).toHaveLength(1);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __sawLoadingText?: boolean })
+          .__sawLoadingText ?? false,
+    ),
+    "打开 vsdx 期间不应出现加载文案",
+  ).toBe(false);
 
   // 再开另一个 vsdx：复用同一个离屏转换 iframe（不重复加载 16MB 引擎）。
   await open("/Users/test/b.vsdx");

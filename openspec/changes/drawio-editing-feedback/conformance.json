@@ -475,6 +475,39 @@
           "source": "一手观察:六轮#1;决策:D28"
         }
       ]
+    },
+    {
+      "id": "R-23",
+      "text": "第七轮：核心库图形名汉化收尾（第七轮 #1）",
+      "anchors": [
+        {
+          "id": "A-23.1",
+          "claim": "复合词/斜杠词/残余术语补全",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle` 输出：`Compensation-Event Sub-Process, Interrupting, Collapsed`=补偿事件子流程，中断，已折叠、`Join/Fork Node`=汇合/分叉节点、`Prev/next button`=上一个/下一个按钮、`Provided/Required Interface`=提供/必填接口、`Call Sub-Conversation`=呼叫子会话",
+          "source": "一手观察:七轮#1;决策:D29"
+        },
+        {
+          "id": "A-23.2",
+          "claim": "核心库无残留非品牌英文",
+          "kind": "exact",
+          "assert": "核心库 829 标题翻译结果除 iPad/iPhone 品牌名外无 ASCII 英文残留",
+          "source": "一手观察:七轮#1;决策:D29"
+        }
+      ]
+    },
+    {
+      "id": "R-24",
+      "text": "第七轮：移除预览加载文案与闪烁（第七轮 #2）",
+      "anchors": [
+        {
+          "id": "A-24.1",
+          "claim": "加载期间无加载文案",
+          "kind": "state-machine",
+          "assert": "打开 vsdx 期间 DOM 不出现「正在读取 Draw.io 图」或「正在加载渲染器」文本；最终只读预览 svg 可见",
+          "source": "一手观察:七轮#2;决策:D30"
+        }
+      ]
     }
   ]
 }

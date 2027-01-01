@@ -57,3 +57,8 @@
 
 - 第五轮：用户附 6 张截图要求继续汉化 BPMN/ER/Mockup 等图形名（带 Decorator 消息流程、Bi-Directional Association、Radiobutton、Checkboxes、Rating、Multi-Instance, Sequential），尽可能全译。补全核心库词表与短语，核心库残留英文 0。验收锚点 R-21。
 - 第六轮：小 vsdx 打开仍长时间显示「正在读取 Draw.io 图…」，优化加载：离屏导入引擎单例复用 + 转换结果持久缓存 + viewer 脚本/转换并行 + srcdoc 缓存。验收锚点 R-22。
+
+
+## 第七轮反馈（2027-01-02，spec #3466）
+
+用户反馈：截图标题「子流程，中断，已折叠 Compensation-Event」仍残留英文，要求翻译完全；vsdx 加载速度已可接受，但加载文案仍闪一下，要求去掉闪与文字。补齐连字符/斜杠复合词与核心库残余术语；只读预览加载期改为空白壳、移除加载文案。验收锚点 R-23..R-24。

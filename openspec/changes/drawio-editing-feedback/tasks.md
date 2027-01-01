@@ -1,9 +1,9 @@
 # 任务 — drawio-editing-feedback
 
 > 1 任务 = 1 票；票标题前缀 `[change=drawio-editing-feedback/<任务号>]`。
-> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-22）。
+> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-24）。
 > 依赖：1.1 先行（boot/storage shim 与 locale 基础）；2.1 依赖 1.1；3.1 依赖 2.1；4.1 依赖 1.1；5.1、6.1 可并行无依赖。
-> QG-6 集成 checkpoint：本 change 共 22 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1，第四轮增 18.1–20.1，第五/六轮增 21.1–22.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
+> QG-6 集成 checkpoint：本 change 共 24 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1，第四轮增 18.1–20.1，第五/六轮增 21.1–22.1，第七轮增 23.1–24.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
 > 数据面：无（`cw-data-surface.sh` 判定 SKIP；见 design.md `## 数据面`）。
 
 ## 1. 编辑态中文 / 主题 / 全幅画布 / 隐藏文件名
@@ -184,4 +184,21 @@
   - **做什么**: `src/lib/vsdxImport.ts` 重构：离屏编辑器 iframe 单例（`data-biaoyue-vsdx-converter`）只启动一次，转换请求串行排队；转换结果按 vsdx sha256 缓存到内存 Map 与 localStorage（`biaoyue.vsdx-preview-cache.v2:<sha>`，单条 ≤2MB、最多保留 3 条），命中即返回不启动引擎；`DrawioViewer` 并行 `loadViewerScript()` 与 vsdx 转换/文件读取；`buildFrameSrcdoc` 按 viewer 脚本文本缓存 3.7MB srcdoc 字符串。
   - **为什么**: 真机打开小 vsdx 仍长时间显示「正在读取 Draw.io 图…」；根因是每次预览都新建离屏 iframe 重新加载/解析 app.min.js 12MB + extensions.min.js 4.6MB，并每次重拼 3.7MB srcdoc。
   - **验收**: 首次打开 vsdx 写入 localStorage 缓存键；同会话再开另一个 vsdx 时离屏转换 iframe 仍仅 1 个；reload 后重开同一 vsdx 命中缓存，不创建离屏转换 iframe 且预览渲染成功。
+  - **数据面**: 无
+
+
+## 23. 第七轮：核心库图形名汉化收尾（对账第七轮 #1）
+
+- [x] 23.1 `[change=drawio-editing-feedback/23.1]` 补齐连字符复合词/斜杠组合词与核心库残余英文（如 Compensation-Event 子流程）
+  - **做什么**: `zhWord` 支持连字符复合词逐段翻译（Compensation-Event → 补偿事件、Message-Event → 消息事件等，含 `message-event`/`error-event`/`signal-event`/`timer-event`/`conditional-event`/`escalation-event`/`compensation-event`/`multiple-event` 与 `sub-conversation`）；token 内 `A/B` 斜杠组合可拆译（Join/Fork → 汇合/分叉、Prev/next、Provided/Required）；补充 bright/catching/throwing/focused/pressed/scroll 等核心库残余术语；资源精确匹配只接受含中文译名。
+  - **为什么**: 真机截图显示「子流程，中断，已折叠 Compensation-Event」等仍残留英文；核心库仍有 252 条部分英文标题。
+  - **验收**: `__biaoyueZhTitle("Compensation-Event Sub-Process, Interrupting, Collapsed")` = 「补偿事件子流程，中断，已折叠」；Join/Fork、Prev/next、Provided/Required、Call Sub-Conversation 均中文；核心库 829 标题中除 iPad/iPhone 品牌名外无残留英文。
+  - **数据面**: 无
+
+## 24. 第七轮：移除预览加载文案与闪烁（对账第七轮 #2）
+
+- [x] 24.1 `[change=drawio-editing-feedback/24.1]` vsdx/drawio 只读预览加载期间不再显示「正在读取 Draw.io 图…」「正在加载渲染器…」文案，避免闪一下
+  - **做什么**: `DrawioViewer` 的 `loading` 初始值设为 `Boolean(filePath)`（首帧即加载态，避免先闪空态/错误态）；`loading` 分支仅渲染空白壳（无文案）；`srcdoc` 尚未就绪分支 `drawio-frame-loading` 内容置空；打开完成后正常渲染预览。
+  - **为什么**: 真机速度已可接受，但缓存命中时加载文案仍会闪一下，观感不好；要求去掉闪与文字。
+  - **验收**: 打开 vsdx 期间用 MutationObserver 监控 DOM，不出现「正在读取 Draw.io 图」/「正在加载渲染器」文本；最终预览 svg 正常渲染；全量 e2e 通过。
   - **数据面**: 无

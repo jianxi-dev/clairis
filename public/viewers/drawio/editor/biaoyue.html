@@ -17663,7 +17663,11 @@ window.__biaoyueBridgeStart = function () {
     "ipad 13''keyboard (letters)": "13 英寸 iPad 键盘（字母）",
     "ipad 7''keyboard (letters)": "7 英寸 iPad 键盘（字母）",
     "x": "叉号",
-    "sort/find": "排序/查找"
+    "sort/find": "排序/查找",
+    "ad hoc, collapsed": "临时，已折叠",
+    "ad hoc, expanded": "临时，已展开",
+    "awesome use case actor": "优秀用例参与者",
+    "use case": "用例"
   };
   var NAME_WORDS = {
     rectangle: "矩形", rounded: "圆角", ellipse: "椭圆形", circle: "圆形",
@@ -17800,6 +17804,44 @@ window.__biaoyueBridgeStart = function () {
     stopwatch: "秒表", trashcan: "垃圾桶", travel: "旅行", trophy: "奖杯",
     umbrella: "雨伞", wallet: "钱包", wifi: "无线网络", vpn: "虚拟专用网络", url: "网址",
     transfer: "传输",
+    event: "事件", bright: "明亮", catching: "捕获", throwing: "抛出",
+    focused: "聚焦", pressed: "按下", fill: "填充", diagonal: "对角",
+    additional: "额外", dark: "深色", light: "浅色", level: "级别",
+    pseudo: "伪", scroll: "滚动", use: "使用", case: "用例",
+    danger: "危险", primary: "主要", secondary: "次要", behavior: "行为",
+    collection: "集合", specification: "规范", scrubber: "滑块",
+    three: "三", rule: "规则", operation: "操作", pad: "垫",
+    without: "无", corner: "角", of: "的", curly: "花括号", brace: "括号",
+    ruler: "标尺", splitter: "分隔器", swimlane: "泳道",
+    indeterminate: "不确定", north: "北", letters: "字母", loop: "循环",
+    partial: "部分", password: "密码", required: "必填",
+    rectangular: "矩形", transaction: "事务", weak: "弱",
+    accept: "接受", activation: "激活", acute: "锐角", alarm: "警报",
+    alphabet: "字母", associative: "关联", awesome: "优秀", basket: "篮子",
+    border: "边框", one: "一", two: "二", bulleted: "项目符号",
+    shaded: "阴影", choice: "选择", combo: "组合", communication: "通信",
+    composite: "复合", operator: "操作符", course: "过程", cover: "封面",
+    credit: "信用", derived: "派生", snip: "剪取", direct: "直接",
+    distribution: "分配", entry: "入口", exit: "退出", measurement: "测量",
+    half: "半", hollow: "空心", identifying: "标识", implementation: "实现",
+    preudostate: "伪状态", interruptible: "可中断", isometric: "等距",
+    east: "东", in: "内", join: "汇合", fork: "分叉", layered: "分层",
+    loading: "加载", misc: "杂项", move: "移动", to: "到",
+    multivalue: "多值", obtuse: "钝角", opaque: "不透明",
+    orientation: "方向", orthogonal: "正交", oval: "椭圆",
+    paragraph: "段落", mode: "模式", concentric: "同心", playback: "播放",
+    plot: "绘图", prev: "上一个", next: "下一个", print: "打印",
+    provided: "提供", range: "范围", readonly: "只读", reverse: "反向",
+    regular: "常规", corners: "角", sequence: "序列", shopping: "购物",
+    execution: "执行", sticky: "便利贴", stored: "存储",
+    structured: "结构化", signature: "签名", insertion: "插入",
+    selection: "选择", size: "尺寸", female: "女性", male: "男性",
+    player: "播放器", distribution: "分配", numbers: "数字",
+    "sub-conversation": "子会话",
+    "message-event": "消息事件", "error-event": "错误事件",
+    "signal-event": "信号事件", "timer-event": "定时器事件",
+    "conditional-event": "条件事件", "escalation-event": "升级事件",
+    "compensation-event": "补偿事件", "multiple-event": "多重事件",
     picker: "选择器", formatting: "格式", toolbar: "工具栏", navigator: "导航器",
     throbber: "加载动画", wheel: "轮", alphanumeric: "字母数字",
     captcha: "验证码", model: "模型", problem: "问题", rationale: "理由",
@@ -17946,8 +17988,21 @@ window.__biaoyueBridgeStart = function () {
     try {
       if (!resCache) resCache = (window.mxResources && mxResources.resources) || {};
       var val = resCache[word];
-      if (typeof val === "string" && val && val !== word) return val;
+      if (typeof val === "string" && val && val !== word && hasCJK(val)) return val;
     } catch (e) {}
+    // 连字符复合词逐段翻译（如 Compensation-Event → 补偿事件）
+    if (word && word.indexOf("-") > 0) {
+      var parts = word.split("-");
+      var out = "";
+      var ok = true;
+      for (var i = 0; i < parts.length; i++) {
+        if (!parts[i]) continue;
+        var part = zhWord(parts[i]);
+        if (!part || part.toLowerCase() === parts[i]) { ok = false; break; }
+        out += part;
+      }
+      if (ok && out) return out;
+    }
     return "";
   }
   function zhShapeTitle(name) {
@@ -18001,6 +18056,18 @@ window.__biaoyueBridgeStart = function () {
         if (!tr && /s$/i.test(key) && key.length > 3) tr = zhWord(key.slice(0, -1));
         // 专名映射为其自身（如 iOS/Android/UML）不算已翻译，保持英文并后置
         if (tr && String(tr).toLowerCase() === key.toLowerCase()) tr = "";
+        if (!tr && core.indexOf("/") > 0) {
+          var slashParts = core.split("/");
+          var slashOut = [];
+          var slashOk = true;
+          for (var spi = 0; spi < slashParts.length; spi++) {
+            var sp = slashParts[spi];
+            var spt = zhWord(sp.toLowerCase());
+            if (!spt || spt.toLowerCase() === sp.toLowerCase()) { slashOk = false; break; }
+            slashOut.push(spt);
+          }
+          if (slashOk) tr = slashOut.join("/");
+        }
         if (tr) {
           any = true;
           trans.push(prefix + tr + suffix.replace(/,/g, "，"));

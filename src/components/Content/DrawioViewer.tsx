@@ -927,7 +927,8 @@ export default function DrawioViewer({
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  // 有文件路径时初始即视为加载中：首帧显示空白壳，不闪「该图没有可显示的页」/加载文字。
+  const [loading, setLoading] = useState(Boolean(filePath));
   const [iframeReady, setIframeReady] = useState(false);
   const [srcdoc, setSrcdoc] = useState<string | null>(null);
   const [pageXmlMap, setPageXmlMap] = useState<Record<string, string>>({});
@@ -1352,18 +1353,10 @@ export default function DrawioViewer({
   }
 
   if (loading) {
+    // 加载中保持空白壳（不显示任何加载文案，避免缓存命中时文案一闪）。
     return (
       <div className="preview-shell" data-testid="drawio-viewer">
-        <div
-          className="viewer-scope drawio-readonly"
-          style={{
-            padding: "24px",
-            textAlign: "center",
-            color: "var(--viewer-ink-3)",
-          }}
-        >
-          正在读取 Draw.io 图…
-        </div>
+        <div className="viewer-scope drawio-readonly" />
       </div>
     );
   }
@@ -1576,9 +1569,7 @@ export default function DrawioViewer({
             className="drawio-state"
             data-testid="drawio-frame-loading"
             style={{ color: "var(--viewer-ink-3)" }}
-          >
-            正在加载渲染器…
-          </div>
+          />
         )}
       </div>
     </div>

@@ -152,3 +152,12 @@ bridge 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonCont
 2. 缓存：内存 Map + localStorage `biaoyue.vsdx-preview-cache.v2:<sha256>`（`{xml, at}`；单条 >2MB 不落盘，最多保留 3 条贪心淘汰最旧）。命中缓存完全不启动引擎。
 3. `DrawioViewer` 并行 `loadViewerScript()` 与 `readVsdxSource`/转换；`buildFrameSrcdocCached` 按 viewer 脚本文本缓存 3.7MB srcdoc。
 4. 效果：首次打开仍需加载官方编辑器（app.min.js 12MB + extensions.min.js 4.6MB）并转换；同会话第二个 vsdx 或重启后重开同一文件命中缓存/单例显著提速。
+
+
+## 第七轮反馈决策（D29–D30）
+
+### D29 连字符/斜杠复合词与核心库残余术语
+`zhWord` 在精确/资源未命中时按 `-` 拆分逐段翻译（全部段命中才组合，如 `Compensation-Event` → 补偿事件；`non-interrupting` 等显式词条优先）；token 内 `A/B` 按 `/` 拆译（Join/Fork → 汇合/分叉）；补齐 bright/catching/throwing/focused/pressed/scroll/numbers/sub-conversation 等残余术语；资源精确匹配仅接受含中文译名。核心库 829 标题中仅剩 iPad/iPhone 品牌名保留拉丁字母。
+
+### D30 移除只读预览加载文案与闪烁
+`DrawioViewer` 的 `loading` 初始值设为 `Boolean(filePath)`（有路径首帧即空白加载壳，不会先闪“该图没有可显示的页”或旧文案）；`loading` 分支返回无文本空白壳；`srcdoc` 未就绪时 `drawio-frame-loading` 不渲染文字。缓存命中/快速打开时不再出现「正在读取 Draw.io 图…」闪烁。

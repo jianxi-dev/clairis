@@ -192,3 +192,17 @@ vsdx 默认只读预览、可编辑、退出回预览；图形选择框延迟隐
 | A-22.1 | state-machine | 转换结果缓存 | 首次打开 vsdx 后 localStorage 出现 `biaoyue.vsdx-preview-cache.v2:` 缓存键；再次打开第二个不同 vsdx 后缓存键数 = 2 | 一手观察:六轮#1;决策:D28 |
 | A-22.2 | state-machine | 离屏导入引擎单例 | 同会话连续打开两个不同 vsdx 后 `iframe[data-biaoyue-vsdx-converter]` 数量 = 1 | 一手观察:六轮#1;决策:D28 |
 | A-22.3 | state-machine | 缓存命中不再启动引擎 | reload 后重开同一 vsdx，预览 svg 渲染成功，期间新建的 `data-biaoyue-vsdx-converter` iframe 数 = 0 | 一手观察:六轮#1;决策:D28 |
+
+
+## R-23 第七轮：核心库图形名汉化收尾（第七轮 #1）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-23.1 | exact | 复合词/斜杠词/残余术语补全 | `__biaoyueZhTitle` 输出：`Compensation-Event Sub-Process, Interrupting, Collapsed`=补偿事件子流程，中断，已折叠、`Join/Fork Node`=汇合/分叉节点、`Prev/next button`=上一个/下一个按钮、`Provided/Required Interface`=提供/必填接口、`Call Sub-Conversation`=呼叫子会话 | 一手观察:七轮#1;决策:D29 |
+| A-23.2 | exact | 核心库无残留非品牌英文 | 核心库 829 标题翻译结果除 iPad/iPhone 品牌名外无 ASCII 英文残留 | 一手观察:七轮#1;决策:D29 |
+
+## R-24 第七轮：移除预览加载文案与闪烁（第七轮 #2）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-24.1 | state-machine | 加载期间无加载文案 | 打开 vsdx 期间 DOM 不出现「正在读取 Draw.io 图」或「正在加载渲染器」文本；最终只读预览 svg 可见 | 一手观察:七轮#2;决策:D30 |
