@@ -499,8 +499,8 @@ describe("DocxViewer 视口虚拟化窗口（D1）", () => {
     expect(MockIntersectionObserver.instances.length).toBe(1);
     const observer = MockIntersectionObserver.instances[0];
     expect(observer.rootMargin).toBe("200% 0px");
-    // 初始窗口 [0,1]。#3425 后片 2、3 会被空闲预取挂载（上限 2 片 / 空闲
-    // 周期），故取窗口外且未被预取的片 6 作 IO 反抢探针。
+    // 初始窗口 [0,1]。#3425 后片 2–5 会被空闲预取挂载（上限 4 片 / 空闲
+    // 周期，#3445），故取窗口外且未被预取的片 6 作 IO 反抢探针。
     const placeholder6 = container.querySelector<HTMLElement>(
       '.docx-slice-placeholder[data-slice="6"]',
     );

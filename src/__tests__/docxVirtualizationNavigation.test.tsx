@@ -611,8 +611,8 @@ describe("DocxViewer 视口虚拟化导航（#3375）", () => {
     });
     await waitForSlice(container, 1);
     const observer = MockIntersectionObserver.instances[0];
-    // 初始窗口 [0,1]：片 2 在窗口外。#3425 后片 2、3 会被空闲预取挂载（上限
-    // 2 片 / 空闲周期，渲染挪进空闲窗口），故取窗口外且未被预取的片 6 作 IO
+    // 初始窗口 [0,1]：片 2 在窗口外。#3425 后片 2–5 会被空闲预取挂载（上限
+    // 4 片 / 空闲周期，渲染挪进空闲窗口），故取窗口外且未被预取的片 6 作 IO
     // 反抢探针。
     const placeholder6 = container.querySelector<HTMLElement>(
       '.docx-slice-placeholder[data-slice="6"]',
@@ -960,8 +960,9 @@ describe("DocxViewer 大纲跳转落位（#3423）", () => {
  * 有界空闲预取（#3425）。
  *
  * 大文档（> VIRTUAL_WINDOW_FULL_LIMIT）打开后窗口只挂 [0,1]；挂载完成、队列
- * 排空后经 scheduleIdle 预取「已挂载窗口最高片 + 1」的相邻片，上限 2 片 /
- * 空闲周期。交互（scroll / wheel / pointerdown）清零额度并取消已调度的空闲
+ * 排空后经 scheduleIdle 预取「已挂载窗口最高片 + 1」的相邻片，上限 4 片 /
+ * 空闲周期（#3445：2 片不够覆盖慢滚动连续步长，首次挂载落在滚动路径上）。
+ * 交互（scroll / wheel / pointerdown）清零额度并取消已调度的空闲
  * 回调，故连续滚动不会累积成无界续排（#3203 的根因）。
  *
  * 夹具：12 片（> 8），每片 3 块；片 0 常驻，初始窗口 [0,1]。
@@ -1022,29 +1023,31 @@ describe("DocxViewer 有界空闲预取（#3425）", () => {
     await waitForSlice(container, 2);
     expect(mountedIndexes(container)).toEqual([0, 1, 2]);
 
-    // 再空闲一个周期：预取片 3（本周期第 2 片，达上限）。
+    // 再空闲一个周期：预取片 3（本周期第 2 片）。
     await waitForSlice(container, 3);
     expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
   }, 15000);
 
-  it("有界上限：单个空闲周期最多预取 2 片，第 3 片须等新的交互 + 空闲周期", async () => {
+  it("有界上限：单个空闲周期最多预取 4 片，第 5 片须等新的交互 + 空闲周期", async () => {
     mockTwelveSlices();
     const { container, body } = await renderIdleViewer("/tmp/idle-cap.docx");
 
-    // 一个空闲周期内连挂片 2、片 3（达上限 2）。
+    // 一个空闲周期内连挂片 2、3、4、5（达上限 4，#3445）。
     await waitForSlice(container, 2);
     await waitForSlice(container, 3);
-    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
-
-    // 上限已耗尽：继续空闲不得挂片 4。
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(container.querySelector('.docx-slice[data-slice="4"]')).toBeNull();
-    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
-
-    // 新的交互 + 空闲周期：额度清零后解锁，片 4 才挂。
-    scrollToRatio(body, 0.2);
     await waitForSlice(container, 4);
-    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4]);
+    await waitForSlice(container, 5);
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4, 5]);
+
+    // 上限已耗尽：继续空闲不得挂片 6。
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(container.querySelector('.docx-slice[data-slice="6"]')).toBeNull();
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4, 5]);
+
+    // 新的交互 + 空闲周期：额度清零后解锁，片 6 才挂。
+    scrollToRatio(body, 0.2);
+    await waitForSlice(container, 6);
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4, 5, 6]);
   }, 15000);
 
   it("交互取消预取：空闲回调在途时 dispatch 滚动，已调度的相邻片不挂载", async () => {
@@ -1237,35 +1240,37 @@ describe("DocxViewer 滚动静默门禁（#3438）", () => {
     await waitForSlice(container, 2);
   }, 15000);
 
-  it("空闲预取：滚动期间不调度，额度不被滚动事件清零，新空闲周期恢复 ≤2", async () => {
+  it("空闲预取：滚动期间不调度，额度不被滚动事件清零，新空闲周期恢复 ≤4", async () => {
     mockTwelveSlices();
     const { container, body } = await renderViewer("/tmp/q3438-c.docx");
     expect(mountedIndexes(container)).toEqual([0, 1]);
 
-    // 先让一个空闲周期预取 2 片（达上限）。lookahead 用 250ms 静默延迟，故每片
-    // 都需 waitForSlice 等待其调度完成。
+    // 先让一个空闲周期预取 4 片（达上限，#3445）。lookahead 用 250ms 静默延迟，
+    // 故每片都需 waitForSlice 等待其调度完成。
     await waitForSlice(container, 2);
     await waitForSlice(container, 3);
-    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3]);
+    await waitForSlice(container, 4);
+    await waitForSlice(container, 5);
+    expect(mountedIndexes(container)).toEqual([0, 1, 2, 3, 4, 5]);
 
-    // 额度已耗尽：继续空闲不得挂片 4。
+    // 额度已耗尽：继续空闲不得挂片 6。
     await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(container.querySelector('.docx-slice[data-slice="4"]')).toBeNull();
+    expect(container.querySelector('.docx-slice[data-slice="6"]')).toBeNull();
 
-    // 持续滚动：额度不得被滚动事件清零（#3438 修复重点），片 4 仍不得挂载。
+    // 持续滚动：额度不得被滚动事件清零（#3438 修复重点），片 6 仍不得挂载。
     const keepScrolling = startScrolling(body, 60);
     try {
       await new Promise((resolve) => setTimeout(resolve, 600));
-      expect(container.querySelector('.docx-slice[data-slice="4"]')).toBeNull();
+      expect(container.querySelector('.docx-slice[data-slice="6"]')).toBeNull();
     } finally {
       clearInterval(keepScrolling);
     }
 
-    // 停手 250ms 后新空闲周期重置额度，预取恢复（片 2/3 可能已被窗口收敛卸载，
-    // 故断言「片 2 或片 4 至少一个挂载」作为额度恢复信号）。
+    // 停手 250ms 后新空闲周期重置额度，预取恢复（片 2–5 可能已被窗口收敛卸载，
+    // 故断言「片 2 或片 6 至少一个挂载」作为额度恢复信号）。
     await waitFor(() => {
       const mounted = mountedIndexes(container);
-      expect(mounted.includes(2) || mounted.includes(4)).toBe(true);
+      expect(mounted.includes(2) || mounted.includes(6)).toBe(true);
     });
   }, 15000);
 

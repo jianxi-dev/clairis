@@ -143,8 +143,13 @@ const VIRTUAL_WINDOW_FULL_LIMIT = 8;
  * #3425 有界空闲预取上限：单个空闲周期内最多调度的相邻预取片数。
  * 2 片覆盖「用户读完当前窗口、滚到下一片」的典型步长；更多片在 WKWebView
  * 上仍会背靠背占主线程（#3203 的根因），故硬停。
+ * #3445：仍不够——慢滚动时用户连续滚过 2 片后，第 3 片要等新的空闲周期，
+ * 首次挂载（sync 93–183ms + layout 32–69ms）直接落在滚动路径上；缓存命中
+ * 仅 3–24ms，只有预取才把首次挂载挪出滚动。提到 4 片覆盖「连读 4 片」的
+ * 常见步长，仍受单周期上限 + 交互取消 + 新周期重置约束，不会退回 #3203 的
+ * 无界续排。
  */
-const IDLE_LOOKAHEAD_LIMIT = 2;
+const IDLE_LOOKAHEAD_LIMIT = 4;
 
 /**
  * #3438 滚动静默期：scroller 的 scroll/wheel/touchstart/touchmove 事件后，
@@ -665,9 +670,9 @@ export default function DocxViewer({
    */
   const mountTriggerRef = useRef<string>("idle");
   /**
-   * #3425 有界空闲预取：单个空闲周期内已调度的预取片数（上限 2）。
+   * #3425 有界空闲预取：单个空闲周期内已调度的预取片数（上限 4，#3445）。
    * 交互事件（pause()）清零并取消已调度的空闲回调，故连续滚动不会累积成
-   * 无界续排；新空闲周期重新获得 2 片额度。
+   * 无界续排；新空闲周期重新获得 4 片额度。
    */
   const idlePrefetchCountRef = useRef(0);
   /** #3438 滚动静默标记：滚动事件后 quiet 窗口内为 true，期间禁止启动挂载。 */
@@ -1615,11 +1620,11 @@ export default function DocxViewer({
    * 存在与已挂载窗口相邻的未挂载片、且用户未交互（无交互暂停 / 无在途大纲跳转），
    * 则经 scheduleIdle 调度「一片」相邻预取。
    *
-   * 硬上限 2 片 / 空闲周期：idlePrefetchCountRef 计数，交互立即取消已调度的空闲
+   * 硬上限 4 片 / 空闲周期：idlePrefetchCountRef 计数，交互立即取消已调度的空闲
    * 回调，额度只在停手后的新空闲周期（resume 定时器）清零（#3438）。不标
    * prioritySliceRef、不绕交互暂停——视口优先片仍走单槽队列优先。
    * 不复现 #3203 的「无后台续排」：那是打开后逐片挂满 33/64 片（33.4s / 1.93GB）
-   * 的根因；此处把空闲时间利用起来，但用 ≤2 上限 + 交互取消把它约束成有界。
+   * 的根因；此处把空闲时间利用起来，但用 ≤4 上限 + 交互取消把它约束成有界。
    */
   const scheduleIdleLookahead = useCallback(() => {
     if (idlePrefetchCountRef.current >= IDLE_LOOKAHEAD_LIMIT) return;
@@ -1716,7 +1721,7 @@ export default function DocxViewer({
       // 33/64 片：33.4s / 1.93GB，点击与切回被阻塞）。下一片只在滚动近底
       // （onScroll 标优先）或重新激活时预取。
       // #3425：改为「有界空闲预取」——队列空时经 scheduleIdle 预取相邻片，
-      // 上限 2 片 / 空闲周期（idlePrefetchCountRef），交互事件（pause()）取消
+      // 上限 4 片 / 空闲周期（idlePrefetchCountRef），交互事件（pause()）取消
       // 已调度的空闲回调，新空闲周期才清零额度（#3438）。既利用阅读空闲时间
       // 藏掉下一片挂载，又不退回 #3203 的无界续排。详见 scheduleIdleLookahead。
       // 例外：本次片失败时跳过失败片、再预取下一未挂载片，避免坏片卡住后续补齐。
@@ -1762,7 +1767,7 @@ export default function DocxViewer({
       if (sliceQueueRef.current.length > 0) {
         idleCancelRef.current = scheduleIdle(() => pumpSliceQueueRef.current());
       } else {
-        // #3425：队列已空时尝试有界空闲预取（≤2 片 / 空闲周期，交互即取消）。
+        // #3425：队列已空时尝试有界空闲预取（≤4 片 / 空闲周期，交互即取消）。
         scheduleIdleLookahead();
       }
     });
@@ -2142,17 +2147,17 @@ export default function DocxViewer({
     const pause = () => {
       interactionPauseRef.current = true;
       // #3438：交互即取消已调度的空闲预取回调；但额度（idlePrefetchCountRef）
-      // 不再每个事件清零——否则连续滚动会不断「重置」≤2 上限，使有界约束在
+      // 不再每个事件清零——否则连续滚动会不断「重置」≤4 上限，使有界约束在
       // 滚动期间失效。额度只在真正的新空闲周期（停手 250ms）归零。
       idleLookaheadCancelRef.current?.();
       idleLookaheadCancelRef.current = null;
       if (resumeTimer) clearTimeout(resumeTimer);
       resumeTimer = setTimeout(() => {
         interactionPauseRef.current = false;
-        // #3438：新空闲周期开始才重置预取额度，重新获得 ≤2 片额度。
+        // #3438：新空闲周期开始才重置预取额度，重新获得 ≤4 片额度。
         idlePrefetchCountRef.current = 0;
         // #3425：停手后队列常已空（无在途挂载），pumpSliceQueue 会直接 return，
-        // 故这里补一次有界空闲预取，让「新空闲周期」真正解锁 ≤2 片额度。
+        // 故这里补一次有界空闲预取，让「新空闲周期」真正解锁 ≤4 片额度。
         if (sliceQueueRef.current.length === 0) scheduleIdleLookahead();
         else pumpSliceQueueRef.current();
       }, 250);
