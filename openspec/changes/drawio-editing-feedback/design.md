@@ -140,3 +140,15 @@ bridge 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonCont
 - 逐词组合：已译中文词拼为前半段，未译英文/专名置于后半段（`iOS Icons` → `图标 iOS`）；映射为自身的专名（iOS/Android/UML/BPMN 等）按未译处理。
 - 词表扩充：补齐 Drop/Donut/Sad/Smiley/Flash/Sun/Moon、通用 UI 控件、网络/云/存储、BPMN、状态/操作等大量非专名术语；厂商与产品专名保持原文。
 - 暴露 `window.__biaoyueZhTitle` 只读测试钩子。
+
+
+## 第五/六轮反馈决策（D27–D28）
+
+### D27 图形名称全量汉化补全
+补齐 BPMN（Decorator/Initiating/Non-Initiating/Multi-Instance/Sequential/Terminate/Participant 等）、ER（Bi-Directional Association）、Mockup（Radiobutton/Checkboxes/Rating/Color Picker/Formatting Toolbar）、Basic（Arc/Bang/Cone/Diag Strap/Plaque/Polygon/Polyline/Pyramid/Wave…）、UML/SysML/ArchiMate/iOS7/Android/Flowchart 词汇与短语；资源精确匹配仅接受含中文的译名（避免 `url=URL` 这类原样映射覆盖术语表）；token 的 ASCII 逗号转中文逗号；`__biaoyueZhTitle` 暴露作 e2e 断言。核心库 829 条标题 0 残留英文；其余长尾以厂商/产品专名与缩写为主保留原文。
+
+### D28 vsdx 预览打开性能优化
+1. `src/lib/vsdxImport.ts`：离屏编辑器 iframe 单例（`data-biaoyue-vsdx-converter`）懒启动一次并常驻，多请求串行排队复用；转换失败/超时才销毁重建。
+2. 缓存：内存 Map + localStorage `biaoyue.vsdx-preview-cache.v2:<sha256>`（`{xml, at}`；单条 >2MB 不落盘，最多保留 3 条贪心淘汰最旧）。命中缓存完全不启动引擎。
+3. `DrawioViewer` 并行 `loadViewerScript()` 与 `readVsdxSource`/转换；`buildFrameSrcdocCached` 按 viewer 脚本文本缓存 3.7MB srcdoc。
+4. 效果：首次打开仍需加载官方编辑器（app.min.js 12MB + extensions.min.js 4.6MB）并转换；同会话第二个 vsdx 或重启后重开同一文件命中缓存/单例显著提速。

@@ -176,3 +176,19 @@ vsdx 默认只读预览、可编辑、退出回预览；图形选择框延迟隐
 |---|---|---|---|---|
 | A-20.1 | exact | 中文前置与补词 | `zhShapeTitle` 输出：Drop=水滴、Donut=甜甜圈、Sad Smiley=悲伤笑脸、Smiley=笑脸、Neutral Smiley=中性笑脸、Flash=闪电、iOS Icons=图标 iOS、AWS17 / Analytics=分析 / AWS17、Atlassian / Apps=应用 / Atlassian | 一手观察:四轮#3;决策:D26 |
 | A-20.2 | exact | 分类标题中文化前置 | `.geTitle` 含「图标 iOS」「分析 / AWS17」；默认侧栏 aria-label 无残留纯英文（除 `draw.io`） | 一手观察:四轮#3;决策:D26 |
+
+
+## R-21 第五轮：图形名称全量汉化（第五轮 #1）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-21.1 | exact | 核心库图形名汉化补全 | `__biaoyueZhTitle` 输出：Initiating Message Flow with Decorator=带装饰器的发起消息流程、Bi-Directional Association=双向关联、Radiobutton=单选按钮、Checkboxes=复选框、Rating=评分、Multi-Instance, Sequential=多实例，顺序、Arc=圆弧、Terminate=终止、Sort/find=排序/查找、URL=网址、VPN=虚拟专用网络、WiFi=无线网络、Transfer=传输 | 一手观察:五轮#1;决策:D27 |
+| A-21.2 | exact | 核心库无残留未译 | 核心库（BPMN/ER/Mockup/Basic/UML/ArchiMate/SysML/iOS/Android/Flowchart）829 个标题中未译英文数 = 0 | 一手观察:五轮#1;决策:D27 |
+
+## R-22 第六轮：vsdx 预览打开性能优化（第六轮 #1）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-22.1 | state-machine | 转换结果缓存 | 首次打开 vsdx 后 localStorage 出现 `biaoyue.vsdx-preview-cache.v2:` 缓存键；再次打开第二个不同 vsdx 后缓存键数 = 2 | 一手观察:六轮#1;决策:D28 |
+| A-22.2 | state-machine | 离屏导入引擎单例 | 同会话连续打开两个不同 vsdx 后 `iframe[data-biaoyue-vsdx-converter]` 数量 = 1 | 一手观察:六轮#1;决策:D28 |
+| A-22.3 | state-machine | 缓存命中不再启动引擎 | reload 后重开同一 vsdx，预览 svg 渲染成功，期间新建的 `data-biaoyue-vsdx-converter` iframe 数 = 0 | 一手观察:六轮#1;决策:D28 |

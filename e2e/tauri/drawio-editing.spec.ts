@@ -3082,6 +3082,59 @@ test("drawio 只读预览：⌘+/-/0 缩放画布而非界面字号（第四轮 
   );
 });
 
+test("drawio 编辑态：第五轮反馈（BPMN / ER / Mockup 等图形名汉化补全）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  const samples = await frame.locator("body").evaluate(() => {
+    const f = (
+      window as unknown as { __biaoyueZhTitle?: (s: string) => string }
+    ).__biaoyueZhTitle;
+    const titles = [
+      "Initiating Message Flow with Decorator",
+      "Non-Initiating Message Flow with Decorator",
+      "Participant, Initiating, Top with Decorator",
+      "Bi-Directional Association",
+      "Radiobutton",
+      "Checkboxes",
+      "Rating",
+      "Multi-Instance, Sequential",
+      "Multi-Instance, Parallel",
+      "Arc",
+      "Terminate",
+      "Sort/find",
+      "URL",
+      "VPN",
+      "WiFi",
+      "Transfer",
+    ];
+    return titles.map((t) => [t, f?.(t) ?? ""]);
+  });
+  expect(Object.fromEntries(samples)).toEqual({
+    "Initiating Message Flow with Decorator": "带装饰器的发起消息流程",
+    "Non-Initiating Message Flow with Decorator": "带装饰器的非发起消息流程",
+    "Participant, Initiating, Top with Decorator":
+      "带装饰器的参与者，发起，顶部",
+    "Bi-Directional Association": "双向关联",
+    Radiobutton: "单选按钮",
+    Checkboxes: "复选框",
+    Rating: "评分",
+    "Multi-Instance, Sequential": "多实例，顺序",
+    "Multi-Instance, Parallel": "多实例，并行",
+    Arc: "圆弧",
+    Terminate: "终止",
+    "Sort/find": "排序/查找",
+    URL: "网址",
+    VPN: "虚拟专用网络",
+    WiFi: "无线网络",
+    Transfer: "传输",
+  });
+});
+
 test("drawio 编辑态：图形选择框悬停保护（第三轮 #2）", async ({ page }) => {
   await boot(page);
   await openDrawio(page, "/Users/test/sample-fidelity.drawio");
@@ -3151,6 +3204,106 @@ test("drawio 编辑态：图形选择框悬停保护（第三轮 #2）", async (
   expect(res!.stillAfterImmediate, "触发隐藏时应延迟而非立即消失").toBe(true);
   expect(res!.stillAfterHover, "鼠标进入选择框后应保持可见").toBe(true);
   expect(res!.goneAfterOut, "鼠标离开选择框后应正常关闭").toBe(true);
+});
+
+test("vsdx 预览加载优化：转换结果缓存 + 离屏导入引擎单例复用（第六轮 #1）", async ({
+  page,
+}) => {
+  await boot(page);
+  const contentB64 = readFileSync(
+    path.resolve(process.cwd(), "e2e/fixtures/viewers/sample-content.vsdx"),
+  ).toString("base64");
+  const minimalB64 = await page.evaluate(
+    () =>
+      (window as unknown as { __MINIMAL_VSDX_BASE64__?: string })
+        .__MINIMAL_VSDX_BASE64__ ?? "",
+  );
+  expect(minimalB64.length, "应可读取最小 vsdx 夹具").toBeGreaterThan(0);
+  await page.evaluate(
+    ([a, b]) => {
+      (
+        window as unknown as {
+          __biaoyue_vsdx_bytes__?: Record<string, string>;
+        }
+      ).__biaoyue_vsdx_bytes__ = {
+        "/Users/test/a.vsdx": a,
+        "/Users/test/b.vsdx": b,
+      };
+    },
+    [contentB64, minimalB64] as const,
+  );
+  const open = async (path: string) => {
+    await page.evaluate((p) => {
+      (
+        window as unknown as { __biaoyue_openFile__?: Function }
+      ).__biaoyue_openFile__?.(p, "", p.split("/").pop() ?? p);
+    }, path);
+  };
+  const cacheKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((k) =>
+        k.startsWith("biaoyue.vsdx-preview-cache."),
+      ),
+    );
+  const converterCount = () =>
+    page.evaluate(
+      () =>
+        document.querySelectorAll('iframe[data-biaoyue-vsdx-converter="1"]')
+          .length,
+    );
+
+  await open("/Users/test/a.vsdx");
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
+    timeout: 15000,
+  });
+  await expect.poll(cacheKeys, { timeout: 20000 }).toHaveLength(1);
+
+  // 再开另一个 vsdx：复用同一个离屏转换 iframe（不重复加载 16MB 引擎）。
+  await open("/Users/test/b.vsdx");
+  await expect.poll(cacheKeys, { timeout: 20000 }).toHaveLength(2);
+  expect(await converterCount(), "离屏转换引擎应为单例").toBe(1);
+
+  // 刷新页面（模拟重启后重开）：命中持久缓存，不再创建离屏转换 iframe。
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(() => {
+    const w = window as unknown as { __convCreated?: number };
+    w.__convCreated = 0;
+    const obs = new MutationObserver((muts) => {
+      for (const m of muts) {
+        for (const node of Array.from(m.addedNodes)) {
+          if (
+            node instanceof HTMLElement &&
+            node.getAttribute("data-biaoyue-vsdx-converter") === "1"
+          ) {
+            w.__convCreated = (w.__convCreated ?? 0) + 1;
+          }
+        }
+      }
+    });
+    obs.observe(document.body, { childList: true });
+  });
+  await page.evaluate((b) => {
+    (
+      window as unknown as {
+        __biaoyue_vsdx_bytes__?: Record<string, string>;
+      }
+    ).__biaoyue_vsdx_bytes__ = { "/Users/test/a.vsdx": b };
+  }, contentB64);
+  await open("/Users/test/a.vsdx");
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(
+    page.frameLocator('[data-testid="drawio-frame"]').locator("svg").first(),
+  ).toBeVisible({ timeout: 20000 });
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __convCreated?: number }).__convCreated ?? 0,
+    ),
+    "缓存命中不应再创建离屏转换 iframe",
+  ).toBe(0);
 });
 
 test("Visio：含内容 vsdx 夹具导入渲染出形状与文字（R-6 / 对账 #11）", async ({

@@ -1,9 +1,9 @@
 # 任务 — drawio-editing-feedback
 
 > 1 任务 = 1 票；票标题前缀 `[change=drawio-editing-feedback/<任务号>]`。
-> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-20）。
+> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-22）。
 > 依赖：1.1 先行（boot/storage shim 与 locale 基础）；2.1 依赖 1.1；3.1 依赖 2.1；4.1 依赖 1.1；5.1、6.1 可并行无依赖。
-> QG-6 集成 checkpoint：本 change 共 20 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1，第四轮增 18.1–20.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
+> QG-6 集成 checkpoint：本 change 共 22 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1，第四轮增 18.1–20.1，第五/六轮增 21.1–22.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
 > 数据面：无（`cw-data-surface.sh` 判定 SKIP；见 design.md `## 数据面`）。
 
 ## 1. 编辑态中文 / 主题 / 全幅画布 / 隐藏文件名
@@ -167,4 +167,21 @@
   - **做什么**: `zhShapeTitle` 对 `/` 分段与逐词组合结果按「已译中文在前、未译英文/专名在后」重排（如 `iOS 图标`→`图标 iOS`、`AWS17 / Analytics`→`分析 / AWS17`、`Atlassian / Apps`→`应用 / Atlassian`）；映射为自身的专名（iOS/Android/UML 等）不视为已翻译；补充 Drop/Donut/Sad/Smiley/Flash/Sun/Moon 以及通用 UI、网络、BPMN、状态等大批术语与短语；暴露 `__biaoyueZhTitle` 供 e2e 直接断言映射。
   - **为什么**: 真机看到 Drop / Sad Smiley / Donut 等仍为英文，且混合条目中文排在英文后。
   - **验收**: `zhShapeTitle` 样例严格等于 水滴 / 甜甜圈 / 悲伤笑脸 / 笑脸 / 中性笑脸 / 闪电 / 图标 iOS / 分析 / AWS17 / 应用 / Atlassian；分类标题含「图标 iOS」「分析 / AWS17」；默认侧栏无残留英文条目（除 draw.io）。
+  - **数据面**: 无
+
+
+## 21. 第五轮：图形名称尽可能全量汉化（对账第五轮 #1）
+
+- [x] 21.1 `[change=drawio-editing-feedback/21.1]` 补全 BPMN / ER / Mockup / Basic / UML / ArchiMate / SysML / iOS / Android / Flowchart 等核心库形状名汉化，尽量覆盖其余长尾非专名
+  - **做什么**: `biaoyue.html` 扩充 `NAME_PHRASES` 与 `NAME_WORDS`：BPMN（Decorator/Initiating/Non-Initiating/Multi-Instance/Sequential/Terminate/Participant 等）、ER（Bi-Directional Association 等）、Mockup（Radiobutton/Checkboxes/Rating/Color Picker/Formatting Toolbar 等）、Basic（Arc/Bang/Cone/Diag Strap/Plaque/Polygon/Polyline/Pyramid/Wave 等）、UML/SysML/ArchiMate/iOS7/Android/Flowchart 词汇；资源精确匹配仅接受中文译名（`url=URL` 原样值不再挡住术语表）；token 逗号输出转中文逗号；暴露 `__biaoyueZhTitle` 测试钩子。
+  - **为什么**: 用户截图反馈 `带Decorator的消息流程 Initiating`、`Bi-Directional Association`、`Radiobutton`、`Checkboxes`、`Rating`、`Multi-Instance, Sequential` 等仍英文或中英混杂，要求尽可能全译。
+  - **验收**: 核心库 829 条标题中未译英文数为 0（除专名/缩写保留）；`__biaoyueZhTitle` 对 Decorator/Bi-Directional Association/Radiobutton/Checkboxes/Rating/Multi-Instance, Sequential/Arc/Terminate/Sort/find/URL/VPN/WiFi/Transfer 输出预期中文。
+  - **数据面**: 无
+
+## 22. 第六轮：vsdx 预览打开性能优化（对账第六轮 #1）
+
+- [x] 22.1 `[change=drawio-editing-feedback/22.1]` vsdx 默认预览加载加速：转换结果持久缓存 + 离屏导入引擎单例复用 + 并行加载
+  - **做什么**: `src/lib/vsdxImport.ts` 重构：离屏编辑器 iframe 单例（`data-biaoyue-vsdx-converter`）只启动一次，转换请求串行排队；转换结果按 vsdx sha256 缓存到内存 Map 与 localStorage（`biaoyue.vsdx-preview-cache.v2:<sha>`，单条 ≤2MB、最多保留 3 条），命中即返回不启动引擎；`DrawioViewer` 并行 `loadViewerScript()` 与 vsdx 转换/文件读取；`buildFrameSrcdoc` 按 viewer 脚本文本缓存 3.7MB srcdoc 字符串。
+  - **为什么**: 真机打开小 vsdx 仍长时间显示「正在读取 Draw.io 图…」；根因是每次预览都新建离屏 iframe 重新加载/解析 app.min.js 12MB + extensions.min.js 4.6MB，并每次重拼 3.7MB srcdoc。
+  - **验收**: 首次打开 vsdx 写入 localStorage 缓存键；同会话再开另一个 vsdx 时离屏转换 iframe 仍仅 1 个；reload 后重开同一 vsdx 命中缓存，不创建离屏转换 iframe 且预览渲染成功。
   - **数据面**: 无

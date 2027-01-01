@@ -51,3 +51,9 @@
 ## 第四轮反馈（2027-01-01，spec #3466）
 
 基于第三轮真机复测的 3 条反馈（## 输入对账（第四轮），用户确认：全按默认），补齐：字体选中框显示中文名、只读预览态 ⌘+/-/0 缩放 drawio 画布而非界面字号、图形混合名称中文前置与 Drop/Sad Smiley/Donut 等词表扩充。验收锚点 R-18..R-20。
+
+
+## 第五/六轮反馈（2027-01-02，spec #3466）
+
+- 第五轮：用户附 6 张截图要求继续汉化 BPMN/ER/Mockup 等图形名（带 Decorator 消息流程、Bi-Directional Association、Radiobutton、Checkboxes、Rating、Multi-Instance, Sequential），尽可能全译。补全核心库词表与短语，核心库残留英文 0。验收锚点 R-21。
+- 第六轮：小 vsdx 打开仍长时间显示「正在读取 Draw.io 图…」，优化加载：离屏导入引擎单例复用 + 转换结果持久缓存 + viewer 脚本/转换并行 + srcdoc 缓存。验收锚点 R-22。

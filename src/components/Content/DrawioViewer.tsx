@@ -901,6 +901,22 @@ function warningText(warnings: DrawioParseWarning[]): string {
   return `${summary}（共 ${relevant.length} 条${other > 0 ? `，含其他 ${other} 条` : ""}）`;
 }
 
+let cachedFrameSrcdocScript: string | null = null;
+let cachedFrameSrcdocText: string | null = null;
+
+/** 复用同一个 viewer.min.js 文本生成的 3.7MB srcdoc，避免每次开图重复拼接。 */
+function buildFrameSrcdocCached(viewerScript: string): string {
+  if (
+    cachedFrameSrcdocScript === viewerScript &&
+    cachedFrameSrcdocText !== null
+  ) {
+    return cachedFrameSrcdocText;
+  }
+  cachedFrameSrcdocText = buildFrameSrcdoc(viewerScript);
+  cachedFrameSrcdocScript = viewerScript;
+  return cachedFrameSrcdocText;
+}
+
 export default function DrawioViewer({
   filePath,
   sessionKey,
@@ -941,8 +957,6 @@ export default function DrawioViewer({
   } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const startingRef = useRef(false);
-  // vsdx 转换缓存（第三轮反馈 #2）：只读预览与退出编辑后复用同一份转换结果。
-  const vsdxCacheRef = useRef<{ sha: string; xml: string } | null>(null);
 
   // vsdx（Visio OOXML）：默认只读预览（官方导入模块离线转 mxfile 后走 viewer）；点编辑再进编辑表面。
   const isVsdx = useMemo(() => {
@@ -1087,32 +1101,31 @@ export default function DrawioViewer({
 
     void (async () => {
       try {
-        const script = await loadViewerScript();
+        // 并行：viewer.min.js 读取与 vsdx 转换/文件读取同时进行，不串行等待。
+        const scriptPromise = loadViewerScript();
         let result: DrawioPages | null = null;
         let rawText: string;
+        let script: string;
         if (isVsdx) {
           // vsdx 默认只读预览：官方导入器离线转成 mxfile XML 后再走只读 viewer。
-          const source = await (
-            await import("./drawioSource")
-          ).readVsdxSource(filePath);
-          let converted =
-            vsdxCacheRef.current?.sha === source.baseSha256
-              ? vsdxCacheRef.current.xml
-              : "";
-          if (!converted) {
-            converted = await importVsdxToMxfile(
-              source.content,
-              filePath.split("/").pop() ?? "import.vsdx",
-            );
-            vsdxCacheRef.current = { sha: source.baseSha256, xml: converted };
-          }
-          rawText = converted;
+          const [source, loadedScript] = await Promise.all([
+            (await import("./drawioSource")).readVsdxSource(filePath),
+            scriptPromise,
+          ]);
+          script = loadedScript;
+          rawText = await importVsdxToMxfile(
+            source.content,
+            filePath.split("/").pop() ?? "import.vsdx",
+            source.baseSha256,
+          );
         } else {
-          const [resultPages, base64] = await Promise.all([
+          const [resultPages, base64, loadedScript] = await Promise.all([
             invoke<DrawioPages>("read_drawio_pages", { path: filePath }),
             invoke<string>("read_file_base64", { path: filePath }),
+            scriptPromise,
           ]);
           result = resultPages;
+          script = loadedScript;
           rawText = new TextDecoder("utf-8").decode(base64ToBytes(base64));
         }
         if (cancelled) return;
@@ -1154,7 +1167,7 @@ export default function DrawioViewer({
         setActivePageId(pageList.length > 0 ? pageList[0].pageId : null);
         setPageXmlMap(map);
         setRawXml(rawText);
-        setSrcdoc(buildFrameSrcdoc(script));
+        setSrcdoc(buildFrameSrcdocCached(script));
         setLoading(false);
       } catch (e: unknown) {
         if (cancelled) return;
