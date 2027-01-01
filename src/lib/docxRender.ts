@@ -329,34 +329,89 @@ export function applyDocxAnchors(
 }
 
 /**
- * 文本对位：把每个单元对到一个 DOM 子节点，允许跳过额外的空 `<p>`。
+ * 文本对位：把每个单元按序对到一个 DOM 子节点，容忍真机多出的顶层块（#3462）。
  *
- * 仅当「下一个 DOM 子节点匹配当前单元」且「当前 DOM 子节点是空 `<p>`」时才跳过
- * （分页残留空段）。任一步无法匹配即返回 null（对位不可证明）。
+ * 真机 WKWebView 渲染同一片会多出若干顶层块（空段落 / 分页残留 / 段落被拆成
+ * 多个 DOM 节点），使 `dom !== units` 而旧实现只跳单个空 `<p>`，导致整片锚点
+ * 归零、大纲点击全部回退到片顶。这里改为有序两指针扫描：
+ *
+ * - 每个单元从当前游标起向后找**最近**的匹配（可跳过任意数量额外块，额外块
+ *   允许为空或非空；表格按 tagName 对位，文本走 `docxUnitMatchesDom`）；
+ * - 一个单元段落被拆进连续多个 DOM 子节点时，尝试把 2–4 个连续子节点的文本
+ *   拼接与单元紧凑文本比对，命中则锚到该组**第一个**子节点并整组前移；
+ * - 全部单元匹配后，尾部多余 DOM 子节点忽略（仅 debug 记数）；
+ * - 任一单元在剩余子节点里找不到匹配即返回 null（对位不可证明，保留告警降级）。
+ *
+ * 复杂度 O(n)：游标只前进不回退，窗口上限为常数（`MAX_SPLIT_SPAN`）。
  */
+const MAX_SPLIT_SPAN = 4;
+
 function alignDocxUnitsToChildren(
   units: DocxStructureUnit[],
   children: HTMLElement[],
 ): Array<{ el: HTMLElement; unit: DocxStructureUnit }> | null {
   const pairs: Array<{ el: HTMLElement; unit: DocxStructureUnit }> = [];
   let ci = 0;
+  let skipped = 0;
   for (const unit of units) {
-    if (ci >= children.length) return null;
-    let el = children[ci];
-    if (!docxUnitMatchesDom(unit, el)) {
-      const next = children[ci + 1];
-      const currentIsEmptyP =
-        el.tagName === "P" && normalizeDocxText(el.textContent ?? "") === "";
-      if (!currentIsEmptyP || !next || !docxUnitMatchesDom(unit, next)) {
-        return null;
+    // 最近匹配优先：从当前游标起扫描剩余子节点，命中即停。
+    let matchedAt = -1;
+    let span = 1;
+    for (let k = ci; k < children.length; k += 1) {
+      if (docxUnitMatchesDom(unit, children[k])) {
+        matchedAt = k;
+        span = 1;
+        break;
       }
-      ci += 1;
-      el = children[ci];
+      // 非表格单元：段落被拆进连续子节点时按递增跨度拼接文本对位（#3462）。
+      if (unit.kind !== "table") {
+        const groupSpan = matchSplitSpan(children, k, unit);
+        if (groupSpan > 0) {
+          matchedAt = k;
+          span = groupSpan;
+          break;
+        }
+      }
     }
-    pairs.push({ el, unit });
-    ci += 1;
+    if (matchedAt < 0) return null;
+    skipped += matchedAt - ci;
+    pairs.push({ el: children[matchedAt], unit });
+    ci = matchedAt + span;
+  }
+  if (skipped > 0) {
+    log.debug("DocxRender", "docx 锚点对位跳过额外顶层块", {
+      skipped,
+      dom: children.length,
+      units: units.length,
+    });
   }
   return pairs;
+}
+
+/** 单元文本的紧凑形式（去全部空白），用于拆分节点拼接比对。 */
+function compactUnitText(unit: DocxStructureUnit): string {
+  return docxUnitText(unit).replace(/\s+/g, "");
+}
+
+/**
+ * 从 `start` 起按递增跨度拼接连续子节点文本，命中单元紧凑文本即返回跨度
+ * （2..MAX_SPLIT_SPAN）；未命中返回 0。
+ */
+function matchSplitSpan(
+  children: HTMLElement[],
+  start: number,
+  unit: DocxStructureUnit,
+): number {
+  const target = compactUnitText(unit);
+  const end = Math.min(children.length, start + MAX_SPLIT_SPAN);
+  let text = "";
+  for (let k = start; k < end; k += 1) {
+    text += children[k].textContent ?? "";
+    if (k > start && text.replace(/\s+/g, "") === target) {
+      return k - start + 1;
+    }
+  }
+  return 0;
 }
 
 function docxUnitMatchesDom(unit: DocxStructureUnit, el: HTMLElement): boolean {

@@ -537,6 +537,114 @@ describe("docxRender 净化与锚点", () => {
     expect(host.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(0);
   });
 
+  it("锚点：真机多出的非空顶层块被跳过且顺序对位（#3462）", () => {
+    // WKWebView 同片多出 3 个非空块（前 / 中 / 尾），dom=6 > units=3。
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <section class="docx"><article>
+        <p>前言残留</p>
+        <p>a</p>
+        <p>中间夹块</p>
+        <p>b</p>
+        <p>c</p>
+        <p>尾部残留</p>
+      </article></section>`;
+    const anchors = applyDocxAnchors(host, [
+      paragraphUnit(0, "a", "k0"),
+      paragraphUnit(1, "b", "k1"),
+      paragraphUnit(2, "c", "k2"),
+    ]);
+    expect(anchors).toBe(3);
+    expect(
+      Array.from(host.querySelectorAll("[data-biaoyue-anchor]")).map((el) =>
+        el.getAttribute("data-biaoyue-anchor"),
+      ),
+    ).toEqual(["k0", "k1", "k2"]);
+    expect(host.querySelector('[data-biaoyue-anchor="k0"]')?.textContent).toBe(
+      "a",
+    );
+  });
+
+  it("锚点：8 个额外空 <p> 散布任意位置仍全部对位（#3462）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <section class="docx"><article>
+        <p></p><p></p><p>a</p><p></p><p>b</p><p></p><p></p><p>c</p><p></p><p></p><p></p>
+      </article></section>`;
+    const anchors = applyDocxAnchors(host, [
+      paragraphUnit(0, "a", "k0"),
+      paragraphUnit(1, "b", "k1"),
+      paragraphUnit(2, "c", "k2"),
+    ]);
+    expect(anchors).toBe(3);
+    expect(
+      Array.from(host.querySelectorAll("[data-biaoyue-anchor]")).map((el) =>
+        el.getAttribute("data-biaoyue-anchor"),
+      ),
+    ).toEqual(["k0", "k1", "k2"]);
+  });
+
+  it("锚点：段落被拆成两个 DOM 子节点时锚到首节点并继续对位（#3462）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <section class="docx"><article>
+        <p>前</p>
+        <p>拆出的一部</p><p>分文本</p>
+        <p>后</p>
+      </article></section>`;
+    const anchors = applyDocxAnchors(host, [
+      paragraphUnit(0, "前", "k0"),
+      paragraphUnit(1, "拆出的一部分文本", "k1"),
+      paragraphUnit(2, "后", "k2"),
+    ]);
+    expect(anchors).toBe(3);
+    const nodes = Array.from(host.querySelectorAll("[data-biaoyue-anchor]"));
+    expect(nodes.map((el) => el.getAttribute("data-biaoyue-anchor"))).toEqual([
+      "k0",
+      "k1",
+      "k2",
+    ]);
+    expect(nodes[1].textContent).toBe("拆出的一部");
+    expect(nodes[2].textContent).toBe("后");
+  });
+
+  it("锚点：额外块与表格混排时表格仍按 tagName 对位（#3462）", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `
+      <section class="docx"><article>
+        <p>夹块</p>
+        <p>a</p>
+        <table><tr><td>t</td></tr></table>
+        <p>夹块2</p>
+        <p>b</p>
+      </article></section>`;
+    const tableUnit = (
+      blockIndex: number,
+      blockKey: string,
+    ): DocxStructureUnit => ({
+      kind: "table",
+      headingPath: [],
+      blockIndex,
+      contentHash: `t-${blockIndex}`,
+      blockKey,
+      table: { autoWidth: true, layout: null, borders: {} },
+    });
+    const anchors = applyDocxAnchors(host, [
+      paragraphUnit(0, "a", "k0"),
+      tableUnit(1, "kt"),
+      paragraphUnit(2, "b", "k2"),
+    ]);
+    expect(anchors).toBe(3);
+    expect(host.querySelector('[data-biaoyue-anchor="kt"]')?.tagName).toBe(
+      "TABLE",
+    );
+    expect(
+      Array.from(host.querySelectorAll("[data-biaoyue-anchor]")).map((el) =>
+        el.getAttribute("data-biaoyue-anchor"),
+      ),
+    ).toEqual(["k0", "kt", "k2"]);
+  });
+
   it("锚点：容器内含片 1+ 子容器时只对位本容器 section（#3442）", () => {
     const host = document.createElement("div");
     host.innerHTML = `
