@@ -95,13 +95,34 @@ export interface DocxStructureUnit {
   table?: DocxTableInfo;
 }
 
+/**
+ * #3500：docx 图片走 Blob URL 而非 base64 data URL。
+ *
+ * 真机 24MB docx（单表格块引用 12 张大图）在 `useBase64URL:true` 下把每张图
+ * 内联成 `data:base64`，单片 HTML 字符串达 20.5MB：docx-preview 渲染 + DOMPurify
+ * 净化 + DOM 布局都被这一巨型字符串拖住（sanitize 176ms / mount 1.1s）。
+ * `useBase64URL:false` 时 docx-preview 走 `URL.createObjectURL(blob)`，DOM 里只留
+ * 极小的 `blob:` src，字节由浏览器按需解码。
+ *
+ * 环境守卫：jsdom / 非浏览器环境可能缺 `URL.createObjectURL` / `revokeObjectURL`，
+ * 此时回退 `true`（base64 内联），保证测试与旧环境行为不变。
+ */
+export function canCreateObjectUrl(): boolean {
+  return (
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function" &&
+    typeof URL.revokeObjectURL === "function"
+  );
+}
+
 /** docx-preview 渲染选项（与 spike #2791 一致，另加安全项）。 */
 const RENDER_OPTIONS = {
   // 编号跨片连续依赖 inWrapper:false：docx-preview 的编号 reset 写在 `:root`（全文档共享
   // html 级 counter）；若改回 wrapper，reset 会落到每片容器 → 跨片编号重启（#3089 实验）。
   inWrapper: false,
   experimental: true,
-  useBase64URL: true,
+  // #3500：浏览器环境用 Blob URL（见 canCreateObjectUrl 注释）；缺 API 时回退 base64。
+  useBase64URL: !canCreateObjectUrl(),
   // 安全：不渲染 altChunk（外部 HTML 块）、不加载远程字体。
   renderAltChunks: false,
   ignoreFonts: true,
@@ -109,6 +130,41 @@ const RENDER_OPTIONS = {
   renderHeaders: true,
   renderFooters: true,
 } as const;
+
+/**
+ * #3500：收集容器内 `blob:` 图片地址（去重）。
+ *
+ * 缓存条目 / 片 0 清理据此释放 Blob URL；同一 URL 被多张图引用时只记一次。
+ */
+export function collectBlobUrls(root: ParentNode): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  for (const img of root.querySelectorAll("img")) {
+    const src = img.getAttribute("src") ?? "";
+    if (!src.startsWith("blob:")) continue;
+    if (seen.has(src)) continue;
+    seen.add(src);
+    urls.push(src);
+  }
+  return urls;
+}
+
+/**
+ * #3500：释放一组 Blob URL（守卫非浏览器环境；逐个 try/catch，避免一个失败
+ * 影响其余释放）。调用方负责在释放后把 URL 从自己的跟踪集合里移除，避免重复
+ * 释放。
+ */
+export function revokeBlobUrls(urls: readonly string[]): void {
+  if (!canCreateObjectUrl()) return;
+  for (const url of urls) {
+    if (!url.startsWith("blob:")) continue;
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // 已释放 / 非法地址：忽略。
+    }
+  }
+}
 
 /**
  * 快照 styleContainer 内全部 `<style>` 的 CSS 文本（片 0 → 片 1+ 复用，#3393 T2）。
@@ -199,20 +255,49 @@ function isLocalAssetUrl(url: string): boolean {
 }
 
 /**
- * 净化 docx-preview 生成的 DOM（原地修改 container）。
- *
- * - 先用 DOMPurify 白名单原地过一遍（禁 script / iframe / link / object /
- *   embed / style 标签与 on* 事件属性）；
- * - 再清 `img[src]` 非本地地址、`a[href]` 外链去 href。
+ * DOMPurify 默认 URI 正则不接受 `data:` / `blob:`（历史实现靠净化后写 src
+ * 绕过）。#3500 起 docx-preview 直接产出 `blob:` src，必须在净化阶段放行本地
+ * 通路，否则 src 被剥离、图片全丢。扩展默认白名单而非放宽到任意协议：
+ * `javascript:` 等仍被拒。
  */
-export function sanitizeDocxDom(container: HTMLElement): void {
-  DOMPurify.sanitize(container, {
-    IN_PLACE: true,
-    ALLOWED_TAGS,
-    ALLOWED_ATTR,
-    ALLOW_DATA_ATTR: false,
-  });
+const ALLOWED_URI_REGEXP =
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|data|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
+/**
+ * #3473 后处理分块让出：累计同步工作超过 ~12ms 就在块之间让出主线程
+ * （`scheduler.yield()` 优先，回退 `setTimeout(0)`），与 #3464 的 docx-preview
+ * 分块渲染同一模式。返回一个 `shouldYield()`：调用方在每个顶层块后调用，
+ * 需要让出时返回 true 并重置计时。
+ *
+ * 真机 33MB docx 的 postMs（sanitize + 表格 + 版面 + 主题 + 锚点）是 30–103ms
+ * 的同步长任务；分块后每段 ≤12ms，滚动 / 停手不再被一次后处理卡住。
+ */
+function createYieldGate(limitMs = 12): () => boolean {
+  let last = performance.now();
+  return () => {
+    const now = performance.now();
+    if (now - last <= limitMs) return false;
+    last = now;
+    return true;
+  };
+}
+
+/** 让出主线程：优先 `scheduler.yield()`，回退 `setTimeout(0)`。 */
+async function yieldToMain(): Promise<void> {
+  const scheduler = (
+    globalThis as unknown as {
+      scheduler?: { yield?: () => Promise<void> };
+    }
+  ).scheduler;
+  if (scheduler && typeof scheduler.yield === "function") {
+    await scheduler.yield();
+    return;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** 取本地受控通路的图片 / 链接清理（#3473 分块后仍走同一函数，语义不变）。 */
+function sanitizeLocalAssets(container: HTMLElement): void {
   // 图片：只留 data: / blob: 本地通路，其余（http/https/asset/file 等）清 src。
   container.querySelectorAll("img").forEach((img) => {
     const src = img.getAttribute("src") ?? "";
@@ -234,6 +319,64 @@ export function sanitizeDocxDom(container: HTMLElement): void {
       a.removeAttribute("target");
     }
   });
+}
+
+/**
+ * 净化 docx-preview 生成的 DOM（原地修改 container）。
+ *
+ * - 先用 DOMPurify 白名单原地过一遍（禁 script / iframe / link / object /
+ *   embed / style 标签与 on* 事件属性）；
+ * - 再清 `img[src]` 非本地地址、`a[href]` 外链去 href。
+ *
+ * DOMPurify 调用本身是单次同步块（无法安全拆分：白名单净化必须看到完整
+ * 子树，逐片净化会漏掉跨片危险标签且顺序敏感）。#3473 的拆分点在 DOMPurify
+ * 之后的图片 / 链接清理——它们是可分块的独立遍历，让出后继续。
+ */
+export function sanitizeDocxDom(container: HTMLElement): void {
+  DOMPurify.sanitize(container, {
+    IN_PLACE: true,
+    ALLOWED_TAGS,
+    ALLOWED_ATTR,
+    ALLOW_DATA_ATTR: false,
+    ALLOWED_URI_REGEXP,
+  });
+  sanitizeLocalAssets(container);
+}
+
+/**
+ * #3473 分块净化：DOMPurify 单次同步过一遍（安全语义不变），其后图片 / 链接
+ * 清理按元素分块让出。与 `sanitizeDocxDom` 的差别只在清理阶段可让出主线程。
+ */
+export async function sanitizeDocxDomChunked(
+  container: HTMLElement,
+): Promise<void> {
+  DOMPurify.sanitize(container, {
+    IN_PLACE: true,
+    ALLOWED_TAGS,
+    ALLOWED_ATTR,
+    ALLOW_DATA_ATTR: false,
+    ALLOWED_URI_REGEXP,
+  });
+  const gate = createYieldGate();
+  const imgs = Array.from(container.querySelectorAll("img"));
+  for (const img of imgs) {
+    const src = img.getAttribute("src") ?? "";
+    if (src && !isLocalAssetUrl(src)) {
+      img.removeAttribute("src");
+    }
+    img.setAttribute("loading", "lazy");
+    img.setAttribute("decoding", "async");
+    if (gate()) await yieldToMain();
+  }
+  const links = Array.from(container.querySelectorAll("a"));
+  for (const a of links) {
+    const href = a.getAttribute("href") ?? "";
+    if (href && !/^(#|mailto:|tel:)/i.test(href)) {
+      a.removeAttribute("href");
+      a.removeAttribute("target");
+    }
+    if (gate()) await yieldToMain();
+  }
 }
 
 /**
@@ -329,34 +472,125 @@ export function applyDocxAnchors(
 }
 
 /**
- * 文本对位：把每个单元对到一个 DOM 子节点，允许跳过额外的空 `<p>`。
- *
- * 仅当「下一个 DOM 子节点匹配当前单元」且「当前 DOM 子节点是空 `<p>`」时才跳过
- * （分页残留空段）。任一步无法匹配即返回 null（对位不可证明）。
+ * #3473 分块版：与 `applyDocxAnchors` 同一对位逻辑，写入锚点时按块让出主线程
+ * （33MB 文档的锚点写入也是 postMs 的一部分）。
  */
+export async function applyDocxAnchorsChunked(
+  container: HTMLElement,
+  units: DocxStructureUnit[],
+): Promise<number> {
+  const sorted = [...units].sort((a, b) => a.blockIndex - b.blockIndex);
+  const children = docxArticleChildren(container);
+  const gate = createYieldGate();
+  if (sorted.length === children.length) {
+    for (let i = 0; i < children.length; i += 1) {
+      children[i].setAttribute("data-biaoyue-anchor", sorted[i].blockKey);
+      if (gate()) await yieldToMain();
+    }
+    return children.length;
+  }
+  // 对位是纯文本有序扫描（O(n)），开始前先让出一次，避免接在主题标记的
+  // 最后一段之后连续占用主线程。
+  if (gate()) await yieldToMain();
+  const aligned = alignDocxUnitsToChildren(sorted, children);
+  if (aligned === null) {
+    log.warn("DocxViewer", "docx 锚点跳过：DOM 顶层块数与结构单元数不等", {
+      dom: children.length,
+      units: sorted.length,
+    });
+    return 0;
+  }
+  for (const { el, unit } of aligned) {
+    el.setAttribute("data-biaoyue-anchor", unit.blockKey);
+    if (gate()) await yieldToMain();
+  }
+  return aligned.length;
+}
+
+/**
+ * 文本对位：把每个单元按序对到一个 DOM 子节点，容忍真机多出的顶层块（#3462）。
+ *
+ * 真机 WKWebView 渲染同一片会多出若干顶层块（空段落 / 分页残留 / 段落被拆成
+ * 多个 DOM 节点），使 `dom !== units` 而旧实现只跳单个空 `<p>`，导致整片锚点
+ * 归零、大纲点击全部回退到片顶。这里改为有序两指针扫描：
+ *
+ * - 每个单元从当前游标起向后找**最近**的匹配（可跳过任意数量额外块，额外块
+ *   允许为空或非空；表格按 tagName 对位，文本走 `docxUnitMatchesDom`）；
+ * - 一个单元段落被拆进连续多个 DOM 子节点时，尝试把 2–4 个连续子节点的文本
+ *   拼接与单元紧凑文本比对，命中则锚到该组**第一个**子节点并整组前移；
+ * - 全部单元匹配后，尾部多余 DOM 子节点忽略（仅 debug 记数）；
+ * - 任一单元在剩余子节点里找不到匹配即返回 null（对位不可证明，保留告警降级）。
+ *
+ * 复杂度 O(n)：游标只前进不回退，窗口上限为常数（`MAX_SPLIT_SPAN`）。
+ */
+const MAX_SPLIT_SPAN = 4;
+
 function alignDocxUnitsToChildren(
   units: DocxStructureUnit[],
   children: HTMLElement[],
 ): Array<{ el: HTMLElement; unit: DocxStructureUnit }> | null {
   const pairs: Array<{ el: HTMLElement; unit: DocxStructureUnit }> = [];
   let ci = 0;
+  let skipped = 0;
   for (const unit of units) {
-    if (ci >= children.length) return null;
-    let el = children[ci];
-    if (!docxUnitMatchesDom(unit, el)) {
-      const next = children[ci + 1];
-      const currentIsEmptyP =
-        el.tagName === "P" && normalizeDocxText(el.textContent ?? "") === "";
-      if (!currentIsEmptyP || !next || !docxUnitMatchesDom(unit, next)) {
-        return null;
+    // 最近匹配优先：从当前游标起扫描剩余子节点，命中即停。
+    let matchedAt = -1;
+    let span = 1;
+    for (let k = ci; k < children.length; k += 1) {
+      if (docxUnitMatchesDom(unit, children[k])) {
+        matchedAt = k;
+        span = 1;
+        break;
       }
-      ci += 1;
-      el = children[ci];
+      // 非表格单元：段落被拆进连续子节点时按递增跨度拼接文本对位（#3462）。
+      if (unit.kind !== "table") {
+        const groupSpan = matchSplitSpan(children, k, unit);
+        if (groupSpan > 0) {
+          matchedAt = k;
+          span = groupSpan;
+          break;
+        }
+      }
     }
-    pairs.push({ el, unit });
-    ci += 1;
+    if (matchedAt < 0) return null;
+    skipped += matchedAt - ci;
+    pairs.push({ el: children[matchedAt], unit });
+    ci = matchedAt + span;
+  }
+  if (skipped > 0) {
+    log.debug("DocxRender", "docx 锚点对位跳过额外顶层块", {
+      skipped,
+      dom: children.length,
+      units: units.length,
+    });
   }
   return pairs;
+}
+
+/** 单元文本的紧凑形式（去全部空白），用于拆分节点拼接比对。 */
+function compactUnitText(unit: DocxStructureUnit): string {
+  return docxUnitText(unit).replace(/\s+/g, "");
+}
+
+/**
+ * 从 `start` 起按递增跨度拼接连续子节点文本，命中单元紧凑文本即返回跨度
+ * （2..MAX_SPLIT_SPAN）；未命中返回 0。
+ */
+function matchSplitSpan(
+  children: HTMLElement[],
+  start: number,
+  unit: DocxStructureUnit,
+): number {
+  const target = compactUnitText(unit);
+  const end = Math.min(children.length, start + MAX_SPLIT_SPAN);
+  let text = "";
+  for (let k = start; k < end; k += 1) {
+    text += children[k].textContent ?? "";
+    if (k > start && text.replace(/\s+/g, "") === target) {
+      return k - start + 1;
+    }
+  }
+  return 0;
 }
 
 function docxUnitMatchesDom(unit: DocxStructureUnit, el: HTMLElement): boolean {
@@ -377,39 +611,61 @@ const DEFAULT_DOCX_PAGE_PADDING = "72pt 90pt";
  * 1. 缺省页边距补回（docx-preview 缺 `w:pgMar` 时按 0 处理）；
  * 2. 正文左对齐段落做中文两端对齐（右缘齐平），标题 / 居中 / 目录不动。
  */
+function applyDocxSectionPadding(section: HTMLElement): void {
+  const sectionStyle = section.getAttribute("style") ?? "";
+  if (!/(?:^|;)\s*padding(?:-[a-z]+)?\s*:/i.test(sectionStyle)) {
+    section.style.padding = DEFAULT_DOCX_PAGE_PADDING;
+  }
+}
+
+function justifyDocxParagraph(node: HTMLElement): void {
+  if (node.closest("table")) return;
+  // 目录行由 docx-preview 的 tab-stop 机制排版，不参与两端对齐。
+  if (node.querySelector(".docx-tab-stop")) return;
+  if (/(?:heading|title)/i.test(node.className)) return;
+  // #3473：不再读 getComputedStyle（每个段落一次强制样式解析，33MB 文档
+  // 数千段 → postMs 的主要来源）。docx-preview 把段落对齐写进内联
+  // `style.text-align`；未声明时默认即左对齐，直接改两端对齐，语义与
+  // 旧「computed 为 left/start/空」一致。
+  const inlineAlign = node.style.textAlign;
+  if (inlineAlign === "" || inlineAlign === "left" || inlineAlign === "start") {
+    node.style.textAlign = "justify";
+  }
+}
+
 export function enhanceDocxLayout(container: HTMLElement): void {
   // docx-preview 按分页把正文拆成多个 <section class="docx">，逐节应用，
   // 避免只处理第一页导致后续页缺省边距 / 段落对齐不一致。
   const sections = Array.from(container.querySelectorAll("section.docx"));
   for (const section of sections) {
     if (!(section instanceof HTMLElement)) continue;
-    const sectionStyle = section.getAttribute("style") ?? "";
-    if (!/(?:^|;)\s*padding(?:-[a-z]+)?\s*:/i.test(sectionStyle)) {
-      section.style.padding = DEFAULT_DOCX_PAGE_PADDING;
-    }
-
+    applyDocxSectionPadding(section);
     const paragraphs = section.querySelectorAll("article p, article li");
     paragraphs.forEach((node) => {
-      if (!(node instanceof HTMLElement)) return;
-      if (node.closest("table")) return;
-      // 目录行由 docx-preview 的 tab-stop 机制排版，不参与两端对齐。
-      if (node.querySelector(".docx-tab-stop")) return;
-      if (/(?:heading|title)/i.test(node.className)) return;
-      const inlineAlign = node.style.textAlign;
-      const computedAlign =
-        inlineAlign ||
-        (typeof window !== "undefined" &&
-        typeof window.getComputedStyle === "function"
-          ? window.getComputedStyle(node).textAlign
-          : "");
-      if (
-        computedAlign === "" ||
-        computedAlign === "left" ||
-        computedAlign === "start"
-      ) {
-        node.style.textAlign = "justify";
-      }
+      if (node instanceof HTMLElement) justifyDocxParagraph(node);
     });
+  }
+}
+
+/**
+ * #3473 分块版：与 `enhanceDocxLayout` 同一版面逻辑，按段落分块让出主线程
+ * （段落数多的 33MB 文档不能在 postMs 里一次做完）。
+ */
+export async function enhanceDocxLayoutChunked(
+  container: HTMLElement,
+): Promise<void> {
+  const sections = Array.from(container.querySelectorAll("section.docx"));
+  const gate = createYieldGate();
+  for (const section of sections) {
+    if (!(section instanceof HTMLElement)) continue;
+    applyDocxSectionPadding(section);
+    const paragraphs = Array.from(
+      section.querySelectorAll("article p, article li"),
+    );
+    for (const node of paragraphs) {
+      if (node instanceof HTMLElement) justifyDocxParagraph(node);
+      if (gate()) await yieldToMain();
+    }
   }
 }
 
@@ -464,61 +720,87 @@ export function applyDocxTableInfo(
   if (infos.length === 0) return;
   const domTables = Array.from(container.querySelectorAll("table"));
   domTables.forEach((table, ti) => {
-    const info = infos[ti];
-    if (!info) return;
-    if (info.autoWidth) table.setAttribute("data-docx-table-autowidth", "true");
-    // auto 宽度的表会被拉伸到页面宽度；此时继续用源文件 tblLayout=fixed 会让
-    // WebKit 按原 tcW 算文字行盒、单元格右边留出大片空白（文字被窄列强折行）。
-    // 拉伸态改用 auto 布局，列宽提示保留、单元格内容用满实际宽度。
-    if (info.autoWidth) table.style.tableLayout = "auto";
-    else if (info.layout) table.style.tableLayout = info.layout;
-    const b = info.borders;
-    const outer = (
-      prop: "borderTop" | "borderRight" | "borderBottom" | "borderLeft",
-      spec: DocxBorderSpec | undefined,
-    ) => {
-      if (!spec) return;
-      const current = (table.style as unknown as Record<string, string>)[prop];
-      if (current && /^none/i.test(current)) return;
-      (table.style as unknown as Record<string, string>)[prop] = spec.css;
-    };
-    outer("borderTop", b.top);
-    outer("borderRight", b.right);
-    outer("borderBottom", b.bottom);
-    outer("borderLeft", b.left);
+    applyDocxTableInfoToTable(table, infos[ti]);
+  });
+}
 
-    const rows = Array.from(table.rows).filter(
-      (row) => row.closest("table") === table,
-    );
-    let totalCols = 0;
-    for (const row of rows) {
-      let cols = 0;
-      for (const cell of Array.from(row.cells)) cols += cell.colSpan || 1;
-      totalCols = Math.max(totalCols, cols);
-    }
-    rows.forEach((row, ri) => {
-      const cells = Array.from(row.cells);
-      let col = 0;
-      cells.forEach((cell) => {
-        const span = cell.colSpan || 1;
-        const firstCol = col === 0;
-        const lastCol = col + span >= totalCols;
-        const firstRow = ri === 0;
-        const lastRow = ri === rows.length - 1;
-        applyBorderToCell(cell, "borderTop", firstRow ? b.top : b.insideH);
-        if (!lastRow && (cell.rowSpan || 1) <= 1) {
-          applyBorderToCell(cell, "borderBottom", b.insideH);
-        } else if (lastRow) {
-          applyBorderToCell(cell, "borderBottom", b.bottom);
-        }
-        applyBorderToCell(cell, "borderLeft", firstCol ? b.left : b.insideV);
-        if (!lastCol && span <= 1) {
-          applyBorderToCell(cell, "borderRight", b.insideV);
-        } else if (lastCol) {
-          applyBorderToCell(cell, "borderRight", b.right);
-        }
-        col += span;
-      });
+/**
+ * #3473 分块版：与 `applyDocxTableInfo` 同一写回逻辑，按表格分块让出主线程
+ * （大文档表格单元格可达数万 → postMs 的一部分）。
+ */
+export async function applyDocxTableInfoChunked(
+  container: HTMLElement,
+  units: DocxStructureUnit[],
+): Promise<void> {
+  const infos = units
+    .filter((u) => u.kind === "table" && u.table)
+    .map((u) => u.table!);
+  if (infos.length === 0) return;
+  const domTables = Array.from(container.querySelectorAll("table"));
+  const gate = createYieldGate();
+  for (let ti = 0; ti < domTables.length; ti += 1) {
+    applyDocxTableInfoToTable(domTables[ti], infos[ti]);
+    if (gate()) await yieldToMain();
+  }
+}
+
+function applyDocxTableInfoToTable(
+  table: HTMLTableElement,
+  info?: DocxTableInfo,
+): void {
+  if (!info) return;
+  if (info.autoWidth) table.setAttribute("data-docx-table-autowidth", "true");
+  // auto 宽度的表会被拉伸到页面宽度；此时继续用源文件 tblLayout=fixed 会让
+  // WebKit 按原 tcW 算文字行盒、单元格右边留出大片空白（文字被窄列强折行）。
+  // 拉伸态改用 auto 布局，列宽提示保留、单元格内容用满实际宽度。
+  if (info.autoWidth) table.style.tableLayout = "auto";
+  else if (info.layout) table.style.tableLayout = info.layout;
+  const b = info.borders;
+  const outer = (
+    prop: "borderTop" | "borderRight" | "borderBottom" | "borderLeft",
+    spec: DocxBorderSpec | undefined,
+  ) => {
+    if (!spec) return;
+    const current = (table.style as unknown as Record<string, string>)[prop];
+    if (current && /^none/i.test(current)) return;
+    (table.style as unknown as Record<string, string>)[prop] = spec.css;
+  };
+  outer("borderTop", b.top);
+  outer("borderRight", b.right);
+  outer("borderBottom", b.bottom);
+  outer("borderLeft", b.left);
+
+  const rows = Array.from(table.rows).filter(
+    (row) => row.closest("table") === table,
+  );
+  let totalCols = 0;
+  for (const row of rows) {
+    let cols = 0;
+    for (const cell of Array.from(row.cells)) cols += cell.colSpan || 1;
+    totalCols = Math.max(totalCols, cols);
+  }
+  rows.forEach((row, ri) => {
+    const cells = Array.from(row.cells);
+    let col = 0;
+    cells.forEach((cell) => {
+      const span = cell.colSpan || 1;
+      const firstCol = col === 0;
+      const lastCol = col + span >= totalCols;
+      const firstRow = ri === 0;
+      const lastRow = ri === rows.length - 1;
+      applyBorderToCell(cell, "borderTop", firstRow ? b.top : b.insideH);
+      if (!lastRow && (cell.rowSpan || 1) <= 1) {
+        applyBorderToCell(cell, "borderBottom", b.insideH);
+      } else if (lastRow) {
+        applyBorderToCell(cell, "borderBottom", b.bottom);
+      }
+      applyBorderToCell(cell, "borderLeft", firstCol ? b.left : b.insideV);
+      if (!lastCol && span <= 1) {
+        applyBorderToCell(cell, "borderRight", b.insideV);
+      } else if (lastCol) {
+        applyBorderToCell(cell, "borderRight", b.right);
+      }
+      col += span;
     });
   });
 }
@@ -531,6 +813,169 @@ interface RgbColor {
   b: number;
   a: number;
 }
+
+/**
+ * CSS 命名色 → RGB（#3473）。
+ *
+ * 真机 33MB docx 的 4.1.1 正文 span 写的是 `style="color: black"`（CSS 命名色
+ * 关键字），而其它段落是 `color: rgb(0, 0, 0)`。旧 `parseCssColor` 只认 rgb() /
+ * hex，命名色返回 null → `markDocxThemeColors` 不打 `data-docx-dark-fg` →
+ * `.dark` 的 CSS 覆盖不到，深色主题下该段仍是黑字。
+ *
+ * 覆盖 CSS Color Level 3/4 的命名色（含 `gray` / `grey` 双拼与
+ * `rebeccapurple`）。用完整色表而非仅黑白：源文档里 `maroon` / `navy` / `teal`
+ * 等同样常见，漏一个就多一处深色主题黑块。
+ */
+const CSS_NAMED_COLORS: Record<string, string> = {
+  aliceblue: "#f0f8ff",
+  antiquewhite: "#faebd7",
+  aqua: "#00ffff",
+  aquamarine: "#7fffd4",
+  azure: "#f0ffff",
+  beige: "#f5f5dc",
+  bisque: "#ffe4c4",
+  black: "#000000",
+  blanchedalmond: "#ffebcd",
+  blue: "#0000ff",
+  blueviolet: "#8a2be2",
+  brown: "#a52a2a",
+  burlywood: "#deb887",
+  cadetblue: "#5f9ea0",
+  chartreuse: "#7fff00",
+  chocolate: "#d2691e",
+  coral: "#ff7f50",
+  cornflowerblue: "#6495ed",
+  cornsilk: "#fff8dc",
+  crimson: "#dc143c",
+  cyan: "#00ffff",
+  darkblue: "#00008b",
+  darkcyan: "#008b8b",
+  darkgoldenrod: "#b8860b",
+  darkgray: "#a9a9a9",
+  darkgreen: "#006400",
+  darkgrey: "#a9a9a9",
+  darkkhaki: "#bdb76b",
+  darkmagenta: "#8b008b",
+  darkolivegreen: "#556b2f",
+  darkorange: "#ff8c00",
+  darkorchid: "#9932cc",
+  darkred: "#8b0000",
+  darksalmon: "#e9967a",
+  darkseagreen: "#8fbc8f",
+  darkslateblue: "#483d8b",
+  darkslategray: "#2f4f4f",
+  darkslategrey: "#2f4f4f",
+  darkturquoise: "#00ced1",
+  darkviolet: "#9400d3",
+  deeppink: "#ff1493",
+  deepskyblue: "#00bfff",
+  dimgray: "#696969",
+  dimgrey: "#696969",
+  dodgerblue: "#1e90ff",
+  firebrick: "#b22222",
+  floralwhite: "#fffaf0",
+  forestgreen: "#228b22",
+  fuchsia: "#ff00ff",
+  gainsboro: "#dcdcdc",
+  ghostwhite: "#f8f8ff",
+  gold: "#ffd700",
+  goldenrod: "#daa520",
+  gray: "#808080",
+  green: "#008000",
+  greenyellow: "#adff2f",
+  grey: "#808080",
+  honeydew: "#f0fff0",
+  hotpink: "#ff69b4",
+  indianred: "#cd5c5c",
+  indigo: "#4b0082",
+  ivory: "#fffff0",
+  khaki: "#f0e68c",
+  lavender: "#e6e6fa",
+  lavenderblush: "#fff0f5",
+  lawngreen: "#7cfc00",
+  lemonchiffon: "#fffacd",
+  lightblue: "#add8e6",
+  lightcoral: "#f08080",
+  lightcyan: "#e0ffff",
+  lightgoldenrodyellow: "#fafad2",
+  lightgray: "#d3d3d3",
+  lightgreen: "#90ee90",
+  lightgrey: "#d3d3d3",
+  lightpink: "#ffb6c1",
+  lightsalmon: "#ffa07a",
+  lightseagreen: "#20b2aa",
+  lightskyblue: "#87cefa",
+  lightslategray: "#778899",
+  lightslategrey: "#778899",
+  lightsteelblue: "#b0c4de",
+  lightyellow: "#ffffe0",
+  lime: "#00ff00",
+  limegreen: "#32cd32",
+  linen: "#faf0e6",
+  magenta: "#ff00ff",
+  maroon: "#800000",
+  mediumaquamarine: "#66cdaa",
+  mediumblue: "#0000cd",
+  mediumorchid: "#ba55d3",
+  mediumpurple: "#9370db",
+  mediumseagreen: "#3cb371",
+  mediumslateblue: "#7b68ee",
+  mediumspringgreen: "#00fa9a",
+  mediumturquoise: "#48d1cc",
+  mediumvioletred: "#c71585",
+  midnightblue: "#191970",
+  mintcream: "#f5fffa",
+  mistyrose: "#ffe4e1",
+  moccasin: "#ffe4b5",
+  navajowhite: "#ffdead",
+  navy: "#000080",
+  oldlace: "#fdf5e6",
+  olive: "#808000",
+  olivedrab: "#6b8e23",
+  orange: "#ffa500",
+  orangered: "#ff4500",
+  orchid: "#da70d6",
+  palegoldenrod: "#eee8aa",
+  palegreen: "#98fb98",
+  paleturquoise: "#afeeee",
+  palevioletred: "#db7093",
+  papayawhip: "#ffefd5",
+  peachpuff: "#ffdab9",
+  peru: "#cd853f",
+  pink: "#ffc0cb",
+  plum: "#dda0dd",
+  powderblue: "#b0e0e6",
+  purple: "#800080",
+  rebeccapurple: "#663399",
+  red: "#ff0000",
+  rosybrown: "#bc8f8f",
+  royalblue: "#4169e1",
+  saddlebrown: "#8b4513",
+  salmon: "#fa8072",
+  sandybrown: "#f4a460",
+  seagreen: "#2e8b57",
+  seashell: "#fff5ee",
+  sienna: "#a0522d",
+  silver: "#c0c0c0",
+  skyblue: "#87ceeb",
+  slateblue: "#6a5acd",
+  slategray: "#708090",
+  slategrey: "#708090",
+  snow: "#fffafa",
+  springgreen: "#00ff7f",
+  steelblue: "#4682b4",
+  tan: "#d2b48c",
+  teal: "#008080",
+  thistle: "#d8bfd8",
+  tomato: "#ff6347",
+  turquoise: "#40e0d0",
+  violet: "#ee82ee",
+  wheat: "#f5deb3",
+  white: "#ffffff",
+  whitesmoke: "#f5f5f5",
+  yellow: "#ffff00",
+  yellowgreen: "#9acd32",
+};
 
 function parseCssColor(raw: string): RgbColor | null {
   const value = raw.trim();
@@ -546,6 +991,19 @@ function parseCssColor(raw: string): RgbColor | null {
       b: Number(rgb[3]),
       a: rgb[4] === undefined ? 1 : Number(rgb[4]),
     };
+  }
+  // #3473：CSS 命名色关键字（`color: black`）走色表 → hex，与 rgb()/hex 同径。
+  const named = CSS_NAMED_COLORS[value.toLowerCase()];
+  if (named) {
+    const hex = /^#([0-9a-f]{6})$/i.exec(named);
+    if (hex) {
+      return {
+        r: parseInt(hex[1].slice(0, 2), 16),
+        g: parseInt(hex[1].slice(2, 4), 16),
+        b: parseInt(hex[1].slice(4, 6), 16),
+        a: 1,
+      };
+    }
   }
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value);
   if (hex) {
@@ -566,6 +1024,14 @@ function parseCssColor(raw: string): RgbColor | null {
   return null;
 }
 
+/**
+ * 测试用：暴露命名色解析（#3473 单测直接断言 `black` / `white` / `gray` 等）。
+ * 生产路径用内部 `parseCssColor`，此导出只为可测性。
+ */
+export function __parseCssColorForTests(raw: string): RgbColor | null {
+  return parseCssColor(raw);
+}
+
 function luminance(c: RgbColor): number {
   return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
 }
@@ -580,40 +1046,62 @@ export function markDocxThemeColors(container: HTMLElement): void {
     ...Array.from(container.querySelectorAll("*")),
   ];
   for (const node of all) {
-    if (!(node instanceof HTMLElement)) continue;
-    const style = node.style;
-    if (!style) continue;
-    const bg = parseCssColor(style.backgroundColor);
-    // 源 Word 大量带 pPr/rPr 纯白底纹（w:shd fill="FFFFFF"）：暖纸/护眼皮肤下
-    // 会露出白色矩形。近白底纹按纸张中性底处理（非表格透出底层，单元格铺纸色）；
-    // 其余浅色填充才进入深色主题的压暗映射。
-    if (bg && bg.a > 0.05 && bg.r >= 242 && bg.g >= 242 && bg.b >= 242) {
-      node.setAttribute("data-docx-paper-bg", "true");
-    } else if (bg && bg.a > 0.05 && luminance(bg) > 0.55) {
-      node.setAttribute("data-docx-light-bg", "true");
-      style.setProperty("--docx-orig-bg", `rgb(${bg.r}, ${bg.g}, ${bg.b})`);
-    }
-    const fg = parseCssColor(style.color);
-    if (fg && fg.a > 0.05 && luminance(fg) < 0.45) {
-      node.setAttribute("data-docx-dark-fg", "true");
-      style.setProperty("--docx-orig-fg", `rgb(${fg.r}, ${fg.g}, ${fg.b})`);
-    }
-    for (const side of ["top", "right", "bottom", "left"] as const) {
-      const cap = side[0].toUpperCase() + side.slice(1);
-      const borderStyle = (style as unknown as Record<string, string>)[
-        `border${cap}Style`
-      ];
-      if (!borderStyle || borderStyle === "none") continue;
-      const color = parseCssColor(
-        (style as unknown as Record<string, string>)[`border${cap}Color`] ?? "",
-      );
-      if (!color || color.a <= 0.05 || luminance(color) >= 0.68) continue;
-      node.setAttribute(`data-docx-border-${side}`, "true");
-      style.setProperty(
-        `--docx-orig-border-${side}`,
-        `rgb(${color.r}, ${color.g}, ${color.b})`,
-      );
-    }
+    markDocxThemeNode(node);
+  }
+}
+
+/**
+ * #3473 分块版：与 `markDocxThemeColors` 同一标记逻辑，按节点分块让出主线程
+ * （33MB 文档数千节点 → postMs 的一部分）。导出供 `renderDocxToContainer` 使用。
+ */
+export async function markDocxThemeColorsChunked(
+  container: HTMLElement,
+): Promise<void> {
+  const all: Element[] = [
+    container,
+    ...Array.from(container.querySelectorAll("*")),
+  ];
+  const gate = createYieldGate();
+  for (const node of all) {
+    markDocxThemeNode(node);
+    if (gate()) await yieldToMain();
+  }
+}
+
+function markDocxThemeNode(node: Element): void {
+  if (!(node instanceof HTMLElement)) return;
+  const style = node.style;
+  if (!style) return;
+  const bg = parseCssColor(style.backgroundColor);
+  // 源 Word 大量带 pPr/rPr 纯白底纹（w:shd fill="FFFFFF"）：暖纸/护眼皮肤下
+  // 会露出白色矩形。近白底纹按纸张中性底处理（非表格透出底层，单元格铺纸色）；
+  // 其余浅色填充才进入深色主题的压暗映射。
+  if (bg && bg.a > 0.05 && bg.r >= 242 && bg.g >= 242 && bg.b >= 242) {
+    node.setAttribute("data-docx-paper-bg", "true");
+  } else if (bg && bg.a > 0.05 && luminance(bg) > 0.55) {
+    node.setAttribute("data-docx-light-bg", "true");
+    style.setProperty("--docx-orig-bg", `rgb(${bg.r}, ${bg.g}, ${bg.b})`);
+  }
+  const fg = parseCssColor(style.color);
+  if (fg && fg.a > 0.05 && luminance(fg) < 0.45) {
+    node.setAttribute("data-docx-dark-fg", "true");
+    style.setProperty("--docx-orig-fg", `rgb(${fg.r}, ${fg.g}, ${fg.b})`);
+  }
+  for (const side of ["top", "right", "bottom", "left"] as const) {
+    const cap = side[0].toUpperCase() + side.slice(1);
+    const borderStyle = (style as unknown as Record<string, string>)[
+      `border${cap}Style`
+    ];
+    if (!borderStyle || borderStyle === "none") continue;
+    const color = parseCssColor(
+      (style as unknown as Record<string, string>)[`border${cap}Color`] ?? "",
+    );
+    if (!color || color.a <= 0.05 || luminance(color) >= 0.68) continue;
+    node.setAttribute(`data-docx-border-${side}`, "true");
+    style.setProperty(
+      `--docx-orig-border-${side}`,
+      `rgb(${color.r}, ${color.g}, ${color.b})`,
+    );
   }
 }
 
@@ -783,6 +1271,57 @@ export function markDocxHeadingNodes(
 }
 
 /**
+ * #3473 分块版：与 `markDocxHeadingNodes` 同一标记逻辑，按节点分块让出主线程
+ * （33MB 文档的标题后代遍历也是 postMs 的一部分）。
+ */
+export async function markDocxHeadingNodesChunked(
+  container: HTMLElement,
+  units: DocxStructureUnit[],
+): Promise<void> {
+  const headingsByBlockKey = new Map(
+    units.filter((u) => u.kind === "heading").map((u) => [u.blockKey, u]),
+  );
+  if (headingsByBlockKey.size === 0) return;
+  const nodes = Array.from(
+    container.querySelectorAll<HTMLElement>("[data-biaoyue-anchor]"),
+  );
+  const gate = createYieldGate();
+  for (const node of nodes) {
+    const key = node.getAttribute("data-biaoyue-anchor");
+    if (!key) continue;
+    const unit = headingsByBlockKey.get(key);
+    if (!unit) continue;
+    node.setAttribute("data-docx-outline-key", key);
+    node.setAttribute("data-docx-heading", "true");
+    const number = unit.heading?.number?.trim();
+    if (number) node.setAttribute("data-biaoyue-heading-num", number);
+    for (const run of node.querySelectorAll("*")) {
+      if (run instanceof HTMLElement && run.style.color) {
+        run.setAttribute("data-docx-heading", "true");
+      }
+    }
+    if (gate()) await yieldToMain();
+  }
+}
+
+/**
+ * #3476 分块组合：把「表格版面 + 锚点 + 标题标记」三段按块让出主线程。
+ *
+ * 用于缓存命中重挂 / 晚到 units 补齐的回退路径：缓存 HTML 若缺锚点（老条目 /
+ * 首帧 units 未就绪时缓存），旧实现同步跑完三段（33MB 文档 ~300ms 长任务，
+ * 卡住滚动 / 停手）。这里改为每段 ≤12ms 让出，且各段耗时由调用方计时上报。
+ * 语义与三段同步版完全一致（幂等）。
+ */
+export async function applyUnitsToSliceElementChunked(
+  container: HTMLElement,
+  units: DocxStructureUnit[],
+): Promise<void> {
+  await applyDocxTableInfoChunked(container, units);
+  await applyDocxAnchorsChunked(container, units);
+  await markDocxHeadingNodesChunked(container, units);
+}
+
+/**
  * 从渲染后的 DOM + Rust 结构单元构建大纲，并给标题节点打定位 key。
  *
  * @deprecated 全量 DOM 扫描：视口虚拟化后只挂载窗口内 ~3 片，会漏未挂载片的
@@ -903,18 +1442,52 @@ export async function renderDocxToContainer(
   cachedStylesHtml?: string,
 ): Promise<number> {
   const docxPreview = await import("docx-preview");
+  // #3464 真机取证探针：把 renderAsync（含分块让出）与 sanitize/enhance/anchors
+  // 拆成两段，便于下次真机日志区分「残留同步渲染」与「后处理」。仅 DEV 输出。
+  const renderStart = performance.now();
   await docxPreview.renderAsync(
     bytes as unknown as Blob,
     container,
     styleContainer,
     { ...RENDER_OPTIONS, ...(cachedStylesHtml ? { cachedStylesHtml } : {}) },
   );
-  sanitizeDocxDom(container);
-  applyDocxTableInfo(container, units);
-  enhanceDocxLayout(container);
-  markDocxThemeColors(container);
-  if (units.length === 0) return 0;
-  return applyDocxAnchors(container, units);
+  const renderMs = performance.now() - renderStart;
+  // #3473：后处理改分块让出（sanitize 的图片/链接清理、表格版面、版面增强、
+  // 主题色、锚点），每段 ≤12ms，避免 postMs 再形成 30–103ms 同步长任务。
+  const postStart = performance.now();
+  const sanitizeStart = performance.now();
+  await sanitizeDocxDomChunked(container);
+  const sanitizeMs = performance.now() - sanitizeStart;
+  const tableStart = performance.now();
+  await applyDocxTableInfoChunked(container, units);
+  const tableMs = performance.now() - tableStart;
+  const enhanceStart = performance.now();
+  await enhanceDocxLayoutChunked(container);
+  const enhanceMs = performance.now() - enhanceStart;
+  const themeStart = performance.now();
+  await markDocxThemeColorsChunked(container);
+  const themeMs = performance.now() - themeStart;
+  const anchorStart = performance.now();
+  const anchors =
+    units.length === 0 ? 0 : await applyDocxAnchorsChunked(container, units);
+  const anchorMs = performance.now() - anchorStart;
+  const postMs = performance.now() - postStart;
+  if (import.meta.env.DEV) {
+    // #3500 真机取证：本片 blob: 图数量（Blob URL 通路生效的直接证据）。
+    const blobImgs = collectBlobUrls(container).length;
+    log.info("DocxRender", "[docx-perf] RENDER", {
+      renderMs: Math.round(renderMs),
+      sanitizeMs: Math.round(sanitizeMs),
+      tableMs: Math.round(tableMs),
+      enhanceMs: Math.round(enhanceMs),
+      themeMs: Math.round(themeMs),
+      anchorMs: Math.round(anchorMs),
+      anchors,
+      blobImgs,
+      postMs: Math.round(postMs),
+    });
+  }
+  return anchors;
 }
 
 /**
@@ -950,6 +1523,26 @@ export async function renderDocxSlice(
   // 定位 key + 标题色标记（D3 / P1-3，供 CSS scroll-margin / 标题 token）。
   markDocxHeadingNodes(container, sliceUnits);
   return anchors;
+}
+
+/**
+ * #3500：图片懒加载 / 异步解码完成时通知宿主重排该片测量。
+ *
+ * docx-preview 对多数图会写 width/height 样式（几何稳定），但缺省尺寸的图在
+ * 解码前高度为 0、解码后撑开 → 首帧延迟测量（mountSlice 的 scheduleSliceMeasure）
+ * 拿到的几何偏小。这里给未解码的 `<img>` 挂一次性 load/error 监听，触发时派发
+ * `docx-slice-img-load` 自定义事件；DocxViewer 在挂载后订阅一次即重排测量。
+ * 监听器随 DOM 移除，无需清理；每图一次、有界。
+ */
+export function armDocxSliceImageLoad(container: HTMLElement): void {
+  for (const img of Array.from(container.querySelectorAll("img"))) {
+    if (img.complete) continue;
+    const onLoad = (): void => {
+      container.dispatchEvent(new CustomEvent("docx-slice-img-load"));
+    };
+    img.addEventListener("load", onLoad, { once: true });
+    img.addEventListener("error", onLoad, { once: true });
+  }
 }
 
 /**

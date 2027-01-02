@@ -137,10 +137,11 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
     });
     const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    // 等片 0 容器契约就绪（data-slice="0"），而不只是正文文本出现——#3473 起
+    // 后处理分块让出，文本先于 data-slice / 锚点写入。
     await waitFor(() => {
-      expect(container.textContent).toContain("Sample Fidelity Document");
+      expect(container.querySelector('[data-slice="0"]')).not.toBeNull();
     });
-    expect(container.querySelector('[data-slice="0"]')).not.toBeNull();
     // 片 0 覆盖全部块 → 锚点对位全部结构单元。
     expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(
       structure.length,
@@ -189,8 +190,11 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       docx_stream_manifest: () => Promise.reject(new Error("切片扫描失败")),
     });
     const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    // #3473：后处理分块让出，等锚点（渲染收尾产物）而非正文文本。
     await waitFor(() => {
-      expect(container.textContent).toContain("Sample Fidelity Document");
+      expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(
+        structure.length,
+      );
     });
     expect(container.querySelector(".docx-error")).toBeNull();
     expect(
@@ -215,16 +219,16 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       docx_stream_slice: () => Promise.reject(new Error("片 zip 组装失败")),
     });
     const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    // #3473：后处理分块让出，等锚点（渲染收尾产物）而非正文文本。
     await waitFor(() => {
-      expect(container.textContent).toContain("Sample Fidelity Document");
+      expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(
+        structure.length,
+      );
     });
     expect(container.querySelector(".docx-error")).toBeNull();
     expect(
       container.querySelector('[data-testid="docx-viewer-content"]'),
     ).not.toBeNull();
-    expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(
-      structure.length,
-    );
   });
 
   it("空 manifest（slices: []）回退全量：内容渲染、无错误态", async () => {
@@ -232,8 +236,11 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       docx_stream_manifest: () => Promise.resolve(manifestFor([])),
     });
     const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
+    // #3473：后处理分块让出，等锚点（渲染收尾产物）而非正文文本。
     await waitFor(() => {
-      expect(container.textContent).toContain("Sample Fidelity Document");
+      expect(container.querySelectorAll("[data-biaoyue-anchor]")).toHaveLength(
+        structure.length,
+      );
     });
     expect(container.querySelector(".docx-error")).toBeNull();
     expect(container.querySelector('[data-slice="0"]')).toBeNull();
@@ -261,8 +268,18 @@ describe("DocxViewer 流式切片首帧（#3087）", () => {
       1,
     );
     expect(host.getAttribute("data-slice")).toBe("1");
-    // 片 1 只含 3 块，渲染出的 DOM 顶层块是 14 个 → 数量不等，锚点跳过。
-    expect(anchors).toBe(0);
+    // 片 1 只含 3 块，但整份夹具渲染进片容器会产出 14 个顶层块（数量不等）。
+    // #3462：按序对位应跳过前 3 个非本片块，把 3 个单元锚到对应段落。
+    expect(anchors).toBe(3);
+    expect(
+      Array.from(host.querySelectorAll("[data-biaoyue-anchor]")).map((el) =>
+        el.getAttribute("data-biaoyue-anchor"),
+      ),
+    ).toEqual([
+      structure[3].blockKey,
+      structure[4].blockKey,
+      structure[5].blockKey,
+    ]);
     host.remove();
     style.remove();
   });

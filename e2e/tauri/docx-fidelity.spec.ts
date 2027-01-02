@@ -237,11 +237,11 @@ test("深色主题下标题取 --app-text-strong，与正文色不同（#3006）
   });
 });
 
-test("本地嵌入图渲染成功（naturalWidth > 0，data: URL）", async ({ page }) => {
+test("本地嵌入图渲染成功（naturalWidth > 0，本地通路）", async ({ page }) => {
   await boot(page);
   await openDocx(page, "/Users/test/sample-fidelity.docx");
 
-  // 等图片解码完成（data URL 同步解码，complete 很快为 true）。
+  // 等图片解码完成（#3500 起走 blob: URL，异步解码，complete 稍晚为 true）。
   await page.waitForFunction(
     () => {
       const root = document.querySelector(
@@ -265,7 +265,10 @@ test("本地嵌入图渲染成功（naturalWidth > 0，data: URL）", async ({ p
     };
   });
   expect(img.found).toBe(true);
-  expect(img.src?.startsWith("data:")).toBe(true);
+  // #3500：浏览器环境 docx-preview 走 Blob URL（blob:），字节不再内联为 data:。
+  expect(img.src?.startsWith("blob:") || img.src?.startsWith("data:")).toBe(
+    true,
+  );
   expect(img.naturalWidth).toBeGreaterThan(0);
 });
 

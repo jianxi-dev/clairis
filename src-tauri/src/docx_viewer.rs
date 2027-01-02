@@ -865,12 +865,17 @@ pub async fn read_docx_structure_document(
 //
 // 切片扫描与结构层 `scan_body_structure` 同一游标口径（`w:body` 直子 `w:p` /
 // `w:tbl` / 空 `w:p`），保证 manifest 的 blockIndex 与 `DocxStructureUnit[]`
-// 逐块对齐；片边界只按字节累计，不重写 XML 语义。
+// 逐块对齐；片边界按累计字节 + 块数双预算（#3492），不重写 XML 语义。
 
 /// 每片累计原始 XML 字节上限（#3179：3MB → 1.5MB → 1MB；#3203：1MB → 512KB，
 /// 单片主线程阻塞约 0.2s——配合「每空闲窗口只预取 1 片」的视口驱动挂载，
 /// 点击/切页签不再被后台全量挂载拖住）。
 pub(crate) const DOCX_STREAM_SLICE_BYTES: u64 = 512_000;
+
+/// 每片顶层块数上限（#3492）：字节预算下大量短段落/表格仍会挤出 200–339 块的片，
+/// 整片 DOM 布局/样式长任务；块数上限把单片 DOM 规模压到 1/5 左右，与字节预算
+/// 共同生效，首片同样适用。
+pub(crate) const DOCX_STREAM_SLICE_MAX_BLOCKS: u32 = 48;
 
 /// 首片累计原始 XML 字节上限（#3118：3MB → 600KB；#3369：600KB → 300KB）：
 /// 首帧只负责尽快把首屏画出来，缩小首片减少 Rust 片 zip 组装与前端
@@ -881,6 +886,13 @@ pub(crate) const DOCX_STREAM_FIRST_SLICE_BYTES: u64 = 300_000;
 
 /// 片 zip 内单个媒体条目大小上限（与 `MAX_ZIP_FILE_BYTES` 同口径，防 zip bomb）。
 pub(crate) const DOCX_STREAM_MEDIA_MAX_BYTES: u64 = MAX_ZIP_FILE_BYTES;
+
+/// 每片累计媒体字节上限（#3496）：媒体（图片）随块引用打进片 zip，原先无字节
+/// 预算——48 个图片密集块把片 5 撑到 20.5MB（MOUNT 1099ms / RENDER 167ms /
+/// sanitize 176ms 长任务），而其余片仅 0.4–2.5MB、80–160ms 挂载。3MB 上限把
+/// 图片密集片压回与文本片同量级，与 XML 字节预算、块数上限共同生效（首片同样
+/// 适用）；单个块媒体超限时该块独占一片，不静默截断。
+pub(crate) const DOCX_STREAM_SLICE_MEDIA_BYTES: u64 = 3 * 1024 * 1024;
 
 /// 单个顶层块原始 XML 字节上限：超过则整份切片失败（回退全量路径），
 /// 避免「一个巨型块切不开」时静默产出无法渲染的片。
@@ -1734,8 +1746,20 @@ fn scan_document_numbering(
     }
 }
 
-/// 切片区间 + 片元数据（未填 counter_offsets）：切片只按累计原始字节，与编号无关。
+/// 切片区间 + 片元数据（未填 counter_offsets）：片边界按累计原始字节 + 块数双预算
+/// （#3492），与编号无关。纯文本路径（`scan_docx_stream_manifest`）用此入口，
+/// 媒体预算为 0（无媒体信息）。
 fn plan_slices(blocks: &[TopLevelBlock]) -> (Vec<(usize, usize)>, Vec<DocxStreamSlice>) {
+    plan_slices_with_media(blocks, &[])
+}
+
+/// 媒体感知切片：在字节 / 块数双预算之上叠加每片媒体字节预算（#3496）。
+/// `block_media_bytes` 与 `blocks` 对齐（缺失项按 0）；任一预算先触顶即收片，
+/// 单个块超预算时独占一片（`block_count > 0` 才比较，避免空片死循环）。
+fn plan_slices_with_media(
+    blocks: &[TopLevelBlock],
+    block_media_bytes: &[u64],
+) -> (Vec<(usize, usize)>, Vec<DocxStreamSlice>) {
     let mut slice_block_ranges: Vec<(usize, usize)> = Vec::new();
     let mut slices: Vec<DocxStreamSlice> = Vec::new();
     let mut iter = blocks.iter().peekable();
@@ -1749,13 +1773,31 @@ fn plan_slices(blocks: &[TopLevelBlock]) -> (Vec<(usize, usize)>, Vec<DocxStream
         let block_index_start = first.block_index;
         let mut block_count = 1u32;
         let mut bytes_end = first.end;
+        let mut media_bytes = block_media_bytes
+            .get(block_index_start as usize)
+            .copied()
+            .unwrap_or(0);
         while let Some(next) = iter.peek() {
+            // #3492：块数上限与字节预算共同生效——任一片先触顶即收片，
+            // 保证单片 DOM 规模有界（首片同样适用）。
+            if block_count >= DOCX_STREAM_SLICE_MAX_BLOCKS {
+                break;
+            }
             let next_len = (next.end - next.start) as u64;
             let cur_len = (bytes_end - first.start) as u64;
             if cur_len + next_len > budget && block_count > 0 {
                 break;
             }
+            // #3496：媒体字节预算同样先触顶即收片，压住图片密集片的 zip 体积。
+            let next_media = block_media_bytes
+                .get(next.block_index as usize)
+                .copied()
+                .unwrap_or(0);
+            if media_bytes + next_media > DOCX_STREAM_SLICE_MEDIA_BYTES && block_count > 0 {
+                break;
+            }
             bytes_end = next.end;
+            media_bytes += next_media;
             block_count += 1;
             iter.next();
         }
@@ -1935,6 +1977,52 @@ fn collect_slice_media(
         }
     }
     out
+}
+
+/// 计算每个顶层块引用的媒体解压字节（#3496）：与 `blocks` 对齐的 `Vec<u64>`。
+///
+/// 只读 zip 条目大小元数据（`ZipFile::size()` = 解压后字节，STORED 媒体在片
+/// zip 里的实际增量），不读媒体内容、不额外分配；块内引用去重（`collect_slice_media`
+/// 已去重），跨块简单累加（保守上界）。条目缺失 / 非法名 / 符号链接按 0 计，
+/// 交由片组装阶段的 `read_zip_entry_bytes` 做安全校验与拒绝。
+fn collect_block_media_bytes(
+    path: &Path,
+    xml: &str,
+    blocks: &[TopLevelBlock],
+) -> Result<Vec<u64>, AppError> {
+    let file = std::fs::File::open(path).map_err(|e| io(&format!("打开 {}", path.display()), e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| zip_err("打开 zip", e))?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(validation(
+            "docx 流式切片",
+            format!("zip 条目数 {} 超过上限 {MAX_ZIP_ENTRIES}", archive.len()),
+        ));
+    }
+    let rels_xml =
+        read_zip_entry_bytes(&mut archive, "word/_rels/document.xml.rels")?.unwrap_or_default();
+    let rels = parse_document_rels(&String::from_utf8_lossy(&rels_xml));
+
+    let mut sizes: HashMap<String, u64> = HashMap::new();
+    let mut out = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let media = collect_slice_media(&xml[block.start..block.end], &rels);
+        let mut sum = 0u64;
+        for entry in media {
+            if let Some(size) = sizes.get(&entry) {
+                sum += *size;
+                continue;
+            }
+            // 只取大小元数据；非法名 / 符号链接 / 缺失条目按 0（片组装阶段会拒绝）。
+            let size = match archive.by_name(&entry) {
+                Ok(e) if is_safe_entry_name(e.name()) && !e.is_symlink() => e.size(),
+                _ => 0,
+            };
+            sizes.insert(entry.clone(), size);
+            sum += size;
+        }
+        out.push(sum);
+    }
+    Ok(out)
 }
 
 /// 组装片 k 的独立小 zip。
@@ -2548,7 +2636,9 @@ fn load_stream_doc(path: &Path) -> Result<StreamDocCacheEntry, AppError> {
     if let Some(styles_xml) = extract_docx_styles(path) {
         parse_style_numbering(&styles_xml, &mut numbering);
     }
-    let (slice_block_ranges, mut slices) = plan_slices(&blocks);
+    // #3496：先算每块媒体字节，再用媒体感知规划，压住图片密集片的 zip 体积。
+    let block_media_bytes = collect_block_media_bytes(path, &xml, &blocks)?;
+    let (slice_block_ranges, mut slices) = plan_slices_with_media(&blocks, &block_media_bytes);
     let (slice_offsets, block_numbers) =
         scan_numbering_for_slices(&xml, &blocks, &slice_block_ranges, &numbering);
     for (slice, offsets) in slices.iter_mut().zip(slice_offsets) {
@@ -4805,6 +4895,155 @@ mod tests {
         }
         let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
         assert_eq!(total, 40);
+    }
+
+    #[test]
+    fn stream_plan_slices_with_media_budget_splits_image_heavy_slices() {
+        // #3496：48 个图片密集块（每块媒体 500KB，共 24MB）在旧规划下会挤进
+        // 一片（XML 字节与块数都未触顶），片 zip 达 20MB+；媒体预算 3MB 应把
+        // 每片媒体压到 <= 3MB，且块覆盖 / 索引连续不被破坏。
+        let mut body = String::from("<w:document><w:body>");
+        for i in 0..48 {
+            body.push_str(&format!("<w:p><w:r><w:t>图{i}</w:t></w:r></w:p>"));
+        }
+        body.push_str("</w:body></w:document>");
+        let blocks = scan_top_level_blocks(&body).expect("扫描块");
+        assert_eq!(blocks.len(), 48);
+        let media = vec![500_000u64; blocks.len()];
+        let (ranges, slices) = plan_slices_with_media(&blocks, &media);
+        assert!(
+            slices.len() > 1,
+            "24MB 媒体应被切成多片，got {} 片",
+            slices.len()
+        );
+        for s in &slices {
+            let summed: u64 = media[s.block_index_start as usize
+                ..(s.block_index_start as usize + s.block_count as usize)]
+                .iter()
+                .sum();
+            assert!(
+                summed <= DOCX_STREAM_SLICE_MEDIA_BYTES,
+                "片 {} 媒体 {} 超预算 {}",
+                s.index,
+                summed,
+                DOCX_STREAM_SLICE_MEDIA_BYTES
+            );
+        }
+        let total: u32 = slices.iter().map(|s| s.block_count).sum();
+        assert_eq!(total, 48, "块覆盖应完整");
+        assert_eq!(slices[0].block_index_start, 0);
+        for w in slices.windows(2) {
+            assert_eq!(
+                w[0].block_index_start + w[0].block_count,
+                w[1].block_index_start,
+                "相邻片块区间应首尾相接"
+            );
+        }
+        assert_eq!(ranges.len(), slices.len());
+        for (range, slice) in ranges.iter().zip(&slices) {
+            assert_eq!(range.0, slice.block_index_start as usize);
+            assert_eq!(
+                range.1 - range.0,
+                slice.block_count as usize,
+                "区间长度应与片块数一致"
+            );
+        }
+    }
+
+    #[test]
+    fn stream_plan_slices_with_media_single_giant_block_alone() {
+        // #3496：单个块媒体超预算时独占一片（不静默截断，也不空片死循环）。
+        let mut body = String::from("<w:document><w:body>");
+        for i in 0..3 {
+            body.push_str(&format!("<w:p><w:r><w:t>块{i}</w:t></w:r></w:p>"));
+        }
+        body.push_str("</w:body></w:document>");
+        let blocks = scan_top_level_blocks(&body).expect("扫描块");
+        let media = vec![0u64, 5 * 1024 * 1024, 0];
+        let (_, slices) = plan_slices_with_media(&blocks, &media);
+        assert_eq!(slices.len(), 3, "巨型媒体块应独占一片：{:?}", slices);
+        assert_eq!(slices[1].block_count, 1);
+        assert_eq!(slices[1].block_index_start, 1);
+        let total: u32 = slices.iter().map(|s| s.block_count).sum();
+        assert_eq!(total, 3);
+    }
+
+    #[test]
+    fn stream_plan_slices_with_media_empty_media_matches_plain_plan() {
+        // 媒体预算缺省（空切片）应与纯文本 plan_slices 完全一致（既有测试口径）。
+        let mut body = String::from("<w:document><w:body>");
+        for i in 0..200 {
+            body.push_str(&format!("<w:p><w:r><w:t>段{i}</w:t></w:r></w:p>"));
+        }
+        body.push_str("</w:body></w:document>");
+        let blocks = scan_top_level_blocks(&body).expect("扫描块");
+        let (plain_ranges, plain_slices) = plan_slices(&blocks);
+        let (media_ranges, media_slices) = plan_slices_with_media(&blocks, &[]);
+        assert_eq!(plain_ranges, media_ranges);
+        assert_eq!(plain_slices, media_slices);
+    }
+
+    #[test]
+    fn stream_manifest_caps_blocks_per_slice() {
+        // #3492：字节预算下大量短段落仍会挤出 200–339 块的片（整片 DOM 布局/
+        // 样式长任务）。200 个短段总字节远低于 512KB 预算，旧实现会切成 1 片；
+        // 新块数上限应把每片压到 DOCX_STREAM_SLICE_MAX_BLOCKS 以内。
+        let mut body = String::from("<w:document><w:body>");
+        for i in 0..200 {
+            body.push_str(&format!("<w:p><w:r><w:t>段{i}</w:t></w:r></w:p>"));
+        }
+        body.push_str("</w:body></w:document>");
+        let manifest = scan_docx_stream_manifest(&body).expect("切片扫描");
+        assert!(
+            manifest.slices.len() > 1,
+            "200 个短段应被块数上限切成多片，got {} 片",
+            manifest.slices.len()
+        );
+        for s in &manifest.slices {
+            assert!(
+                s.block_count >= 1 && s.block_count <= DOCX_STREAM_SLICE_MAX_BLOCKS,
+                "每片块数应在 1..={DOCX_STREAM_SLICE_MAX_BLOCKS}，got {}",
+                s.block_count
+            );
+        }
+        let total: u32 = manifest.slices.iter().map(|s| s.block_count).sum();
+        assert_eq!(total, 200, "块覆盖应完整");
+        assert_eq!(manifest.slices[0].block_index_start, 0);
+        for w in manifest.slices.windows(2) {
+            assert_eq!(
+                w[0].block_index_start + w[0].block_count,
+                w[1].block_index_start,
+                "相邻片块区间应首尾相接"
+            );
+        }
+        let last = manifest.slices.last().expect("至少一片");
+        assert_eq!(last.block_index_start + last.block_count, 200);
+    }
+
+    #[test]
+    fn stream_manifest_first_slice_block_cap_keeps_byte_budget() {
+        // #3492：首片同时受块数上限与首片字节预算约束——大段场景下字节预算仍先生效
+        // （首片 1 块），证明块数上限没有放宽首片字节预算。
+        let mut body = String::from("<w:document><w:body>");
+        for i in 0..40 {
+            body.push_str(&format!(
+                "<w:p><w:r><w:t>{}</w:t></w:r></w:p>",
+                "x".repeat(200_000 + i * 1000)
+            ));
+        }
+        body.push_str("</w:body></w:document>");
+        let manifest = scan_docx_stream_manifest(&body).expect("切片扫描");
+        assert_eq!(
+            manifest.slices[0].block_count, 1,
+            "首片 300KB 字节预算仍先生效"
+        );
+        assert!(
+            manifest
+                .slices
+                .iter()
+                .all(|s| s.block_count <= DOCX_STREAM_SLICE_MAX_BLOCKS),
+            "所有片块数不超上限"
+        );
     }
 
     #[test]
