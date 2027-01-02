@@ -228,12 +228,13 @@ describe("DocxViewer docx-preview 只读渲染", () => {
     expect(container.querySelector("td[rowspan]")).not.toBeNull();
   });
 
-  it("本地嵌入图渲染为 data: URL（useBase64URL）", async () => {
+  it("本地嵌入图渲染为本地通路（data: 或 blob:，#3500 起浏览器走 blob:）", async () => {
     mockDocxFixture();
     const { container } = render(<DocxViewer filePath="/tmp/a.docx" />);
     await waitFor(() => {
       const img = container.querySelector("img");
-      expect(img?.getAttribute("src")?.startsWith("data:")).toBe(true);
+      const src = img?.getAttribute("src") ?? "";
+      expect(src.startsWith("data:") || src.startsWith("blob:")).toBe(true);
     });
   });
 
