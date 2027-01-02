@@ -3312,6 +3312,70 @@ test("drawio 编辑态：第八轮反馈（pako 恢复 stencil/搜索、图片/l
   expect(search.dialog).not.toContain("JSON Parse error");
 });
 
+test("drawio 编辑态：第九轮反馈（高级形状 Sub/Orgchart/Organization、[object Element] 标题修复、流程工程名称）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  const samples = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __biaoyueZhTitle?: (s: string) => string;
+    };
+    const titles = [
+      "Sub Topic",
+      "Orgchart",
+      "Organization",
+      "Division",
+      "Sub Section",
+      "Tree Container",
+      "Central Idea",
+      "Branch",
+      "Compressors ISO",
+      "Driers",
+      "Feeders",
+      "Centrifugal Pump 1",
+      "Gear Pump",
+      "Heat Exchanger",
+    ];
+    return titles.map((t) => [t, w.__biaoyueZhTitle?.(t) ?? ""]);
+  });
+  expect(Object.fromEntries(samples)).toMatchObject({
+    "Sub Topic": "子主题",
+    Orgchart: "组织结构图",
+    Organization: "组织",
+    Division: "部门",
+    "Sub Section": "子区域",
+    "Tree Container": "树容器",
+    "Central Idea": "中心想法",
+    Branch: "分支",
+    "Centrifugal Pump 1": "离心泵 1",
+    "Gear Pump": "齿轮泵",
+    "Heat Exchanger": "热交换器",
+  });
+
+  // 展开高级库：不再出现 [object Object]/[object Element] 标题，且 Sub/Orgchart 已中文。
+  await frame
+    .locator(".geTitle", { hasText: /^高级$/ })
+    .first()
+    .click();
+  await page.waitForTimeout(600);
+  const labels = await frame
+    .locator("body")
+    .evaluate(() =>
+      Array.from(document.querySelectorAll("[aria-label]")).map(
+        (e) => e.getAttribute("aria-label") ?? "",
+      ),
+    );
+  expect(labels.some((x) => x.includes("[object"))).toBe(false);
+  expect(labels).toContain("子主题");
+  expect(labels).toContain("组织结构图");
+  expect(labels).toContain("子区域");
+});
+
 test("vsdx 预览加载优化：转换结果缓存 + 离屏导入引擎单例复用（第六轮 #1）", async ({
   page,
 }) => {

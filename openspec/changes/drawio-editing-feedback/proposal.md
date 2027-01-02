@@ -69,3 +69,8 @@
 - 用户反馈：① 仍有图形未译全（截图：带 Notch 的箭头 Tailed）；② 未加载的库（如网页徽标 Web Logos）形状名未翻译，要求都翻译；③ 工程类下面好多分类没有图形；④ 电路图（Diodes/Transistors）名称仍英文且图形异常；⑤ 部分图形显示问号图标；⑥ 搜索报 JSON Parse error。
 - 定位：bridge 删除全局 pako 导致 stencils.min.js 与搜索索引解压失败；离线包缺 img/lib 图片资产；品牌/电路/箭头术语表不完整。
 - 修复：恢复 pako + Graph.decompress XML 守卫；补齐 img 资源；补全品牌/电路/箭头词表与多词短语内联翻译。验收锚点 R-25..R-26。
+
+
+## 第九轮反馈（2027-01-02，spec #3466）
+
+用户反馈：① Sub Topic 显示为「主题 Sub」、Orgchart/Organization/Division 未译；② 高级树形某图形显示 `[object Element]` 且缩略图无标题；③ 流程工程 / Compressors ISO / Driers / Feeders 仍有大量未译；要求仅多词缩写不译、其余都译。修复对象标题解包并补树形/流程工程词表。验收锚点 R-27。

@@ -221,3 +221,12 @@ vsdx 默认只读预览、可编辑、退出回预览；图形选择框延迟隐
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-26.1 | exact | 箭头/电路/徽标名称翻译 | `__biaoyueZhTitle`：Tailed Arrow with Notch=带缺口带尾箭头、Notched Arrow=带缺口箭头、PN Diode=PN 二极管、Schottky Diode=肖特基二极管、Field Effect Diode=场效应二极管、Four Layer Diode=四层二极管、N-channel JFET 1=N沟道结型场效应管 1、Facebook=脸书、Google=谷歌、Amazon=亚马逊、Box=盒子、iOS=苹果系统、JSON=轻量数据、RSS=订阅源 | 一手观察:八轮#2,#4;决策:D32 |
+
+
+## R-27 第九轮：高级树形标题/PID 词表（第九轮 #1–#3）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-27.1 | exact | 高级树形名称翻译 | `__biaoyueZhTitle`：Sub Topic=子主题、Orgchart=组织结构图、Organization=组织、Division=部门、Sub Section=子区域、Tree Container=树容器、Central Idea=中心想法、Branch=分支 | 一手观察:九轮#1;决策:D33 |
+| A-27.2 | exact | 流程工程词表 | `__biaoyueZhTitle`：Centrifugal Pump 1=离心泵 1、Gear Pump=齿轮泵、Heat Exchanger=热交换器 | 一手观察:九轮#3;决策:D33 |
+| A-27.3 | state-machine | 不再出现 [object Element] 标题 | 展开高级库后侧栏 aria-label 不含 `[object`，并包含 子主题/组织结构图/子区域 | 一手观察:九轮#2;决策:D33 |

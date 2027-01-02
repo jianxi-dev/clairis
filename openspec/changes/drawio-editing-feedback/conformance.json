@@ -548,6 +548,33 @@
           "source": "一手观察:八轮#2,#4;决策:D32"
         }
       ]
+    },
+    {
+      "id": "R-27",
+      "text": "第九轮：高级树形标题/PID 词表（第九轮 #1–#3）",
+      "anchors": [
+        {
+          "id": "A-27.1",
+          "claim": "高级树形名称翻译",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle`：Sub Topic=子主题、Orgchart=组织结构图、Organization=组织、Division=部门、Sub Section=子区域、Tree Container=树容器、Central Idea=中心想法、Branch=分支",
+          "source": "一手观察:九轮#1;决策:D33"
+        },
+        {
+          "id": "A-27.2",
+          "claim": "流程工程词表",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle`：Centrifugal Pump 1=离心泵 1、Gear Pump=齿轮泵、Heat Exchanger=热交换器",
+          "source": "一手观察:九轮#3;决策:D33"
+        },
+        {
+          "id": "A-27.3",
+          "claim": "不再出现 [object Element] 标题",
+          "kind": "state-machine",
+          "assert": "展开高级库后侧栏 aria-label 不含 `[object`，并包含 子主题/组织结构图/子区域",
+          "source": "一手观察:九轮#2;决策:D33"
+        }
+      ]
     }
   ]
 }

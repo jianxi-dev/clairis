@@ -171,3 +171,12 @@ bridge 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonCont
 
 ### D32 徽标 / 电路 / 箭头词表补全
 新增 `BRAND_NAMES` 188 条（Web Logos/Web Icons 标题→中文常用名/音译，如 Facebook=脸书、Google=谷歌、Amazon=亚马逊、Box=盒子、iOS=苹果系统、JSON=轻量数据、RSS=订阅源、draw.io=绘图）；新增 `INLINE_PHRASES` 多词术语内联替换（Field Effect/Flip-Flop/Current Transformer/Bridge Rectifier/触点类/D Type/JK·RS Flip-Flop/双栅极/N·P 沟道）；补充箭头（Tailed Arrow with Notch→带缺口带尾箭头、Notched Arrow→带缺口箭头）与电气词表（Diode/Schottky/Gunn/Zener/Tunnel/Varactor/Transorb、JFET/IGBT/NMOS/PMOS/NPN/PNP、Switch/Relay/Capacitor/Inductor 等）；`zhWord` 支持数字-连字符组合（2-Way→2路）。
+
+
+## 第九轮反馈决策（D33）
+
+### D33 对象标题解包 + 树形/流程工程词表
+
+- `createItem` 等包装的参数若为 DOM Element（`setAttributeForCell` 会把 `l.value` 包成 `UserObject` 元素，随后被当作模板标题传入），先取 `getAttribute("label") || textContent || ""` 再走 `zhShapeTitle` 翻译，避免侧栏出现 `[object Element]` / 缩略图无标题。
+- 补词：sub/topic/organization/division/orgchart/tree/parent/child/central/idea 等树形图词；PID/流程工程 180+ 术语（pump/compressor/drier/feeder/valve/exchanger/centrifuge/agitator/transmitter/pressure/flange/turbine/damper/cyclone/...）。
+- 翻译口径收窄：仅对多词缩写/专有代号（ISO/PSV/ISO model code 等）保留原文，其余通用词与品牌/项目名尽量中文化。

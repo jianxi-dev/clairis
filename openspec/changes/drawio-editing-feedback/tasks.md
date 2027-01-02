@@ -1,9 +1,9 @@
 # 任务 — drawio-editing-feedback
 
 > 1 任务 = 1 票；票标题前缀 `[change=drawio-editing-feedback/<任务号>]`。
-> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-26）。
+> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-27）。
 > 依赖：1.1 先行（boot/storage shim 与 locale 基础）；2.1 依赖 1.1；3.1 依赖 2.1；4.1 依赖 1.1；5.1、6.1 可并行无依赖。
-> QG-6 集成 checkpoint：本 change 共 26 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1，第四轮增 18.1–20.1，第五/六轮增 21.1–22.1，第七轮增 23.1–24.1，第八轮增 25.1–26.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
+> QG-6 集成 checkpoint：本 change 共 27 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1，第四轮增 18.1–20.1，第五/六轮增 21.1–22.1，第七轮增 23.1–24.1，第八轮增 25.1–26.1，第九轮增 27.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
 > 数据面：无（`cw-data-surface.sh` 判定 SKIP；见 design.md `## 数据面`）。
 
 ## 1. 编辑态中文 / 主题 / 全幅画布 / 隐藏文件名
@@ -218,4 +218,13 @@
   - **做什么**: `biaoyue.html` 新增 `BRAND_NAMES`（188 个 Web Logos/Web Icons 标题→中文，如 Facebook=脸书、Google=谷歌、Amazon=亚马逊、Box=盒子、iOS=苹果系统、JSON=轻量数据、RSS=订阅源）；`INLINE_PHRASES` 多词术语内联替换（Field Effect/Flip-Flop/Current Transformer/Bridge Rectifier/Break·Make·Changeover Contact/D Type/JK Flip-Flop 等）；补充箭头与电气词表（Tailed Arrow with Notch→带缺口带尾箭头、Notched Arrow→带缺口箭头、PN Diode、Schottky Diode、Field Effect Diode、Four Layer Diode、Tunnel/Zener/Gunn Diode、N-channel JFET、NMOS/PMOS/IGBT/NPN/PNP 等）；连字符数字处理（2-Way→2路）。
   - **为什么**: 真机反馈「带Notch的箭头 Tailed」未译；未加载的网页徽标/图标库仍英文；电路图分类标题与二极管/晶体管名多英文或半译。
   - **验收**: `__biaoyueZhTitle` 输出预期（见 anchors R-26）；e2e 通过。
+  - **数据面**: 无
+
+
+## 27. 第九轮：高级树形标题修复 + PID/流程工程词表补全（对账第九轮 #1–#3）
+
+- [x] 27.1 `[change=drawio-editing-feedback/27.1]` 修复 `[object Element]` 图形名与 Sub Topic/Orgchart/Organization/Division 未译；补齐流程工程（PID/Compressors/Driers/Feeders）词表并按「仅多词缩写保留原文」扩大翻译
+  - **做什么**: `biaoyue.html` 的 `createItem`/方法参数包装对 DOM Element 标题（`setAttributeForCell` 包裹成 UserObject 后 `l.value` 为 Element）取 `label`/`textContent` 再翻译；补充 sub/topic/organization/division/orgchart/tree/parent/child/central/idea 等词；针对流程工程补 180+ 词（pump/compressor/drier/feeder/valve/exchanger/centrifuge/agitator/transmitter/pressure/flange/turbine/damper/...）；翻译策略改为只对多词缩写/专有代号保留原文，其余词翻译。
+  - **为什么**: 真机反馈 `主题 Sub`、`Orgchart` 未译；高级库某图形显示 `[object Element]` 且缩略图无名称；流程工程 / Compressors ISO / Driers / Feeders 大量名称仍英文。
+  - **验收**: `__biaoyueZhTitle` 输出 Sub Topic=子主题、Orgchart=组织结构图、Organization=组织、Division=部门、Sub Section=子区域、Tree Container=树容器、Central Idea=中心想法、Gear Pump=齿轮泵、Heat Exchanger=热交换器；展开高级库无包含 `[object` 的标题且出现 子主题/组织结构图/子区域。
   - **数据面**: 无
