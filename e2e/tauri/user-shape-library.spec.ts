@@ -1,6 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
 
 const APP_URL = `http://localhost:${process.env.PW_DEV_PORT ?? "1424"}`;
+const ART = path.resolve(process.cwd(), ".artifacts/3512");
+mkdirSync(ART, { recursive: true });
 const STAR_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5 4 2 7-7-4-7 4 2-7-5-4h7z" fill="#4F46E5"/></svg>';
 
@@ -45,6 +49,7 @@ test("用户图形库：设置页增删/隐藏/恢复 + drawio 合并与热刷�
   await expect(page.getByTestId("shape-library-summary")).toContainText(
     "自定义 0 个",
   );
+  await page.screenshot({ path: `${ART}/01-settings-empty.png` });
 
   // 添加临时图形并删除
   await page.getByTestId("shape-library-pick").click();
@@ -75,6 +80,7 @@ test("用户图形库：设置页增删/隐藏/恢复 + drawio 合并与热刷�
   await expect(page.getByTestId("shape-library-summary")).toContainText(
     "隐藏内置 1 个",
   );
+  await page.screenshot({ path: `${ART}/02-settings-custom-hidden.png` });
 
   // 关闭设置，打开 drawio 编辑态：用户库合并进两套 palette，内置 wechat 被隐藏
   await page.getByRole("button", { name: "关闭设置" }).click();
@@ -136,6 +142,7 @@ test("用户图形库：设置页增删/隐藏/恢复 + drawio 合并与热刷�
   await expect
     .poll(async () => (await inspectPalettes()).length, { timeout: 8000 })
     .toBe(2);
+  await page.screenshot({ path: `${ART}/03-drawio-palettes-merged.png` });
   const initial = await inspectPalettes();
   for (const palette of initial) {
     expect(palette.n).toBeGreaterThanOrEqual(225);
@@ -185,6 +192,7 @@ test("用户图形库：设置页增删/隐藏/恢复 + drawio 合并与热刷�
   });
   expect(afterSvgLen).toBeGreaterThanOrEqual(beforeSvgLen);
   expect(afterSvgLen).toBeGreaterThan(0);
+  await page.screenshot({ path: `${ART}/04-drawio-hot-refresh.png` });
 
   // 退出编辑 → 设置页恢复默认清空自定义与隐藏
   await frame.locator(".biaoyue-exit-edit").first().click();
@@ -204,4 +212,5 @@ test("用户图形库：设置页增删/隐藏/恢复 + drawio 合并与热刷�
   await expect(page.getByTestId("shape-library-summary")).toContainText(
     "隐藏内置 0 个",
   );
+  await page.screenshot({ path: `${ART}/05-settings-restored.png` });
 });

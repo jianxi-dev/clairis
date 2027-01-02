@@ -1,0 +1,29 @@
+{
+  "states": [
+    {
+      "state": "s1-settings-empty",
+      "screenshot": ".artifacts/3512/01-settings-empty.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s2-settings-custom-hidden",
+      "screenshot": ".artifacts/3512/02-settings-custom-hidden.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s3-drawio-palettes-merged",
+      "screenshot": ".artifacts/3512/03-drawio-palettes-merged.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s4-drawio-hot-refresh",
+      "screenshot": ".artifacts/3512/04-drawio-hot-refresh.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s5-settings-restored-default",
+      "screenshot": ".artifacts/3512/05-settings-restored.png",
+      "assertion": "passed"
+    }
+  ]
+}
