@@ -1,9 +1,9 @@
 # 任务 — drawio-editing-feedback
 
 > 1 任务 = 1 票；票标题前缀 `[change=drawio-editing-feedback/<任务号>]`。
-> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-24）。
+> 验收锚点：`openspec/changes/drawio-editing-feedback/anchors.md`（R-1..R-26）。
 > 依赖：1.1 先行（boot/storage shim 与 locale 基础）；2.1 依赖 1.1；3.1 依赖 2.1；4.1 依赖 1.1；5.1、6.1 可并行无依赖。
-> QG-6 集成 checkpoint：本 change 共 24 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1，第四轮增 18.1–20.1，第五/六轮增 21.1–22.1，第七轮增 23.1–24.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
+> QG-6 集成 checkpoint：本 change 共 26 票（第二轮增 7.1–12.1，第三轮增 13.1–17.1，第四轮增 18.1–20.1，第五/六轮增 21.1–22.1，第七轮增 23.1–24.1，第八轮增 25.1–26.1）；在 4 票合并后与全部合并后各做一次集成检查（tsc + drawio e2e + 构建 + 浏览器打开一次）。
 > 数据面：无（`cw-data-surface.sh` 判定 SKIP；见 design.md `## 数据面`）。
 
 ## 1. 编辑态中文 / 主题 / 全幅画布 / 隐藏文件名
@@ -201,4 +201,21 @@
   - **做什么**: `DrawioViewer` 的 `loading` 初始值设为 `Boolean(filePath)`（首帧即加载态，避免先闪空态/错误态）；`loading` 分支仅渲染空白壳（无文案）；`srcdoc` 尚未就绪分支 `drawio-frame-loading` 内容置空；打开完成后正常渲染预览。
   - **为什么**: 真机速度已可接受，但缓存命中时加载文案仍会闪一下，观感不好；要求去掉闪与文字。
   - **验收**: 打开 vsdx 期间用 MutationObserver 监控 DOM，不出现「正在读取 Draw.io 图」/「正在加载渲染器」文本；最终预览 svg 正常渲染；全量 e2e 通过。
+  - **数据面**: 无
+
+
+## 25. 第八轮：恢复 pako（工程类 stencil/搜索/图形）与补齐缺失图片资产（对账第八轮 #1 #3 #5）
+
+- [x] 25.1 `[change=drawio-editing-feedback/25.1]` 恢复全局 pako 并给 Graph.decompress 加 XML 守卫；补回编辑器 img/ 资源（Atlassian 等 logo 不再显示问号）
+  - **做什么**: `biaoyue.html` 在 `install()` 里恢复 `window.pako = PAKO`，并把 `Graph.decompress` 包成 XML 输入原样返回；删除此前临时自建的 `resources/stencils` 与 `mxUtils.get` stencil 拦截（`stencils.min.js` 已内置全部 stencil 压缩数据，pako 恢复后 `loadStencil`/搜索索引解压才可用）；从本机官方 draw.io 包补齐 `public/viewers/drawio/editor/img/**`（含 `img/lib/atlassian` etc）与 `stencils/clipart/Gear_128x128.png`（附 LICENSE）。
+  - **为什么**: 根因是 bridge 为让未压缩页通过 Graph.decompress 而删除了 `window.pako`，连带 `stencils.min.js` 的 `decode`（ReferenceError: pako is not defined）与 `updateSearchIndex` 的压解失败，造成工程类/电路类 stencil 分类空白、搜索报 `JSON Parse error`；同时离线包缺 `img/lib` 导致 Atlassian/Jira/Fisheye 等图形显示问号。
+  - **验收**: `mxStencilRegistry.loadStencilSet("stencils/electrical/diodes.xml", null, true)` 后 stencils > 10；搜索「图像」无 JSON Parse error 弹窗；`img/lib/atlassian/Jira_Logo.svg` 可加载（naturalWidth>0）。
+  - **数据面**: 无
+
+## 26. 第八轮：模型/徽标/电路图形名汉化补全（对账第八轮 #2 #4）
+
+- [x] 26.1 `[change=drawio-editing-feedback/26.1]` 补齐 Notch/Tailed 箭头、Web Logos/Web Icons 品牌名与电路（Diodes/Transistors 等）术语汉化
+  - **做什么**: `biaoyue.html` 新增 `BRAND_NAMES`（188 个 Web Logos/Web Icons 标题→中文，如 Facebook=脸书、Google=谷歌、Amazon=亚马逊、Box=盒子、iOS=苹果系统、JSON=轻量数据、RSS=订阅源）；`INLINE_PHRASES` 多词术语内联替换（Field Effect/Flip-Flop/Current Transformer/Bridge Rectifier/Break·Make·Changeover Contact/D Type/JK Flip-Flop 等）；补充箭头与电气词表（Tailed Arrow with Notch→带缺口带尾箭头、Notched Arrow→带缺口箭头、PN Diode、Schottky Diode、Field Effect Diode、Four Layer Diode、Tunnel/Zener/Gunn Diode、N-channel JFET、NMOS/PMOS/IGBT/NPN/PNP 等）；连字符数字处理（2-Way→2路）。
+  - **为什么**: 真机反馈「带Notch的箭头 Tailed」未译；未加载的网页徽标/图标库仍英文；电路图分类标题与二极管/晶体管名多英文或半译。
+  - **验收**: `__biaoyueZhTitle` 输出预期（见 anchors R-26）；e2e 通过。
   - **数据面**: 无

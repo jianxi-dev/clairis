@@ -206,3 +206,18 @@ vsdx 默认只读预览、可编辑、退出回预览；图形选择框延迟隐
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-24.1 | state-machine | 加载期间无加载文案 | 打开 vsdx 期间 DOM 不出现「正在读取 Draw.io 图」或「正在加载渲染器」文本；最终只读预览 svg 可见 | 一手观察:七轮#2;决策:D30 |
+
+
+## R-25 第八轮：pako 恢复（stencil/搜索）与缺失图片资产（第八轮 #1 #3 #5）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-25.1 | state-machine | stencil 可解码加载 | iframe 内 `typeof pako === "object"`；`loadStencilSet("stencils/electrical/diodes.xml", null, true)` 后 `mxStencilRegistry.stencils` 键数 > 10 | 一手观察:八轮#1;决策:D31 |
+| A-25.2 | state-machine | 搜索不报 JSON Parse error | 侧栏搜索输入「图像」后无 `JSON Parse error` 文本且无错误弹窗 | 一手观察:八轮#5;决策:D31 |
+| A-25.3 | exact | logo 图片资产可加载 | 编辑 iframe 内 `new Image()` 加载 `img/lib/atlassian/Jira_Logo.svg` 成功且 naturalWidth > 0 | 一手观察:八轮#3;决策:D31 |
+
+## R-26 第八轮：徽标/电路/箭头名称汉化补全（第八轮 #2 #4）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-26.1 | exact | 箭头/电路/徽标名称翻译 | `__biaoyueZhTitle`：Tailed Arrow with Notch=带缺口带尾箭头、Notched Arrow=带缺口箭头、PN Diode=PN 二极管、Schottky Diode=肖特基二极管、Field Effect Diode=场效应二极管、Four Layer Diode=四层二极管、N-channel JFET 1=N沟道结型场效应管 1、Facebook=脸书、Google=谷歌、Amazon=亚马逊、Box=盒子、iOS=苹果系统、JSON=轻量数据、RSS=订阅源 | 一手观察:八轮#2,#4;决策:D32 |

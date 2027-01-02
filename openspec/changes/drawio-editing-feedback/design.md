@@ -161,3 +161,13 @@ bridge 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonCont
 
 ### D30 移除只读预览加载文案与闪烁
 `DrawioViewer` 的 `loading` 初始值设为 `Boolean(filePath)`（有路径首帧即空白加载壳，不会先闪“该图没有可显示的页”或旧文案）；`loading` 分支返回无文本空白壳；`srcdoc` 未就绪时 `drawio-frame-loading` 不渲染文字。缓存命中/快速打开时不再出现「正在读取 Draw.io 图…」闪烁。
+
+
+## 第八轮反馈决策（D31–D32）
+
+### D31 恢复 pako + 资产补齐（stencil / 搜索索引 / logo 图片）
+根因：bridge 早先为让未压缩 diagram 通过 `Graph.decompress` 而 `delete window.pako`，使 `stencils.min.js` 的 `decode` 与搜索索引解压失败（工程/电路等 stencil 分类空白、搜索报 WebKit JSON Parse error）；且离线包缺 `img/lib` 资源导致 Atlassian 等图片型图形显示问号。
+修复：在 `install()` 恢复 `window.pako = PAKO`，同时把 `Graph.decompress` 包装为「输入以 `<` 开头（XML）时原样返回」；移除临时自建的 `resources/stencils` 与 `mxUtils.get` stencil 拦截（`stencils.min.js` 已内置 stencil 压缩数据）；从本机官方 draw.io 包补齐 `editor/img/**`（含 `img/lib`、clipart 等）与 `stencils/clipart/Gear_128x128.png`（保留 LICENSE）。
+
+### D32 徽标 / 电路 / 箭头词表补全
+新增 `BRAND_NAMES` 188 条（Web Logos/Web Icons 标题→中文常用名/音译，如 Facebook=脸书、Google=谷歌、Amazon=亚马逊、Box=盒子、iOS=苹果系统、JSON=轻量数据、RSS=订阅源、draw.io=绘图）；新增 `INLINE_PHRASES` 多词术语内联替换（Field Effect/Flip-Flop/Current Transformer/Bridge Rectifier/触点类/D Type/JK·RS Flip-Flop/双栅极/N·P 沟道）；补充箭头（Tailed Arrow with Notch→带缺口带尾箭头、Notched Arrow→带缺口箭头）与电气词表（Diode/Schottky/Gunn/Zener/Tunnel/Varactor/Transorb、JFET/IGBT/NMOS/PMOS/NPN/PNP、Switch/Relay/Capacitor/Inductor 等）；`zhWord` 支持数字-连字符组合（2-Way→2路）。

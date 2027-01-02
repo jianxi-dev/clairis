@@ -109,3 +109,8 @@ vsdx 外的目录 / `mxgraph/src/`（app.min.js 已内联 mxClient）/
   sha256 `389b73b0db1a2b082609507759e2d7eaf80a25831d62573c33dd497a93b5bfbc`）。
 - 用途：编辑态默认中文（`mxLanguage = "zh"`）；含菜单 / 对话框 / 侧栏分类名（`general=通用`、`scratchpad=便笺本` 等）。
 - 许可：与 draw.io 主体一致（Apache-2.0，上游 jgraph/drawio 仓库 LICENSE）。
+
+## 补充资产（第八轮反馈，2027-01-02）
+
+- 本机 `/Applications/draw.io.app`（draw.io 29.6）离线包 `app.asar` 内的 `img/**`（含 `img/lib/atlassian` 等 logo、clipart 图片，附 `LICENSE`）与 `stencils/clipart/Gear_128x128.png` 补入本目录：修复离线包缺失图片型图形资源导致 Atlassian / Web Logos 等显示问号的问题。
+- stencil XML 仍由既有 `js/stencils.min.js` 内置压缩数据提供（未新增 XML）；bridge 恢复全局 `pako` 并为 `Graph.decompress` 加 XML 守卫后，`stencils.min.js` 解码与搜索索引解压均可用（工程/电路分类恢复图形、搜索不再报 JSON Parse error）。

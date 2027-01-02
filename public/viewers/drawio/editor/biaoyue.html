@@ -17580,6 +17580,196 @@ window.__biaoyueBridgeStart = function () {
 
   // 图形/分类名称中文：官方 zh 资源（精确 + 单词） → 术语对照表 → 短语规则 / 逐词组合。
   // 未知词与厂商专有名词保留原文，避免生硬机翻。
+  var BRAND_NAMES = {
+    "adfty": "阿德夫蒂",
+    "adobe pdf": "奥多比 PDF",
+    "aim": "艾姆",
+    "allvoices": "众声",
+    "amazon": "亚马逊",
+    "android": "安卓",
+    "apache": "阿帕奇",
+    "app store": "应用商店",
+    "app store iphone": "应用商店（手机）",
+    "apple": "苹果",
+    "apple (classic)": "苹果（经典）",
+    "arduino": "阿尔杜伊诺",
+    "ask": "问问",
+    "atlassian": "艾特莱森",
+    "audioboo": "声波",
+    "aws": "亚马逊云",
+    "aws s3": "亚马逊云存储",
+    "baidu": "百度",
+    "bamboo": "竹子",
+    "bebo": "比博",
+    "behance": "贝汉斯",
+    "bing": "必应",
+    "bitbucket": "比特桶",
+    "blinklist": "闪阅清单",
+    "blogger": "博客",
+    "blogmarks": "博客书签",
+    "bookmarks.fr": "书签网",
+    "box": "盒子",
+    "buddymarks": "伙伴书签",
+    "buffer": "缓冲",
+    "buzzfeed": "嗡嗡喂",
+    "chrome": "谷歌浏览器",
+    "citeulike": "引用库",
+    "clover": "三叶草",
+    "confluence": "汇流",
+    "connotea": "笔记网",
+    "crowd": "人群",
+    "crucible": "坩埚",
+    "dealsplus": "优惠加",
+    "delicious": "美味书签",
+    "designfloat": "设计浮标",
+    "deviantart": "艺术站",
+    "diagrams.net": "图表网",
+    "digg": "顶客",
+    "diigo": "滴水书签",
+    "dopplr": "多普勒",
+    "draw.io": "绘图",
+    "dribbble": "运球",
+    "dropbox": "多宝箱",
+    "dropbox2": "多宝箱 2",
+    "drupal": "德鲁帕尔",
+    "dzone": "开发者区",
+    "ebay": "易贝",
+    "edmodo": "教育圈",
+    "evernote": "印象笔记",
+    "facebook": "脸书",
+    "fancy": "精美",
+    "fark": "法克",
+    "fashiolista": "时尚榜",
+    "feed": "订阅源",
+    "feedburner": "订阅烧录",
+    "fisheye": "鱼眼",
+    "flickr": "照片分享",
+    "folkd": "民间书签",
+    "forrst": "森林",
+    "fotolog": "照片日志",
+    "freshbump": "新鲜推",
+    "fresqui": "弗雷斯基",
+    "friendfeed": "好友动态",
+    "funp": "乐趣推",
+    "fwisp": "微语",
+    "gabbr": "盖博",
+    "gamespot": "游戏站",
+    "github": "代码仓库",
+    "gmail": "谷歌邮箱",
+    "google": "谷歌",
+    "google drive": "谷歌云端硬盘",
+    "google hangout": "谷歌环聊",
+    "google photos": "谷歌相册",
+    "google play": "谷歌应用商店",
+    "google play light": "谷歌应用商店浅色",
+    "google plus": "谷歌加",
+    "google+": "谷歌加",
+    "grooveshark": "音乐鲨鱼",
+    "hatena": "日文书签",
+    "hipchat": "嬉聊",
+    "html5": "网页5",
+    "identi.ca": "身份网",
+    "instagram": "图片墙",
+    "instapaper": "稍后读",
+    "ios": "苹果系统",
+    "jamespot": "詹姆斯",
+    "java": "爪哇",
+    "jira": "吉拉",
+    "jira core": "吉拉核心",
+    "jira service desk": "吉拉服务台",
+    "jira software": "吉拉软件",
+    "joomla": "宙姆拉",
+    "jquery": "查询库",
+    "json": "轻量数据",
+    "last.fm": "音乐电台",
+    "linkagogo": "链接词典",
+    "linkedin": "领英",
+    "livejournal": "生活日志",
+    "mail.ru": "邮箱网",
+    "mathoverflow": "数学问答",
+    "meetup": "聚会网",
+    "meneame": "收藏网",
+    "messenger": "即时通讯",
+    "mind body green": "身心健康",
+    "mongodb": "文档数据库",
+    "myspace": "我的空间",
+    "n4g": "游戏资讯",
+    "netlog": "网络日志",
+    "netvibes": "个性首页",
+    "netvouz": "网书签",
+    "networkedblogs": "博客网络",
+    "newsvine": "新闻藤",
+    "odnoklassniki": "同学网",
+    "oknotizie": "新闻速览",
+    "onedrive": "微软云盘",
+    "oracle": "甲骨文",
+    "paypal": "贝宝",
+    "phone": "手机",
+    "phonefavs": "手机收藏",
+    "pinterest": "品趣志",
+    "plaxo": "普拉索",
+    "playfire": "游戏火",
+    "plurk": "噗浪",
+    "pocket": "稍后读",
+    "protopage": "个人主页",
+    "readernaut": "阅读者",
+    "reddit": "红迪",
+    "rss": "订阅源",
+    "scoopit": "内容策展",
+    "scribd": "文档分享",
+    "segnalo": "信号",
+    "sina": "新浪",
+    "sitejot": "站点笔记",
+    "skype": "斯凯普",
+    "skyrock": "天空博客",
+    "slashdot": "斜杠点",
+    "sms": "短信",
+    "socialvibe": "社交氛围",
+    "society6": "艺术社群",
+    "sonico": "索尼克",
+    "soundcloud": "声云",
+    "sourceforge": "源码工坊",
+    "sourcetree": "源码树",
+    "spring.me": "春天网",
+    "stackexchange": "栈交换",
+    "stackoverflow": "栈溢出",
+    "startaid": "起步助手",
+    "startlap": "起步页",
+    "statuspage": "状态页",
+    "steam": "蒸汽平台",
+    "stride": "步幅",
+    "stumbleupon": "漫游发现",
+    "stumpedia": "问答百科",
+    "technorati": "技术检索",
+    "translate": "翻译",
+    "trello": "特勒洛",
+    "tumblr": "汤博乐",
+    "tunein": "收音机",
+    "twitter": "推特",
+    "two": "二",
+    "typepad": "打字板",
+    "viadeo": "维阿德奥",
+    "viber": "维伯",
+    "viddler": "维德乐",
+    "vimeo": "维美",
+    "virb": "维布",
+    "vkontakte": "连接网",
+    "wakoopa": "瓦库帕",
+    "weheartit": "我爱它",
+    "whatsapp": "瓦次艾普",
+    "wix": "维克斯",
+    "wordpress": "文字出版社",
+    "xanga": "赞加",
+    "xerpi": "谢尔皮",
+    "xing": "行网",
+    "yahoo": "雅虎",
+    "yammer": "企业圈",
+    "yandex": "央捷科斯",
+    "yelp": "点评网",
+    "yoolink": "优链",
+    "youmob": "你的移动",
+    "youtube": "油管",
+  };
   var NAME_PHRASES = {
     "internal storage": "内部存储",
     "wedge callout": "楔形标注",
@@ -17667,8 +17857,50 @@ window.__biaoyueBridgeStart = function () {
     "ad hoc, collapsed": "临时，已折叠",
     "ad hoc, expanded": "临时，已展开",
     "awesome use case actor": "优秀用例参与者",
-    "use case": "用例"
+    "use case": "用例",
+    "tailed arrow with notch": "带缺口带尾箭头",
+    "notched signal-in arrow": "带缺口信号输入箭头",
+    "tailed arrow": "带尾箭头",
+    "notched arrow": "带缺口箭头",
+    "pn diode": "PN 二极管",
+    "field effect diode": "场效应二极管",
+    "field effect transistor": "场效应晶体管",
+    "four layer diode": "四层二极管",
+    "gunn diode": "耿氏二极管",
+    "schottky diode": "肖特基二极管",
+    "tunnel diode": "隧道二极管",
+    "zener diode": "齐纳二极管",
+    "varactor - varicap": "变容二极管",
+    "n-channel jfet": "N 沟道结型场效应管",
+    "p-channel jfet": "P 沟道结型场效应管",
+    "n-channel": "N沟道",
+    "p-channel": "P沟道",
+    "field effect": "场效应",
+    "flip-flop": "触发器",
+    "current transformer": "电流互感器",
+    "bridge rectifier": "桥式整流器",
+    "break contact": "常闭触点",
+    "make contact": "常开触点",
+    "changeover contact": "转换触点",
+    "four layer": "四层",
+    "dual gate": "双栅极"
   };
+  var INLINE_PHRASES = [
+    [/\bfield effect\b/gi, "场效应"],
+    [/\bflip-flop\b/gi, "触发器"],
+    [/\bcurrent transformer\b/gi, "电流互感器"],
+    [/\bbridge rectifier\b/gi, "桥式整流器"],
+    [/\bbreak contact\b/gi, "常闭触点"],
+    [/\bmake contact\b/gi, "常开触点"],
+    [/\bchangeover contact\b/gi, "转换触点"],
+    [/\bfour layer\b/gi, "四层"],
+    [/\bdual gate\b/gi, "双栅极"],
+    [/\bD Type\b/gi, "D型"],
+    [/\bJK Flip-Flop\b/gi, "JK触发器"],
+    [/\bRS Flip-Flop\b/gi, "RS触发器"],
+    [/\bn-channel\b/gi, "N沟道"],
+    [/\bp-channel\b/gi, "P沟道"]
+  ];
   var NAME_WORDS = {
     rectangle: "矩形", rounded: "圆角", ellipse: "椭圆形", circle: "圆形",
     square: "正方形", diamond: "菱形", rhombus: "菱形", parallelogram: "平行四边形",
@@ -17838,6 +18070,70 @@ window.__biaoyueBridgeStart = function () {
     selection: "选择", size: "尺寸", female: "女性", male: "男性",
     player: "播放器", distribution: "分配", numbers: "数字",
     "sub-conversation": "子会话",
+    notch: "缺口", notched: "带缺口", tailed: "带尾",
+    mosfet: "场效应管", inductor: "电感", conductor: "导体", diode: "二极管",
+    transformer: "变压器", transistor: "晶体管", npn: "NPN", pnp: "PNP",
+    igbt: "IGBT", jfet: "结型场效应管", nmos: "NMOS", pmos: "PMOS",
+    plug: "插头", jack: "插孔", lamp: "灯", actuated: "驱动", trimmer: "微调",
+    position: "位置", amp: "放大器", amplifier: "放大器", fuse: "保险丝",
+    make: "接通", break: "断开", not: "非", variable: "可变", segment: "段",
+    coaxial: "同轴", clear: "清零", limit: "限位", bulk: "衬底",
+    normalled: "常闭", selector: "选择开关", timing: "定时", phase: "相",
+    induction: "感应", antenna: "天线", return: "返回", bridge: "桥式",
+    rectifier: "整流器", cable: "电缆", voltage: "电压", nc: "常闭",
+    ota: "跨导放大器", photo: "光", pot: "电位器", pulse: "脉冲",
+    pushbutton: "按钮", transducer: "传感器", thermistor: "热敏电阻",
+    mark: "标记", zener: "齐纳", volt: "伏特", reg: "稳压", way: "路",
+    ac: "交流", adjustable: "可调", aerial: "天线", bandpass: "带通",
+    changeover: "转换", choke: "扼流圈", clutch: "离合器", comparator: "比较器",
+    unijunction: "单结", crystal: "晶体", dpdt: "双刀双掷", invalid: "无效",
+    detector: "检波器", diac: "双向触发二极管", differential: "差分",
+    triode: "三极管", ramp: "斜坡", igct: "门极可关断晶闸管",
+    igniter: "点火器", bulb: "灯泡", regulator: "稳压器", inverter: "逆变器",
+    inverting: "反相", led: "发光二极管", ic: "集成电路", interlock: "联锁",
+    memristor: "忆阻器", mercury: "汞", mixer: "混频器", multicell: "多单元",
+    tapped: "抽头", electrolytic: "电解", comm: "公共", nand: "与非",
+    fet: "场效应管", nor: "或非", neon: "霓虹", jacks: "插孔",
+    operational: "运算", optical: "光", fiber: "光纤", potential: "电位",
+    potentiometer: "电位器", push: "按钮", latch: "锁存", coil: "线圈",
+    shunt: "分流", spring: "弹簧", surge: "浪涌", protector: "保护器",
+    symmetrical: "对称", temperature: "温度", transorb: "瞬态抑制器",
+    triac: "双向晶闸管", tunnel: "隧道", adapter: "适配器",
+    ampermeter: "电流表", anticreepage: "防爬电", armature: "电枢",
+    att: "衰减器", attenuator: "衰减器", bandstop: "带阻",
+    convert: "转换", blocking: "阻塞", width: "宽度", buzzer: "蜂鸣器",
+    termination: "终端", chassis: "机箱", circulator: "环行器",
+    "co-ax": "同轴", combine: "组合", complementary: "互补",
+    controlled: "受控", corrector: "校正器", darlington: "达林顿",
+    pair: "对", changing: "切换", ending: "结束", starting: "启动",
+    valid: "有效", decrypt: "解密", delayed: "延时", delta: "三角",
+    demodulator: "解调器", demux: "解复用", detent: "定位",
+    differentiator: "微分器", diplexer: "双工器", dipole: "偶极",
+    divide: "分频", by: "由", electret: "驻极体", encrypt: "加密",
+    equipotential: "等电位", explosive: "爆炸", feed: "馈", through: "通",
+    ferrite: "铁氧体", effect: "效应", flourescent: "荧光", four: "四",
+    fusable: "可熔", gto: "门极可关断", galvanometer: "电流计",
+    ganged: "联动", gearing: "齿轮", gunn: "耿氏", headphones: "耳机",
+    highpass: "高通", hipass: "高通", hybrid: "混合", ideal: "理想",
+    illuminating: "照明", inertia: "惯性", integrator: "积分器",
+    iron: "铁", isolator: "隔离器", latching: "锁存", limiter: "限幅器",
+    concentrator: "集中器", varactor: "变容二极管", varicap: "变容二极管",
+    scr: "可控硅", diac: "双向触发二极管", triac: "双向晶闸管",
+    dependent: "受控", squib: "点火头", type: "型", linear: "线性",
+    ac: "交流", dc: "直流", igbt: "绝缘栅双极晶体管",
+    nigbt: "N沟道绝缘栅双极晶体管", pigbt: "P沟道绝缘栅双极晶体管",
+    nmos: "N沟道场效应管", pmos: "P沟道场效应管",
+    npn: "NPN型三极管", pnp: "PNP型三极管",
+    dac: "数模转换器", adc: "模数转换器", dp: "双刀", sp: "单刀",
+    spdt: "单刀双掷", spst: "单刀单掷", dpdt: "双刀双掷", dpst: "双刀单掷",
+    coupler: "耦合器", lopass: "低通", lowpass: "低通", loudspeaker: "扬声器",
+    magnetic: "磁", magnetoresistor: "磁敏电阻", mechanical: "机械",
+    modem: "调制解调器", modulator: "调制器", monocell: "单电池",
+    neg: "负", pos: "正", multiplier: "乘法器", multivibrator: "多谐振荡器",
+    mux: "复用器", noise: "噪声", "non-inverting": "同相", nonlinear: "非线性",
+    "opto-coupler": "光耦", "opto-transistor": "光电晶体管",
+    oscilloscope: "示波器", outdoor: "户外", metering: "计量",
+    overground: "地面", underground: "地下", indoor: "室内",
     "message-event": "消息事件", "error-event": "错误事件",
     "signal-event": "信号事件", "timer-event": "定时器事件",
     "conditional-event": "条件事件", "escalation-event": "升级事件",
@@ -17990,13 +18286,14 @@ window.__biaoyueBridgeStart = function () {
       var val = resCache[word];
       if (typeof val === "string" && val && val !== word && hasCJK(val)) return val;
     } catch (e) {}
-    // 连字符复合词逐段翻译（如 Compensation-Event → 补偿事件）
+    // 连字符复合词逐段翻译（如 Compensation-Event → 补偿事件；2-Way → 2路）
     if (word && word.indexOf("-") > 0) {
       var parts = word.split("-");
       var out = "";
       var ok = true;
       for (var i = 0; i < parts.length; i++) {
         if (!parts[i]) continue;
+        if (/^\d+$/.test(parts[i])) { out += parts[i]; continue; }
         var part = zhWord(parts[i]);
         if (!part || part.toLowerCase() === parts[i]) { ok = false; break; }
         out += part;
@@ -18012,6 +18309,7 @@ window.__biaoyueBridgeStart = function () {
       var trimmed = name.trim().replace(/\s+/g, " ");
       if (!trimmed) return name;
       var lower = trimmed.toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(BRAND_NAMES, lower)) return BRAND_NAMES[lower];
       if (Object.prototype.hasOwnProperty.call(NAME_PHRASES, lower)) return NAME_PHRASES[lower];
       // 资源精确匹配（保留既有行为：round 1 已翻译项）
       var res = (window.mxResources && mxResources.resources) || {};
@@ -18023,6 +18321,10 @@ window.__biaoyueBridgeStart = function () {
           // 只接受中文译名；资源里形如 url=URL 的原样值继续走术语表/组合
           if (typeof v === "string" && v && v !== exact[i] && hasCJK(v)) return v;
         }
+      }
+      // 多词术语内联替换（如 Field Effect → 场效应）
+      for (var pi = 0; pi < INLINE_PHRASES.length; pi++) {
+        trimmed = trimmed.replace(INLINE_PHRASES[pi][0], INLINE_PHRASES[pi][1]);
       }
       // X with Y → 带Y的X
       var m = /^(.+?)\s+with\s+(.+)$/i.exec(trimmed);
@@ -18051,6 +18353,11 @@ window.__biaoyueBridgeStart = function () {
         var core = raw.replace(/^[(\["'“”]+|[)\]"'“”:,.;!?]+$/g, "");
         var prefix = raw.slice(0, raw.indexOf(core));
         var suffix = raw.slice(raw.indexOf(core) + core.length);
+        if (hasCJK(core)) {
+          any = true;
+          trans.push(prefix + core + suffix.replace(/,/g, "，"));
+          continue;
+        }
         var key = core.toLowerCase();
         var tr = zhWord(key);
         if (!tr && /s$/i.test(key) && key.length > 3) tr = zhWord(key.slice(0, -1));
@@ -18432,6 +18739,29 @@ window.__biaoyueBridgeStart = function () {
 
   function install() {
     if (!window.App || typeof window.App.main !== "function") { post({ type: "drawio:editor:error", message: "editor-missing" }); return; }
+    // 恢复全局 pako 供 stencils.min.js 解压内置 stencil 与搜索索引；同时给
+    // Graph.decompress 加 XML 守卫（未压缩页/内联 mxGraphModel 原样返回），
+    // 避免官方对未压缩 XML 做 atob 报错（此前靠删除 window.pako 规避）。
+    try {
+      if (PAKO) {
+        var origDecompress = window.Graph && window.Graph.decompress;
+        if (typeof origDecompress === "function") {
+          window.Graph.decompress = function (a, b, c) {
+            if (typeof a === "string" && a.replace(/^\s+/, "").charAt(0) === "<") return a;
+            return origDecompress.apply(this, arguments);
+          };
+        }
+        var origCompress = window.Graph && window.Graph.compress;
+        if (typeof origCompress === "function") {
+          // 页面 XML 保持未压缩保存（与历史行为/测试一致）；仅非 XML 数据走压缩。
+          window.Graph.compress = function (a, b) {
+            if (typeof a === "string" && a.replace(/^\s+/, "").charAt(0) === "<") return a;
+            return origCompress.apply(this, arguments);
+          };
+        }
+        window.pako = PAKO;
+      }
+    } catch (e) {}
     // 官方默认进 compact 模式（隐藏画布区）；强制完整模式。
     try { document.body.classList.remove("geCompactMode"); } catch (e) {}
     // sandbox 无 allow-same-origin → opaque origin，官方 XHR 拉语言包被 CORS 拦。

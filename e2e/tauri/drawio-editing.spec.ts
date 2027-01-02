@@ -2991,7 +2991,7 @@ test("drawio 编辑态：第四轮反馈（字体选中框中文名 + 图形中�
     "闪电",
     "图标 iOS",
     "分析 / AWS17",
-    "应用 / Atlassian",
+    "艾特莱森 / 应用",
   ]);
   expect(zh.cats).toContain("图标 iOS");
   expect(zh.cats).toContain("分析 / AWS17");
@@ -3215,6 +3215,101 @@ test("drawio 编辑态：图形选择框悬停保护（第三轮 #2）", async (
   expect(res!.stillAfterImmediate, "触发隐藏时应延迟而非立即消失").toBe(true);
   expect(res!.stillAfterHover, "鼠标进入选择框后应保持可见").toBe(true);
   expect(res!.goneAfterOut, "鼠标离开选择框后应正常关闭").toBe(true);
+});
+
+test("drawio 编辑态：第八轮反馈（pako 恢复 stencil/搜索、图片/logo 资产、箭头/电路/徽标名称）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  const res = await frame.locator("body").evaluate(async () => {
+    const w = window as unknown as {
+      __biaoyueZhTitle?: (s: string) => string;
+      mxStencilRegistry?: {
+        stencils: Record<string, unknown>;
+        packages: Record<string, unknown>;
+        loadStencilSet: (a: string, b: null, c: boolean) => void;
+      };
+      pako?: unknown;
+    };
+    const zh = w.__biaoyueZhTitle;
+    const samples = [
+      "Tailed Arrow with Notch",
+      "Notched Arrow",
+      "Compensation-Event Sub-Process, Interrupting, Collapsed",
+      "PN Diode",
+      "Schottky Diode",
+      "Field Effect Diode",
+      "Four Layer Diode",
+      "Garden",
+      "N-channel JFET 1",
+      "Facebook",
+      "Google",
+      "Amazon",
+      "Box",
+      "iOS",
+      "JSON",
+      "RSS",
+    ].map((x) => [x, zh?.(x) ?? ""]);
+    let stencilCount = 0;
+    try {
+      w.mxStencilRegistry?.loadStencilSet(
+        "stencils/electrical/diodes.xml",
+        null,
+        true,
+      );
+      stencilCount = Object.keys(w.mxStencilRegistry?.stencils ?? {}).length;
+    } catch {
+      stencilCount = -1;
+    }
+    const imgLoaded = await new Promise<number>((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img.naturalWidth);
+      img.onerror = () => resolve(0);
+      img.src = "img/lib/atlassian/Jira_Logo.svg";
+    });
+    return { samples, stencilCount, imgLoaded, pako: typeof w.pako };
+  });
+  expect(res.pako).toBe("object");
+  expect(res.stencilCount, "stencil 应可解码加载（pako 恢复）").toBeGreaterThan(
+    10,
+  );
+  expect(res.imgLoaded, "Atlassian logo 图像资产应可加载").toBeGreaterThan(0);
+  expect(Object.fromEntries(res.samples)).toMatchObject({
+    "Tailed Arrow with Notch": "带缺口带尾箭头",
+    "Notched Arrow": "带缺口箭头",
+    "Compensation-Event Sub-Process, Interrupting, Collapsed":
+      "补偿事件子流程，中断，已折叠",
+    "PN Diode": "PN 二极管",
+    "Schottky Diode": "肖特基二极管",
+    "Field Effect Diode": "场效应二极管",
+    "Four Layer Diode": "四层二极管",
+    "N-channel JFET 1": "N沟道结型场效应管 1",
+    Facebook: "脸书",
+    Google: "谷歌",
+    Amazon: "亚马逊",
+    Box: "盒子",
+    iOS: "苹果系统",
+    JSON: "轻量数据",
+    RSS: "订阅源",
+  });
+
+  // 搜索触发搜索索引（pako 解压）不应再报 JSON Parse error。
+  const input = frame.locator(".geSidebarContainer input").first();
+  await input.fill("图像");
+  await page.waitForTimeout(1500);
+  const search = await frame.locator("body").evaluate(() => ({
+    dialog:
+      (document.querySelector(".geDialog") as HTMLElement | null)
+        ?.textContent ?? "",
+    hasJsonErr: (document.body.textContent ?? "").includes("JSON Parse error"),
+  }));
+  expect(search.hasJsonErr, "搜索不应报 JSON Parse error").toBe(false);
+  expect(search.dialog).not.toContain("JSON Parse error");
 });
 
 test("vsdx 预览加载优化：转换结果缓存 + 离屏导入引擎单例复用（第六轮 #1）", async ({
