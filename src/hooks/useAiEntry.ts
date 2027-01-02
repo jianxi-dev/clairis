@@ -8,6 +8,7 @@ import type { Tab } from "../types";
 import { findLeaf } from "../lib/paneTree";
 import { getEditorView } from "../editors/editorRef";
 import { reloadAppConfig, saveAppConfig, WRITE_TOOLS } from "./useConfig";
+import { notifyShapeLibraryChanged } from "../lib/shapeLibrary";
 import { humanizeAgentError } from "../lib/aiErrors";
 import {
   captureContextSnapshot,
@@ -686,8 +687,12 @@ export const useAiEntryStore = create<AiEntryState>()((set, get) => {
         const wrote = (reply.toolCalls ?? []).some((c) =>
           WRITE_TOOLS.has(c.name),
         );
+        const shapeTouched = (reply.toolCalls ?? []).some((c) =>
+          c.name.startsWith("shape_library_"),
+        );
 
         if (wrote) reloadAppConfig(true);
+        if (shapeTouched) notifyShapeLibraryChanged();
 
         if (changed) {
           set({

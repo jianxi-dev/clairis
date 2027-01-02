@@ -101,6 +101,7 @@ const NAV_LABELS = [
   "快捷键",
   "数据与备份",
   "关于",
+  "图形库",
 ];
 
 beforeEach(() => {
@@ -127,12 +128,12 @@ afterEach(() => {
 });
 
 describe("SettingsView", () => {
-  it("渲染设置场景：12 个分区且顺序严格相等", () => {
+  it("渲染设置场景：13 个分区且顺序严格相等", () => {
     render(<SettingsView onClose={() => {}} />);
 
     expect(screen.getByTestId("settings-scene")).toBeTruthy();
     const items = screen.getAllByTestId("settings-nav-item");
-    expect(items).toHaveLength(12);
+    expect(items).toHaveLength(13);
     expect(items.map((item) => item.textContent)).toEqual(NAV_LABELS);
   });
 

@@ -59,6 +59,13 @@ window.__biaoyue_browser_tasks__ = [];
 window.__biaoyue_search_calls__ = 0;
 // 证据卡 mock 写索引计数：恒为 0（证据卡绝不写 index）。
 window.__biaoyue_index_writes__ = 0;
+// 用户图形库 mock 状态（由测试按需覆盖 __mock_shape_library_builtins__ / __mock_shape_library_pick__）。
+window.__mock_shape_library_state__ = {
+  library: { schemaVersion: 1, items: [], hiddenBuiltins: [] },
+  builtins: [],
+  snapshots: [],
+  warnings: [],
+};
 // 窗口拖动观测：mock 环境无真实窗口位移，记录 startDragging 调用次数供 e2e 断言。
 window.__dragCalls__ = 0;
 window.__mock_emit__ = function (event, payload) {
@@ -9075,6 +9082,92 @@ async function mockInvoke(cmd, args) {
       path: "/Users/test/assets/" + candidate,
       name: "assets/" + candidate,
     };
+  }
+  // ── 用户图形库（user-shape-library change）mock ─────────────
+  if (cmd === "load_shape_library") {
+    var slState = window.__mock_shape_library_state__;
+    if (!slState) {
+      slState = window.__mock_shape_library_state__ = {
+        library: { schemaVersion: 1, items: [], hiddenBuiltins: [] },
+        builtins: [],
+        snapshots: [],
+        warnings: [],
+      };
+    }
+    if (Array.isArray(window.__mock_shape_library_builtins__)) {
+      slState.builtins = window.__mock_shape_library_builtins__;
+    }
+    if (Array.isArray(window.__mock_shape_library_warnings__)) {
+      slState.warnings = window.__mock_shape_library_warnings__;
+    }
+    return Promise.resolve(cloneJson(slState));
+  }
+  if (cmd === "add_shape_library_item") {
+    var slAdd = window.__mock_shape_library_state__;
+    if (!slAdd) {
+      slAdd = window.__mock_shape_library_state__ = {
+        library: { schemaVersion: 1, items: [], hiddenBuiltins: [] },
+        builtins: [],
+        snapshots: [],
+        warnings: [],
+      };
+    }
+    if (args && args.item) {
+      var addItems = slAdd.library.items;
+      var idx = addItems.findIndex(function (x) { return x.id === args.item.id; });
+      if (idx >= 0) addItems[idx] = cloneJson(args.item);
+      else addItems.push(cloneJson(args.item));
+      slAdd.snapshots.push("mock-snapshot-" + slAdd.snapshots.length + ".json");
+    }
+    return Promise.resolve(cloneJson(slAdd));
+  }
+  if (cmd === "remove_shape_library_item") {
+    var slRemove = window.__mock_shape_library_state__;
+    if (!slRemove) {
+      slRemove = window.__mock_shape_library_state__ = {
+        library: { schemaVersion: 1, items: [], hiddenBuiltins: [] },
+        builtins: [],
+        snapshots: [],
+        warnings: [],
+      };
+    }
+    var rid = args && args.id;
+    var before = slRemove.library.items.length;
+    slRemove.library.items = slRemove.library.items.filter(function (x) { return x.id !== rid; });
+    if (slRemove.library.items.length === before && rid) {
+      if (slRemove.library.hiddenBuiltins.indexOf(rid) < 0) {
+        slRemove.library.hiddenBuiltins.push(rid);
+      }
+    }
+    return Promise.resolve(cloneJson(slRemove));
+  }
+  if (cmd === "restore_shape_library") {
+    var slRestore = window.__mock_shape_library_state__;
+    if (!slRestore) {
+      slRestore = window.__mock_shape_library_state__ = {
+        library: { schemaVersion: 1, items: [], hiddenBuiltins: [] },
+        builtins: [],
+        snapshots: [],
+        warnings: [],
+      };
+    }
+    if (args && args.id) {
+      slRestore.library.hiddenBuiltins = slRestore.library.hiddenBuiltins.filter(function (x) { return x !== args.id; });
+    } else if (!args || !args.snapshot) {
+      slRestore.library.items = [];
+      slRestore.library.hiddenBuiltins = [];
+    } else if (args.snapshot) {
+      slRestore.library.items = [];
+      slRestore.library.hiddenBuiltins = [];
+    }
+    return Promise.resolve(cloneJson(slRestore));
+  }
+  if (cmd === "pick_shape_library_svg") {
+    return Promise.resolve(
+      window.__mock_shape_library_pick__
+        ? cloneJson(window.__mock_shape_library_pick__)
+        : null,
+    );
   }
   if (cmd === "list_system_fonts") {
     // 测试可用 window.__biaoyue_system_fonts__ = SystemFont[] 覆盖（对象数组；

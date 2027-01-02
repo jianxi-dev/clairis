@@ -1,0 +1,906 @@
+[
+  {
+    "id": "wechat",
+    "label": "微信"
+  },
+  {
+    "id": "qq",
+    "label": "QQ"
+  },
+  {
+    "id": "tiktok",
+    "label": "抖音"
+  },
+  {
+    "id": "bilibili",
+    "label": "哔哩哔哩"
+  },
+  {
+    "id": "xiaohongshu",
+    "label": "小红书"
+  },
+  {
+    "id": "zhihu",
+    "label": "知乎"
+  },
+  {
+    "id": "taobao",
+    "label": "淘宝"
+  },
+  {
+    "id": "alipay",
+    "label": "支付宝"
+  },
+  {
+    "id": "baidu",
+    "label": "百度"
+  },
+  {
+    "id": "douban",
+    "label": "豆瓣"
+  },
+  {
+    "id": "meituan",
+    "label": "美团"
+  },
+  {
+    "id": "youtube",
+    "label": "YouTube"
+  },
+  {
+    "id": "instagram",
+    "label": "Instagram"
+  },
+  {
+    "id": "facebook",
+    "label": "Facebook"
+  },
+  {
+    "id": "x",
+    "label": "X"
+  },
+  {
+    "id": "whatsapp",
+    "label": "WhatsApp"
+  },
+  {
+    "id": "telegram",
+    "label": "Telegram"
+  },
+  {
+    "id": "discord",
+    "label": "Discord"
+  },
+  {
+    "id": "reddit",
+    "label": "Reddit"
+  },
+  {
+    "id": "linkedin",
+    "label": "LinkedIn"
+  },
+  {
+    "id": "snapchat",
+    "label": "Snapchat"
+  },
+  {
+    "id": "pinterest",
+    "label": "Pinterest"
+  },
+  {
+    "id": "threads",
+    "label": "Threads"
+  },
+  {
+    "id": "twitch",
+    "label": "Twitch"
+  },
+  {
+    "id": "spotify",
+    "label": "Spotify"
+  },
+  {
+    "id": "netflix",
+    "label": "Netflix"
+  },
+  {
+    "id": "github",
+    "label": "GitHub"
+  },
+  {
+    "id": "gitlab",
+    "label": "GitLab"
+  },
+  {
+    "id": "google",
+    "label": "Google"
+  },
+  {
+    "id": "gmail",
+    "label": "Gmail"
+  },
+  {
+    "id": "googledrive",
+    "label": "Google Drive"
+  },
+  {
+    "id": "googleplay",
+    "label": "Google Play"
+  },
+  {
+    "id": "apple",
+    "label": "Apple"
+  },
+  {
+    "id": "appstore",
+    "label": "App Store"
+  },
+  {
+    "id": "microsoft",
+    "label": "Microsoft"
+  },
+  {
+    "id": "microsoftteams",
+    "label": "Microsoft Teams"
+  },
+  {
+    "id": "onedrive",
+    "label": "OneDrive"
+  },
+  {
+    "id": "notion",
+    "label": "Notion"
+  },
+  {
+    "id": "figma",
+    "label": "Figma"
+  },
+  {
+    "id": "slack",
+    "label": "Slack"
+  },
+  {
+    "id": "zoom",
+    "label": "Zoom"
+  },
+  {
+    "id": "dropbox",
+    "label": "Dropbox"
+  },
+  {
+    "id": "canva",
+    "label": "Canva"
+  },
+  {
+    "id": "openai",
+    "label": "OpenAI"
+  },
+  {
+    "id": "claude",
+    "label": "Claude"
+  },
+  {
+    "id": "paypal",
+    "label": "PayPal"
+  },
+  {
+    "id": "amazon",
+    "label": "Amazon"
+  },
+  {
+    "id": "ebay",
+    "label": "eBay"
+  },
+  {
+    "id": "shopify",
+    "label": "Shopify"
+  },
+  {
+    "id": "airbnb",
+    "label": "Airbnb"
+  },
+  {
+    "id": "uber",
+    "label": "Uber"
+  },
+  {
+    "id": "bookingdotcom",
+    "label": "Booking"
+  },
+  {
+    "id": "wikipedia",
+    "label": "维基百科"
+  },
+  {
+    "id": "medium",
+    "label": "Medium"
+  },
+  {
+    "id": "substack",
+    "label": "Substack"
+  },
+  {
+    "id": "patreon",
+    "label": "Patreon"
+  },
+  {
+    "id": "mastodon",
+    "label": "Mastodon"
+  },
+  {
+    "id": "bluesky",
+    "label": "Bluesky"
+  },
+  {
+    "id": "line",
+    "label": "LINE"
+  },
+  {
+    "id": "stackoverflow",
+    "label": "Stack Overflow"
+  },
+  {
+    "id": "npm",
+    "label": "npm"
+  },
+  {
+    "id": "docker",
+    "label": "Docker"
+  },
+  {
+    "id": "kubernetes",
+    "label": "Kubernetes"
+  },
+  {
+    "id": "huawei",
+    "label": "华为"
+  },
+  {
+    "id": "xiaomi",
+    "label": "小米"
+  },
+  {
+    "id": "alibabacloud",
+    "label": "阿里云"
+  },
+  {
+    "id": "sinaweibo",
+    "label": "微博"
+  },
+  {
+    "id": "microsoftoutlook",
+    "label": "Outlook"
+  },
+  {
+    "id": "signal",
+    "label": "Signal"
+  },
+  {
+    "id": "alibabadotcom",
+    "label": "阿里巴巴"
+  },
+  {
+    "id": "deepseek",
+    "label": "DeepSeek"
+  },
+  {
+    "id": "kimi",
+    "label": "Kimi"
+  },
+  {
+    "id": "qwen",
+    "label": "通义千问"
+  },
+  {
+    "id": "minimax",
+    "label": "MiniMax"
+  },
+  {
+    "id": "neteasecloudmusic",
+    "label": "网易云音乐"
+  },
+  {
+    "id": "kuaishou",
+    "label": "快手"
+  },
+  {
+    "id": "bytedance",
+    "label": "字节跳动"
+  },
+  {
+    "id": "weread",
+    "label": "微信读书"
+  },
+  {
+    "id": "anthropic",
+    "label": "Anthropic"
+  },
+  {
+    "id": "googlegemini",
+    "label": "Google Gemini"
+  },
+  {
+    "id": "perplexity",
+    "label": "Perplexity"
+  },
+  {
+    "id": "huggingface",
+    "label": "Hugging Face"
+  },
+  {
+    "id": "cursor",
+    "label": "Cursor"
+  },
+  {
+    "id": "githubcopilot",
+    "label": "GitHub Copilot"
+  },
+  {
+    "id": "windsurf",
+    "label": "Windsurf"
+  },
+  {
+    "id": "metaai",
+    "label": "Meta AI"
+  },
+  {
+    "id": "meta",
+    "label": "Meta"
+  },
+  {
+    "id": "ollama",
+    "label": "Ollama"
+  },
+  {
+    "id": "mistralai",
+    "label": "Mistral AI"
+  },
+  {
+    "id": "openrouter",
+    "label": "OpenRouter"
+  },
+  {
+    "id": "langchain",
+    "label": "LangChain"
+  },
+  {
+    "id": "replicate",
+    "label": "Replicate"
+  },
+  {
+    "id": "suno",
+    "label": "Suno"
+  },
+  {
+    "id": "elevenlabs",
+    "label": "ElevenLabs"
+  },
+  {
+    "id": "railway",
+    "label": "Railway"
+  },
+  {
+    "id": "vercel",
+    "label": "Vercel"
+  },
+  {
+    "id": "cloudflare",
+    "label": "Cloudflare"
+  },
+  {
+    "id": "netlify",
+    "label": "Netlify"
+  },
+  {
+    "id": "digitalocean",
+    "label": "DigitalOcean"
+  },
+  {
+    "id": "amazonwebservices",
+    "label": "AWS"
+  },
+  {
+    "id": "microsoftazure",
+    "label": "Azure"
+  },
+  {
+    "id": "firebase",
+    "label": "Firebase"
+  },
+  {
+    "id": "supabase",
+    "label": "Supabase"
+  },
+  {
+    "id": "wordpress",
+    "label": "WordPress"
+  },
+  {
+    "id": "webflow",
+    "label": "Webflow"
+  },
+  {
+    "id": "squarespace",
+    "label": "Squarespace"
+  },
+  {
+    "id": "wix",
+    "label": "Wix"
+  },
+  {
+    "id": "trello",
+    "label": "Trello"
+  },
+  {
+    "id": "jira",
+    "label": "Jira"
+  },
+  {
+    "id": "confluence",
+    "label": "Confluence"
+  },
+  {
+    "id": "bitbucket",
+    "label": "Bitbucket"
+  },
+  {
+    "id": "asana",
+    "label": "Asana"
+  },
+  {
+    "id": "clickup",
+    "label": "ClickUp"
+  },
+  {
+    "id": "linear",
+    "label": "Linear"
+  },
+  {
+    "id": "zapier",
+    "label": "Zapier"
+  },
+  {
+    "id": "ifttt",
+    "label": "IFTTT"
+  },
+  {
+    "id": "airtable",
+    "label": "Airtable"
+  },
+  {
+    "id": "miro",
+    "label": "Miro"
+  },
+  {
+    "id": "grafana",
+    "label": "Grafana"
+  },
+  {
+    "id": "postman",
+    "label": "Postman"
+  },
+  {
+    "id": "prometheus",
+    "label": "Prometheus"
+  },
+  {
+    "id": "datadog",
+    "label": "Datadog"
+  },
+  {
+    "id": "sentry",
+    "label": "Sentry"
+  },
+  {
+    "id": "mongodb",
+    "label": "MongoDB"
+  },
+  {
+    "id": "postgresql",
+    "label": "PostgreSQL"
+  },
+  {
+    "id": "mysql",
+    "label": "MySQL"
+  },
+  {
+    "id": "redis",
+    "label": "Redis"
+  },
+  {
+    "id": "stripe",
+    "label": "Stripe"
+  },
+  {
+    "id": "coinbase",
+    "label": "Coinbase"
+  },
+  {
+    "id": "binance",
+    "label": "Binance"
+  },
+  {
+    "id": "steam",
+    "label": "Steam"
+  },
+  {
+    "id": "xbox",
+    "label": "Xbox"
+  },
+  {
+    "id": "playstation",
+    "label": "PlayStation"
+  },
+  {
+    "id": "epicgames",
+    "label": "Epic Games"
+  },
+  {
+    "id": "roblox",
+    "label": "Roblox"
+  },
+  {
+    "id": "quora",
+    "label": "Quora"
+  },
+  {
+    "id": "yelp",
+    "label": "Yelp"
+  },
+  {
+    "id": "tripadvisor",
+    "label": "Tripadvisor"
+  },
+  {
+    "id": "vimeo",
+    "label": "Vimeo"
+  },
+  {
+    "id": "soundcloud",
+    "label": "SoundCloud"
+  },
+  {
+    "id": "imdb",
+    "label": "IMDb"
+  },
+  {
+    "id": "duolingo",
+    "label": "Duolingo"
+  },
+  {
+    "id": "coursera",
+    "label": "Coursera"
+  },
+  {
+    "id": "udemy",
+    "label": "Udemy"
+  },
+  {
+    "id": "grammarly",
+    "label": "Grammarly"
+  },
+  {
+    "id": "bing",
+    "label": "必应"
+  },
+  {
+    "id": "duckduckgo",
+    "label": "DuckDuckGo"
+  },
+  {
+    "id": "yandex",
+    "label": "Yandex"
+  },
+  {
+    "id": "googledocs",
+    "label": "Google 文档"
+  },
+  {
+    "id": "googlesheets",
+    "label": "Google 表格"
+  },
+  {
+    "id": "googlecalendar",
+    "label": "Google 日历"
+  },
+  {
+    "id": "googlechrome",
+    "label": "Chrome"
+  },
+  {
+    "id": "firefox",
+    "label": "Firefox"
+  },
+  {
+    "id": "safari",
+    "label": "Safari"
+  },
+  {
+    "id": "microsoftedge",
+    "label": "Edge"
+  },
+  {
+    "id": "brave",
+    "label": "Brave"
+  },
+  {
+    "id": "opera",
+    "label": "Opera"
+  },
+  {
+    "id": "linux",
+    "label": "Linux"
+  },
+  {
+    "id": "ubuntu",
+    "label": "Ubuntu"
+  },
+  {
+    "id": "windows",
+    "label": "Windows"
+  },
+  {
+    "id": "react",
+    "label": "React"
+  },
+  {
+    "id": "vuedotjs",
+    "label": "Vue.js"
+  },
+  {
+    "id": "nextdotjs",
+    "label": "Next.js"
+  },
+  {
+    "id": "nodedotjs",
+    "label": "Node.js"
+  },
+  {
+    "id": "typescript",
+    "label": "TypeScript"
+  },
+  {
+    "id": "python",
+    "label": "Python"
+  },
+  {
+    "id": "rust",
+    "label": "Rust"
+  },
+  {
+    "id": "go",
+    "label": "Go"
+  },
+  {
+    "id": "tailwindcss",
+    "label": "Tailwind CSS"
+  },
+  {
+    "id": "bootstrap",
+    "label": "Bootstrap"
+  },
+  {
+    "id": "git",
+    "label": "Git"
+  },
+  {
+    "id": "opencode",
+    "label": "OpenCode"
+  },
+  {
+    "id": "pi",
+    "label": "Pi"
+  },
+  {
+    "id": "orca",
+    "label": "Orca"
+  },
+  {
+    "id": "omarchy",
+    "label": "Omarchy"
+  },
+  {
+    "id": "claudecode",
+    "label": "Claude Code"
+  },
+  {
+    "id": "cline",
+    "label": "Cline"
+  },
+  {
+    "id": "amp",
+    "label": "Amp"
+  },
+  {
+    "id": "trae",
+    "label": "Trae"
+  },
+  {
+    "id": "warp",
+    "label": "Warp"
+  },
+  {
+    "id": "zedindustries",
+    "label": "Zed"
+  },
+  {
+    "id": "visualstudiocode",
+    "label": "VS Code"
+  },
+  {
+    "id": "vscodium",
+    "label": "VSCodium"
+  },
+  {
+    "id": "jetbrains",
+    "label": "JetBrains"
+  },
+  {
+    "id": "intellijidea",
+    "label": "IntelliJ IDEA"
+  },
+  {
+    "id": "pycharm",
+    "label": "PyCharm"
+  },
+  {
+    "id": "webstorm",
+    "label": "WebStorm"
+  },
+  {
+    "id": "neovim",
+    "label": "Neovim"
+  },
+  {
+    "id": "vim",
+    "label": "Vim"
+  },
+  {
+    "id": "sublimetext",
+    "label": "Sublime Text"
+  },
+  {
+    "id": "ghostty",
+    "label": "Ghostty"
+  },
+  {
+    "id": "alacritty",
+    "label": "Alacritty"
+  },
+  {
+    "id": "kitty",
+    "label": "kitty"
+  },
+  {
+    "id": "tmux",
+    "label": "tmux"
+  },
+  {
+    "id": "iterm2",
+    "label": "iTerm2"
+  },
+  {
+    "id": "fishshell",
+    "label": "fish shell"
+  },
+  {
+    "id": "homebrew",
+    "label": "Homebrew"
+  },
+  {
+    "id": "raycast",
+    "label": "Raycast"
+  },
+  {
+    "id": "archlinux",
+    "label": "Arch Linux"
+  },
+  {
+    "id": "cachyos",
+    "label": "CachyOS"
+  },
+  {
+    "id": "hyprland",
+    "label": "Hyprland"
+  },
+  {
+    "id": "gnome",
+    "label": "GNOME"
+  },
+  {
+    "id": "kde",
+    "label": "KDE"
+  },
+  {
+    "id": "nixos",
+    "label": "NixOS"
+  },
+  {
+    "id": "obsidian",
+    "label": "Obsidian"
+  },
+  {
+    "id": "anytype",
+    "label": "Anytype"
+  },
+  {
+    "id": "tripdotcom",
+    "label": "携程"
+  },
+  {
+    "id": "sogou",
+    "label": "搜狗"
+  },
+  {
+    "id": "moonshotai",
+    "label": "月之暗面"
+  },
+  {
+    "id": "modelscope",
+    "label": "魔搭社区"
+  },
+  {
+    "id": "dji",
+    "label": "大疆"
+  },
+  {
+    "id": "insta360",
+    "label": "影石"
+  },
+  {
+    "id": "oppo",
+    "label": "OPPO"
+  },
+  {
+    "id": "vivo",
+    "label": "vivo"
+  },
+  {
+    "id": "oneplus",
+    "label": "一加"
+  },
+  {
+    "id": "meizu",
+    "label": "魅族"
+  },
+  {
+    "id": "lenovo",
+    "label": "联想"
+  },
+  {
+    "id": "honor",
+    "label": "荣耀"
+  },
+  {
+    "id": "mihoyo",
+    "label": "米哈游"
+  },
+  {
+    "id": "aliexpress",
+    "label": "速卖通"
+  },
+  {
+    "id": "antdesign",
+    "label": "Ant Design"
+  },
+  {
+    "id": "dify",
+    "label": "Dify"
+  },
+  {
+    "id": "coze",
+    "label": "扣子"
+  },
+  {
+    "id": "lmstudio",
+    "label": "LM Studio"
+  },
+  {
+    "id": "n8n",
+    "label": "n8n"
+  },
+  {
+    "id": "vllm",
+    "label": "vLLM"
+  }
+]
