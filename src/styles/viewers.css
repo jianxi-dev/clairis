@@ -475,8 +475,10 @@
  * docx-preview 把图片包进内联块 div（部分浮动图带 float:left、宽度写死 pt），
  * 居中必须作用在包装层；max-width 让超宽图按纸宽收缩，否则溢出时行内对齐
  * 退化为左对齐。 */
+/* #3528：!important 兜底真机 / 缓存重放场景（内联优先 / 层叠差异），
+ * 与 justifyDocxParagraph 写入的内联 text-align: center 双保险。 */
 .docx-body [data-docx-image-block] {
-  text-align: center;
+  text-align: center !important;
 }
 
 .docx-body [data-docx-image-block] > span > div,

@@ -636,8 +636,11 @@ function justifyDocxParagraph(node: HTMLElement): void {
   }
   // #3519：纯图片段落打标居中（含图 + 文字的段落不标记，仍按正文排版）。
   // 放在 table 守卫之前：表格单元格里的纯图片段落同样居中。
+  // #3528：同时写内联 text-align: center 兜底——CSS 规则只作用于 .docx-body
+  // 作用域，缓存重放 / 内联优先场景（WKWebView）需要内联值才能稳定居中。
   if (isDocxImageOnlyParagraph(node)) {
     node.setAttribute("data-docx-image-block", "true");
+    node.style.textAlign = "center";
     return;
   }
   if (node.closest("table")) return;
@@ -667,6 +670,13 @@ function justifyDocxParagraph(node: HTMLElement): void {
  * `host.innerHTML` 重建，定时器会直接改活跃 tab 的内容与内联 wordSpacing），
  * 测得的缺口都是「页码紧跟标题」到行右缘的完整距离，不会把已生效的 tab 宽度
  * 重复计算，也不会因定时器把内容从 `\u2003` 换成 `&nbsp;` 产生宽度偏差。
+ *
+ * #3528：SS26 的目录行是 `<w:r><w:tab/><w:t>3</w:t></w:r>`——tab 与页码在
+ * 同一个 run（同一个 span）内，`lastElementChild` 就是含 tab 的那个 span，
+ * 旧实现按 `last.contains(tab)` 跳过整行。现在改为用 Range 从 tab 之后一直
+ * 取到行尾，tail 文本非空才测量（同 run / 跨 run 一视同仁）：Range 的
+ * `getBoundingClientRect().right` 即 tab 之后最后一个字的右缘；tab 后确实无
+ * 内容（或 jsdom 无范围几何）才跳过。
  */
 export function alignDocxTocLines(container: HTMLElement): void {
   const lines = Array.from(
@@ -677,9 +687,8 @@ export function alignDocxTocLines(container: HTMLElement): void {
   for (const line of lines) {
     const tab = line.querySelector<HTMLElement>(".docx-tab-stop");
     if (!tab) continue;
-    const last = line.lastElementChild as HTMLElement | null;
     // tab 之后没有页码时不做右推（否则 word-spacing 会撑出空白尾部）。
-    if (!last || last.contains(tab)) continue;
+    if (!docxTocTailRange(line, tab)) continue;
     rows.push({ line, tab });
   }
   if (rows.length === 0) return;
@@ -689,13 +698,17 @@ export function alignDocxTocLines(container: HTMLElement): void {
     if (tab.textContent !== "\u00a0") tab.textContent = "\u00a0";
   }
   // 批量读（一次布局）：行右缘 − 页码右缘 = 需要补的 tab 宽度。
-  const measures = rows.map(({ line, tab }) => ({
-    tab,
-    lineRight: line.getBoundingClientRect().right,
-    lastRight:
-      (line.lastElementChild as HTMLElement | null)?.getBoundingClientRect()
-        .right ?? 0,
-  }));
+  const measures = rows.map(({ line, tab }) => {
+    const range = docxTocTailRange(line, tab);
+    return {
+      tab,
+      lineRight: line.getBoundingClientRect().right,
+      lastRight:
+        range && typeof range.getBoundingClientRect === "function"
+          ? range.getBoundingClientRect().right
+          : 0,
+    };
+  });
   // 批量写：无布局几何（jsdom / 隐藏）时移除属性回到无操作状态。
   for (const m of measures) {
     if (m.lineRight <= 0 || m.lastRight <= 0) {
@@ -707,6 +720,22 @@ export function alignDocxTocLines(container: HTMLElement): void {
     const gap = Math.floor(m.lineRight - m.lastRight);
     m.tab.style.setProperty("--docx-toc-space", `${Math.max(0, gap)}px`);
   }
+}
+
+/**
+ * tab 之后到行尾的 DOM 范围；tail 无可见文本时返回 null（无页码，不右推）。
+ * 同 run（`<span><tab/>3</span>`）与跨 run（tab 后另有页码 run）都覆盖。
+ */
+function docxTocTailRange(line: HTMLElement, tab: HTMLElement): Range | null {
+  if (typeof document.createRange !== "function") return null;
+  const range = document.createRange();
+  try {
+    range.setStartAfter(tab);
+    range.setEnd(line, line.childNodes.length);
+  } catch {
+    return null;
+  }
+  return range.toString().trim() === "" ? null : range;
 }
 
 export function enhanceDocxLayout(container: HTMLElement): void {
@@ -1112,6 +1141,11 @@ function luminance(c: RgbColor): number {
   return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
 }
 
+/** 非表格节点「纸张中性底」近白阈值（源 Word pPr/rPr 纯白底纹）。 */
+const PAPER_WHITE_THRESHOLD = 242;
+/** 表格单元格更严的纯白阈值：浅色斑马纹（F7F7F7 等）是作者设计，不得当纸色。 */
+const TABLE_PAPER_WHITE_THRESHOLD = 253;
+
 /**
  * 给内联颜色打标记（只改 data-* + 自定义属性，不直接改亮色主题的值）：
  * CSS 侧在 `.dark .docx-body` 下自动把浅色填充压暗、深色文字/边框提亮。
@@ -1152,7 +1186,22 @@ function markDocxThemeNode(node: Element): void {
   // 源 Word 大量带 pPr/rPr 纯白底纹（w:shd fill="FFFFFF"）：暖纸/护眼皮肤下
   // 会露出白色矩形。近白底纹按纸张中性底处理（非表格透出底层，单元格铺纸色）；
   // 其余浅色填充才进入深色主题的压暗映射。
-  if (bg && bg.a > 0.05 && bg.r >= 242 && bg.g >= 242 && bg.b >= 242) {
+  //
+  // #3528：表格单元格（td/th）的底纹是作者可见设计（SS26 用 F7F7F7/FAFAFA/
+  // F8F8F6/F5F5F5 做斑马纹），只有纯白才当纸张中性底；若沿用非表格的 >=242
+  // 阈值，这些浅色会被 paper-bg 的 !important 抹成纸色。非表格节点维持 >=242，
+  // 避免其他文档的白底矩形回归。
+  const isTableCell = node.tagName === "TD" || node.tagName === "TH";
+  const paperThreshold = isTableCell
+    ? TABLE_PAPER_WHITE_THRESHOLD
+    : PAPER_WHITE_THRESHOLD;
+  if (
+    bg &&
+    bg.a > 0.05 &&
+    bg.r >= paperThreshold &&
+    bg.g >= paperThreshold &&
+    bg.b >= paperThreshold
+  ) {
     node.setAttribute("data-docx-paper-bg", "true");
   } else if (bg && bg.a > 0.05 && luminance(bg) > 0.55) {
     node.setAttribute("data-docx-light-bg", "true");
