@@ -1054,6 +1054,17 @@ describe("DocxViewer 有界空闲预取（#3425）", () => {
     mockTwelveSlices();
     const { container, body } = await renderIdleViewer("/tmp/idle-cancel.docx");
     expect(mountedIndexes(container)).toEqual([0, 1]);
+    // 片 2 在 waitForSlice(1) 后即被 idle 预取挂载并写入缓存（lookahead 用测试
+    // 注入的 rIC=setTimeout(0)，250ms 静默延迟失效）。清掉片 HTML 缓存让片 2 重新
+    // 成为「未缓存候选」，从而验证「滚动期间门禁挡住预取、停手后新周期恢复预取」
+    // （否则 #3529 的缓存跳过会让片 2 不再挂载，掩盖本用例要验证的门禁语义）。
+    __docxTestHooks.clearSliceHtmlCache();
+    // 清缓存后片 2/3 仍在 DOM 且会被 backfill 的 120/400ms 补偿重新缓存；先滚回
+    // 顶部让它们卸载（卸载不写缓存），确保停手时片 2 仍是未缓存候选。
+    scrollToRatio(body, 0);
+    await waitFor(() => {
+      expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    });
 
     // 在空闲回调触发前 dispatch 滚动：pause() 清零额度并取消已调度的空闲回调。
     // 连续滚动使交互暂停门禁一直生效，预取片不得挂载。
@@ -1097,6 +1108,41 @@ describe("DocxViewer 有界空闲预取（#3425）", () => {
     await waitFor(() => {
       expect(sliceInvokeIndexes()).toContain(2);
     });
+  }, 15000);
+
+  it("#3529：已缓存片出窗后不再被 idle 预取挂回（消除 cache-hit churn）", async () => {
+    mockTwelveSlices();
+    // 探针 spy：AGENTS.md 要求新增门禁（缓存跳过）必须证明被执行。
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container, body } = await renderIdleViewer("/tmp/idle-3529.docx");
+    // 片 2 首次 idle 预取挂载并写入缓存。
+    await waitForSlice(container, 2);
+    expect(mountedIndexes(container)).toContain(2);
+    const invokeCountAfterFirstMount = sliceInvokeIndexes().filter(
+      (i) => i === 2,
+    ).length;
+    expect(invokeCountAfterFirstMount).toBe(1);
+
+    // 在顶部触发 scroll：窗口收敛到 [0,1]，窗口外的片 2 卸载（缓存条目保留）。
+    scrollToRatio(body, 0);
+    await waitFor(() => {
+      expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    });
+
+    // 停手后的新空闲周期：候选片 = maxMounted+1 = 2 已缓存 → 必须跳过，不得
+    // 再 cache-hit 挂回窗口外（修复前会周期性挂回/卸载 = churn）。
+    for (let i = 0; i < 3; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    // 片 2 的 docx_stream_slice 调用次数仍为 1（未再挂载）。
+    expect(sliceInvokeIndexes().filter((i) => i === 2)).toHaveLength(1);
+    // 门禁命中证据：IDLE_SKIP_CACHED 探针至少输出一次（证明缓存跳过分支真跑到）。
+    const lines = info.mock.calls.map((call) => String(call[0]));
+    expect(
+      lines.some((line) => line.includes("[docx-perf] IDLE_SKIP_CACHED")),
+    ).toBe(true);
+    info.mockRestore();
   }, 15000);
 });
 
@@ -1224,6 +1270,16 @@ describe("DocxViewer 滚动静默门禁（#3438）", () => {
     mockTwelveSlices();
     const { container, body } = await renderViewer("/tmp/q3438-b2.docx");
     expect(mountedIndexes(container)).toEqual([0, 1]);
+    // 片 2 在 waitForSlice(1) 后即被 idle 预取挂载并缓存（测试注入 rIC 使 250ms
+    // 静默延迟失效）。清缓存让片 2 成为未缓存候选，使「停手后新周期预取片 2」
+    // 可作为门禁恢复的直接断言（否则 #3529 缓存跳过会掩盖恢复语义）。
+    __docxTestHooks.clearSliceHtmlCache();
+    // 清缓存后片 2/3 仍在 DOM 且会被 backfill 补偿重新缓存；先滚回顶部让它们
+    // 卸载（卸载不写缓存），确保停手时片 2 仍是未缓存候选。
+    scrollToRatio(body, 0);
+    await waitFor(() => {
+      expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    });
 
     // 不改变滚动几何（不触发 reconcile 的窗口优先片），只持续滚动：片 2 只能
     // 由 idle 预取挂载，属后台 / 非优先，静默门禁必须挡住。
@@ -1264,11 +1320,19 @@ describe("DocxViewer 滚动静默门禁（#3438）", () => {
       clearInterval(keepScrolling);
     }
 
-    // 停手 250ms 后新空闲周期重置额度，预取恢复（片 2–3 可能已被窗口收敛卸载，
-    // 故断言「片 2 或片 4 至少一个挂载」作为额度恢复信号）。
+    // 停手 250ms 后新空闲周期重置额度。片 2–3 已缓存会被 #3529 跳过（churn 已消除），
+    // 故清掉片 HTML 缓存让片 2 重新成为「未缓存候选」，验证额度重置后 idle 预取
+    // 仍能挂载未缓存的相邻片（保留 #3438 额度恢复语义）。清缓存后片 2/3 仍在
+    // DOM 且会被 backfill 补偿重新缓存，先滚回顶部卸载（卸载不写缓存）。
+    __docxTestHooks.clearSliceHtmlCache();
+    scrollToRatio(body, 0);
     await waitFor(() => {
-      const mounted = mountedIndexes(container);
-      expect(mounted.includes(2) || mounted.includes(4)).toBe(true);
+      expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelector('.docx-slice[data-slice="2"]'),
+      ).not.toBeNull();
     });
   }, 15000);
 
@@ -1693,7 +1757,9 @@ describe("DocxViewer 在途挂载抢占（#3446）", () => {
       expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
     });
     const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
-    scrollToRatio(body, 0);
+    // #3529：idle 预取不再把已缓存片挂回窗口外（避免 churn）；片 2 的缓存
+    // 重挂改由「用户滚回片 2 窗口」触发（reconcile 挂窗口内片，cache-hit）。
+    scrollToRatio(body, 0.2);
     await waitForSlice(container, 2);
     // 缓存命中重挂：bytes=null（未取字节）且 layoutMs 近 0（无强制同步布局）。
     // #3507 起 layoutMs 含 DOM 变更前的补偿几何捕获（jsdom 下 ~1–6ms）；
