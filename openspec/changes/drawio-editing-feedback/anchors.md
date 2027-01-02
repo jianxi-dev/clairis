@@ -243,3 +243,18 @@ vsdx 默认只读预览、可编辑、退出回预览；图形选择框延迟隐
 | id | kind | claim | assert | source |
 |---|---|---|---|---|
 | A-29.1 | state-machine | 现代网页品牌徽标/图标 | 启用 Web Icons 库后侧栏出现 网页图标/网页徽标；展开网页徽标后 `.geItem` 数 ≥ 60，aria-label 含 微信/哔哩哔哩/小红书/OpenAI/Claude/GitHub 且不含 Windows/Skype/Picasa；`resources/brands/wechat.svg` 加载 naturalWidth > 0 | 一手观察:十轮#3;决策:D35 |
+
+## R-30 第十一轮：箭头/标识/运动图形名补全（第十一轮 #1 #2）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-30.1 | exact | 箭头与 Eject 等名称翻译 | `__biaoyueZhTitle`：Triad Arrow=三向箭头、Quad Arrow=四向箭头、Callout Quad Arrow=标注四向箭头、Eject=弹出、Tape Ejecting=纸带弹出、Cloud Rect=云形矩形、Parallelepiped=平行六面体、Summing Function=求和功能 | 一手观察:十一轮#1;决策:D36 |
+| A-30.2 | exact | 标识/运动图形名与混合标题翻译 | `__biaoyueZhTitle`：标识 / Sports=标识 / 运动、Sports=运动、Amphiteater=露天剧场、Cross Country Skiing 1=越野滑雪 1、Jet Ski=水上摩托、Picnic Table 1=野餐桌 1、Rock Collection=岩石采集、Snow Shoeing=雪鞋徒步、Whale Viewing=观鲸、Arrow NE=东北箭头、Escalator Down=下行扶梯 | 一手观察:十一轮#1,#2;决策:D36 |
+| A-30.3 | state-machine | 标识/箭头类无英文残留 | 加载 signs/* 11 个文件 + arrows/basic/flowchart 后，全部 stencil 名称经 `__biaoyueZhTitle` 翻译，除 TDD/USB 多词缩写外不含 ASCII 英文残留 | 一手观察:十一轮#1,#2;决策:D36 |
+
+## R-31 第十一轮：网页徽标/图标区分与品牌扩充（第十一轮 #3 #4）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-31.1 | state-machine | 徽标与图标视觉区分 | 启用 Web Icons 库并展开网页徽标/网页图标后，两栏各有 ≥150 个条目（171 个）；网页徽标的图片引用 `resources/brands/`（品牌色圆角底），网页图标引用 `resources/brand-icons/`（透明底品牌色图形）；两套 wechat.svg 均可加载 naturalWidth > 0 | 一手观察:十一轮#3;决策:D37 |
+| A-31.2 | exact | 中美 AI/网站/工具覆盖与抖音命名 | 两个品牌栏 aria-label 均含 微信/抖音/DeepSeek/Kimi/通义千问/Google Gemini/Perplexity/Cursor/GitHub Copilot/OpenAI/Claude/GitHub/网易云音乐/快手/Vercel/Cloudflare；不含 TikTok/Skype/Picasa | 一手观察:十一轮#3,#4;决策:D37 |

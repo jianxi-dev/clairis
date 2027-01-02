@@ -3734,6 +3734,194 @@ test("drawio 编辑态：第十轮反馈（整词整体翻译、分类/添加元
       `应包含现代品牌 ${brand}`,
     ).toBe(true);
   }
-  expect(web.labels.some((x) => /Windows|Skype|Picasa/.test(x))).toBe(false);
+  expect(web.labels.some((x) => /Skype|Picasa/.test(x))).toBe(false);
   expect(web.img, "现代品牌 SVG 应可加载").toBeGreaterThan(0);
+});
+
+test("drawio 编辑态：第十一轮反馈（箭头/标识/运动名称、现代徽标与图标区分及扩充）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  const samples = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __biaoyueZhTitle?: (s: string) => string;
+    };
+    const titles = [
+      "Triad Arrow",
+      "Quad Arrow",
+      "Callout Quad Arrow",
+      "Eject",
+      "Tape Ejecting",
+      "标识 / Sports",
+      "Sports",
+      "Amphiteater",
+      "Cross Country Skiing 1",
+      "Jet Ski",
+      "Picnic Table 1",
+      "Rock Collection",
+      "Snow Shoeing",
+      "Whale Viewing",
+      "Arrow NE",
+      "Escalator Down",
+      "Cloud Rect",
+      "Parallelepiped",
+      "Summing Function",
+    ];
+    return titles.map((t) => [t, w.__biaoyueZhTitle?.(t) ?? ""]);
+  });
+  expect(Object.fromEntries(samples)).toMatchObject({
+    "Triad Arrow": "三向箭头",
+    "Quad Arrow": "四向箭头",
+    "Callout Quad Arrow": "标注四向箭头",
+    Eject: "弹出",
+    "Tape Ejecting": "纸带弹出",
+    "标识 / Sports": "标识 / 运动",
+    Sports: "运动",
+    Amphiteater: "露天剧场",
+    "Cross Country Skiing 1": "越野滑雪 1",
+    "Jet Ski": "水上摩托",
+    "Picnic Table 1": "野餐桌 1",
+    "Rock Collection": "岩石采集",
+    "Snow Shoeing": "雪鞋徒步",
+    "Whale Viewing": "观鲸",
+    "Arrow NE": "东北箭头",
+    "Escalator Down": "下行扶梯",
+    "Cloud Rect": "云形矩形",
+    Parallelepiped: "平行六面体",
+    "Summing Function": "求和功能",
+  });
+
+  // 标识/运动与箭头等通用图形库：除多词缩写 TDD/USB 外无英文残留。
+  const left = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __biaoyueZhTitle?: (s: string) => string;
+      mxStencilRegistry: {
+        stencils: Record<string, { desc?: { attrs?: { name?: string } } }>;
+        loadStencilSet: (url: string, a: null, b: boolean) => void;
+      };
+    };
+    const zh = w.__biaoyueZhTitle;
+    const files = [
+      "signs/animals.xml",
+      "signs/food.xml",
+      "signs/healthcare.xml",
+      "signs/nature.xml",
+      "signs/people.xml",
+      "signs/safety.xml",
+      "signs/science.xml",
+      "signs/sports.xml",
+      "signs/tech.xml",
+      "signs/transportation.xml",
+      "signs/travel.xml",
+      "arrows.xml",
+      "basic.xml",
+      "flowchart.xml",
+    ];
+    const st = w.mxStencilRegistry.stencils;
+    const out: string[] = [];
+    for (const f of files) {
+      const before = new Set(Object.keys(st));
+      w.mxStencilRegistry.loadStencilSet("stencils/" + f, null, true);
+      for (const k of Object.keys(st)) {
+        if (before.has(k)) continue;
+        const n = st[k]?.desc?.attrs?.name;
+        if (!n) continue;
+        const t = zh?.(n) ?? "";
+        if (/[A-Za-z]{2,}/.test(t)) out.push(n + " => " + t);
+      }
+    }
+    return out;
+  });
+  expect(left.filter((x) => !/^(TDD|USB) => /.test(x))).toEqual([]);
+
+  // 网页徽标（品牌色圆角底）与网页图标（透明底品牌色图形）区分，覆盖 171 个现代品牌。
+  await frame.locator("body").evaluate(() => {
+    (
+      window as unknown as {
+        __drawioEditorUi?: {
+          sidebar?: {
+            showEntries: (k: string, m: boolean, n: boolean) => void;
+          };
+        };
+      }
+    ).__drawioEditorUi?.sidebar?.showEntries("webicons", false, true);
+  });
+  await page.waitForTimeout(600);
+  for (const title of ["网页徽标", "网页图标"]) {
+    await frame
+      .locator(".geTitle", { hasText: new RegExp("^" + title + "$") })
+      .first()
+      .click();
+    await page.waitForTimeout(500);
+  }
+  await page.waitForTimeout(800);
+  const brands = await frame.locator("body").evaluate(async () => {
+    const pals = Array.from(document.querySelectorAll(".geSidebar"))
+      .map((p) => {
+        const items = Array.from(p.querySelectorAll(".geItem"));
+        return {
+          n: items.length,
+          labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
+          imgs: Array.from(p.querySelectorAll("image")).map(
+            (e) => e.getAttribute("xlink:href") || e.getAttribute("href") || "",
+          ),
+        };
+      })
+      .filter((p) => p.n >= 150);
+    const loaded = await Promise.all(
+      ["resources/brands/wechat.svg", "resources/brand-icons/wechat.svg"].map(
+        (src) =>
+          new Promise<number>((resolve) => {
+            const im = new Image();
+            im.onload = () => resolve(im.naturalWidth);
+            im.onerror = () => resolve(0);
+            im.src = src;
+          }),
+      ),
+    );
+    return { pals, loaded };
+  });
+  expect(brands.pals).toHaveLength(2);
+  for (const p of brands.pals) {
+    expect(p.n).toBeGreaterThanOrEqual(150);
+    for (const label of [
+      "微信",
+      "抖音",
+      "DeepSeek",
+      "Kimi",
+      "通义千问",
+      "Google Gemini",
+      "Perplexity",
+      "Cursor",
+      "GitHub Copilot",
+      "OpenAI",
+      "Claude",
+      "GitHub",
+      "网易云音乐",
+      "快手",
+      "Vercel",
+      "Cloudflare",
+    ]) {
+      expect(p.labels, `品牌库应包含 ${label}`).toContain(label);
+    }
+    expect(p.labels).not.toContain("TikTok");
+    expect(p.labels.some((x) => /^(Skype|Picasa)$/.test(x))).toBe(false);
+  }
+  const logos = brands.pals.find((p) =>
+    p.imgs.every((x) => x.includes("/resources/brands/")),
+  );
+  const icons = brands.pals.find((p) =>
+    p.imgs.every((x) => x.includes("/resources/brand-icons/")),
+  );
+  expect(logos, "网页徽标应使用 brands/ 彩色底资源").toBeTruthy();
+  expect(icons, "网页图标应使用 brand-icons/ 透明底资源").toBeTruthy();
+  expect(brands.loaded).toEqual(
+    expect.arrayContaining([expect.any(Number), expect.any(Number)]),
+  );
+  expect(brands.loaded.every((w) => w > 0)).toBe(true);
 });

@@ -244,3 +244,19 @@
   - **为什么**: 用户要求把网页徽标和图标换成当前流行品牌，旧库绝大多数已过时、使用频率低。
   - **验收**: 启用 Web Icons 库后侧栏出现「网页图标」「网页徽标」；展开网页徽标有 ≥60 个条目，aria-label 含 微信/哔哩哔哩/小红书/OpenAI/Claude/GitHub，不含 Windows/Skype/Picasa；`resources/brands/wechat.svg` 可加载（naturalWidth > 0）。
   - **数据面**: 无
+
+## 30. 第十一轮：箭头 / 标识 / 运动图形名补全（对账第十一轮 #1 #2）
+
+- [x] 30.1 `[change=drawio-editing-feedback/30.1]` 补全箭头（Triad/Quad/Bent/Chevron/Slender/Stylised 等）、Eject、标识/运动（Sports 全 80 项）及全部标识分类（动物/食品/医疗/自然/人物/安全/科学/运动/科技/交通/旅行）图形名；修正中英混合分类标题翻译
+  - **做什么**: `biaoyue.html` 在 `NAME_PHRASES` 补 304 条整词短语：箭头库 Triad Arrow=三向箭头、Quad Arrow=四向箭头、Callout Quad Arrow=标注四向箭头、Bent Left/Right/Up Arrow=左/右/上弯箭头、Chevron Arrow=V 形箭头、Circular Arrow=环形箭头、Slender/Sharp/Notched 箭头等；Eject=弹出、Tape Ejecting=纸带弹出；basic Cloud Rect=云形矩形、Parallelepiped=平行六面体；flowchart Summing Function=求和功能；`signs/*` 十一类 pictogram 全量中文（如 Amphiteater=露天剧场、Cross Country Skiing 1=越野滑雪 1、Jet Ski=水上摩托、Picnic Table 1=野餐桌 1、Whale Viewing=观鲸、Billboard 类同）；`zhShapeTitle` 对已含中文的标题保留原文，但对 `"标识 / Sports"` 这类含 ` / ` 的中英混合标题仍翻译英文分段（→ 标识 / 运动）；新增 `sports=运动` 词。
+  - **为什么**: 用户第十一轮截图反馈 `箭头 Triad`、`箭头 Quad` 未译、`Eject` 未译，以及「标识 / Sports」栏大量运动图形名仍英文/半译（Amphi.../Archery/Baseball/...）。要求再检查这类名称并全部翻译。
+  - **验收**: `__biaoyueZhTitle` 输出 Triad Arrow=三向箭头、Quad Arrow=四向箭头、Eject=弹出、标识 / Sports=标识 / 运动、Amphiteater=露天剧场、Cross Country Skiing 1=越野滑雪 1、Jet Ski=水上摩托、Picnic Table 1=野餐桌 1、Rock Collection=岩石采集、Snow Shoeing=雪鞋徒步、Whale Viewing=观鲸、Arrow NE=东北箭头；`signs/*` + arrows + basic + flowchart 全部 stencil 名称除 TDD/USB 缩写外无英文残留。
+  - **数据面**: 无
+
+## 31. 第十一轮：网页徽标/网页图标视觉区分 + 现代品牌扩充（对账第十一轮 #3 #4）
+
+- [x] 31.1 `[change=drawio-editing-feedback/31.1]` 网页徽标（彩色圆角底）与网页图标（透明底品牌色图形）视觉区分；品牌从 68 扩充到 171 个，补充中美 AI 模型、网站与工具，TikTok 默认显示「抖音」
+  - **做什么**: 生成 `resources/brands/*.svg` 171 个品牌色圆角底徽标与 `resources/brand-icons/*.svg` 171 个透明底品牌色图形；`MODERN_BRANDS` 扩充至 171 条（新增 DeepSeek、Kimi、通义千问、MiniMax、网易云音乐、快手、字节跳动、微信读书、阿里巴巴、Signal、Anthropic、Google Gemini、Perplexity、Hugging Face、Cursor、GitHub Copilot、Windsurf、Meta AI、Meta、Ollama、Mistral AI、OpenRouter、LangChain、Replicate、Suno、ElevenLabs、Railway、Vercel、Cloudflare、Netlify、DigitalOcean、AWS、Azure、Firebase、Supabase、WordPress、Webflow、Wix、Trello、Jira、Confluence、Bitbucket、Asana、ClickUp、Linear、Zapier、IFTTT、Airtable、Miro、Grafana、Postman、Prometheus、Datadog、Sentry、MongoDB、PostgreSQL、MySQL、Redis、Stripe、Coinbase、Binance、Steam、Xbox、PlayStation、Epic Games、Roblox、Quora、Yelp、Tripadvisor、Vimeo、SoundCloud、IMDb、Duolingo、Coursera、Udemy、Grammarly、必应、DuckDuckGo、Yandex、Google 文档/表格/日历、Chrome、Firefox、Safari、Edge、Brave、Opera、Linux、Ubuntu、Windows、React、Vue.js、Next.js、Node.js、TypeScript、Python、Rust、Go、Tailwind CSS、Bootstrap、Git 等）；`tiktok` 条目名改为「抖音」；`addWebLogosPalette` 与 `addWebIconsPalette` 分别引用两套资产与提示，保持 64/48px 尺寸和搜索标签；`MODERN_BRAND_LABELS` 跳过名称二次翻译。
+  - **为什么**: 用户反馈网页徽标与网页图标内容完全相同没有区分意义，覆盖图标还不够，要求列出中美知名 AI 模型、网站、工具等，并指定 TikTok 默认显示抖音。
+  - **验收**: 启用 Web Icons 库后展开「网页徽标」「网页图标」各 ≥150 项（171 项）；徽标图片引用 `resources/brands/`，图标引用 `resources/brand-icons/`，两者图片均可加载；aria-label 含 微信/抖音/DeepSeek/Kimi/通义千问/Google Gemini/Perplexity/Cursor/GitHub Copilot/OpenAI/Claude/GitHub/网易云音乐/快手/Vercel/Cloudflare，不含 TikTok/Skype/Picasa。
+  - **数据面**: 无

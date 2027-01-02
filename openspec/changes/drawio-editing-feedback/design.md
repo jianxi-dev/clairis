@@ -194,3 +194,16 @@ bridge 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonCont
 - 新增 `public/viewers/drawio/editor/resources/brands/*.svg` 68 个本地品牌 SVG（simple-icons 图形 + 品牌色圆角底）。
 - 覆盖 `Sidebar.prototype.addWebLogosPalette` / `addWebIconsPalette` 用 `MODERN_BRANDS` 重建（保留 `webicons`/`weblogos` 库 id 与 64/48px 尺寸、搜索标签），品牌库启用后网页图标/网页徽标均为现代品牌。
 - `MODERN_BRAND_LABELS` 跳过 `zhShapeTitle` 二次翻译，现代品牌条目保持既定名称（如 GitHub、YouTube、微信、哔哩哔哩、OpenAI）。
+
+## 第十一轮反馈决策（D36–D37）
+
+### D36 箭头 / 标识 / 运动图形名全量整词翻译
+
+`biaoyue.html` 的 `NAME_PHRASES` 新增 304 条整词映射：箭头库（Triad/Quad/Bent/Chevron/Slender/Stylised/Sharp/Callout Quad 等）、Eject/Tape Ejecting、basic/flowchart 残余，以及 `signs/*` 11 个标识分类（animals/food/healthcare/nature/people/safety/science/sports/tech/transportation/travel）全部 pictogram 名称（含数字变体）。修复 `zhShapeTitle` 对已含中文标题直接返回导致「标识 / Sports」不翻译的问题：含 ` / ` 的中英混合标题逐段翻译英文段并保留斜杠顺序（→ 标识 / 运动），纯中文标题保持原样（不影响 `PN 二极管` 等既有输出）。新增 `sports=运动` 词。
+
+### D37 网页徽标 vs 网页图标：视觉区分 + 171 品牌覆盖
+
+- 两套本地 SVG 资产：`resources/brands/*.svg` 为品牌色圆角底 + 白/黑图形（网页徽标）；`resources/brand-icons/*.svg` 为透明底 + 品牌色/浅灰图形（网页图标），在浅/暗主题下可辨且与徽标明显不同。
+- `MODERN_BRANDS` 从 68 扩充至 171：在原有中国/全球互联网品牌基础上，补齐中国 AI（DeepSeek/Kimi/通义千问/MiniMax）与平台（网易云音乐/快手/字节跳动/微信读书/阿里巴巴/Signal 等）、美国 AI 与工具（Anthropic/Google Gemini/Perplexity/Hugging Face/Cursor/GitHub Copilot/Windsurf/Meta AI/Ollama/Mistral AI/OpenRouter/LangChain/Replicate/Suno/ElevenLabs 等）、开发者/云/办公/数据库/金融/娱乐/学习站点（Vercel/Cloudflare/AWS/Azure/Supabase/Notion 类之外新增 Jira/Confluence/Linear/Stripe/MongoDB/PostgreSQL/Redis/Steam/PlayStation/Duolingo/Grammarly 等）。
+- `tiktok` 品牌默认标签改为「抖音」，检索仍保留 `tiktok` slug 关键字；`MODERN_BRAND_LABELS` 跳过名称二次翻译，保持官方名（GitHub、OpenAI 等）与中文名（微信、抖音等）。
+- 两个 palette 分别设置 tooltip 前缀「网页徽标」「网页图标」，使用相同品牌列表但不同视觉资产。
