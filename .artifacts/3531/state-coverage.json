@@ -1,0 +1,29 @@
+{
+  "states": [
+    {
+      "state": "s1-toggle-expanded-up-triangle",
+      "screenshot": ".artifacts/3531/01-toggle-expanded.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s2-toggle-collapsed-down-triangle",
+      "screenshot": ".artifacts/3531/02-toggle-collapsed.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s3-right-format-panel-compact",
+      "screenshot": ".artifacts/3531/03-format-panel.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s4-picker-preview-east-right",
+      "screenshot": ".artifacts/3531/04-picker-preview-east.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s5-picker-preview-west-left",
+      "screenshot": ".artifacts/3531/05-picker-preview-west.png",
+      "assertion": "passed"
+    }
+  ]
+}

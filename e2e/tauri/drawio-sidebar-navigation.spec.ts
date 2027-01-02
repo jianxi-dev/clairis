@@ -100,7 +100,7 @@ test("drawio 左侧栏：分类磁贴 + 吸顶搜索/三图标 + 按钮对比（
     expect.arrayContaining(["通用", "基本", "流程图", "UML", "便笺本"]),
   );
   expect(tiles.footer).toBe(0);
-  expect(tiles.actions).toEqual(["折叠所有", "展开所有", "更多图形"]);
+  expect(tiles.actions).toEqual(["折叠所有", "更多图形"]);
 
   // 点击磁贴 → 磁贴保持可见，下方瀑布展开该分类（多分类可同时展开）
   const { tile: basicTile, wrap: basicWrap } = await ensureTileExpanded(

@@ -99,12 +99,8 @@ test("drawio 左侧栏二轮反馈：便笺本置顶、三图标小型灰色与�
   expect(info.titles[0]).toBe("L.scratchpad");
   expect(info.catBarCount).toBe(0);
 
-  // 三图标 22px 按钮 / 14px 图形、默认灰、折叠/展开箭头语义对称
-  expect(info.actions.map((a) => a.title)).toEqual([
-    "折叠所有",
-    "展开所有",
-    "更多图形",
-  ]);
+  // 双图标：折叠/展开单状态切换（上下三角）+ 更多图形；22px/14px、默认灰
+  expect(info.actions.map((a) => a.title)).toEqual(["折叠所有", "更多图形"]);
   for (const action of info.actions) {
     expect(action.w).toBe(22);
     expect(action.h).toBe(22);
@@ -112,9 +108,8 @@ test("drawio 左侧栏二轮反馈：便笺本置顶、三图标小型灰色与�
     expect(action.sh).toBe(14);
     expect(action.gray, `图标 ${action.title} 默认应为灰色`).toBe(true);
   }
-  expect(info.actions[0].path).toContain("M4 14h6v6");
-  expect(info.actions[1].path).toContain("M15 3h6v6");
-  expect(info.actions[2].path).toBe("M12 5v14M5 12h14");
+  expect(info.actions[0].path).toBe("M8 4l5 8H3z");
+  expect(info.actions[1].path).toBe("M12 5v14M5 12h14");
 
   // 原生搜索/清除图标位于输入右侧原位，在三图标之前且可点击
   expect(info.imgRightOfInput).toBe(true);
@@ -187,6 +182,17 @@ test("drawio 左侧栏二轮反馈：磁贴常驻多分类展开、磁贴层折�
   }));
   expect(collapsed.expanded).toBe(0);
   expect(collapsed.tilesVisible).toBe(true);
+  const collapsedToggle = frame.locator(
+    '.biaoyue-sidebar-action[title="展开所有"]',
+  );
+  await expect(collapsedToggle).toHaveAttribute(
+    "data-biaoyue-state",
+    "collapsed",
+  );
+  await expect(collapsedToggle.locator("path")).toHaveAttribute(
+    "d",
+    "M8 12L3 4h10z",
+  );
   await page.screenshot({ path: `${ART}/03-collapsed-in-tile-view.png` });
 
   // 磁贴页直接展开所有
@@ -206,6 +212,17 @@ test("drawio 左侧栏二轮反馈：磁贴常驻多分类展开、磁贴层折�
   expect(expandedAll.expanded).toBeGreaterThanOrEqual(tileCount);
   expect(expandedAll.tilesExpanded).toBeGreaterThanOrEqual(tileCount);
   expect(expandedAll.tilesVisible).toBe(true);
+  const expandedToggle = frame.locator(
+    '.biaoyue-sidebar-action[title="折叠所有"]',
+  );
+  await expect(expandedToggle).toHaveAttribute(
+    "data-biaoyue-state",
+    "expanded",
+  );
+  await expect(expandedToggle.locator("path")).toHaveAttribute(
+    "d",
+    "M8 4l5 8H3z",
+  );
 
   // 先收起全部，再验证多分类同时展开
   await frame.locator('.biaoyue-sidebar-action[title="折叠所有"]').click();
