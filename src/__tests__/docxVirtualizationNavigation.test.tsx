@@ -1681,7 +1681,7 @@ describe("DocxViewer 在途挂载抢占（#3446）", () => {
     await waitForSlice(container, 2);
   }, 15000);
 
-  it("缓存命中重挂：复用已存实测高度，跳过强制布局（layoutMs=0）", async () => {
+  it("缓存命中重挂：复用已存实测高度，跳过强制布局（layoutMs 近 0）", async () => {
     mockTwelveSlices();
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const { container, body } = await renderViewer("/tmp/q3446-cache.docx");
@@ -1695,7 +1695,9 @@ describe("DocxViewer 在途挂载抢占（#3446）", () => {
     const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
     scrollToRatio(body, 0);
     await waitForSlice(container, 2);
-    // 缓存命中重挂：bytes=null（未取字节）且 layoutMs=0（未强制同步布局）。
+    // 缓存命中重挂：bytes=null（未取字节）且 layoutMs 近 0（无强制同步布局）。
+    // #3507 起 layoutMs 含 DOM 变更前的补偿几何捕获（jsdom 下 ~1–6ms）；
+    // 上限 20ms 用于守住「不再回退到 42–194ms 的整片强制布局」。
     const cacheMount = info.mock.calls
       .map((call) => String(call[0]))
       .filter((line) => line.includes("[docx-perf] MOUNT"))
@@ -1706,7 +1708,7 @@ describe("DocxViewer 在途挂载抢占（#3446）", () => {
       }))
       .find((row) => row.slice === 2 && row.bytes === "null");
     expect(cacheMount).toBeDefined();
-    expect(cacheMount?.layoutMs).toBe(0);
+    expect(cacheMount?.layoutMs).toBeLessThanOrEqual(20);
     rectSpy.mockRestore();
   }, 15000);
 });
@@ -2125,7 +2127,9 @@ describe("DocxViewer 首挂延迟高度测量（#3473）", () => {
       }))
       .find((row) => row.slice === 1 && row.bytes !== "null");
     expect(mount1).toBeDefined();
-    expect(mount1?.layoutMs).toBe(0);
+    // #3507 起 layoutMs 含 DOM 变更前的补偿几何捕获（jsdom 并发下可能 ~30–40ms）；
+    // 上限 80ms 守住「首挂不再强制整片布局」（旧值 83–273ms）。
+    expect(mount1?.layoutMs).toBeLessThanOrEqual(80);
     // 片 1 的测量在挂载之后异步兑现（MEASURE 探针的 slice=1）。
     expect(
       lines.some(
@@ -2828,5 +2832,261 @@ describe("DocxViewer 晚到 units 锚点自愈（#3457）", () => {
     } finally {
       vi.useRealTimers();
     }
+  }, 15000);
+});
+
+/**
+ * 缓存命中重挂的滚动补偿（#3507）。
+ *
+ * 真机 33MB docx 每隔几秒在 cache-hit 重挂（bytes:null）上出现 layoutMs ==
+ * compensateMs 42–194ms：#3473 把 #3375 的补偿收敛进 compensateScrollForHeight
+ * 后，它在 host.innerHTML 重放 / 占位移除之后再读 scrollHeight /
+ * getBoundingClientRect，强制 WKWebView 对刚重放的整片 DOM 做完整布局。
+ * #3375 原实现先在 DOM 变更前捕获滚动状态（已稳定布局，读取近乎免费），再用
+ * 算术补偿。修复后：
+ * - 缓存命中重挂的补偿只吃 DOM 变更前捕获的几何，scrollTop 仍按 #3375 口径
+ *   （贴底 / 片在视口上方才动）调整；
+ * - MOUNT 的 layoutMs 不再被补偿抬高（只含捕获读取，近 0），compensateMs 为
+ *   纯算术耗时（近 0）。
+ */
+describe("DocxViewer 缓存重挂补偿前置捕获（#3507）", () => {
+  const SLICES = Array.from({ length: 12 }, (_, i) => ({
+    index: i,
+    blockCount: 3,
+    blockIndexStart: i * 3,
+  }));
+  const SLICE_HEIGHT = 768;
+  const CLIENT_HEIGHT = 1000;
+
+  function mockTwelveSlices() {
+    mockStream({
+      docx_stream_manifest: () => Promise.resolve(manifestFor(SLICES)),
+      docx_stream_slice: () => Promise.resolve(fixtureBytes.slice().buffer),
+    });
+  }
+
+  function rectAt(top: number, height: number, width = 800): DOMRect {
+    return {
+      x: 0,
+      y: top,
+      top,
+      left: 0,
+      right: width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
+
+  /**
+   * 独立滚动容器 + 真实坐标关系（与 #3453 的 renderWithGeometry 同口径）：
+   * scroller 矩形固定，body 矩形随 scrollTop 上移，片元素矩形 = 绝对顶 - scrollTop。
+   * 返回 scroller / body 与实测高度注入器。
+   */
+  function renderWithGeometry(filePath: string) {
+    let scrollerEl: HTMLElement | null = null;
+    const sliceHeightOverrides = new Map<number, number>();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const scrollTop = scrollerEl?.scrollTop ?? 0;
+        if (this.getAttribute?.("data-testid") === "scroller") {
+          return rectAt(0, CLIENT_HEIGHT, 1000);
+        }
+        if (this.classList?.contains("docx-body")) {
+          return rectAt(-scrollTop, SLICE_HEIGHT, 800);
+        }
+        const sliceAttr = this.getAttribute?.("data-slice");
+        const isSliceEl =
+          this.classList?.contains("docx-slice") ||
+          this.classList?.contains("docx-slice-placeholder");
+        if (
+          isSliceEl &&
+          sliceAttr !== null &&
+          sliceAttr !== undefined &&
+          Number(sliceAttr) > 0
+        ) {
+          const n = Number(sliceAttr);
+          const height = sliceHeightOverrides.get(n) ?? SLICE_HEIGHT;
+          return rectAt(n * SLICE_HEIGHT - scrollTop, height, 800);
+        }
+        return rectAt(0, 0, 0);
+      },
+    );
+    const { container } = render(
+      <div data-testid="scroller" style={{ overflowY: "auto" }}>
+        <DocxViewer filePath={filePath} />
+      </div>,
+    );
+    scrollerEl = container.querySelector<HTMLElement>(
+      '[data-testid="scroller"]',
+    )!;
+    const body = container.querySelector<HTMLElement>(".docx-body")!;
+    return {
+      container,
+      scroller: scrollerEl,
+      body,
+      setSliceHeight(index: number, height: number) {
+        sliceHeightOverrides.set(index, height);
+      },
+    };
+  }
+
+  function parseMounts(lines: string[]) {
+    return lines
+      .filter((line) => line.includes("[docx-perf] MOUNT"))
+      .map((line) => ({
+        slice: Number(/"slice":(\d+)/.exec(line)?.[1]),
+        bytes: /"bytes":([^,]+)/.exec(line)?.[1],
+        layoutMs: Number(/"layoutMs":(\d+)/.exec(line)?.[1]),
+        compensateMs: Number(/"compensateMs":(\d+)/.exec(line)?.[1]),
+      }));
+  }
+
+  /** 等片 index 挂载完成（host 出现且 MOUNT 探针已输出）。 */
+  async function waitForMounted(
+    container: HTMLElement,
+    index: number,
+    info: ReturnType<typeof vi.spyOn>,
+  ) {
+    await waitForSlice(container, index);
+    await waitFor(() => {
+      const lines = info.mock.calls.map((call: unknown[]) => String(call[0]));
+      expect(
+        parseMounts(lines).some(
+          (row) => row.slice === index && row.bytes === "null",
+        ),
+      ).toBe(true);
+    });
+  }
+
+  it("缓存命中重挂：贴底时按捕获几何算术补偿 scrollTop，layoutMs/compensateMs 近 0", async () => {
+    mockTwelveSlices();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container, scroller } = renderWithGeometry(
+      "/tmp/q3507-atbottom.docx",
+    );
+    stubScroller(scroller, 12 * SLICE_HEIGHT, CLIENT_HEIGHT);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitForSlice(container, 1);
+
+    // 片 10 首次真实挂载并记录实测高度（滚到片 10 区域）。
+    scroller.scrollTop = 10 * SLICE_HEIGHT;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitForSlice(container, 10);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    // 片 10 出窗卸载。
+    scroller.scrollTop = 5 * SLICE_HEIGHT;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitForSlice(container, 5);
+    await waitFor(() => {
+      expect(
+        container.querySelector('.docx-slice[data-slice="10"]'),
+      ).toBeNull();
+    });
+
+    // 构造 delta != 0 的缓存重挂：占位高度 768（布局），已存实测 1200。
+    __docxTestHooks.setSliceHeightsForTests(10, 1200, SLICE_HEIGHT);
+
+    // 贴底重挂片 10：捕获的 prevScrollTop = 底部，atBottom 命中，
+    // delta = 1200 - 768 = +432 → scrollTop 应推到底部 + 432。
+    scroller.scrollTop = 12 * SLICE_HEIGHT - CLIENT_HEIGHT;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitForMounted(container, 10, info);
+
+    const cacheMount = parseMounts(
+      info.mock.calls.map((call) => String(call[0])),
+    ).find((row) => row.slice === 10 && row.bytes === "null");
+    expect(cacheMount).toBeDefined();
+    // 补偿不再强制整片布局：layoutMs 只含捕获读取（近 0），compensateMs 为算术。
+    expect(cacheMount!.layoutMs).toBeLessThanOrEqual(20);
+    expect(cacheMount!.compensateMs).toBeLessThanOrEqual(20);
+    // 贴底补偿：scrollTop = 捕获 prevScrollTop + delta = (12*768-1000) + 432。
+    expect(scroller.scrollTop).toBe(
+      12 * SLICE_HEIGHT - CLIENT_HEIGHT + (1200 - SLICE_HEIGHT),
+    );
+    vi.restoreAllMocks();
+  }, 15000);
+
+  it("缓存命中重挂：片在视口上方时按捕获几何补偿 scrollTop（#3375 口径）", async () => {
+    mockTwelveSlices();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container, scroller } = renderWithGeometry("/tmp/q3507-above.docx");
+    stubScroller(scroller, 12 * SLICE_HEIGHT, CLIENT_HEIGHT);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitForSlice(container, 1);
+    await waitForSlice(container, 2);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    // 片 2 出窗卸载。
+    scroller.scrollTop = 5 * SLICE_HEIGHT;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitForSlice(container, 5);
+    await waitFor(() => {
+      expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    });
+
+    // 构造 delta != 0：片 2 占位 768，已存实测 1200。
+    __docxTestHooks.setSliceHeightsForTests(2, 1200, SLICE_HEIGHT);
+
+    // 重挂片 2 时视口在片 3（片 2 在视口上方）：aboveViewport 命中，
+    // scrollTop 应补偿 +432（非贴底也补，正是 #3375 口径）。
+    scroller.scrollTop = 3 * SLICE_HEIGHT;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitForMounted(container, 2, info);
+    const cacheMount = parseMounts(
+      info.mock.calls.map((call) => String(call[0])),
+    ).find((row) => row.slice === 2 && row.bytes === "null");
+    expect(cacheMount).toBeDefined();
+    // #3507：layoutMs 仅含前置捕获（jsdom 并发下可 ~40ms，仍远低于旧后置布局 150–194ms）。
+    expect(cacheMount!.layoutMs).toBeLessThanOrEqual(80);
+    expect(cacheMount!.compensateMs).toBeLessThanOrEqual(20);
+    expect(scroller.scrollTop).toBe(3 * SLICE_HEIGHT + (1200 - SLICE_HEIGHT));
+    vi.restoreAllMocks();
+  }, 15000);
+
+  it("缓存命中重挂：非贴底且片不在视口上方时不补偿 scrollTop", async () => {
+    mockTwelveSlices();
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { container, scroller } = renderWithGeometry(
+      "/tmp/q3507-noadjust.docx",
+    );
+    stubScroller(scroller, 12 * SLICE_HEIGHT, CLIENT_HEIGHT);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Sample Fidelity Document");
+    });
+    await waitForSlice(container, 1);
+    await waitForSlice(container, 2);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    // 片 2 出窗卸载。
+    scroller.scrollTop = 5 * SLICE_HEIGHT;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitForSlice(container, 5);
+    await waitFor(() => {
+      expect(container.querySelector('.docx-slice[data-slice="2"]')).toBeNull();
+    });
+
+    // 构造 delta != 0：片 2 占位 768，已存实测 1200。
+    __docxTestHooks.setSliceHeightsForTests(2, 1200, SLICE_HEIGHT);
+
+    // 重挂片 2 时视口停在片 2 处（片 2 在视口内，非贴底、非上方）：
+    // 不得补偿，scrollTop 保持 2*768。
+    scroller.scrollTop = 2 * SLICE_HEIGHT;
+    scroller.dispatchEvent(new Event("scroll"));
+    await waitForMounted(container, 2, info);
+    const cacheMount = parseMounts(
+      info.mock.calls.map((call) => String(call[0])),
+    ).find((row) => row.slice === 2 && row.bytes === "null");
+    expect(cacheMount).toBeDefined();
+    expect(cacheMount!.layoutMs).toBeLessThanOrEqual(20);
+    expect(cacheMount!.compensateMs).toBeLessThanOrEqual(20);
+    expect(scroller.scrollTop).toBe(2 * SLICE_HEIGHT);
+    vi.restoreAllMocks();
   }, 15000);
 });

@@ -554,10 +554,30 @@ function errorMessage(e: unknown): string {
   return String(e);
 }
 
+/** #3507 测试专用：组件把内部高度表 ref 注册到这里，供测试构造非零 delta 重挂。 */
+const docxHeightTablesRef: {
+  heights: { current: Map<number, number> } | null;
+  layout: { current: Map<number, number> } | null;
+} = { heights: null, layout: null };
+
 export const __docxTestHooks = {
   clearCache: () => docxCache.clear(),
   getCacheEntry: (path: string): DocxCacheEntry | undefined =>
     docxCache.get(path),
+  /**
+   * #3507 测试专用：组件把内部高度表注册到这里，测试直接写片实测 / 布局高度，
+   * 构造「占位高度 != 已存实测高度」的缓存重挂场景（真机上占位按实测建，delta
+   * 恒 0；这里用于验证补偿分支仍按 #3375 口径在贴底 / 片在视口上方时调整
+   * scrollTop）。
+   */
+  setSliceHeightsForTests: (
+    index: number,
+    measured: number,
+    layout: number,
+  ): void => {
+    docxHeightTablesRef.heights?.current.set(index, measured);
+    docxHeightTablesRef.layout?.current.set(index, layout);
+  },
   /** 仅供测试观察 HTML 缓存状态（#3394 T3）。 */
   getSliceHtmlCacheSize: () => sliceHtmlCache.size,
   /** 仅供测试断言缓存条目记录的 blob: 地址（#3500 所有权语义）。 */
@@ -996,6 +1016,12 @@ export default function DocxViewer({
   useEffect(() => {
     backfillStructureRef.current = backfillStructure;
   }, [backfillStructure]);
+
+  // #3507：把高度表注册给测试钩子（模块级 __docxTestHooks 无法访问组件 ref）。
+  useEffect(() => {
+    docxHeightTablesRef.heights = sliceHeightsRef;
+    docxHeightTablesRef.layout = sliceLayoutRef;
+  }, []);
 
   /** #3457：清掉在途的跳转重试（新跳转 / 切文件 / 卸载）。 */
   const clearJumpRetry = useCallback(() => {
@@ -1707,8 +1733,9 @@ export default function DocxViewer({
       const perfTrigger = mountTriggerRef.current;
       let ipcMs = 0;
       let syncMs = 0;
-      // #3473 起首挂不再同步量高；延迟测量另报 MEASURE 探针。缓存命中复用已存
-      // 高度时仍可能走 compensateScrollForHeight 读取几何（#3476 计时进 layoutMs）。
+      // #3473 起首挂不再同步量高；延迟测量另报 MEASURE 探针。#3507：缓存命中
+      // 重挂的滚动补偿改用 DOM 变更前捕获的几何做算术，layoutMs 只含捕获读取
+      // （预期 ~0–3ms），不再被补偿的强制布局读取抬高。
       let layoutMs = 0;
       let compensateMs = 0;
       // #3476 缓存命中路径的分段计时：真机 cache-hit MOUNT duration 286–429ms
@@ -1745,6 +1772,27 @@ export default function DocxViewer({
       try {
         // 补偿前置：占位高度（#3375 补偿口径由 compensateScrollForHeight 统一计算）。
         const oldHeight = sliceLayoutRef.current.get(index) ?? 0;
+        // #3507：滚动补偿几何必须在任何 DOM 变更之前捕获。#3473 把 #3375 的补偿
+        // 收敛进 compensateScrollForHeight 后，缓存命中重挂会在 host.innerHTML
+        // 重放 / 占位移除之后再读 scrollHeight / getBoundingClientRect，强制
+        // WKWebView 对刚重放的整片 DOM 做完整布局（真机 layoutMs==compensateMs
+        // 42–194ms，每隔几秒一次）。#3375 原实现在 DOM 变更前捕获（已稳定布局，
+        // 读取近乎免费），补偿用算术完成。这里恢复该口径：插入宿主 / 写 innerHTML
+        // / 移除占位之前先抓状态，缓存命中分支只吃捕获值，不再读几何。
+        const captureStart =
+          typeof performance !== "undefined" ? performance.now() : 0;
+        const scroller = scrollAncestorOf(container);
+        const prevScrollTop = scroller.scrollTop;
+        const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+        const atBottom = maxScroll - prevScrollTop <= 2;
+        const bodyTop = bodyOffsetInScroller(scroller, container);
+        const sliceTop = sliceOffset(sliceLayoutRef.current, index);
+        const aboveViewport =
+          sliceTop + oldHeight <= prevScrollTop - bodyTop + 1;
+        if (typeof performance !== "undefined") {
+          // 捕获在已稳定布局上读取，预期 ~0–3ms；并入 layoutMs 便于真机核对。
+          layoutMs += Math.round(performance.now() - captureStart);
+        }
         const insertStart =
           typeof performance !== "undefined" ? performance.now() : 0;
         host = document.createElement("div");
@@ -1982,14 +2030,20 @@ export default function DocxViewer({
         }
         // 缓存命中且复用已存实测高度时，占位 → 实测的高度差仍需按 #3375 补偿；
         // 其余情形由延迟测量回调补偿（见 scheduleSliceMeasure）。
+        // #3507：补偿用 DOM 变更前捕获的几何做算术，不再调用
+        // compensateScrollForHeight——后者会读 scrollHeight / getBoundingClientRect，
+        // 在刚重放的大 DOM 上强制整片布局（真机 layoutMs==compensateMs 42–194ms）。
         if (cached && storedHeight !== undefined && storedHeight > 0) {
           if (token === renderToken.current) {
             const compStart =
               typeof performance !== "undefined" ? performance.now() : 0;
-            compensateScrollForHeight(index, oldHeight, storedHeight);
+            const delta = storedHeight - oldHeight;
+            if (delta !== 0 && (atBottom || aboveViewport)) {
+              scroller.scrollTop = Math.max(0, prevScrollTop + delta);
+            }
             if (typeof performance !== "undefined") {
+              // 纯算术，预期 ~0ms；不再并入 layoutMs（无强制布局读取）。
               compensateMs = Math.round(performance.now() - compStart);
-              layoutMs += compensateMs;
             }
           }
         }
