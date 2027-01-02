@@ -228,3 +228,23 @@
     height: auto;
   }
 }
+
+/* drawio 打印（drawio-editing-feedback 3.1 + 第二轮 #11/#12）：
+ * 打印根内的官方内容包围盒 SVG fit 纸宽/纸高；多页逐页分页。 */
+#biaoyue-print-root .drawio-print .drawio-print-page {
+  break-after: page;
+  page-break-after: always;
+}
+#biaoyue-print-root .drawio-print .drawio-print-page:last-child {
+  break-after: auto;
+  page-break-after: auto;
+}
+#biaoyue-print-root .drawio-print svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  /* A4 高 297mm - 上下页边距 10mm*2 */
+  max-height: 277mm;
+  margin: 0 auto;
+}

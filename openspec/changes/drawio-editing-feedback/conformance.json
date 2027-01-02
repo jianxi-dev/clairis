@@ -1,0 +1,673 @@
+{
+  "change": "drawio-editing-feedback",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "编辑态中文本地化 / 主题跟随 / 全幅画布 / 隐藏文件名（对账 #1 #2 #3 #6）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "编辑态默认中文界面",
+          "kind": "exact",
+          "assert": "打开 drawio 页面进入编辑态后，drawio 菜单/侧栏出现中文文案（如「通用」「文件」）；`mxLanguage` 严格等于 `zh`；侧栏分类文本不含 `General`",
+          "source": "一手观察:对账#1;决策:D1"
+        },
+        {
+          "id": "A-1.2",
+          "claim": "主题跟随应用",
+          "kind": "exact",
+          "assert": "应用为暗色时 drawio `.geEditor` 的 classList 含 \"geDarkMode\" 且 `color-scheme` 严格等于 \"dark\"；切回亮色后不含 \"geDarkMode\"",
+          "source": "一手观察:对账#2;决策:D2"
+        },
+        {
+          "id": "A-1.3",
+          "claim": "画布全幅与无页宽边界",
+          "kind": "exact",
+          "assert": "编辑宿主 `.drawio-editor-host` 计算 `max-width` 严格等于 \"none\"；`ui.editor.graph.pageVisible` 严格等于 false（\"false\"）",
+          "source": "一手观察:对账#3;决策:D3"
+        },
+        {
+          "id": "A-1.4",
+          "claim": "隐藏 drawio 文件名",
+          "kind": "exact",
+          "assert": "drawio 顶栏 `ui.fnameWrapper` 计算 `display` 严格等于 \"none\"；界面不含 \"Untitled Diagram\" / \"未命名绘图\" 文本",
+          "source": "一手观察:对账#6;决策:D4"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "宿主顶栏移除与保存 / 退出联动（对账 #4 #5 #9）",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "宿主顶栏移除",
+          "kind": "exact",
+          "assert": "编辑态 `[data-testid=\"drawio-editor-status\"]` / `drawio-editor-save` / `drawio-editor-exit` 节点数严格等于 0",
+          "source": "一手观察:对账#4;决策:D5"
+        },
+        {
+          "id": "A-2.2",
+          "claim": "drawio 顶栏退出编辑替代 Share",
+          "kind": "state-machine",
+          "assert": "`ui.shareButton` 不显示；drawio 顶栏出现「退出编辑」按钮，点击后退出回只读（编辑宿主节点数 = 0）且无残留",
+          "source": "一手观察:对账#4;决策:D5"
+        },
+        {
+          "id": "A-2.3",
+          "claim": "drawio 保存联动宿主落盘",
+          "kind": "state-machine",
+          "assert": "改动后触发 drawio `save` 动作或 ⌘S：磁盘字节变化、`drawo:editor:changed` 流正常；完成后 `.geStatusAlert` 节点数 = 0 且 `ui.editor.modified === false`",
+          "source": "一手观察:对账#5;决策:D6"
+        },
+        {
+          "id": "A-2.4",
+          "claim": "另存为与正确动作 id",
+          "kind": "state-machine",
+          "assert": "触发 drawio 动作 \"saveAs...\" 后宿主另存为落盘（新路径非空、页签 path 变为 \"新路径\"、sha 更新）；\"save\"/\"saveAs...\"/\"print...\" 三个动作的 funct 非原始官方实现（被覆盖）",
+          "source": "一手观察:对账#9;决策:D6"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "drawio 打印图形（对账 #9 #10）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "页签右键打印输出图形",
+          "kind": "exact",
+          "assert": "对 drawio 页签触发右键「打印」后 `#biaoyue-print-root` 存在且含 `<svg` 或 `data:image/svg+xml`，其 `innerHTML` 不含 `<mxfile`；`window.print` 调用次数 ≥ 1",
+          "source": "一手观察:对账#10;决策:D7"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "drawio 文件菜单打印同通道",
+          "kind": "state-machine",
+          "assert": "触发 drawio `print...` 动作后同样出现打印根且输出 SVG；`afterprint` 后打印根残留 = 0",
+          "source": "一手观察:对账#9;决策:D7"
+        }
+      ]
+    },
+    {
+      "id": "R-4",
+      "text": "drawio 本地存储持久化（对账 #8 #12）",
+      "anchors": [
+        {
+          "id": "A-4.1",
+          "claim": "写入同步到宿主快照",
+          "kind": "exact",
+          "assert": "在编辑态 iframe 写入 `localStorage.setItem('probeKey','probeValue')` 后宿主 localStorage 键 `biaoyue.drawio-storage.v1` 的 JSON 中 `probeKey` 严格等于 `probeValue`",
+          "source": "一手观察:对账#12;决策:D8"
+        },
+        {
+          "id": "A-4.2",
+          "claim": "重启恢复",
+          "kind": "state-machine",
+          "assert": "重挂 DrawioEditor 后 boot 注入快照，iframe `localStorage.getItem('probeKey')` 严格等于 `probeValue`；`ui.isScratchpadEnabled() === true`；便笺本侧栏存在且不残留旧监听",
+          "source": "一手观察:对账#8,#12;决策:D8"
+        }
+      ]
+    },
+    {
+      "id": "R-5",
+      "text": "切页签回来不空白（对账 #7）",
+      "anchors": [
+        {
+          "id": "A-5.1",
+          "claim": "切页签后画布仍非空",
+          "kind": "state-machine",
+          "assert": "打开 drawio 页面进入编辑态（画布 `svg` 文本长度 > 0）→ 切到另一页签 → 切回 → 画布 `geDiagramContainer svg` 文本长度仍 > 0 且 iframe window 未重载（marker 仍在或重载后画布已恢复非空）",
+          "source": "一手观察:对账#7;决策:D9"
+        },
+        {
+          "id": "A-5.2",
+          "claim": "另一个 drawio 编辑也正常",
+          "kind": "state-machine",
+          "assert": "再打开编辑另一个 `.drawio` 页签，画布 `geDiagramContainer svg` 文本长度 > 0；取消退出后无残留",
+          "source": "一手观察:对账#7;决策:D9"
+        }
+      ]
+    },
+    {
+      "id": "R-6",
+      "text": "vsdx 含内容夹具（对账 #11）",
+      "anchors": [
+        {
+          "id": "A-6.1",
+          "claim": "含内容 vsdx 渲染可见",
+          "kind": "exact",
+          "assert": "打开含内容 vsdx 夹具进入画布后，画布 `geDiagramContainer svg` 文本包含夹具内文字（如 `Start`），且存在 ≥ 1 个形状；原 vsdx 磁盘字节不变",
+          "source": "一手观察:对账#11;决策:D10"
+        }
+      ]
+    },
+    {
+      "id": "R-7",
+      "text": "第二轮：暗色首帧 / 未保存提示 / 长菜单限高（对账第二轮 #1 #2）",
+      "anchors": [
+        {
+          "id": "A-7.1",
+          "claim": "加载后无未保存提示",
+          "kind": "exact",
+          "assert": "打开 drawio 或 vsdx 编辑态后 `.geStatusAlert` 节点数 = 0 且 `ui.editor.modified === false`",
+          "source": "一手观察:二轮对账#1;决策:D13"
+        },
+        {
+          "id": "A-7.2",
+          "claim": "首帧暗色",
+          "kind": "exact",
+          "assert": "暗色主题下 iframe src 含 `dark=1` 且加载后 `.geEditor` classList 含 `geDarkMode`",
+          "source": "一手观察:二轮对账#1;决策:D13"
+        },
+        {
+          "id": "A-7.3",
+          "claim": "长菜单限高",
+          "kind": "exact",
+          "assert": "`.mxPopupMenu` 计算 `max-height` 非 none 且 `overflow-y` = auto",
+          "source": "一手观察:二轮对账#2;决策:D13"
+        }
+      ]
+    },
+    {
+      "id": "R-8",
+      "text": "第二轮：标题栏折叠 / 退出入菜单行 / Share 隐藏 / 全幅（对账第二轮 #3 #4）",
+      "anchors": [
+        {
+          "id": "A-8.1",
+          "claim": "标题栏折叠与 Share 隐藏",
+          "kind": "exact",
+          "assert": "`.geMenubarContainer` 高 ≤32px；`.geMenubar .geButtonContainer` 计算 display = none；隐藏 Share 的 display = none",
+          "source": "一手观察:二轮对账#3;决策:D14"
+        },
+        {
+          "id": "A-8.2",
+          "claim": "退出编辑在菜单行",
+          "kind": "exact",
+          "assert": "`.biaoyue-exit-edit` 在 `.geMenubar` 内且 top ≤ menubarTop+4；点击退出回只读",
+          "source": "一手观察:二轮对账#3;决策:D14"
+        },
+        {
+          "id": "A-8.3",
+          "claim": "宿主横向全幅",
+          "kind": "exact",
+          "assert": "`.drawio-editor-host` padding = 0px；官方页签行 `.geTabContainer` 上移 16px 让出状态热区",
+          "source": "一手观察:二轮对账#4;决策:D14"
+        }
+      ]
+    },
+    {
+      "id": "R-9",
+      "text": "第二轮：便笺本默认加载 / 拖入 / 重启保留（对账第二轮 #5 #10）",
+      "anchors": [
+        {
+          "id": "A-9.1",
+          "claim": "便笺本加载与重启恢复",
+          "kind": "state-machine",
+          "assert": "编辑态 `ui.scratchpad` 存在且侧栏含「便笺本」；reload 后 `ui.scratchpad` 仍存在且 `.scratchpad` 内容保留（含 `mxGraphModel`）",
+          "source": "一手观察:二轮对账#5,#10;决策:D15"
+        },
+        {
+          "id": "A-9.2",
+          "claim": "拖图形进便笺本",
+          "kind": "state-machine",
+          "assert": "把画布形状拖到 `.geDropTarget` 后 `scratchpad.getData()` 长度增长且含 `mxGraphModel`",
+          "source": "一手观察:二轮对账#5;决策:D15"
+        }
+      ]
+    },
+    {
+      "id": "R-10",
+      "text": "第二轮：形状名中文 / 主题色变量 / 本地字体（对账第二轮 #6 #7 #8）",
+      "anchors": [
+        {
+          "id": "A-10.1",
+          "claim": "形状条目名中文",
+          "kind": "exact",
+          "assert": "侧栏 aria-label 含 矩形、圆角矩形、文本框、椭圆形、正方形、流程、文本",
+          "source": "一手观察:二轮对账#6;决策:D16"
+        },
+        {
+          "id": "A-10.2",
+          "claim": "主题色变量映射",
+          "kind": "exact",
+          "assert": "iframe `--primary-color` 严格等于宿主 `--app-accent-fill`；`--accent-color` 严格等于宿主 `--app-accent-soft`",
+          "source": "一手观察:二轮对账#7;决策:D16"
+        },
+        {
+          "id": "A-10.3",
+          "claim": "本地字体注入",
+          "kind": "exact",
+          "assert": "`Menus.prototype.defaultFonts.length > 9` 且包含 `PingFang SC`",
+          "source": "一手观察:二轮对账#8;决策:D16"
+        }
+      ]
+    },
+    {
+      "id": "R-11",
+      "text": "第二轮：vsdx 泳道图色差（对账第二轮 #9）",
+      "anchors": [
+        {
+          "id": "A-11.1",
+          "claim": "无 fill 的 stencil 不填充",
+          "kind": "exact",
+          "assert": "导入后此类 cell 的 style 含 `fillColor=none`；含内容 vsdx 夹具仍渲染 Start/End 文本且形状数 ≥2",
+          "source": "一手观察:二轮对账#9;决策:D17"
+        }
+      ]
+    },
+    {
+      "id": "R-12",
+      "text": "第二轮：打印适配 / 关闭不闪（对账第二轮 #11 #12）",
+      "anchors": [
+        {
+          "id": "A-12.1",
+          "claim": "打印内容包围盒 SVG",
+          "kind": "exact",
+          "assert": "`#biaoyue-print-root` 含 `.drawio-print-page` 且 SVG 含 `viewBox=` 属性；打印根不含 `<mxfile`",
+          "source": "一手观察:二轮对账#11;决策:D18"
+        },
+        {
+          "id": "A-12.2",
+          "claim": "afterprint 延迟清理",
+          "kind": "state-machine",
+          "assert": "触发 `afterprint` 后打印根在下一帧后异步移除，最终残留 = 0",
+          "source": "一手观察:二轮对账#12;决策:D18"
+        }
+      ]
+    },
+    {
+      "id": "R-13",
+      "text": "第三轮：便笺本轻提示 / 拖入兜底（第三轮对账 #1）",
+      "anchors": [
+        {
+          "id": "A-13.1",
+          "claim": "无选中点添加不弹错误",
+          "kind": "state-machine",
+          "assert": "无选中点击便笺本添加按钮后 `.biaoyue-toast` 文本含「请先在画布中选中元素」，body 文本不含「未选择任何内容」",
+          "source": "一手观察:三轮#1;决策:D19"
+        },
+        {
+          "id": "A-13.2",
+          "claim": "拖图形入便笺本仅新增一条",
+          "kind": "state-machine",
+          "assert": "拖可见图形到 `.geDropTarget` 后 `scratchpad.getData()` 中 `\"xml\"` 出现次数 = 1（从 0 → 1）",
+          "source": "一手观察:三轮#1;决策:D19"
+        }
+      ]
+    },
+    {
+      "id": "R-14",
+      "text": "第三轮：vsdx 默认预览 / 退出回预览 / 图形选择框悬停保护（第三轮对账 #2）",
+      "anchors": [
+        {
+          "id": "A-14.1",
+          "claim": "vsdx 默认预览",
+          "kind": "state-machine",
+          "assert": "打开 vsdx 后 `drawio-editor-host` 数 = 0、`drawio-edit-entry` 可见、只读 iframe 中存在可见 svg",
+          "source": "一手观察:三轮#2;决策:D20"
+        },
+        {
+          "id": "A-14.2",
+          "claim": "vsdx 编辑与退出回预览",
+          "kind": "state-machine",
+          "assert": "点编辑后编辑宿主数 = 1 且画布可编辑；点退出编辑后宿主数 = 0、编辑入口可见、只读 iframe svg 可见",
+          "source": "一手观察:三轮#2;决策:D20"
+        },
+        {
+          "id": "A-14.3",
+          "claim": "图形选择框可滑入",
+          "kind": "state-machine",
+          "assert": "`showShapePicker` 后 `hideShapePicker(true)` 不立即移除；mouseover 350ms 后仍在；mouseout 后关闭",
+          "source": "一手观察:三轮#2;决策:D20"
+        },
+        {
+          "id": "A-14.4",
+          "claim": "iframe title 悬浮提示去除",
+          "kind": "exact",
+          "assert": "编辑 iframe `title` 属性为空且保留 `aria-label`",
+          "source": "一手观察:三轮#2;决策:D20"
+        }
+      ]
+    },
+    {
+      "id": "R-15",
+      "text": "第三轮：去除折叠 / 展开按钮（第三轮对账 #3）",
+      "anchors": [
+        {
+          "id": "A-15.1",
+          "claim": "折叠 / 展开按钮隐藏",
+          "kind": "exact",
+          "assert": "顶栏标题含「折叠」的按钮计算 display = none；「全屏」按钮 display 不等于 none",
+          "source": "一手观察:三轮#3;决策:D21"
+        }
+      ]
+    },
+    {
+      "id": "R-16",
+      "text": "第三轮：字体中文名 / 符号字体过滤（第三轮对账 #4）",
+      "anchors": [
+        {
+          "id": "A-16.1",
+          "claim": "中文字体显示中文名",
+          "kind": "exact",
+          "assert": "`__BI_FONT_LABELS__[\"PingFang SC\"]` = 「苹方-简」；`Menus.prototype.defaultFonts` 仍含 `PingFang SC`；styleChange 已包装",
+          "source": "一手观察:三轮#4;决策:D22"
+        },
+        {
+          "id": "A-16.2",
+          "claim": "符号字体过滤",
+          "kind": "exact",
+          "assert": "`cargo test fonts` 通过；本机字体枚举不含 Wingdings/Webdings/Wingdings 2/Wingdings 3/Zapf Dingbats/Symbol/Apple Braille/Bodoni Ornaments/Apple Color Emoji",
+          "source": "一手观察:三轮#4;决策:D22"
+        }
+      ]
+    },
+    {
+      "id": "R-17",
+      "text": "第三轮：图形 / 分类名称汉化扩充（第三轮对账 #5）",
+      "anchors": [
+        {
+          "id": "A-17.1",
+          "claim": "默认侧栏条目中文",
+          "kind": "exact",
+          "assert": "侧栏 aria-label 含 内部存储/数据存储/水平容器/列表项/曲线/双向箭头/虚线/点线/双向连接线/单向连接线/带标签连接线/带符号连接线/文本框/圆角矩形；除 `draw.io` 外无残留纯英文条目",
+          "source": "一手观察:三轮#5;决策:D23"
+        },
+        {
+          "id": "A-17.2",
+          "claim": "分类标题中文",
+          "kind": "exact",
+          "assert": "`.geTitle` 含「剪贴画 / 计算机」「数据流图」，不含 `Clipart / Computer`、`Data Flow Diagram`",
+          "source": "一手观察:三轮#5;决策:D23"
+        }
+      ]
+    },
+    {
+      "id": "R-18",
+      "text": "第四轮：字体选中框中文名（第四轮对账 #1）",
+      "anchors": [
+        {
+          "id": "A-18.1",
+          "claim": "选中字体后字体框显示中文名",
+          "kind": "exact",
+          "assert": "选中形状并把 fontFamily 设为 `PingFang SC` 后，`a.geStyleBtn[title=\"字体\"]` 文本 = 「苹方-简」；模型 style 仍为 `fontFamily=PingFang SC`",
+          "source": "一手观察:四轮#1;决策:D24"
+        }
+      ]
+    },
+    {
+      "id": "R-19",
+      "text": "第四轮：预览态 ⌘+/-/0 缩放画布（第四轮对账 #2）",
+      "anchors": [
+        {
+          "id": "A-19.1",
+          "claim": "预览快捷键缩放画布不改字号",
+          "kind": "state-machine",
+          "assert": "只读预览按 Cmd+= 后 `drawio:scale` 增大、Cmd+- 后减小、Cmd+0 复位到 1.0；`--editor-font-size` 前后不变",
+          "source": "一手观察:四轮#2;决策:D25"
+        }
+      ]
+    },
+    {
+      "id": "R-20",
+      "text": "第四轮：图形中文前置 + 词表完善（第四轮对账 #3）",
+      "anchors": [
+        {
+          "id": "A-20.1",
+          "claim": "中文前置与补词",
+          "kind": "exact",
+          "assert": "`zhShapeTitle` 输出：Drop=水滴、Donut=甜甜圈、Sad Smiley=悲伤笑脸、Smiley=笑脸、Neutral Smiley=中性笑脸、Flash=闪电、iOS Icons=图标 iOS、AWS17 / Analytics=分析 / AWS17、Atlassian / Apps=应用 / Atlassian",
+          "source": "一手观察:四轮#3;决策:D26"
+        },
+        {
+          "id": "A-20.2",
+          "claim": "分类标题中文化前置",
+          "kind": "exact",
+          "assert": "`.geTitle` 含「图标 iOS」「分析 / AWS17」；默认侧栏 aria-label 无残留纯英文（除 `draw.io`）",
+          "source": "一手观察:四轮#3;决策:D26"
+        }
+      ]
+    },
+    {
+      "id": "R-21",
+      "text": "第五轮：图形名称全量汉化（第五轮 #1）",
+      "anchors": [
+        {
+          "id": "A-21.1",
+          "claim": "核心库图形名汉化补全",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle` 输出：Initiating Message Flow with Decorator=带装饰器的发起消息流程、Bi-Directional Association=双向关联、Radiobutton=单选按钮、Checkboxes=复选框、Rating=评分、Multi-Instance, Sequential=多实例，顺序、Arc=圆弧、Terminate=终止、Sort/find=排序/查找、URL=网址、VPN=虚拟专用网络、WiFi=无线网络、Transfer=传输",
+          "source": "一手观察:五轮#1;决策:D27"
+        },
+        {
+          "id": "A-21.2",
+          "claim": "核心库无残留未译",
+          "kind": "exact",
+          "assert": "核心库（BPMN/ER/Mockup/Basic/UML/ArchiMate/SysML/iOS/Android/Flowchart）829 个标题中未译英文数 = 0",
+          "source": "一手观察:五轮#1;决策:D27"
+        }
+      ]
+    },
+    {
+      "id": "R-22",
+      "text": "第六轮：vsdx 预览打开性能优化（第六轮 #1）",
+      "anchors": [
+        {
+          "id": "A-22.1",
+          "claim": "转换结果缓存",
+          "kind": "state-machine",
+          "assert": "首次打开 vsdx 后 localStorage 出现 `biaoyue.vsdx-preview-cache.v2:` 缓存键；再次打开第二个不同 vsdx 后缓存键数 = 2",
+          "source": "一手观察:六轮#1;决策:D28"
+        },
+        {
+          "id": "A-22.2",
+          "claim": "离屏导入引擎单例",
+          "kind": "state-machine",
+          "assert": "同会话连续打开两个不同 vsdx 后 `iframe[data-biaoyue-vsdx-converter]` 数量 = 1",
+          "source": "一手观察:六轮#1;决策:D28"
+        },
+        {
+          "id": "A-22.3",
+          "claim": "缓存命中不再启动引擎",
+          "kind": "state-machine",
+          "assert": "reload 后重开同一 vsdx，预览 svg 渲染成功，期间新建的 `data-biaoyue-vsdx-converter` iframe 数 = 0",
+          "source": "一手观察:六轮#1;决策:D28"
+        }
+      ]
+    },
+    {
+      "id": "R-23",
+      "text": "第七轮：核心库图形名汉化收尾（第七轮 #1）",
+      "anchors": [
+        {
+          "id": "A-23.1",
+          "claim": "复合词/斜杠词/残余术语补全",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle` 输出：`Compensation-Event Sub-Process, Interrupting, Collapsed`=补偿事件子流程，中断，已折叠、`Join/Fork Node`=汇合/分叉节点、`Prev/next button`=上一个/下一个按钮、`Provided/Required Interface`=提供/必填接口、`Call Sub-Conversation`=呼叫子会话",
+          "source": "一手观察:七轮#1;决策:D29"
+        },
+        {
+          "id": "A-23.2",
+          "claim": "核心库无残留非品牌英文",
+          "kind": "exact",
+          "assert": "核心库 829 标题翻译结果除 iPad/iPhone 品牌名外无 ASCII 英文残留",
+          "source": "一手观察:七轮#1;决策:D29"
+        }
+      ]
+    },
+    {
+      "id": "R-24",
+      "text": "第七轮：移除预览加载文案与闪烁（第七轮 #2）",
+      "anchors": [
+        {
+          "id": "A-24.1",
+          "claim": "加载期间无加载文案",
+          "kind": "state-machine",
+          "assert": "打开 vsdx 期间 DOM 不出现「正在读取 Draw.io 图」或「正在加载渲染器」文本；最终只读预览 svg 可见",
+          "source": "一手观察:七轮#2;决策:D30"
+        }
+      ]
+    },
+    {
+      "id": "R-25",
+      "text": "第八轮：pako 恢复（stencil/搜索）与缺失图片资产（第八轮 #1 #3 #5）",
+      "anchors": [
+        {
+          "id": "A-25.1",
+          "claim": "stencil 可解码加载",
+          "kind": "state-machine",
+          "assert": "iframe 内 `typeof pako === \"object\"`；`loadStencilSet(\"stencils/electrical/diodes.xml\", null, true)` 后 `mxStencilRegistry.stencils` 键数 > 10",
+          "source": "一手观察:八轮#1;决策:D31"
+        },
+        {
+          "id": "A-25.2",
+          "claim": "搜索不报 JSON Parse error",
+          "kind": "state-machine",
+          "assert": "侧栏搜索输入「图像」后无 `JSON Parse error` 文本且无错误弹窗",
+          "source": "一手观察:八轮#5;决策:D31"
+        },
+        {
+          "id": "A-25.3",
+          "claim": "logo 图片资产可加载",
+          "kind": "exact",
+          "assert": "编辑 iframe 内 `new Image()` 加载 `img/lib/atlassian/Jira_Logo.svg` 成功且 naturalWidth > 0",
+          "source": "一手观察:八轮#3;决策:D31"
+        }
+      ]
+    },
+    {
+      "id": "R-26",
+      "text": "第八轮：徽标/电路/箭头名称汉化补全（第八轮 #2 #4）",
+      "anchors": [
+        {
+          "id": "A-26.1",
+          "claim": "箭头/电路/徽标名称翻译",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle`：Tailed Arrow with Notch=带缺口带尾箭头、Notched Arrow=带缺口箭头、PN Diode=PN 二极管、Schottky Diode=肖特基二极管、Field Effect Diode=场效应二极管、Four Layer Diode=四层二极管、N-channel JFET 1=N沟道结型场效应管 1、Facebook=脸书、Google=谷歌、Amazon=亚马逊、Box=盒子、iOS=苹果系统、JSON=轻量数据、RSS=订阅源",
+          "source": "一手观察:八轮#2,#4;决策:D32"
+        }
+      ]
+    },
+    {
+      "id": "R-27",
+      "text": "第九轮：高级树形标题/PID 词表（第九轮 #1–#3）",
+      "anchors": [
+        {
+          "id": "A-27.1",
+          "claim": "高级树形名称翻译",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle`：Sub Topic=子主题、Orgchart=组织结构图、Organization=组织、Division=部门、Sub Section=子区域、Tree Container=树容器、Central Idea=中心想法、Branch=分支",
+          "source": "一手观察:九轮#1;决策:D33"
+        },
+        {
+          "id": "A-27.2",
+          "claim": "流程工程词表",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle`：Centrifugal Pump 1=离心泵 1、Gear Pump=齿轮泵、Heat Exchanger=热交换器",
+          "source": "一手观察:九轮#3;决策:D33"
+        },
+        {
+          "id": "A-27.3",
+          "claim": "不再出现 [object Element] 标题",
+          "kind": "state-machine",
+          "assert": "展开高级库后侧栏 aria-label 不含 `[object`，并包含 子主题/组织结构图/子区域",
+          "source": "一手观察:九轮#2;决策:D33"
+        }
+      ]
+    },
+    {
+      "id": "R-28",
+      "text": "第十轮：整词整体翻译 + 分类/添加元素窗口中文（第十轮 #1 #2）",
+      "anchors": [
+        {
+          "id": "A-28.1",
+          "claim": "整词短语与分类名称翻译",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle`：Directed / Directed Data Association=有向数据关联、Sankey Link=桑基图连线、Jump-In Arrow=跳入箭头、Jump-In Arrow 1=跳入箭头 1、bzzzzt=调用编排活动、bzzzt=调用编排活动、Reboiler=再沸器、Snake=蛇形、Engineering=工程、Process Engineering=流程工程、Electrical=电路、Software=软件、Networking=网络、Other=其他",
+          "source": "一手观察:十轮#1;决策:D34"
+        },
+        {
+          "id": "A-28.2",
+          "claim": "添加元素窗口分类与条目中文",
+          "kind": "state-machine",
+          "assert": "打开「更多图形」窗口：分类标题严格等于 标准/软件/网络/商务/其他；条目含 通用/阿里云/谷歌云平台/旧版艾特莱森/旧版思杰/架构建模 4/价值流图/系统建模语言/威胁建模/流体动力（ISO 1219）；不含 Alibaba Cloud/Google Cloud/legacy/Atlassian ( 等英文残留",
+          "source": "一手观察:十轮#2;决策:D34"
+        }
+      ]
+    },
+    {
+      "id": "R-29",
+      "text": "第十轮：现代 Web Icons / Web Logos 品牌库（第十轮 #3）",
+      "anchors": [
+        {
+          "id": "A-29.1",
+          "claim": "现代网页品牌徽标/图标",
+          "kind": "state-machine",
+          "assert": "启用 Web Icons 库后侧栏出现 网页图标/网页徽标；展开网页徽标后 `.geItem` 数 ≥ 60，aria-label 含 微信/哔哩哔哩/小红书/OpenAI/Claude/GitHub 且不含 Windows/Skype/Picasa；`resources/brands/wechat.svg` 加载 naturalWidth > 0",
+          "source": "一手观察:十轮#3;决策:D35"
+        }
+      ]
+    },
+    {
+      "id": "R-30",
+      "text": "第十一轮：箭头/标识/运动图形名补全（第十一轮 #1 #2）",
+      "anchors": [
+        {
+          "id": "A-30.1",
+          "claim": "箭头与 Eject 等名称翻译",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle`：Triad Arrow=三向箭头、Quad Arrow=四向箭头、Callout Quad Arrow=标注四向箭头、Eject=弹出、Tape Ejecting=纸带弹出、Cloud Rect=云形矩形、Parallelepiped=平行六面体、Summing Function=求和功能",
+          "source": "一手观察:十一轮#1;决策:D36"
+        },
+        {
+          "id": "A-30.2",
+          "claim": "标识/运动图形名与混合标题翻译",
+          "kind": "exact",
+          "assert": "`__biaoyueZhTitle`：标识 / Sports=标识 / 运动、Sports=运动、Amphiteater=露天剧场、Cross Country Skiing 1=越野滑雪 1、Jet Ski=水上摩托、Picnic Table 1=野餐桌 1、Rock Collection=岩石采集、Snow Shoeing=雪鞋徒步、Whale Viewing=观鲸、Arrow NE=东北箭头、Escalator Down=下行扶梯",
+          "source": "一手观察:十一轮#1,#2;决策:D36"
+        },
+        {
+          "id": "A-30.3",
+          "claim": "标识/箭头类无英文残留",
+          "kind": "state-machine",
+          "assert": "加载 signs/* 11 个文件 + arrows/basic/flowchart 后，全部 stencil 名称经 `__biaoyueZhTitle` 翻译，除 TDD/USB 多词缩写外不含 ASCII 英文残留",
+          "source": "一手观察:十一轮#1,#2;决策:D36"
+        }
+      ]
+    },
+    {
+      "id": "R-31",
+      "text": "第十一轮：网页徽标/图标区分与品牌扩充（第十一轮 #3 #4）",
+      "anchors": [
+        {
+          "id": "A-31.1",
+          "claim": "徽标与图标视觉区分",
+          "kind": "state-machine",
+          "assert": "启用 Web Icons 库并展开网页徽标/网页图标后，两栏各有 ≥150 个条目（171 个）；网页徽标的图片引用 `resources/brands/`（品牌色圆角底），网页图标引用 `resources/brand-icons/`（透明底品牌色图形）；两套 wechat.svg 均可加载 naturalWidth > 0",
+          "source": "一手观察:十一轮#3;决策:D37"
+        },
+        {
+          "id": "A-31.2",
+          "claim": "中美 AI/网站/工具覆盖与抖音命名",
+          "kind": "exact",
+          "assert": "两个品牌栏 aria-label 均含 微信/抖音/DeepSeek/Kimi/通义千问/Google Gemini/Perplexity/Cursor/GitHub Copilot/OpenAI/Claude/GitHub/网易云音乐/快手/Vercel/Cloudflare；不含 TikTok/Skype/Picasa",
+          "source": "一手观察:十一轮#3,#4;决策:D37"
+        }
+      ]
+    },
+    {
+      "id": "R-32",
+      "text": "第十二轮：热门 AI / 开发工具品牌扩充（第十二轮 #1）",
+      "anchors": [
+        {
+          "id": "A-32.1",
+          "claim": "热门 AI/开发工具品牌加入两套图标库",
+          "kind": "state-machine",
+          "assert": "展开网页徽标/网页图标后各 ≥200 项（206 项），aria-label 含 OpenCode/Pi/Orca/Omarchy/Claude Code/Cline/Amp/Trae/Warp/Zed/VS Code/Neovim/Ghostty/Obsidian/Raycast/Homebrew/Arch Linux/Hyprland；两套库 opencode/pi/orca/omarchy SVG 全部可加载；Pi 保留官方三色（#F09082）、Orca 使用官方路径（底 #242424）",
+          "source": "一手观察:十二轮#1;决策:D38"
+        }
+      ]
+    }
+  ]
+}

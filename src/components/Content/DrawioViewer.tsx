@@ -8,6 +8,11 @@ import {
   getDrawioScaleMemory,
   setDrawioScaleMemory,
 } from "../../lib/viewerZoomMemory";
+import {
+  registerDrawioSvgProvider,
+  unregisterDrawioSvgProvider,
+} from "../../lib/drawioSvgRegistry";
+import { importVsdxToMxfile } from "../../lib/vsdxImport";
 
 /** 老式二进制 Visio（.vsd）：官方客户端无离线转换路径，给可读提示。 */
 const VSD_UNSUPPORTED =
@@ -124,13 +129,15 @@ type HostMessage =
     }
   | { type: "drawio:zoom"; delta: number }
   | { type: "drawio:fit" }
-  | { type: "drawio:reset" };
+  | { type: "drawio:reset" }
+  | { type: "drawio:get-svg"; requestId: number };
 
 /** iframe → 宿主的消息类型。 */
 type FrameMessage =
   | { type: "drawio:ready" }
   | { type: "drawio:rendered"; pageId: string }
   | { type: "drawio:scale"; scale: number }
+  | { type: "drawio:svg"; requestId: number; svg: string }
   | { type: "drawio:error"; message: string };
 
 /** 本地打包的官方 viewer 脚本路径（同源，离线）。 */
@@ -577,6 +584,21 @@ function buildFrameBootstrap(): string {
           postScale();
         }
       } catch (e) { /* 忽略 */ }
+    } else if (data.type === "drawio:get-svg") {
+      var svg = "";
+      try {
+        // 打印用：官方 getSvg 输出内容包围盒 SVG（不依赖当前视口缩放/居中）。
+        var g = currentViewer && currentViewer.graph;
+        var theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
+        var content = g && g.getSvg ? g.getSvg(null, 1, 8, false, null, true, null, null, null, false, null, theme) : null;
+        if (content) {
+          svg = mxUtils.getXml(content);
+        } else {
+          var svgEl = container && container.querySelector("svg");
+          if (svgEl) svg = new XMLSerializer().serializeToString(svgEl);
+        }
+      } catch (e) { /* 忽略 */ }
+      post({ type: "drawio:svg", requestId: data.requestId, svg: svg });
     }
   });
 
@@ -879,6 +901,22 @@ function warningText(warnings: DrawioParseWarning[]): string {
   return `${summary}（共 ${relevant.length} 条${other > 0 ? `，含其他 ${other} 条` : ""}）`;
 }
 
+let cachedFrameSrcdocScript: string | null = null;
+let cachedFrameSrcdocText: string | null = null;
+
+/** 复用同一个 viewer.min.js 文本生成的 3.7MB srcdoc，避免每次开图重复拼接。 */
+function buildFrameSrcdocCached(viewerScript: string): string {
+  if (
+    cachedFrameSrcdocScript === viewerScript &&
+    cachedFrameSrcdocText !== null
+  ) {
+    return cachedFrameSrcdocText;
+  }
+  cachedFrameSrcdocText = buildFrameSrcdoc(viewerScript);
+  cachedFrameSrcdocScript = viewerScript;
+  return cachedFrameSrcdocText;
+}
+
 export default function DrawioViewer({
   filePath,
   sessionKey,
@@ -889,7 +927,8 @@ export default function DrawioViewer({
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  // 有文件路径时初始即视为加载中：首帧显示空白壳，不闪「该图没有可显示的页」/加载文字。
+  const [loading, setLoading] = useState(Boolean(filePath));
   const [iframeReady, setIframeReady] = useState(false);
   const [srcdoc, setSrcdoc] = useState<string | null>(null);
   const [pageXmlMap, setPageXmlMap] = useState<Record<string, string>>({});
@@ -900,8 +939,12 @@ export default function DrawioViewer({
       document.documentElement.classList.contains("dark"),
   );
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   // 只读预览重载令牌：退出编辑 / 保存后 +1，触发只读读取 effect 重跑。
   const [reloadToken, setReloadToken] = useState(0);
+  // 打印取 SVG：requestId → resolve 回调（等 iframe 回 drawio:svg）。
+  const svgPendingRef = useRef(new Map<number, (svg: string | null) => void>());
+  const svgReqRef = useRef(0);
 
   // 编辑态（drawio-editing 1.1）：默认只读；点「编辑」动态加载官方编辑器。
   const [editing, setEditing] = useState(false);
@@ -916,7 +959,7 @@ export default function DrawioViewer({
   const [editError, setEditError] = useState<string | null>(null);
   const startingRef = useRef(false);
 
-  // vsdx（Visio OOXML）：无只读 viewer，打开即进编辑表面（官方导入模块离线转换）。
+  // vsdx（Visio OOXML）：默认只读预览（官方导入模块离线转 mxfile 后走 viewer）；点编辑再进编辑表面。
   const isVsdx = useMemo(() => {
     if (!filePath) return false;
     const name = filePath.split("/").pop() ?? filePath;
@@ -957,13 +1000,6 @@ export default function DrawioViewer({
       startingRef.current = false;
     }
   }, [filePath, isVsdx]);
-
-  // vsdx 打开即进编辑态（无只读预览可停留）。
-  useEffect(() => {
-    if (isVsdx && !editing && !startingRef.current) {
-      void startEditing();
-    }
-  }, [isVsdx, editing, startEditing]);
 
   // 未落盘新建图：无磁盘源码可读，用种子 mxfile 直接挂编辑宿主（可画）。
   // 用户显式「退出编辑」后不再自动重挂（否则退出无效且会丢弃未保存改动）。
@@ -1046,11 +1082,6 @@ export default function DrawioViewer({
       setError("无法预览：非桌面环境");
       return;
     }
-    // vsdx 无只读预览：直接进编辑表面，不跑只读读取（否则会按 XML 解析 OOXML
-    // 字节而误报「不是有效的 Draw.io 图」）。
-    if (isVsdx) {
-      return;
-    }
     // 编辑态（含未落盘新建、首次另存为后 null → path）：只读读取的 setLoading(true)
     // 会先于 editing 分支卸载编辑宿主（画布回退）。编辑态不跑只读读取；退出编辑时
     // stopEditing 的 reloadToken 会刷新只读预览。
@@ -1071,15 +1102,49 @@ export default function DrawioViewer({
 
     void (async () => {
       try {
-        const [result, base64, script] = await Promise.all([
-          invoke<DrawioPages>("read_drawio_pages", { path: filePath }),
-          invoke<string>("read_file_base64", { path: filePath }),
-          loadViewerScript(),
-        ]);
+        // 并行：viewer.min.js 读取与 vsdx 转换/文件读取同时进行，不串行等待。
+        const scriptPromise = loadViewerScript();
+        let result: DrawioPages | null = null;
+        let rawText: string;
+        let script: string;
+        if (isVsdx) {
+          // vsdx 默认只读预览：官方导入器离线转成 mxfile XML 后再走只读 viewer。
+          const [source, loadedScript] = await Promise.all([
+            (await import("./drawioSource")).readVsdxSource(filePath),
+            scriptPromise,
+          ]);
+          script = loadedScript;
+          rawText = await importVsdxToMxfile(
+            source.content,
+            filePath.split("/").pop() ?? "import.vsdx",
+            source.baseSha256,
+          );
+        } else {
+          const [resultPages, base64, loadedScript] = await Promise.all([
+            invoke<DrawioPages>("read_drawio_pages", { path: filePath }),
+            invoke<string>("read_file_base64", { path: filePath }),
+            scriptPromise,
+          ]);
+          result = resultPages;
+          script = loadedScript;
+          rawText = new TextDecoder("utf-8").decode(base64ToBytes(base64));
+        }
         if (cancelled) return;
-        const rawText = new TextDecoder("utf-8").decode(base64ToBytes(base64));
         let pageList = result?.pages ?? [];
         const rawDoc = parseXmlDocument(rawText);
+        if (isVsdx && pageList.length === 0) {
+          const diagrams = rawDoc?.getElementsByTagName("diagram") ?? [];
+          for (let di = 0; di < diagrams.length; di += 1) {
+            const d = diagrams[di];
+            pageList.push({
+              pageId: d.getAttribute("id") || `page-${di + 1}`,
+              name: d.getAttribute("name") || `Page-${di + 1}`,
+              nodes: [],
+              edges: [],
+              decodeFailed: false,
+            });
+          }
+        }
         // 裸 mxGraphModel 文件（无 <diagram>）：Rust 页清单为空，补合成单页。
         if (
           pageList.length === 0 &&
@@ -1103,7 +1168,7 @@ export default function DrawioViewer({
         setActivePageId(pageList.length > 0 ? pageList[0].pageId : null);
         setPageXmlMap(map);
         setRawXml(rawText);
-        setSrcdoc(buildFrameSrcdoc(script));
+        setSrcdoc(buildFrameSrcdocCached(script));
         setLoading(false);
       } catch (e: unknown) {
         if (cancelled) return;
@@ -1139,6 +1204,12 @@ export default function DrawioViewer({
         setRenderError(null);
       } else if (data.type === "drawio:scale") {
         setDrawioScaleMemory(sessionKey, data.scale);
+      } else if (data.type === "drawio:svg") {
+        const resolve = svgPendingRef.current.get(data.requestId);
+        if (resolve) {
+          svgPendingRef.current.delete(data.requestId);
+          resolve(data.svg || null);
+        }
       } else if (data.type === "drawio:error") {
         log.warn("DrawioViewer", "iframe 渲染失败", data.message);
         setRenderError("该页无法渲染：Draw.io 渲染失败");
@@ -1146,6 +1217,37 @@ export default function DrawioViewer({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
+  }, [sessionKey]);
+
+  // 页签右键「打印」的 SVG 提供者（经 postMessage 向只读 viewer 要当前画布 SVG）。
+  useEffect(() => {
+    if (!sessionKey) return;
+    registerDrawioSvgProvider(sessionKey, () => {
+      const iframe = iframeRef.current;
+      if (!iframe || !iframe.contentWindow) return Promise.resolve(null);
+      const win = iframe.contentWindow;
+      return new Promise<string | null>((resolve) => {
+        const id = ++svgReqRef.current;
+        const timer = window.setTimeout(() => {
+          svgPendingRef.current.delete(id);
+          resolve(null);
+        }, 1500);
+        svgPendingRef.current.set(id, (svg) => {
+          window.clearTimeout(timer);
+          resolve(svg);
+        });
+        try {
+          win.postMessage({ type: "drawio:get-svg", requestId: id }, "*");
+        } catch {
+          window.clearTimeout(timer);
+          svgPendingRef.current.delete(id);
+          resolve(null);
+        }
+      });
+    });
+    return () => {
+      unregisterDrawioSvgProvider(sessionKey);
+    };
   }, [sessionKey]);
 
   // ── 页切换 / iframe 就绪 → 发送净化后的 mxGraphModel XML ──
@@ -1191,6 +1293,28 @@ export default function DrawioViewer({
     sendToFrame({ type: "drawio:reset" });
   }, [sendToFrame]);
 
+  // 只读预览态 ⌘+/⌘-/⌘0（App preview-scale 事件，原生菜单与键盘统一通道）：
+  // 缩放 drawio 画布内容，而不是改全局字号（否则会放大按钮/界面）。分屏按 paneId 隔离。
+  useEffect(() => {
+    if (editing) return;
+    const onScale = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail as
+        number | { delta?: number; paneId?: string };
+      const delta = typeof detail === "number" ? detail : detail?.delta;
+      const paneId = typeof detail === "number" ? undefined : detail?.paneId;
+      if (paneId !== undefined) {
+        const paneEl = rootRef.current?.closest("[data-pane-id]");
+        if (!paneEl || paneEl.getAttribute("data-pane-id") !== paneId) return;
+      }
+      if (delta === undefined || !Number.isFinite(delta)) return;
+      if (delta === 0) handleReset();
+      else if (delta > 0) handleZoomIn();
+      else handleZoomOut();
+    };
+    window.addEventListener("preview-scale", onScale);
+    return () => window.removeEventListener("preview-scale", onScale);
+  }, [editing, handleZoomIn, handleZoomOut, handleReset]);
+
   const warnText = useMemo(() => warningText(warnings), [warnings]);
 
   // ── 占位 / 加载 / 错误态 ──
@@ -1229,18 +1353,10 @@ export default function DrawioViewer({
   }
 
   if (loading) {
+    // 加载中保持空白壳（不显示任何加载文案，避免缓存命中时文案一闪）。
     return (
       <div className="preview-shell" data-testid="drawio-viewer">
-        <div
-          className="viewer-scope drawio-readonly"
-          style={{
-            padding: "24px",
-            textAlign: "center",
-            color: "var(--viewer-ink-3)",
-          }}
-        >
-          正在读取 Draw.io 图…
-        </div>
+        <div className="viewer-scope drawio-readonly" />
       </div>
     );
   }
@@ -1306,7 +1422,7 @@ export default function DrawioViewer({
   }
 
   return (
-    <div className="preview-shell" data-testid="drawio-viewer">
+    <div ref={rootRef} className="preview-shell" data-testid="drawio-viewer">
       <div
         className="viewer-scope drawio-readonly"
         data-testid="drawio-viewer-content"
@@ -1453,9 +1569,7 @@ export default function DrawioViewer({
             className="drawio-state"
             data-testid="drawio-frame-loading"
             style={{ color: "var(--viewer-ink-3)" }}
-          >
-            正在加载渲染器…
-          </div>
+          />
         )}
       </div>
     </div>

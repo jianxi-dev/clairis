@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -48,6 +48,31 @@ async function boot(page: Page) {
   await page.addInitScript({ path: "./e2e/mocks/tauri-mock.js" });
   await page.goto(APP_URL, { waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+}
+
+/** 当前活动页签是否 dirty（替代已移除的宿主状态文案断言）。 */
+async function drawioTabDirty(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const s = (
+      window as unknown as {
+        __biaoyue_store__?: {
+          getState: () => {
+            activeTabId?: string | null;
+            tabs: Record<string, { dirty?: boolean }>;
+          };
+        };
+      }
+    ).__biaoyue_store__?.getState();
+    if (!s) return false;
+    const id = s.activeTabId;
+    return !!(id && s.tabs[id]?.dirty);
+  });
+}
+
+/** 点 drawio 顶栏（Share 原位）的「退出编辑」按钮。 */
+async function exitDrawioEditing(page: Page): Promise<void> {
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await frame.locator(".biaoyue-exit-edit").first().click();
 }
 
 async function openDrawio(page: Page, filePath: string) {
@@ -155,13 +180,10 @@ test("drawio 编辑入口：默认只读 → 编辑（画布真渲染）→ 退�
   expect(editable, "编辑态画布应可编辑（graph.isEnabled() = true）").toBe(true);
 
   // 宿主状态文案变「编辑中」。
-  await expect(page.getByTestId("drawio-editor-status")).toContainText(
-    "编辑中",
-  );
   await page.screenshot({ path: `${ART}/02-drawio-editing.png` });
 
   // 退出编辑 → 回只读，编辑宿主残留 = 0。
-  await page.getByTestId("drawio-editor-exit").click();
+  await exitDrawioEditing(page);
   await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
   await expect(page.getByTestId("drawio-frame")).toHaveCount(1);
   await expect(page.getByTestId("drawio-edit-entry")).toHaveCount(1);
@@ -486,9 +508,9 @@ test("drawio 编辑态：拖形状 / 输字 / 撤销重做 + 200ms 防抖回传�
   );
 
   // 宿主状态文案出现「有改动」（dirty）。
-  await expect(page.getByTestId("drawio-editor-status")).toContainText(
-    "有改动",
-  );
+  await expect
+    .poll(async () => drawioTabDirty(page), { timeout: 8000 })
+    .toBe(true);
 
   await page.screenshot({ path: `${ART_12}/04-drawio-editing-shape-text.png` });
 
@@ -588,13 +610,13 @@ test("drawio 编辑态：上游菜单 flush 回宿主（不弹官方窗口，R-2
 
   // 真实点击 File 菜单 → Save 菜单项（不空态、可点），断言不弹官方对话框。
   const fileMenu = frame
-    .locator('.geMenubar a.geItem:has-text("File")')
+    .locator('.geMenubar a.geItem:has-text("文件")')
     .first();
   await expect(fileMenu).toBeVisible({ timeout: 10000 });
   await fileMenu.click();
   const saveItem = frame
     .locator(
-      '.mxPopupMenu tr:has-text("Save"), .mxPopupMenu [data-action="save"]',
+      '.mxPopupMenu tr:has-text("保存"), .mxPopupMenu [data-action="save"]',
     )
     .first();
   await expect(saveItem).toBeVisible({ timeout: 5000 });
@@ -778,9 +800,9 @@ test("drawio 编辑态：⌘S 保存写回原文件 + 只读预览刷新（R-3 /
   const xml = await waitForChangedXml(page);
   expect(xml, "回传应为 mxfile").toContain("<mxfile");
   expect(xml, "回传应含新顶点").toContain("保存验收顶点");
-  await expect(page.getByTestId("drawio-editor-status")).toContainText(
-    "有改动",
-  );
+  await expect
+    .poll(async () => drawioTabDirty(page), { timeout: 8000 })
+    .toBe(true);
 
   // ⌘S：走 App 的保存派发 → drawio 保存桥 → 写回原文件。
   await page.keyboard.press("Meta+s");
@@ -805,12 +827,9 @@ test("drawio 编辑态：⌘S 保存写回原文件 + 只读预览刷新（R-3 /
   expect(calls[0].content, "保存内容应含新顶点").toContain("保存验收顶点");
 
   // 保存成功：dirty 清、状态文案回到无改动。
-  await expect(page.getByTestId("drawio-editor-status")).toContainText(
-    "编辑中",
-  );
-  await expect(page.getByTestId("drawio-editor-status")).not.toContainText(
-    "有改动",
-  );
+  await expect
+    .poll(async () => drawioTabDirty(page), { timeout: 8000 })
+    .toBe(false);
 
   // 保存后编辑态保留、画布不回退（不得因刷新只读底而卸载编辑器）。
   await expect(page.getByTestId("drawio-editor-host")).toHaveCount(1);
@@ -852,7 +871,7 @@ test("drawio 编辑态：⌘S 保存写回原文件 + 只读预览刷新（R-3 /
   await expect(page.getByTestId("drawio-editor-alert")).toHaveCount(0);
 
   // 只读预览刷新：退出编辑 → 只读画布渲染出新顶点文本。
-  await page.getByTestId("drawio-editor-exit").click();
+  await exitDrawioEditing(page);
   await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
   await expect(page.getByTestId("drawio-frame")).toHaveCount(1);
   const readonlyFrame = page.frameLocator('[data-testid="drawio-frame"]');
@@ -899,9 +918,9 @@ test("drawio 编辑态：外部改文件后保存冲突拒收（磁盘不变 + �
   // 编辑：插入顶点 → 脏。
   await addLabeledShape(page, frame, "冲突验收顶点");
   await waitForChangedXml(page);
-  await expect(page.getByTestId("drawio-editor-status")).toContainText(
-    "有改动",
-  );
+  await expect
+    .poll(async () => drawioTabDirty(page), { timeout: 8000 })
+    .toBe(true);
 
   // 外部改文件：磁盘字节被改写（模拟另一进程 / 外部编辑器保存）。
   const externalXml = `<mxfile host="external" type="device"><diagram id="page1" name="Page-1">&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="0"/&gt;&lt;mxCell id="1" parent="0"/&gt;&lt;mxCell id="ext" value="外部改动" vertex="1"&gt;&lt;mxGeometry x="0" y="0" width="10" height="10"/&gt;&lt;/mxCell&gt;&lt;/root&gt;&lt;/mxGraphModel&gt;</diagram></mxfile>`;
@@ -939,9 +958,9 @@ test("drawio 编辑态：外部改文件后保存冲突拒收（磁盘不变 + �
   expect((await drawioSaveCalls(page)).length).toBe(callsBefore + 1);
 
   // 编辑仍脏：状态文案仍「有改动」。
-  await expect(page.getByTestId("drawio-editor-status")).toContainText(
-    "有改动",
-  );
+  await expect
+    .poll(async () => drawioTabDirty(page), { timeout: 8000 })
+    .toBe(true);
 
   // 冲突提示形态留证（真画布 + 可读中文提示）。
   await page.screenshot({ path: `${ART_13}/07-drawio-conflict-error.png` });
@@ -997,9 +1016,9 @@ test("drawio 编辑态：脏关闭守卫（有改动拦截 / 无改动不拦截�
   await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
   await addLabeledShape(page, frame, "脏守卫顶点");
   await waitForChangedXml(page);
-  await expect(page.getByTestId("drawio-editor-status")).toContainText(
-    "有改动",
-  );
+  await expect
+    .poll(async () => drawioTabDirty(page), { timeout: 8000 })
+    .toBe(true);
 
   // 有改动关闭：被拦截（页签不关闭）。
   const tab2 = page.locator("[data-tab-id]", {
@@ -1020,22 +1039,18 @@ test("drawio 编辑态：脏关闭守卫（有改动拦截 / 无改动不拦截�
   // 取消：浮层消失，编辑态与改动保留。
   await page.getByTestId("drawio-unsaved-close-cancel").click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByTestId("drawio-editor-status")).toContainText(
-    "有改动",
-  );
+  await expect
+    .poll(async () => drawioTabDirty(page), { timeout: 8000 })
+    .toBe(true);
 
   // 保存后关闭：不再拦截。
   await page.keyboard.press("Meta+s");
   await expect
-    .poll(
-      async () =>
-        page
-          .getByTestId("drawio-editor-status")
-          .textContent()
-          .catch(() => ""),
-      { timeout: 8000, message: "保存后状态应回到已保存" },
-    )
-    .toContain("已保存");
+    .poll(async () => drawioTabDirty(page), {
+      timeout: 8000,
+      message: "保存后状态应回到已保存",
+    })
+    .toBe(false);
   await tab2.first().hover();
   await closeBtn2.click();
   await expect(dialog).toHaveCount(0);
@@ -1309,16 +1324,12 @@ test("drawio 编辑态：断网编辑零远程请求 + CSP 零违规（R-4 / A-4
   await waitForChangedXml(page);
   await page.keyboard.press("Meta+s");
   await expect
-    .poll(
-      async () =>
-        page
-          .getByTestId("drawio-editor-status")
-          .textContent()
-          .catch(() => ""),
-      { timeout: 8000, message: "保存后状态应回到已保存" },
-    )
-    .toContain("已保存");
-  await page.getByTestId("drawio-editor-exit").click();
+    .poll(async () => drawioTabDirty(page), {
+      timeout: 8000,
+      message: "保存后状态应回到已保存",
+    })
+    .toBe(false);
+  await exitDrawioEditing(page);
   await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
 
   expect(external, "编辑态远程请求数应为 0").toEqual([]);
@@ -1338,7 +1349,7 @@ const ART_21 = path.resolve(process.cwd(), ".artifacts/3433");
 
 mkdirSync(ART_21, { recursive: true });
 
-test("Visio：打开 .vsdx 进入可编辑画布 + 原文件字节不变（R-5 / A-5.1）", async ({
+test("Visio：.vsdx 默认只读预览 → 编辑 → 退出回预览 + 原文件字节不变（R-5 / A-5.1 / 第三轮 #2）", async ({
   page,
 }) => {
   const external: string[] = [];
@@ -1356,12 +1367,20 @@ test("Visio：打开 .vsdx 进入可编辑画布 + 原文件字节不变（R-5 /
   await boot(page);
   await openDrawio(page, "/Users/test/diagram.vsdx");
 
-  // vsdx 无只读预览：打开即进编辑表面（编辑宿主出现，无「编辑」入口）。
-  const editorHost = page.getByTestId("drawio-editor-host");
-  await expect(editorHost).toHaveCount(1);
-  await expect(page.getByTestId("drawio-edit-entry")).toHaveCount(0);
+  // 默认只读预览：无编辑宿主，出现「编辑」入口，只读 viewer 渲染出图内容。
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
+    timeout: 15000,
+  });
+  const preview = page.frameLocator('[data-testid="drawio-frame"]');
+  await expect(page.getByTestId("drawio-frame")).toHaveCount(1);
+  await expect(preview.locator("svg").first()).toBeVisible({
+    timeout: 20000,
+  });
 
-  // 官方导入模块离线转换 → 真画布渲染（frameLocator 穿透）。
+  // 点「编辑」→ 进入可编辑画布。
+  await page.getByTestId("drawio-edit-entry").click();
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(1);
   const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
   const canvas = frame.locator(CANVAS).first();
   await expect(canvas).toBeVisible({ timeout: 30000 });
@@ -1370,7 +1389,6 @@ test("Visio：打开 .vsdx 进入可编辑画布 + 原文件字节不变（R-5 /
   expect(box!.width, "画布宽应 > 0").toBeGreaterThan(0);
   expect(box!.height, "画布高应 > 0").toBeGreaterThan(0);
 
-  // 可编辑：官方 editor 图模型启用。
   const editable = await frame
     .locator("body")
     .evaluate(
@@ -1385,6 +1403,16 @@ test("Visio：打开 .vsdx 进入可编辑画布 + 原文件字节不变（R-5 /
     )
     .catch(() => false);
   expect(editable, "vsdx 导入后画布应可编辑").toBe(true);
+
+  // 退出编辑 → 回到只读预览（不是空白/关闭）。
+  await exitDrawioEditing(page);
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(preview.locator("svg").first()).toBeVisible({
+    timeout: 15000,
+  });
 
   // 原始 .vsdx 字节严格不变：磁盘 base64 仍是最小夹具。
   const diskB64 = await page.evaluate(
@@ -1410,6 +1438,10 @@ test("Visio：.vsdx 保存产出 .drawio，原 .vsdx 字节不变（R-5 / A-5.4�
 }) => {
   await boot(page);
   await openDrawio(page, "/Users/test/diagram.vsdx");
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
+    timeout: 15000,
+  });
+  await page.getByTestId("drawio-edit-entry").click();
   const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
   await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
   await waitForEditorUi(frame);
@@ -1441,9 +1473,9 @@ test("Visio：.vsdx 保存产出 .drawio，原 .vsdx 字节不变（R-5 / A-5.4�
   // 编辑：插入一个顶点 → 触发防抖回传 + dirty。
   await addLabeledShape(page, frame, "vsdx 保存顶点");
   await waitForChangedXml(page);
-  await expect(page.getByTestId("drawio-editor-status")).toContainText(
-    "有改动",
-  );
+  await expect
+    .poll(async () => drawioTabDirty(page), { timeout: 8000 })
+    .toBe(true);
 
   // ⌘S：vsdx 走另存为，产出 .drawio（mxfile），原 .vsdx 字节严格不变。
   await page.keyboard.press("Meta+s");
@@ -1963,7 +1995,7 @@ test("新建 Drawio 图：退出编辑真正退出（不自动重挂、不丢改
     .toBeGreaterThan(before);
 
   // 退出编辑：应离开编辑态（编辑宿主卸载），且不再自动重挂。
-  await page.getByTestId("drawio-editor-exit").click();
+  await exitDrawioEditing(page);
   await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
   await expect(page.getByTestId("drawio-editor-frame")).toHaveCount(0);
   await page.waitForTimeout(800);
@@ -2017,9 +2049,9 @@ test("drawio 全链：保存 → 关闭页签 → 重新打开同一路径 → �
     .not.toBe(before);
   const savedText = await drawioDiskText(page);
   expect(savedText, "磁盘应含新顶点").toContain("重开验收顶点");
-  await expect(page.getByTestId("drawio-editor-status")).toContainText(
-    "已保存",
-  );
+  await expect
+    .poll(async () => drawioTabDirty(page), { timeout: 8000 })
+    .toBe(false);
 
   // 关闭页签（已保存 → 不触发脏拦截）。
   const tab = page.locator("[data-tab-id]", {
@@ -2070,4 +2102,1930 @@ test("drawio 全链：保存 → 关闭页签 → 重新打开同一路径 → �
   expect(consoleErrors, "全链 console error 应为 0").toEqual([]);
 
   await page.screenshot({ path: `${ART_41}/01-drawio-reopen-newvalue.png` });
+});
+
+// ── drawio-editing-feedback（真机反馈修复）验收 ─────────────────────────────
+test("drawio 编辑态：默认中文 + 主题跟随 + 全幅画布 + 无页宽边界 + 隐藏文件名 + 无宿主顶栏（R-1 / R-2 / 对账 #1-#6）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+
+  // 1) 中文界面：菜单含「文件/编辑」、侧栏含「通用」，不含英文 General。
+  const zh = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      mxLanguage?: string;
+      mxResources?: { get?: (k: string) => string | null };
+    };
+    return {
+      lang: w.mxLanguage,
+      menubar: document.querySelector(".geMenubar")?.textContent ?? "",
+      resourcesGeneral: w.mxResources?.get?.("general") ?? "",
+      resourcesScratchpad: w.mxResources?.get?.("scratchpad") ?? "",
+      bodyText: document.body.textContent ?? "",
+      pageVisible: (
+        window as unknown as {
+          __drawioEditorUi?: { editor?: { graph?: { pageVisible?: boolean } } };
+        }
+      ).__drawioEditorUi?.editor?.graph?.pageVisible,
+      fnameDisplay: (
+        window as unknown as {
+          __drawioEditorUi?: { fnameWrapper?: HTMLElement };
+        }
+      ).__drawioEditorUi?.fnameWrapper?.style?.display,
+      shareDisplay: (
+        window as unknown as {
+          __drawioEditorUi?: { shareButton?: HTMLElement };
+        }
+      ).__drawioEditorUi?.shareButton?.style?.display,
+      hasExitBtn: !!document.querySelector(".biaoyue-exit-edit"),
+    };
+  });
+  expect(zh.lang, "界面语言应为中文").toBe("zh");
+  expect(zh.menubar).toContain("文件");
+  expect(zh.resourcesGeneral, "通用形状库名应为中文").toBe("通用");
+  expect(zh.resourcesScratchpad, "便笺本名应为中文").toBe("便笺本");
+  expect(zh.pageVisible, "页面视图应关闭").toBe(false);
+  expect(zh.fnameDisplay, "drawio 顶栏文件名应隐藏").toBe("none");
+  expect(zh.shareDisplay, "Share 按钮应隐藏").toBe("none");
+  expect(zh.hasExitBtn, "drawio 顶栏应有退出编辑按钮").toBe(true);
+
+  // 2) 宿主顶栏移除（三个 testid 节点数 = 0）。
+  expect(await page.getByTestId("drawio-editor-status").count()).toBe(0);
+  expect(await page.getByTestId("drawio-editor-save").count()).toBe(0);
+  expect(await page.getByTestId("drawio-editor-exit").count()).toBe(0);
+
+  // 3) 编辑态全幅：宿主容器 max-width = none。
+  const hostMaxWidth = await page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="drawio-editor-host"]',
+    ) as HTMLElement | null;
+    return el ? getComputedStyle(el).maxWidth : "";
+  });
+  expect(hostMaxWidth).toBe("none");
+
+  // 4) 主题跟随：应用切暗色 → drawio geDarkMode + color-scheme dark；切回亮色恢复。
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await expect
+    .poll(
+      async () =>
+        frame.locator(".geEditor").evaluate((el) => ({
+          dark: el.classList.contains("geDarkMode"),
+          cs: (el as HTMLElement).style.colorScheme,
+        })),
+      { timeout: 5000 },
+    )
+    .toEqual({ dark: true, cs: "dark" });
+  await page.evaluate(() => document.documentElement.classList.remove("dark"));
+  await expect
+    .poll(
+      async () =>
+        frame
+          .locator(".geEditor")
+          .evaluate((el) => el.classList.contains("geDarkMode")),
+      { timeout: 5000 },
+    )
+    .toBe(false);
+
+  // 5) drawio 顶栏「退出编辑」可用 → 回只读，无残留。
+  await exitDrawioEditing(page);
+  await expect(page.getByTestId("drawio-editor-host")).toHaveCount(0);
+  await expect(page.getByTestId("drawio-frame")).toHaveCount(1);
+});
+
+test("drawio 编辑态：第二轮反馈（标题栏折叠 + 形状名中文 + 主题色/本地字体 + 菜单限高 + 拖入便笺本）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await expect
+    .poll(
+      async () =>
+        frame.locator("body").evaluate(
+          () =>
+            ((
+              window as unknown as {
+                Menus?: { prototype?: { defaultFonts?: string[] } };
+              }
+            ).Menus?.prototype?.defaultFonts?.length ?? 0) > 9,
+        ),
+      { timeout: 8000 },
+    )
+    .toBe(true);
+
+  const info = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __drawioEditorUi?: { scratchpad?: unknown };
+      Menus?: { prototype?: { defaultFonts?: string[] } };
+    };
+    const labels = Array.from(document.querySelectorAll("[aria-label]")).map(
+      (el) => el.getAttribute("aria-label") ?? "",
+    );
+    const cs = getComputedStyle(document.documentElement);
+    const probe = document.createElement("div");
+    probe.className = "mxPopupMenu";
+    document.body.appendChild(probe);
+    const pop = getComputedStyle(probe);
+    const menuRule = { maxHeight: pop.maxHeight, overflowY: pop.overflowY };
+    probe.remove();
+    const btn = document.querySelector(
+      ".geMenubar .geButtonContainer",
+    ) as HTMLElement | null;
+    const bar = document.querySelector(
+      ".geMenubarContainer",
+    ) as HTMLElement | null;
+    const menubar = document.querySelector(".geMenubar") as HTMLElement | null;
+    const exit = document.querySelector(
+      ".geMenubar .biaoyue-exit-edit",
+    ) as HTMLElement | null;
+    return {
+      labelsZh: [
+        "矩形",
+        "圆角矩形",
+        "文本框",
+        "椭圆形",
+        "正方形",
+        "流程",
+        "文本",
+      ].every((x) => labels.includes(x)),
+      btnDisplay: btn ? getComputedStyle(btn).display : "missing",
+      barHeight: bar ? Math.round(bar.getBoundingClientRect().height) : 0,
+      menubarTop: menubar
+        ? Math.round(menubar.getBoundingClientRect().top)
+        : 99,
+      exitInMenubar: !!exit,
+      exitTop: exit ? Math.round(exit.getBoundingClientRect().top) : 999,
+      primary: cs.getPropertyValue("--primary-color").trim(),
+      accent: cs.getPropertyValue("--accent-color").trim(),
+      fonts: w.Menus?.prototype?.defaultFonts ?? [],
+      scratchpad: !!w.__drawioEditorUi?.scratchpad,
+      menuRule,
+    };
+  });
+  const appVars = await page.evaluate(() => {
+    const cs = getComputedStyle(document.documentElement);
+    const el = document.querySelector(
+      '[data-testid="drawio-editor-host"]',
+    ) as HTMLElement | null;
+    const hs = el ? getComputedStyle(el) : null;
+    return {
+      accentFill: cs.getPropertyValue("--app-accent-fill").trim(),
+      accentSoft: cs.getPropertyValue("--app-accent-soft").trim(),
+      padLeft: hs?.paddingLeft ?? "",
+      padRight: hs?.paddingRight ?? "",
+      padBottom: hs?.paddingBottom ?? "",
+    };
+  });
+
+  expect(info.labelsZh, "侧栏形状条目名应默认中文").toBe(true);
+  expect(info.btnDisplay, "菜单行 Share 按钮容器应隐藏").toBe("none");
+  expect(info.barHeight, "标题栏应折叠到菜单行高度").toBeLessThanOrEqual(32);
+  expect(info.exitInMenubar, "退出编辑按钮应在菜单行内").toBe(true);
+  expect(info.exitTop, "退出编辑按钮应与菜单行同高对齐").toBeLessThanOrEqual(
+    info.menubarTop + 4,
+  );
+  expect(info.primary, "drawio 主色应映射应用 accent fill").toBe(
+    appVars.accentFill,
+  );
+  expect(info.accent, "drawio accent 应映射应用 accent-soft").toBe(
+    appVars.accentSoft,
+  );
+  expect(info.fonts.length, "本地字体应注入字体列表").toBeGreaterThan(9);
+  expect(info.fonts).toContain("PingFang SC");
+  expect(info.scratchpad, "便笺本应加载").toBe(true);
+  expect(info.menuRule.maxHeight, "长菜单应限制在视口高度内").not.toBe("none");
+  expect(info.menuRule.overflowY).toBe("auto");
+  expect(appVars, "编辑态画布横向/纵向全幅（无宿主 padding）").toMatchObject({
+    padLeft: "0px",
+    padRight: "0px",
+    padBottom: "0px",
+  });
+
+  // 拖一个图形到便笺本 → 便笺本数据增加。
+  const dragPts = await frame.locator("body").evaluate(() => {
+    const svg = document.querySelector(".geDiagramContainer svg");
+    const dt = document.querySelector(".geDropTarget") as HTMLElement | null;
+    if (!svg || !dt) return null;
+    const shape = Array.from(svg.querySelectorAll("rect"))
+      .map((el) => (el as Element).getBoundingClientRect())
+      .find(
+        (r) =>
+          r.width > 40 &&
+          r.width < 400 &&
+          r.height > 20 &&
+          r.height < 300 &&
+          r.x > 240 &&
+          r.x < 900 &&
+          r.y > 70 &&
+          r.y < 700,
+      );
+    const dr = dt.getBoundingClientRect();
+    if (!shape) return null;
+    return {
+      sx: Math.round(shape.x + shape.width / 2),
+      sy: Math.round(shape.y + shape.height / 2),
+      tx: Math.round(dr.x + dr.width / 2),
+      ty: Math.round(dr.y + dr.height / 2),
+    };
+  });
+  expect(dragPts, "应能定位可见图形与便笺本放置区").not.toBeNull();
+  const off = await page.evaluate(() => {
+    const f = document.querySelector(
+      '[data-testid="drawio-editor-frame"]',
+    ) as HTMLElement;
+    const r = f.getBoundingClientRect();
+    return { x: Math.round(r.x), y: Math.round(r.y) };
+  });
+  const before = await frame.locator("body").evaluate(
+    () =>
+      (
+        window as unknown as {
+          __drawioEditorUi?: {
+            scratchpad?: { getData?: () => string };
+          };
+        }
+      ).__drawioEditorUi?.scratchpad?.getData?.()?.length ?? 0,
+  );
+  const sx = off.x + dragPts!.sx;
+  const sy = off.y + dragPts!.sy;
+  const tx = off.x + dragPts!.tx;
+  const ty = off.y + dragPts!.ty;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx + 6, sy + 6, { steps: 3 });
+  await page.mouse.move(tx, ty, { steps: 25 });
+  await page.mouse.up();
+  await expect
+    .poll(
+      async () =>
+        frame.locator("body").evaluate(
+          () =>
+            (
+              window as unknown as {
+                __drawioEditorUi?: {
+                  scratchpad?: { getData?: () => string };
+                };
+              }
+            ).__drawioEditorUi?.scratchpad?.getData?.()?.length ?? 0,
+        ),
+      { timeout: 5000, message: "拖入图形后便笺本数据应增长" },
+    )
+    .toBeGreaterThan(before);
+});
+
+test("drawio 编辑态：drawio 保存动作联动宿主保存 + 存储持久化重启恢复（R-2 / R-4 / 对账 #5 #8 #12）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__drawio_changed__ = [];
+    window.addEventListener("message", (ev) => {
+      const d = ev.data as { type?: string; xml?: string } | undefined;
+      if (
+        d &&
+        d.type === "drawio:editor:changed" &&
+        typeof d.xml === "string"
+      ) {
+        (w.__drawio_changed__ as string[]).push(d.xml);
+      }
+    });
+  });
+
+  // 1) 在 iframe 写 localStorage → 同步到宿主快照。
+  await frame.locator("body").evaluate(() => {
+    localStorage.setItem("probeKey", "probeValue");
+  });
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const raw = window.localStorage.getItem("biaoyue.drawio-storage.v1");
+          try {
+            return (
+              (JSON.parse(raw ?? "{}") as Record<string, string>).probeKey ?? ""
+            );
+          } catch {
+            return "";
+          }
+        }),
+      { timeout: 5000 },
+    )
+    .toBe("probeValue");
+
+  // 2) drawio 自身 save 动作（File→Save）→ 宿主保存 + 清未保存状态。
+  await addLabeledShape(page, frame, "联动保存顶点");
+  await waitForChangedXml(page);
+  const callsBefore = (await drawioSaveCalls(page)).length;
+  await frame.locator("body").evaluate(() => {
+    const ui = (
+      window as unknown as {
+        __drawioEditorUi?: {
+          actions?: { get?: (k: string) => { funct?: () => void } };
+        };
+      }
+    ).__drawioEditorUi;
+    ui?.actions?.get?.("save")?.funct?.();
+  });
+  await expect
+    .poll(async () => (await drawioSaveCalls(page)).length, {
+      timeout: 8000,
+      message: "drawio save 动作应调用宿主保存",
+    })
+    .toBe(callsBefore + 1);
+  await expect
+    .poll(
+      async () =>
+        frame.locator("body").evaluate(() => {
+          const w = window as unknown as {
+            __drawioEditorUi?: { editor?: { modified?: boolean } };
+          };
+          return {
+            modified: !!w.__drawioEditorUi?.editor?.modified,
+            alerts: document.querySelectorAll(".geStatusAlert").length,
+          };
+        }),
+      { timeout: 5000, message: "保存后应清未保存提示" },
+    )
+    .toEqual({ modified: false, alerts: 0 });
+
+  // 2.5) 把选中图形加入便笺本（官方入口）→ .scratchpad 写入宿主快照。
+  await frame.locator("body").evaluate(() => {
+    const ui = (
+      window as unknown as {
+        __drawioEditorUi?: {
+          editor?: {
+            graph?: {
+              model?: {
+                getRoot?: () => unknown;
+                getChildCount?: (c: unknown) => number;
+                getChildAt?: (c: unknown, i: number) => unknown;
+                isVertex?: (c: unknown) => boolean;
+              };
+              setSelectionCell?: (c: unknown) => void;
+            };
+          };
+          addSelectionToScratchpad?: (evt: {
+            stopPropagation: () => void;
+            preventDefault: () => void;
+          }) => void;
+        };
+      }
+    ).__drawioEditorUi;
+    const g = ui?.editor?.graph;
+    const m = g?.model;
+    if (!g || !m?.getRoot || !m.getChildCount || !m.getChildAt) return;
+    const root = m.getRoot();
+    const layer = m.getChildCount(root) > 0 ? m.getChildAt(root, 0) : null;
+    if (!layer) return;
+    for (let i = 0; i < m.getChildCount(layer); i += 1) {
+      const c = m.getChildAt(layer, i);
+      if (m.isVertex?.(c)) {
+        g.setSelectionCell?.(c);
+        ui?.addSelectionToScratchpad?.({
+          stopPropagation: () => undefined,
+          preventDefault: () => undefined,
+        });
+        break;
+      }
+    }
+  });
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          try {
+            const raw = JSON.parse(
+              window.localStorage.getItem("biaoyue.drawio-storage.v1") ?? "{}",
+            ) as Record<string, string>;
+            return raw[".scratchpad"] ?? "";
+          } catch {
+            return "";
+          }
+        }),
+      { timeout: 5000, message: "便笺本内容应持久化到宿主快照" },
+    )
+    .toContain("mxGraphModel");
+
+  // 3) 重启（页面 reload）后 boot 注入快照：probeKey 仍在、便笺本内容与启用状态恢复。
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame2 = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame2.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  const restored = await frame2.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __drawioEditorUi?: {
+        isScratchpadEnabled?: () => boolean;
+        scratchpad?: { getData?: () => string };
+      };
+    };
+    return {
+      probe: localStorage.getItem("probeKey"),
+      scratch: !!w.__drawioEditorUi?.isScratchpadEnabled?.(),
+      scratchpadLoaded: !!w.__drawioEditorUi?.scratchpad,
+      scratchData: w.__drawioEditorUi?.scratchpad?.getData?.() ?? "",
+    };
+  });
+  expect(restored.probe, "重启后 localStorage 快照应恢复").toBe("probeValue");
+  expect(restored.scratch, "便笺本应启用").toBe(true);
+  expect(restored.scratchpadLoaded, "重启后便笺本应加载").toBe(true);
+  expect(restored.scratchData, "重启后便笺本内容应保留").toContain(
+    "mxGraphModel",
+  );
+});
+
+test("drawio 编辑态：切页签回来画布不空白 + 打开另一 drawio 编辑正常（R-5 / 对账 #7）", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __biaoyue_openFile__?: (p: string, c: string, t?: string) => void;
+      }
+    ).__biaoyue_openFile__?.(
+      "/Users/test/sample-fidelity.drawio",
+      "",
+      "sample-fidelity.drawio",
+    );
+    (
+      window as unknown as {
+        __biaoyue_openFile__?: (p: string, c: string, t?: string) => void;
+      }
+    ).__biaoyue_openFile__?.("/Users/test/other.md", "# hi", "other.md");
+  });
+  const switchTo = (ext: string) =>
+    page.evaluate((e) => {
+      const s = (
+        window as unknown as {
+          __biaoyue_store__?: {
+            getState: () => {
+              tabs: Record<string, { path?: string }>;
+              switchTab: (id: string) => void;
+            };
+          };
+        }
+      ).__biaoyue_store__!.getState();
+      const id = Object.keys(s.tabs).find((k) => s.tabs[k].path?.endsWith(e));
+      if (id) s.switchTab(id);
+    }, ext);
+  await switchTo(".drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await frame.locator("body").evaluate(() => {
+    (window as unknown as { __probeMarker?: string }).__probeMarker = "M1";
+  });
+  const viewBefore = await frame
+    .locator("body")
+    .evaluate(
+      () =>
+        document.querySelector(".geDiagramContainer svg")?.textContent
+          ?.length ?? 0,
+    );
+  expect(viewBefore).toBeGreaterThan(0);
+
+  await switchTo(".md");
+  await page.waitForTimeout(400);
+  await switchTo(".drawio");
+  await page.waitForTimeout(500);
+  const afterBack = await frame.locator("body").evaluate(() => ({
+    marker: (window as unknown as { __probeMarker?: string }).__probeMarker,
+    svgLen:
+      document.querySelector(".geDiagramContainer svg")?.textContent?.length ??
+      0,
+  }));
+  expect(afterBack.marker, "切回后 iframe 不应重载").toBe("M1");
+  expect(afterBack.svgLen, "切回后画布不应空白").toBeGreaterThan(0);
+
+  // 另一个 drawio 文件编辑也正常（打开新页签并进编辑）。
+  await openDrawio(page, "/Users/test/sample-2.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame2 = page.frameLocator(
+    '[data-keep-alive-active="true"] [data-testid="drawio-editor-frame"]',
+  );
+  await expect(frame2.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  const len2 = await frame2
+    .locator("body")
+    .evaluate(
+      () =>
+        document.querySelector(".geDiagramContainer svg")?.textContent
+          ?.length ?? 0,
+    );
+  expect(len2).toBeGreaterThan(0);
+});
+
+test("drawio 打印：页签右键与 drawio print 动作输出 SVG 而非 XML 源码（R-3 / 对账 #9 #10）", async ({
+  page,
+}) => {
+  await page.addInitScript({
+    content: `
+      window.__printCalls = 0;
+      window.print = () => { window.__printCalls = (window.__printCalls || 0) + 1; };
+    `,
+  });
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+
+  // 1) 页签右键「打印」→ 打印根含 SVG，不含 mxfile 源码，window.print 调用。
+  await page.locator('[role="tab"]').first().click({ button: "right" });
+  await page.locator('[data-menu-item="print"]').click();
+  await expect
+    .poll(async () => page.locator("#biaoyue-print-root").count(), {
+      timeout: 5000,
+    })
+    .toBeGreaterThan(0);
+  const printHtml = await page
+    .locator("#biaoyue-print-root")
+    .evaluate((el) => el.innerHTML);
+  expect(printHtml).toContain("<svg");
+  expect(printHtml).toContain("drawio-print-page");
+  expect(printHtml).toContain("viewBox=");
+  expect(printHtml).not.toContain("<mxfile");
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __printCalls?: number }).__printCalls ?? 0,
+    ),
+  ).toBeGreaterThanOrEqual(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(page.locator("#biaoyue-print-root")).toHaveCount(0);
+
+  // 2) drawio 自身 print 动作 → 同一打印通道。
+  await frame.locator("body").evaluate(() => {
+    const ui = (
+      window as unknown as {
+        __drawioEditorUi?: {
+          actions?: { get?: (k: string) => { funct?: () => void } };
+        };
+      }
+    ).__drawioEditorUi;
+    ui?.actions?.get?.("print")?.funct?.();
+  });
+  await expect
+    .poll(async () => page.locator("#biaoyue-print-root").count(), {
+      timeout: 5000,
+    })
+    .toBeGreaterThan(0);
+  const printHtml2 = await page
+    .locator("#biaoyue-print-root")
+    .evaluate((el) => el.innerHTML);
+  expect(printHtml2).toContain("<svg");
+  expect(printHtml2).toContain("drawio-print-page");
+  expect(printHtml2).toContain("viewBox=");
+  expect(printHtml2).not.toContain("<mxfile");
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(page.locator("#biaoyue-print-root")).toHaveCount(0);
+});
+
+test("drawio 编辑态：第三轮反馈（便笺本轻提示+拖入、折叠按钮隐藏、字体中文名、图形/分类名中文）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(800);
+
+  const info = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __BI_FONT_LABELS__?: Record<string, string>;
+      Menus?: {
+        prototype?: {
+          defaultFonts?: string[];
+          styleChange?: { __biaoyueLabel?: boolean };
+        };
+      };
+      __drawioEditorUi?: { scratchpad?: unknown };
+    };
+    const labelSet = new Set<string>();
+    for (const el of Array.from(document.querySelectorAll("[aria-label]"))) {
+      const v = el.getAttribute("aria-label");
+      if (v) labelSet.add(v);
+    }
+    const labels = Array.from(labelSet);
+    const cats = Array.from(
+      new Set(
+        Array.from(document.querySelectorAll(".geTitle")).map((el) =>
+          (el.textContent ?? "").trim(),
+        ),
+      ),
+    ).filter(Boolean);
+    const collapse = Array.from(
+      document.querySelectorAll(".geToolbarContainer .geButton"),
+    ).find((b) => (b.getAttribute("title") ?? "").includes("折叠")) as
+      HTMLElement | undefined;
+    const fullscreen = Array.from(
+      document.querySelectorAll(".geToolbarContainer .geButton"),
+    ).find((b) => (b.getAttribute("title") ?? "") === "全屏") as
+      HTMLElement | undefined;
+    return {
+      labels,
+      cats,
+      collapseDisplay: collapse
+        ? getComputedStyle(collapse).display
+        : "missing",
+      fullscreenDisplay: fullscreen
+        ? getComputedStyle(fullscreen).display
+        : "missing",
+      fontLabel: w.__BI_FONT_LABELS__?.["PingFang SC"] ?? "",
+      hasFontFamily:
+        !!w.Menus?.prototype?.defaultFonts?.includes("PingFang SC"),
+      stylePatch: !!w.Menus?.prototype?.styleChange?.__biaoyueLabel,
+    };
+  });
+  for (const zh of [
+    "内部存储",
+    "数据存储",
+    "水平容器",
+    "列表项",
+    "曲线",
+    "双向箭头",
+    "虚线",
+    "点线",
+    "双向连接线",
+    "单向连接线",
+    "带标签连接线",
+    "带符号连接线",
+    "文本框",
+    "圆角矩形",
+  ]) {
+    expect(info.labels, `形状条目应有中文名：${zh}`).toContain(zh);
+  }
+  const untranslated = info.labels.filter(
+    (x) =>
+      /^[\x20-\x7e]+$/.test(x) && /[A-Za-z]/.test(x) && !/^draw\.io$/i.test(x),
+  );
+  expect(untranslated, "默认库形状名不应残留英文").toEqual([]);
+  expect(info.cats).toContain("剪贴画 / 计算机");
+  expect(info.cats).toContain("数据流图");
+  expect(info.cats).not.toContain("Clipart / Computer");
+  expect(info.cats).not.toContain("Data Flow Diagram");
+  expect(info.collapseDisplay, "折叠 / 展开按钮应隐藏").toBe("none");
+  expect(info.fullscreenDisplay, "全屏按钮保留").not.toBe("none");
+  expect(info.fontLabel, "中文字体显示中文名").toBe("苹方-简");
+  expect(info.hasFontFamily, "字体仍按 family 写入").toBe(true);
+  expect(info.stylePatch).toBe(true);
+
+  // 未选中点「添加」→ 轻提示，不出现官方错误弹窗。
+  await frame.locator(".geLibraryButton[title='添加']").first().click();
+  const addRes = await frame.locator("body").evaluate(() => ({
+    toast:
+      (document.querySelector(".biaoyue-toast") as HTMLElement | null)
+        ?.textContent ?? "",
+    errDialog: (document.body.textContent ?? "").includes("未选择任何内容"),
+  }));
+  expect(addRes.toast).toContain("请先在画布中选中元素");
+  expect(addRes.errDialog, "不应出现官方错误弹窗").toBe(false);
+
+  // 拖一个图形到便笺本 → 只新增 1 个条目（无重复）。
+  const off = await page.evaluate(() => {
+    const r = document
+      .querySelector('[data-testid="drawio-editor-frame"]')!
+      .getBoundingClientRect();
+    return { x: r.x, y: r.y };
+  });
+  const pts = await frame.locator("body").evaluate(() => {
+    const svg = document.querySelector(".geDiagramContainer svg");
+    const dt = document.querySelector(".geDropTarget") as HTMLElement | null;
+    if (!svg || !dt) return null;
+    const shape = Array.from(svg.querySelectorAll("rect"))
+      .map((e) => (e as Element).getBoundingClientRect())
+      .find(
+        (r) =>
+          r.width > 40 &&
+          r.width < 400 &&
+          r.height > 20 &&
+          r.height < 300 &&
+          r.x > 240 &&
+          r.x < 900 &&
+          r.y > 70 &&
+          r.y < 700,
+      );
+    if (!shape) return null;
+    const dr = dt.getBoundingClientRect();
+    return {
+      sx: Math.round(shape.x + shape.width / 2),
+      sy: Math.round(shape.y + shape.height / 2),
+      tx: Math.round(dr.x + dr.width / 2),
+      ty: Math.round(dr.y + dr.height / 2),
+    };
+  });
+  expect(pts, "应定位可见图形与便笺本放置区").not.toBeNull();
+  const sx = off.x + pts!.sx;
+  const sy = off.y + pts!.sy;
+  const tx = off.x + pts!.tx;
+  const ty = off.y + pts!.ty;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx + 6, sy + 6, { steps: 3 });
+  await page.mouse.move(tx, ty, { steps: 25 });
+  await page.mouse.up();
+  await expect
+    .poll(
+      async () =>
+        frame.locator("body").evaluate(() => {
+          const data = String(
+            (
+              window as unknown as {
+                __drawioEditorUi?: {
+                  scratchpad?: { getData?: () => string };
+                };
+              }
+            ).__drawioEditorUi?.scratchpad?.getData?.() ?? "",
+          );
+          return data.split('"xml"').length - 1;
+        }),
+      { timeout: 5000, message: "拖入后便笺本应新增且仅新增 1 个条目" },
+    )
+    .toBe(1);
+
+  // iframe 无 title 悬浮提示（保留 aria-label 可访问名）。
+  const frameTitle = await page
+    .getByTestId("drawio-editor-frame")
+    .getAttribute("title");
+  expect(frameTitle ?? "").toBe("");
+});
+
+test("drawio 编辑态：第四轮反馈（字体选中框中文名 + 图形中文前置与补词）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(800);
+
+  // 选中一个形状 → 右侧「文本」页签出现字体选择框。
+  await frame.locator("body").evaluate(() => {
+    const ui = (
+      window as unknown as {
+        __drawioEditorUi?: {
+          editor?: {
+            graph?: {
+              model?: {
+                getRoot: () => unknown;
+                getChildCount: (c: unknown) => number;
+                getChildAt: (c: unknown, i: number) => unknown;
+                isVertex: (c: unknown) => boolean;
+              };
+              setSelectionCell: (c: unknown) => void;
+            };
+          };
+        };
+      }
+    ).__drawioEditorUi;
+    const g = ui?.editor?.graph;
+    const m = g?.model;
+    if (!g || !m) return;
+    const root = m.getRoot();
+    const layer = m.getChildCount(root) > 0 ? m.getChildAt(root, 0) : null;
+    if (!layer) return;
+    for (let i = 0; i < m.getChildCount(layer); i += 1) {
+      const c = m.getChildAt(layer, i);
+      if (m.isVertex(c)) {
+        g.setSelectionCell(c);
+        break;
+      }
+    }
+  });
+  await page.waitForTimeout(500);
+  await frame.locator("body").evaluate(() => {
+    const tab = Array.from(document.querySelectorAll(".geFormatTitle")).find(
+      (e) => (e.textContent ?? "").trim() === "文本",
+    ) as HTMLElement | undefined;
+    tab?.click();
+  });
+  await page.waitForTimeout(400);
+  await frame.locator("body").evaluate(() => {
+    const g = (
+      window as unknown as {
+        __drawioEditorUi?: {
+          editor?: {
+            graph?: {
+              setCellStyles: (k: string, v: string, cells: unknown[]) => void;
+              getSelectionCells: () => unknown[];
+            };
+          };
+        };
+      }
+    ).__drawioEditorUi?.editor?.graph;
+    if (g) g.setCellStyles("fontFamily", "PingFang SC", g.getSelectionCells());
+  });
+  await expect
+    .poll(
+      async () =>
+        frame.locator("body").evaluate(() => {
+          const btn = document.querySelector(
+            'a.geStyleBtn[title="字体"]',
+          ) as HTMLElement | null;
+          return (btn?.textContent ?? "").trim();
+        }),
+      { timeout: 5000, message: "选中字体后字体框应显示中文名" },
+    )
+    .toBe("苹方-简");
+  const modelFont = await frame.locator("body").evaluate(() => {
+    const g = (
+      window as unknown as {
+        __drawioEditorUi?: {
+          editor?: {
+            graph?: {
+              getSelectionCells: () => {
+                style?: string;
+              }[];
+            };
+          };
+        };
+      }
+    ).__drawioEditorUi?.editor?.graph;
+    const c = g?.getSelectionCells()[0];
+    const m = /fontFamily=([^;]+)/.exec(c?.style ?? "");
+    return m ? m[1] : "";
+  });
+  expect(modelFont, "写入模型仍是原 family").toBe("PingFang SC");
+
+  const zh = await frame.locator("body").evaluate(() => {
+    const f = (
+      window as unknown as { __biaoyueZhTitle?: (s: string) => string }
+    ).__biaoyueZhTitle;
+    const catTexts = Array.from(document.querySelectorAll(".geTitle")).map(
+      (e) => (e.textContent ?? "").trim(),
+    );
+    return {
+      samples: [
+        "Drop",
+        "Donut",
+        "Sad Smiley",
+        "Smiley",
+        "Neutral Smiley",
+        "Flash",
+        "iOS Icons",
+        "AWS17 / Analytics",
+        "Atlassian / Apps",
+      ].map((x) => f?.(x) ?? ""),
+      cats: catTexts,
+    };
+  });
+  expect(zh.samples).toEqual([
+    "水滴",
+    "甜甜圈",
+    "悲伤笑脸",
+    "笑脸",
+    "中性笑脸",
+    "闪电",
+    "图标 iOS",
+    "分析 / AWS17",
+    "艾特莱森 / 应用",
+  ]);
+  expect(zh.cats).toContain("图标 iOS");
+  expect(zh.cats).toContain("分析 / AWS17");
+});
+
+test("drawio 只读预览：⌘+/-/0 缩放画布而非界面字号（第四轮 #2）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await expect(page.getByTestId("drawio-frame")).toHaveCount(1);
+  const preview = page.frameLocator('[data-testid="drawio-frame"]');
+  await expect(preview.locator("svg").first()).toBeVisible({ timeout: 20000 });
+  await page.evaluate(() => {
+    const w = window as unknown as { __scales?: number[] };
+    w.__scales = [];
+    window.addEventListener("message", (ev) => {
+      const d = ev.data as { type?: string; scale?: number } | undefined;
+      if (d && d.type === "drawio:scale" && typeof d.scale === "number") {
+        (w.__scales as number[]).push(d.scale);
+      }
+    });
+  });
+  const fontSizeBefore = await page.evaluate(() =>
+    document.documentElement.style.getPropertyValue("--editor-font-size"),
+  );
+
+  await page.keyboard.press("Meta+=");
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __scales?: number[] }).__scales?.length ??
+            0,
+        ),
+      { timeout: 5000 },
+    )
+    .toBeGreaterThanOrEqual(1);
+  const scalePlus = await page.evaluate(() => {
+    const a = (window as unknown as { __scales?: number[] }).__scales ?? [];
+    return a[a.length - 1];
+  });
+
+  await page.keyboard.press("Meta+-");
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __scales?: number[] }).__scales?.length ??
+            0,
+        ),
+      { timeout: 5000 },
+    )
+    .toBeGreaterThanOrEqual(2);
+  const scaleMinus = await page.evaluate(() => {
+    const a = (window as unknown as { __scales?: number[] }).__scales ?? [];
+    return a[a.length - 1];
+  });
+  expect(scalePlus, "⌘+ 应放大画布").toBeGreaterThan(scaleMinus);
+
+  await page.keyboard.press("Meta+=");
+  await page.waitForTimeout(150);
+  await page.keyboard.press("Meta+0");
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(
+          () =>
+            (window as unknown as { __scales?: number[] }).__scales?.length ??
+            0,
+        ),
+      { timeout: 5000 },
+    )
+    .toBeGreaterThanOrEqual(4);
+  const scaleReset = await page.evaluate(() => {
+    const a = (window as unknown as { __scales?: number[] }).__scales ?? [];
+    return a[a.length - 1];
+  });
+  expect(scaleReset, "⌘0 复位到实际大小（100%）").toBeCloseTo(1, 3);
+
+  const fontSizeAfter = await page.evaluate(() =>
+    document.documentElement.style.getPropertyValue("--editor-font-size"),
+  );
+  expect(fontSizeAfter, "不应改全局字号（界面按钮不放大）").toBe(
+    fontSizeBefore,
+  );
+});
+
+test("drawio 编辑态：第五轮反馈（BPMN / ER / Mockup 等图形名汉化补全）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  const samples = await frame.locator("body").evaluate(() => {
+    const f = (
+      window as unknown as { __biaoyueZhTitle?: (s: string) => string }
+    ).__biaoyueZhTitle;
+    const titles = [
+      "Initiating Message Flow with Decorator",
+      "Non-Initiating Message Flow with Decorator",
+      "Participant, Initiating, Top with Decorator",
+      "Bi-Directional Association",
+      "Radiobutton",
+      "Checkboxes",
+      "Rating",
+      "Multi-Instance, Sequential",
+      "Multi-Instance, Parallel",
+      "Arc",
+      "Terminate",
+      "Sort/find",
+      "URL",
+      "VPN",
+      "WiFi",
+      "Transfer",
+      "Compensation-Event Sub-Process, Interrupting, Collapsed",
+      "Join/Fork Node",
+      "Prev/next button",
+      "Provided/Required Interface",
+      "Call Sub-Conversation",
+    ];
+    return titles.map((t) => [t, f?.(t) ?? ""]);
+  });
+  expect(Object.fromEntries(samples)).toEqual({
+    "Initiating Message Flow with Decorator": "带装饰器的发起消息流程",
+    "Non-Initiating Message Flow with Decorator": "带装饰器的非发起消息流程",
+    "Participant, Initiating, Top with Decorator":
+      "带装饰器的参与者，发起，顶部",
+    "Bi-Directional Association": "双向关联",
+    Radiobutton: "单选按钮",
+    Checkboxes: "复选框",
+    Rating: "评分",
+    "Multi-Instance, Sequential": "多实例，顺序",
+    "Multi-Instance, Parallel": "多实例，并行",
+    Arc: "圆弧",
+    Terminate: "终止",
+    "Sort/find": "排序/查找",
+    URL: "网址",
+    VPN: "虚拟专用网络",
+    WiFi: "无线网络",
+    Transfer: "传输",
+    "Compensation-Event Sub-Process, Interrupting, Collapsed":
+      "补偿事件子流程，中断，已折叠",
+    "Join/Fork Node": "汇合/分叉节点",
+    "Prev/next button": "上一个/下一个按钮",
+    "Provided/Required Interface": "提供/必填接口",
+    "Call Sub-Conversation": "呼叫子会话",
+  });
+});
+
+test("drawio 编辑态：图形选择框悬停保护（第三轮 #2）", async ({ page }) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  const res = await frame.locator("body").evaluate(async () => {
+    const w = window as unknown as {
+      __drawioEditorUi?: {
+        editor: {
+          graph: {
+            model: {
+              getRoot: () => unknown;
+              getChildCount: (c: unknown) => number;
+              getChildAt: (c: unknown, i: number) => unknown;
+              isVertex: (c: unknown) => boolean;
+            };
+          };
+        };
+        showShapePicker: (
+          x: number,
+          y: number,
+          cell: unknown,
+          cb: () => void,
+          horizontal?: boolean,
+        ) => unknown;
+        hideShapePicker: (force?: boolean) => void;
+      };
+    };
+    const ui = w.__drawioEditorUi;
+    if (!ui) return null;
+    const m = ui.editor.graph.model;
+    const root = m.getRoot();
+    const layer = m.getChildCount(root) > 0 ? m.getChildAt(root, 0) : null;
+    let cell: unknown = null;
+    if (layer) {
+      for (let i = 0; i < m.getChildCount(layer); i += 1) {
+        const c = m.getChildAt(layer, i);
+        if (m.isVertex(c)) {
+          cell = c;
+          break;
+        }
+      }
+    }
+    ui.showShapePicker(300, 200, cell, () => undefined, true);
+    const appeared = !!document.querySelector(".geShapePicker");
+    // 模拟 hoverIcons reset 触发的立即隐藏：应延迟，不立刻消失。
+    ui.hideShapePicker(true);
+    const stillAfterImmediate = !!document.querySelector(".geShapePicker");
+    const el = document.querySelector(".geShapePicker") as HTMLElement | null;
+    el?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 350));
+    const stillAfterHover = !!document.querySelector(".geShapePicker");
+    el?.dispatchEvent(
+      new MouseEvent("mouseout", {
+        bubbles: true,
+        relatedTarget: document.body,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 80));
+    const goneAfterOut = !document.querySelector(".geShapePicker");
+    return { appeared, stillAfterImmediate, stillAfterHover, goneAfterOut };
+  });
+  expect(res, "编辑器应已就绪").not.toBeNull();
+  expect(res!.appeared, "图形选择框应能显示").toBe(true);
+  expect(res!.stillAfterImmediate, "触发隐藏时应延迟而非立即消失").toBe(true);
+  expect(res!.stillAfterHover, "鼠标进入选择框后应保持可见").toBe(true);
+  expect(res!.goneAfterOut, "鼠标离开选择框后应正常关闭").toBe(true);
+});
+
+test("drawio 编辑态：第八轮反馈（pako 恢复 stencil/搜索、图片/logo 资产、箭头/电路/徽标名称）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  const res = await frame.locator("body").evaluate(async () => {
+    const w = window as unknown as {
+      __biaoyueZhTitle?: (s: string) => string;
+      mxStencilRegistry?: {
+        stencils: Record<string, unknown>;
+        packages: Record<string, unknown>;
+        loadStencilSet: (a: string, b: null, c: boolean) => void;
+      };
+      pako?: unknown;
+    };
+    const zh = w.__biaoyueZhTitle;
+    const samples = [
+      "Tailed Arrow with Notch",
+      "Notched Arrow",
+      "Compensation-Event Sub-Process, Interrupting, Collapsed",
+      "PN Diode",
+      "Schottky Diode",
+      "Field Effect Diode",
+      "Four Layer Diode",
+      "Garden",
+      "N-channel JFET 1",
+      "Facebook",
+      "Google",
+      "Amazon",
+      "Box",
+      "iOS",
+      "JSON",
+      "RSS",
+    ].map((x) => [x, zh?.(x) ?? ""]);
+    let stencilCount = 0;
+    try {
+      w.mxStencilRegistry?.loadStencilSet(
+        "stencils/electrical/diodes.xml",
+        null,
+        true,
+      );
+      stencilCount = Object.keys(w.mxStencilRegistry?.stencils ?? {}).length;
+    } catch {
+      stencilCount = -1;
+    }
+    const imgLoaded = await new Promise<number>((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img.naturalWidth);
+      img.onerror = () => resolve(0);
+      img.src = "img/lib/atlassian/Jira_Logo.svg";
+    });
+    return { samples, stencilCount, imgLoaded, pako: typeof w.pako };
+  });
+  expect(res.pako).toBe("object");
+  expect(res.stencilCount, "stencil 应可解码加载（pako 恢复）").toBeGreaterThan(
+    10,
+  );
+  expect(res.imgLoaded, "Atlassian logo 图像资产应可加载").toBeGreaterThan(0);
+  expect(Object.fromEntries(res.samples)).toMatchObject({
+    "Tailed Arrow with Notch": "带缺口带尾箭头",
+    "Notched Arrow": "带缺口箭头",
+    "Compensation-Event Sub-Process, Interrupting, Collapsed":
+      "补偿事件子流程，中断，已折叠",
+    "PN Diode": "PN 二极管",
+    "Schottky Diode": "肖特基二极管",
+    "Field Effect Diode": "场效应二极管",
+    "Four Layer Diode": "四层二极管",
+    "N-channel JFET 1": "N沟道结型场效应管 1",
+    Facebook: "脸书",
+    Google: "谷歌",
+    Amazon: "亚马逊",
+    Box: "盒子",
+    iOS: "苹果系统",
+    JSON: "轻量数据",
+    RSS: "订阅源",
+  });
+
+  // 搜索触发搜索索引（pako 解压）不应再报 JSON Parse error。
+  const input = frame.locator(".geSidebarContainer input").first();
+  await input.fill("图像");
+  await page.waitForTimeout(1500);
+  const search = await frame.locator("body").evaluate(() => ({
+    dialog:
+      (document.querySelector(".geDialog") as HTMLElement | null)
+        ?.textContent ?? "",
+    hasJsonErr: (document.body.textContent ?? "").includes("JSON Parse error"),
+  }));
+  expect(search.hasJsonErr, "搜索不应报 JSON Parse error").toBe(false);
+  expect(search.dialog).not.toContain("JSON Parse error");
+});
+
+test("drawio 编辑态：第九轮反馈（高级形状 Sub/Orgchart/Organization、[object Element] 标题修复、流程工程名称）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  const samples = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __biaoyueZhTitle?: (s: string) => string;
+    };
+    const titles = [
+      "Sub Topic",
+      "Orgchart",
+      "Organization",
+      "Division",
+      "Sub Section",
+      "Tree Container",
+      "Central Idea",
+      "Branch",
+      "Compressors ISO",
+      "Driers",
+      "Feeders",
+      "Centrifugal Pump 1",
+      "Gear Pump",
+      "Heat Exchanger",
+    ];
+    return titles.map((t) => [t, w.__biaoyueZhTitle?.(t) ?? ""]);
+  });
+  expect(Object.fromEntries(samples)).toMatchObject({
+    "Sub Topic": "子主题",
+    Orgchart: "组织结构图",
+    Organization: "组织",
+    Division: "部门",
+    "Sub Section": "子区域",
+    "Tree Container": "树容器",
+    "Central Idea": "中心想法",
+    Branch: "分支",
+    "Centrifugal Pump 1": "离心泵 1",
+    "Gear Pump": "齿轮泵",
+    "Heat Exchanger": "热交换器",
+  });
+
+  // 展开高级库：不再出现 [object Object]/[object Element] 标题，且 Sub/Orgchart 已中文。
+  await frame
+    .locator(".geTitle", { hasText: /^高级$/ })
+    .first()
+    .click();
+  await page.waitForTimeout(600);
+  const labels = await frame
+    .locator("body")
+    .evaluate(() =>
+      Array.from(document.querySelectorAll("[aria-label]")).map(
+        (e) => e.getAttribute("aria-label") ?? "",
+      ),
+    );
+  expect(labels.some((x) => x.includes("[object"))).toBe(false);
+  expect(labels).toContain("子主题");
+  expect(labels).toContain("组织结构图");
+  expect(labels).toContain("子区域");
+});
+
+test("vsdx 预览加载优化：转换结果缓存 + 离屏导入引擎单例复用（第六轮 #1）", async ({
+  page,
+}) => {
+  await boot(page);
+  const contentB64 = readFileSync(
+    path.resolve(process.cwd(), "e2e/fixtures/viewers/sample-content.vsdx"),
+  ).toString("base64");
+  const minimalB64 = await page.evaluate(
+    () =>
+      (window as unknown as { __MINIMAL_VSDX_BASE64__?: string })
+        .__MINIMAL_VSDX_BASE64__ ?? "",
+  );
+  expect(minimalB64.length, "应可读取最小 vsdx 夹具").toBeGreaterThan(0);
+  await page.evaluate(
+    ([a, b]) => {
+      (
+        window as unknown as {
+          __biaoyue_vsdx_bytes__?: Record<string, string>;
+        }
+      ).__biaoyue_vsdx_bytes__ = {
+        "/Users/test/a.vsdx": a,
+        "/Users/test/b.vsdx": b,
+      };
+    },
+    [contentB64, minimalB64] as const,
+  );
+  const open = async (path: string) => {
+    await page.evaluate((p) => {
+      (
+        window as unknown as { __biaoyue_openFile__?: Function }
+      ).__biaoyue_openFile__?.(p, "", p.split("/").pop() ?? p);
+    }, path);
+  };
+  const cacheKeys = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage).filter((k) =>
+        k.startsWith("biaoyue.vsdx-preview-cache."),
+      ),
+    );
+  const converterCount = () =>
+    page.evaluate(
+      () =>
+        document.querySelectorAll('iframe[data-biaoyue-vsdx-converter="1"]')
+          .length,
+    );
+
+  await page.evaluate(() => {
+    const w = window as unknown as { __sawLoadingText?: boolean };
+    w.__sawLoadingText = false;
+    const check = () => {
+      const text = document.body?.textContent ?? "";
+      if (
+        text.includes("正在读取 Draw.io 图") ||
+        text.includes("正在加载渲染器")
+      ) {
+        w.__sawLoadingText = true;
+      }
+    };
+    const obs = new MutationObserver(check);
+    obs.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    check();
+  });
+  await open("/Users/test/a.vsdx");
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
+    timeout: 15000,
+  });
+  await expect.poll(cacheKeys, { timeout: 20000 }).toHaveLength(1);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __sawLoadingText?: boolean })
+          .__sawLoadingText ?? false,
+    ),
+    "打开 vsdx 期间不应出现加载文案",
+  ).toBe(false);
+
+  // 再开另一个 vsdx：复用同一个离屏转换 iframe（不重复加载 16MB 引擎）。
+  await open("/Users/test/b.vsdx");
+  await expect.poll(cacheKeys, { timeout: 20000 }).toHaveLength(2);
+  expect(await converterCount(), "离屏转换引擎应为单例").toBe(1);
+
+  // 刷新页面（模拟重启后重开）：命中持久缓存，不再创建离屏转换 iframe。
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector('[data-testid="pane-header"]', { timeout: 10000 });
+  await page.evaluate(() => {
+    const w = window as unknown as { __convCreated?: number };
+    w.__convCreated = 0;
+    const obs = new MutationObserver((muts) => {
+      for (const m of muts) {
+        for (const node of Array.from(m.addedNodes)) {
+          if (
+            node instanceof HTMLElement &&
+            node.getAttribute("data-biaoyue-vsdx-converter") === "1"
+          ) {
+            w.__convCreated = (w.__convCreated ?? 0) + 1;
+          }
+        }
+      }
+    });
+    obs.observe(document.body, { childList: true });
+  });
+  await page.evaluate((b) => {
+    (
+      window as unknown as {
+        __biaoyue_vsdx_bytes__?: Record<string, string>;
+      }
+    ).__biaoyue_vsdx_bytes__ = { "/Users/test/a.vsdx": b };
+  }, contentB64);
+  await open("/Users/test/a.vsdx");
+  await expect(page.getByTestId("drawio-edit-entry")).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(
+    page.frameLocator('[data-testid="drawio-frame"]').locator("svg").first(),
+  ).toBeVisible({ timeout: 20000 });
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __convCreated?: number }).__convCreated ?? 0,
+    ),
+    "缓存命中不应再创建离屏转换 iframe",
+  ).toBe(0);
+});
+
+test("Visio：含内容 vsdx 夹具导入渲染出形状与文字（R-6 / 对账 #11）", async ({
+  page,
+}) => {
+  const b64 = readFileSync(
+    path.resolve(process.cwd(), "e2e/fixtures/viewers/sample-content.vsdx"),
+  ).toString("base64");
+  await boot(page);
+  await page.evaluate((b) => {
+    (
+      window as unknown as { __biaoyue_vsdx_bytes__?: Record<string, string> }
+    ).__biaoyue_vsdx_bytes__ = {
+      "/Users/test/diagram.vsdx": b,
+    };
+  }, b64);
+  await openDrawio(page, "/Users/test/diagram.vsdx");
+  // 默认只读预览即渲染出导入后的形状与文字（第三轮 #2）。
+  const preview = page.frameLocator('[data-testid="drawio-frame"]');
+  await expect
+    .poll(
+      async () =>
+        (await preview
+          .locator("body")
+          .textContent()
+          .catch(() => "")) ?? "",
+      { timeout: 20000, message: "vsdx 预览应出现夹具文字 Start/End" },
+    )
+    .toContain("Start");
+  const previewText =
+    (await preview
+      .locator("body")
+      .textContent()
+      .catch(() => "")) ?? "";
+  expect(previewText).toContain("Start");
+  expect(previewText).toContain("End");
+
+  // 进入编辑后仍可渲染形状。
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await expect
+    .poll(
+      async () =>
+        frame
+          .locator("body")
+          .evaluate(
+            () =>
+              document.querySelector(".geDiagramContainer svg")?.textContent ??
+              "",
+          ),
+      { timeout: 10000, message: "导入后的画布应出现夹具文字 Start/End" },
+    )
+    .toContain("Start");
+  const info = await frame.locator("body").evaluate(() => {
+    const g = (
+      window as unknown as {
+        __drawioEditorUi?: {
+          editor?: {
+            graph?: {
+              model?: {
+                getRoot?: () => unknown;
+                getChildCount?: (c: unknown) => number;
+                getChildAt?: (c: unknown, i: number) => unknown;
+              };
+            };
+          };
+        };
+      }
+    ).__drawioEditorUi?.editor?.graph;
+    const m = g?.model;
+    let shapes = 0;
+    if (m && m.getRoot && m.getChildCount && m.getChildAt) {
+      const root = m.getRoot();
+      const layer = m.getChildCount(root) > 0 ? m.getChildAt(root, 0) : null;
+      if (layer) shapes = m.getChildCount(layer);
+    }
+    return {
+      text:
+        document.querySelector(".geDiagramContainer svg")?.textContent ?? "",
+      shapes,
+    };
+  });
+  expect(info.text).toContain("Start");
+  expect(info.text).toContain("End");
+  expect(info.shapes, "应至少渲染 2 个形状").toBeGreaterThanOrEqual(2);
+  // 原始 .vsdx 字节不变。
+  const disk = await page.evaluate(
+    () =>
+      (window as unknown as { __biaoyue_vsdx_disk_b64__?: string })
+        .__biaoyue_vsdx_disk_b64__ ?? "",
+  );
+  expect(disk).toBe(b64);
+});
+
+test("drawio 编辑态：第十轮反馈（整词整体翻译、分类/添加元素窗口中文、现代 Web Icons/Logos）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  const samples = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __biaoyueZhTitle?: (s: string) => string;
+    };
+    const titles = [
+      "Directed / Directed Data Association",
+      "Sankey Link",
+      "Jump-In Arrow",
+      "Jump-In Arrow 1",
+      "bzzzzt",
+      "bzzzt",
+      "Reboiler",
+      "Snake",
+      "Engineering",
+      "Process Engineering",
+      "Electrical",
+      "Software",
+      "Networking",
+      "Other",
+    ];
+    return titles.map((t) => [t, w.__biaoyueZhTitle?.(t) ?? ""]);
+  });
+  expect(Object.fromEntries(samples)).toMatchObject({
+    "Directed / Directed Data Association": "有向数据关联",
+    "Sankey Link": "桑基图连线",
+    "Jump-In Arrow": "跳入箭头",
+    "Jump-In Arrow 1": "跳入箭头 1",
+    bzzzzt: "调用编排活动",
+    bzzzt: "调用编排活动",
+    Reboiler: "再沸器",
+    Snake: "蛇形",
+    Engineering: "工程",
+    "Process Engineering": "流程工程",
+    Electrical: "电路",
+    Software: "软件",
+    Networking: "网络",
+    Other: "其他",
+  });
+
+  // 添加元素（更多图形）窗口：分类标题与条目名中文，不再残留英文分类名。
+  const more = frame
+    .locator(".geSidebarFooter button, button", { hasText: /更多图形/ })
+    .first();
+  await expect(more).toBeVisible({ timeout: 10000 });
+  await more.click();
+  await page.waitForTimeout(500);
+  const dlg = await frame.locator("body").evaluate(() => ({
+    headers: Array.from(
+      document.querySelectorAll(".geMoreShapesSectionHeader"),
+    ).map((e) => (e.textContent ?? "").trim()),
+    items: Array.from(document.querySelectorAll(".geMoreShapesItem")).map((e) =>
+      (e.textContent ?? "").trim(),
+    ),
+  }));
+  expect(dlg.headers).toEqual(["标准", "软件", "网络", "商务", "其他"]);
+  expect(dlg.items).toEqual(
+    expect.arrayContaining([
+      "通用",
+      "阿里云",
+      "谷歌云平台",
+      "旧版艾特莱森",
+      "旧版思杰",
+      "架构建模 4",
+      "价值流图",
+      "系统建模语言",
+      "威胁建模",
+      "流体动力（ISO 1219）",
+    ]),
+  );
+  expect(
+    dlg.items.some((x) =>
+      /Alibaba Cloud|Google Cloud|legacy|Atlassian \(/.test(x),
+    ),
+  ).toBe(false);
+  await page.keyboard.press("Escape");
+
+  // 现代 Web Icons / Web Logos：启用该库后展开，条目为当红品牌中文名 + 新 SVG 可加载。
+  const pal = await frame.locator("body").evaluate(async () => {
+    const w = window as unknown as {
+      __drawioEditorUi?: {
+        sidebar?: {
+          showEntries: (k: string, m: boolean, n: boolean) => void;
+        };
+      };
+    };
+    w.__drawioEditorUi?.sidebar?.showEntries("webicons", false, true);
+    await new Promise((r) => setTimeout(r, 500));
+    return Array.from(document.querySelectorAll(".geTitle"), (e) =>
+      (e.textContent ?? "").trim(),
+    ).filter((t) => /网页/.test(t));
+  });
+  expect(pal).toEqual(expect.arrayContaining(["网页图标", "网页徽标"]));
+  await frame
+    .locator(".geTitle", { hasText: /^网页徽标$/ })
+    .first()
+    .click();
+  await page.waitForTimeout(1000);
+  const web = await frame.locator("body").evaluate(async () => {
+    const labels = Array.from(
+      document.querySelectorAll(".geSidebar [aria-label], .geSidebar [title]"),
+      (e) => e.getAttribute("aria-label") || e.getAttribute("title") || "",
+    ).filter(Boolean);
+    const img = await new Promise<number>((resolve) => {
+      const el = new Image();
+      el.onload = () => resolve(el.naturalWidth);
+      el.onerror = () => resolve(0);
+      el.src = "resources/brands/wechat.svg";
+    });
+    return {
+      labels,
+      items: document.querySelectorAll(".geSidebar .geItem").length,
+      img,
+    };
+  });
+  expect(web.items).toBeGreaterThanOrEqual(60);
+  for (const brand of [
+    "微信",
+    "哔哩哔哩",
+    "小红书",
+    "OpenAI",
+    "Claude",
+    "GitHub",
+  ]) {
+    expect(
+      web.labels.some((x) => x.includes(brand)),
+      `应包含现代品牌 ${brand}`,
+    ).toBe(true);
+  }
+  expect(web.labels.some((x) => /Skype|Picasa/.test(x))).toBe(false);
+  expect(web.img, "现代品牌 SVG 应可加载").toBeGreaterThan(0);
+});
+
+test("drawio 编辑态：第十一轮反馈（箭头/标识/运动名称、现代徽标与图标区分及扩充）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  const samples = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __biaoyueZhTitle?: (s: string) => string;
+    };
+    const titles = [
+      "Triad Arrow",
+      "Quad Arrow",
+      "Callout Quad Arrow",
+      "Eject",
+      "Tape Ejecting",
+      "标识 / Sports",
+      "Sports",
+      "Amphiteater",
+      "Cross Country Skiing 1",
+      "Jet Ski",
+      "Picnic Table 1",
+      "Rock Collection",
+      "Snow Shoeing",
+      "Whale Viewing",
+      "Arrow NE",
+      "Escalator Down",
+      "Cloud Rect",
+      "Parallelepiped",
+      "Summing Function",
+    ];
+    return titles.map((t) => [t, w.__biaoyueZhTitle?.(t) ?? ""]);
+  });
+  expect(Object.fromEntries(samples)).toMatchObject({
+    "Triad Arrow": "三向箭头",
+    "Quad Arrow": "四向箭头",
+    "Callout Quad Arrow": "标注四向箭头",
+    Eject: "弹出",
+    "Tape Ejecting": "纸带弹出",
+    "标识 / Sports": "标识 / 运动",
+    Sports: "运动",
+    Amphiteater: "露天剧场",
+    "Cross Country Skiing 1": "越野滑雪 1",
+    "Jet Ski": "水上摩托",
+    "Picnic Table 1": "野餐桌 1",
+    "Rock Collection": "岩石采集",
+    "Snow Shoeing": "雪鞋徒步",
+    "Whale Viewing": "观鲸",
+    "Arrow NE": "东北箭头",
+    "Escalator Down": "下行扶梯",
+    "Cloud Rect": "云形矩形",
+    Parallelepiped: "平行六面体",
+    "Summing Function": "求和功能",
+  });
+
+  // 标识/运动与箭头等通用图形库：除多词缩写 TDD/USB 外无英文残留。
+  const left = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __biaoyueZhTitle?: (s: string) => string;
+      mxStencilRegistry: {
+        stencils: Record<string, { desc?: { attrs?: { name?: string } } }>;
+        loadStencilSet: (url: string, a: null, b: boolean) => void;
+      };
+    };
+    const zh = w.__biaoyueZhTitle;
+    const files = [
+      "signs/animals.xml",
+      "signs/food.xml",
+      "signs/healthcare.xml",
+      "signs/nature.xml",
+      "signs/people.xml",
+      "signs/safety.xml",
+      "signs/science.xml",
+      "signs/sports.xml",
+      "signs/tech.xml",
+      "signs/transportation.xml",
+      "signs/travel.xml",
+      "arrows.xml",
+      "basic.xml",
+      "flowchart.xml",
+    ];
+    const st = w.mxStencilRegistry.stencils;
+    const out: string[] = [];
+    for (const f of files) {
+      const before = new Set(Object.keys(st));
+      w.mxStencilRegistry.loadStencilSet("stencils/" + f, null, true);
+      for (const k of Object.keys(st)) {
+        if (before.has(k)) continue;
+        const n = st[k]?.desc?.attrs?.name;
+        if (!n) continue;
+        const t = zh?.(n) ?? "";
+        if (/[A-Za-z]{2,}/.test(t)) out.push(n + " => " + t);
+      }
+    }
+    return out;
+  });
+  expect(left.filter((x) => !/^(TDD|USB) => /.test(x))).toEqual([]);
+
+  // 网页徽标（品牌色圆角底）与网页图标（透明底品牌色图形）区分，覆盖 171 个现代品牌。
+  await frame.locator("body").evaluate(() => {
+    (
+      window as unknown as {
+        __drawioEditorUi?: {
+          sidebar?: {
+            showEntries: (k: string, m: boolean, n: boolean) => void;
+          };
+        };
+      }
+    ).__drawioEditorUi?.sidebar?.showEntries("webicons", false, true);
+  });
+  await page.waitForTimeout(600);
+  for (const title of ["网页徽标", "网页图标"]) {
+    await frame
+      .locator(".geTitle", { hasText: new RegExp("^" + title + "$") })
+      .first()
+      .click();
+    await page.waitForTimeout(500);
+  }
+  await page.waitForTimeout(800);
+  const brands = await frame.locator("body").evaluate(async () => {
+    const pals = Array.from(document.querySelectorAll(".geSidebar"))
+      .map((p) => {
+        const items = Array.from(p.querySelectorAll(".geItem"));
+        return {
+          n: items.length,
+          labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
+          imgs: Array.from(p.querySelectorAll("image")).map(
+            (e) => e.getAttribute("xlink:href") || e.getAttribute("href") || "",
+          ),
+        };
+      })
+      .filter((p) => p.n >= 150);
+    const loaded = await Promise.all(
+      ["resources/brands/wechat.svg", "resources/brand-icons/wechat.svg"].map(
+        (src) =>
+          new Promise<number>((resolve) => {
+            const im = new Image();
+            im.onload = () => resolve(im.naturalWidth);
+            im.onerror = () => resolve(0);
+            im.src = src;
+          }),
+      ),
+    );
+    return { pals, loaded };
+  });
+  expect(brands.pals).toHaveLength(2);
+  for (const p of brands.pals) {
+    expect(p.n).toBeGreaterThanOrEqual(150);
+    for (const label of [
+      "微信",
+      "抖音",
+      "DeepSeek",
+      "Kimi",
+      "通义千问",
+      "Google Gemini",
+      "Perplexity",
+      "Cursor",
+      "GitHub Copilot",
+      "OpenAI",
+      "Claude",
+      "GitHub",
+      "网易云音乐",
+      "快手",
+      "Vercel",
+      "Cloudflare",
+    ]) {
+      expect(p.labels, `品牌库应包含 ${label}`).toContain(label);
+    }
+    expect(p.labels).not.toContain("TikTok");
+    expect(p.labels.some((x) => /^(Skype|Picasa)$/.test(x))).toBe(false);
+  }
+  const logos = brands.pals.find((p) =>
+    p.imgs.every((x) => x.includes("/resources/brands/")),
+  );
+  const icons = brands.pals.find((p) =>
+    p.imgs.every((x) => x.includes("/resources/brand-icons/")),
+  );
+  expect(logos, "网页徽标应使用 brands/ 彩色底资源").toBeTruthy();
+  expect(icons, "网页图标应使用 brand-icons/ 透明底资源").toBeTruthy();
+  expect(brands.loaded).toEqual(
+    expect.arrayContaining([expect.any(Number), expect.any(Number)]),
+  );
+  expect(brands.loaded.every((w) => w > 0)).toBe(true);
+});
+
+test("drawio 编辑态：第十二轮反馈（加入 OpenCode/Pi/Orca/Omarchy 等热门 AI 与开发工具品牌）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  await frame.locator("body").evaluate(() => {
+    (
+      window as unknown as {
+        __drawioEditorUi?: {
+          sidebar?: {
+            showEntries: (k: string, m: boolean, n: boolean) => void;
+          };
+        };
+      }
+    ).__drawioEditorUi?.sidebar?.showEntries("webicons", false, true);
+  });
+  await page.waitForTimeout(600);
+  for (const title of ["网页徽标", "网页图标"]) {
+    await frame
+      .locator(".geTitle", { hasText: new RegExp("^" + title + "$") })
+      .first()
+      .click();
+    await page.waitForTimeout(500);
+  }
+  await page.waitForTimeout(800);
+  const res = await frame.locator("body").evaluate(async () => {
+    const pals = Array.from(document.querySelectorAll(".geSidebar"))
+      .map((p) => {
+        const items = Array.from(p.querySelectorAll(".geItem"));
+        return {
+          n: items.length,
+          labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
+          imgs: Array.from(p.querySelectorAll("image")).map(
+            (e) => e.getAttribute("xlink:href") || e.getAttribute("href") || "",
+          ),
+        };
+      })
+      .filter((p) => p.n >= 200);
+    const loaded = await Promise.all(
+      [
+        "resources/brands/opencode.svg",
+        "resources/brands/pi.svg",
+        "resources/brands/orca.svg",
+        "resources/brands/omarchy.svg",
+        "resources/brand-icons/opencode.svg",
+        "resources/brand-icons/pi.svg",
+        "resources/brand-icons/orca.svg",
+        "resources/brand-icons/omarchy.svg",
+      ].map(
+        (src) =>
+          new Promise<number>((resolve) => {
+            const im = new Image();
+            im.onload = () => resolve(im.naturalWidth);
+            im.onerror = () => resolve(0);
+            im.src = src;
+          }),
+      ),
+    );
+    return { pals, loaded };
+  });
+  expect(res.pals).toHaveLength(2);
+  for (const p of res.pals) {
+    expect(p.n).toBeGreaterThanOrEqual(200);
+    for (const label of [
+      "OpenCode",
+      "Pi",
+      "Orca",
+      "Omarchy",
+      "Claude Code",
+      "Cline",
+      "Amp",
+      "Trae",
+      "Warp",
+      "Zed",
+      "VS Code",
+      "Neovim",
+      "Ghostty",
+      "Obsidian",
+      "Raycast",
+      "Homebrew",
+      "Arch Linux",
+      "Hyprland",
+    ]) {
+      expect(p.labels, `品牌库应包含 ${label}`).toContain(label);
+    }
+    expect(p.labels).not.toContain("TikTok");
+  }
+  expect(res.loaded.every((w) => w > 0)).toBe(true);
+  const brandDir = path.resolve(
+    process.cwd(),
+    "public/viewers/drawio/editor/resources/brands",
+  );
+  expect(readFileSync(path.join(brandDir, "pi.svg"), "utf-8")).toContain(
+    "#F09082",
+  );
+  expect(readFileSync(path.join(brandDir, "orca.svg"), "utf-8")).toContain(
+    "#242424",
+  );
 });

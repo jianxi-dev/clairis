@@ -17277,14 +17277,44 @@ html
     <style type="text/css">
         html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
     </style>
+<style id="biaoyue-host-overrides">
+/* 编辑态默认折叠标题栏（logo/文件名行）——把菜单行提到顶行 */
+.geEditor > .geMenubarContainer { height: 30px !important; margin-top: 0 !important; }
+.geEditor > .geMenubarContainer > .geAppIcon,
+.geEditor > .geMenubarContainer > .geFilenameContainer,
+.geEditor > .geMenubarContainer > .geButtonContainer,
+.geMenubar .geButtonContainer { display: none !important; }
+.geEditor > .geMenubarContainer > .geMenubar { top: 0 !important; padding-left: 8px !important; }
+/* 退出编辑按钮：菜单行最右 */
+.geMenubar .biaoyue-exit-edit {
+  margin-left: auto !important; margin-right: 8px !important;
+  height: 26px !important; min-height: 0 !important;
+  padding: 0 12px !important; font-size: 13px; line-height: 1;
+  border-radius: 6px;
+  background-color: var(--primary-color) !important;
+  color: var(--dark-accent-text-color);
+}
+.geMenubar .biaoyue-exit-edit:hover { background-color: var(--primary-hover-color) !important; }
+/* 长菜单适配视口高度：超出内部滚动，不顶出/被截断 */
+.mxPopupMenu { max-height: calc(100vh - 8px) !important; overflow-y: auto !important; overscroll-behavior: contain; }
+/* 底部页签行上移 16px：让出宿主底部状态热区，保持全幅画布（无宿主 padding）*/
+.geTabContainer { transform: translateY(-16px) !important; }
+/* 应用内轻提示（便笺本无选中时替代官方模态错误弹窗）*/
+.biaoyue-toast {
+  position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%);
+  z-index: 100000; max-width: 78%; padding: 8px 14px;
+  border-radius: 8px; border: 1px solid var(--border-color);
+  background: light-dark(#1f2328, #f3f4f6);
+  color: light-dark(#ffffff, #111827);
+  font-size: 13px; line-height: 1.4; box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+  pointer-events: none; opacity: 0; transition: opacity 120ms ease;
+}
+.biaoyue-toast.is-shown { opacity: 1; }
+</style>
 </head>
 <body class="geEditor geClassic">
-<script src="resources/dia.js"></script>
-<script src="js/bootstrap.js"></script>
-<script src="js/deflate/pako.min.js"></script>
-<script src="js/app.min.js"></script>
 <script>
-(function () {
+window.__biaoyueBridgeStart = function () {
   function post(msg) {
     try { if (window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); } catch (e) {}
   }
@@ -17414,6 +17444,29 @@ html
     post({ type: "drawio:editor:changed", xml: xml, seq: flushSeq });
   }
 
+  // Visio 导入后处理：stencil 里没有 <fill>/<fillstroke> 指令的形状在 Visio 中
+  // 不填充；官方 v32.8.8 仍按 style 的 fillColor 填满（如「阶段列表」容器整页变
+  // 主题蓝）。这里按 stencil 语义把这些形状改为 fillColor=none。
+  function normalizeVsdxStencilFills(root) {
+    try {
+      var cells = root.getElementsByTagName("mxCell");
+      for (var i = 0; i < cells.length; i += 1) {
+        var el = cells[i];
+        var style = el.getAttribute("style");
+        if (!style) continue;
+        var idx = style.indexOf("shape=stencil(");
+        if (idx < 0) continue;
+        var end = style.indexOf(");", idx);
+        var stencil = end > idx ? style.substring(idx + 15, end) : style.substring(idx + 15);
+        if (/<fill(\s|\/|>)/.test(stencil) || /<fillstroke/.test(stencil)) continue;
+        style = /(^|;)fillColor=[^;]*/.test(style)
+          ? style.replace(/(^|;)fillColor=[^;]*/, "$1fillColor=none")
+          : style + ";fillColor=none";
+        el.setAttribute("style", style);
+      }
+    } catch (e) {}
+  }
+
   // Visio .vsdx 离线导入（drawio-editing 2.1）：把原始 OOXML 字节喂给官方
   // editor 的 importVisio（extensions.min.js 内联 mxVsdxCodec + JSZip，零远程），
   // 成功回调拿到 mxfile XML → 走与 load 相同的 setFileData 路径渲染。
@@ -17434,14 +17487,20 @@ html
           loading = true;
           try {
             expandCompressedDiagrams(doc);
+            normalizeVsdxStencilFills(root);
             sanitizeModel(root);
             var expanded = mxUtils.getXml(doc);
             ui.setFileData(expanded);
             restoreMxfileAttributes(ui, root);
             ui.editor.modified = false;
+            decorateUi(ui);
+            disablePageView(ui);
           } finally {
             loading = false;
+            loadedOnce = true;
+            settleUntil = Date.now() + 50;
           }
+          try { if (ui && typeof ui.clearStatus === "function") ui.clearStatus(); } catch (e) {}
           post({ type: "drawio:editor:loaded" });
         } catch (e) {
           post({ type: "drawio:editor:error", message: String(e && e.message ? e.message : e) });
@@ -17456,8 +17515,13 @@ html
 
   var loading = false;
 
+  // 加载后有一段 settle 期：drawio 的 sizeDidChange / pageVisible 等异步事件会在
+  // 加载完成后才冒出来；不能把它们当作用户改动（否则新开 drawio 页签立刻 dirty）。
+  var settleUntil = 0;
+  var loadedOnce = false;
   function scheduleFlush() {
-    if (loading) return;
+    if (loading || !loadedOnce) return;
+    if (Date.now() < settleUntil) return;
     if (flushTimer !== null) window.clearTimeout(flushTimer);
     flushTimer = window.setTimeout(function () {
       flushTimer = null;
@@ -17477,8 +17541,1850 @@ html
     } catch (e) {}
   }
 
+  // 续读便笺本：drawio 官方只在「首次运行 / 旧配置版本」时 toggleScratchpad；
+  // 已有 .drawio-config 后的重启不再加载，导致勾选的便笺本消失（第 10 条）。
+  function ensureScratchpad(ui) {
+    try {
+      if (!ui || ui.scratchpad) return;
+      if (typeof ui.isScratchpadEnabled === "function" && !ui.isScratchpadEnabled()) return;
+      if (typeof ui.loadScratchpad === "function") ui.loadScratchpad();
+    } catch (e) {}
+  }
+
+  // 编辑态 chrome：隐藏 Share / 文件名，在菜单行最右注入「退出编辑」。
+  function decorateUi(ui) {
+    if (!ui) return;
+    try { if (ui.fnameWrapper) ui.fnameWrapper.style.display = "none"; } catch (e) {}
+    try { if (ui.fname) ui.fname.style.display = "none"; } catch (e) {}
+    try { if (ui.shareButton) { ui.shareButton.style.display = "none"; ui.shareButton.setAttribute("data-biaoyue-hide", "1"); } } catch (e) {}
+    try {
+      var menubar = document.querySelector(".geMenubar");
+      if (!menubar && ui.menubarContainer && ui.menubarContainer.querySelector) {
+        menubar = ui.menubarContainer.querySelector(".geMenubar");
+      }
+      if (menubar && !menubar.querySelector(".biaoyue-exit-edit")) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "geBtn gePrimaryBtn biaoyue-exit-edit";
+        btn.setAttribute("title", "退出编辑");
+        btn.textContent = "退出编辑";
+        btn.addEventListener("click", function (ev) {
+          try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+          post({ type: "drawio:editor:exitRequest" });
+        });
+        menubar.appendChild(btn);
+      }
+    } catch (e) {}
+    hideCollapseExpandButton();
+  }
+
+  // 图形/分类名称中文：官方 zh 资源（精确 + 单词） → 术语对照表 → 短语规则 / 逐词组合。
+  // 未知词与厂商专有名词保留原文，避免生硬机翻。
+  var MODERN_BRANDS = [["wechat","微信","#07C160"],["qq","QQ","#12B7F5"],["tiktok","抖音","#111111"],["bilibili","哔哩哔哩","#00A1D6"],["xiaohongshu","小红书","#FF2442"],["zhihu","知乎","#056DE8"],["taobao","淘宝","#FF5000"],["alipay","支付宝","#1677FF"],["baidu","百度","#2932E1"],["douban","豆瓣","#2D963D"],["meituan","美团","#FFD100"],["youtube","YouTube","#FF0000"],["instagram","Instagram","#E4405F"],["facebook","Facebook","#0866FF"],["x","X","#111111"],["whatsapp","WhatsApp","#25D366"],["telegram","Telegram","#26A5E4"],["discord","Discord","#5865F2"],["reddit","Reddit","#FF4500"],["linkedin","LinkedIn","#0A66C2"],["snapchat","Snapchat","#FFFC00"],["pinterest","Pinterest","#BD081C"],["threads","Threads","#111111"],["twitch","Twitch","#9146FF"],["spotify","Spotify","#1DB954"],["netflix","Netflix","#E50914"],["github","GitHub","#181717"],["gitlab","GitLab","#FC6D26"],["google","Google","#4285F4"],["gmail","Gmail","#EA4335"],["googledrive","Google Drive","#4285F4"],["googleplay","Google Play","#414141"],["apple","Apple","#111111"],["appstore","App Store","#0D96F6"],["microsoft","Microsoft","#5E5E5E"],["microsoftteams","Microsoft Teams","#6264A7"],["onedrive","OneDrive","#0078D4"],["notion","Notion","#111111"],["figma","Figma","#F24E1E"],["slack","Slack","#4A154B"],["zoom","Zoom","#0B5CFF"],["dropbox","Dropbox","#0061FF"],["canva","Canva","#00C4CC"],["openai","OpenAI","#412991"],["claude","Claude","#D97757"],["paypal","PayPal","#003087"],["amazon","Amazon","#FF9900"],["ebay","eBay","#E53238"],["shopify","Shopify","#7AB55C"],["airbnb","Airbnb","#FF5A5F"],["uber","Uber","#111111"],["bookingdotcom","Booking","#003580"],["wikipedia","维基百科","#111111"],["medium","Medium","#111111"],["substack","Substack","#FF6719"],["patreon","Patreon","#FF424D"],["mastodon","Mastodon","#6364FF"],["bluesky","Bluesky","#0285FF"],["line","LINE","#00C300"],["stackoverflow","Stack Overflow","#F58025"],["npm","npm","#CB3837"],["docker","Docker","#2496ED"],["kubernetes","Kubernetes","#326CE5"],["huawei","华为","#FF0000"],["xiaomi","小米","#FF6900"],["alibabacloud","阿里云","#FF6A00"],["sinaweibo","微博","#E6162D"],["microsoftoutlook","Outlook","#0078D4"],["signal","Signal","#3A76F0"],["alibabadotcom","阿里巴巴","#FF6A00"],["deepseek","DeepSeek","#4D6BFE"],["kimi","Kimi","#111111"],["qwen","通义千问","#615CED"],["minimax","MiniMax","#E73562"],["neteasecloudmusic","网易云音乐","#C20C0C"],["kuaishou","快手","#FF4906"],["bytedance","字节跳动","#3C8CFF"],["weread","微信读书","#007AFF"],["anthropic","Anthropic","#D97757"],["googlegemini","Google Gemini","#8E75B2"],["perplexity","Perplexity","#20808D"],["huggingface","Hugging Face","#FFD21E"],["cursor","Cursor","#111111"],["githubcopilot","GitHub Copilot","#181717"],["windsurf","Windsurf","#12B886"],["metaai","Meta AI","#0866FF"],["meta","Meta","#0866FF"],["ollama","Ollama","#111111"],["mistralai","Mistral AI","#F97316"],["openrouter","OpenRouter","#6417F5"],["langchain","LangChain","#1C3C3C"],["replicate","Replicate","#111111"],["suno","Suno","#111111"],["elevenlabs","ElevenLabs","#111111"],["railway","Railway","#0B0D0E"],["vercel","Vercel","#111111"],["cloudflare","Cloudflare","#F38020"],["netlify","Netlify","#00C7B7"],["digitalocean","DigitalOcean","#0080FF"],["amazonwebservices","AWS","#FF9900"],["microsoftazure","Azure","#0078D4"],["firebase","Firebase","#FFCA28"],["supabase","Supabase","#3ECF8E"],["wordpress","WordPress","#21759B"],["webflow","Webflow","#4353FF"],["squarespace","Squarespace","#111111"],["wix","Wix","#111111"],["trello","Trello","#0052CC"],["jira","Jira","#0052CC"],["confluence","Confluence","#172B4D"],["bitbucket","Bitbucket","#0052CC"],["asana","Asana","#F06A6A"],["clickup","ClickUp","#7B68EE"],["linear","Linear","#5E6AD2"],["zapier","Zapier","#FF4F00"],["ifttt","IFTTT","#111111"],["airtable","Airtable","#18BFFF"],["miro","Miro","#FFD02F"],["grafana","Grafana","#F46800"],["postman","Postman","#FF6C37"],["prometheus","Prometheus","#E6522C"],["datadog","Datadog","#632CA6"],["sentry","Sentry","#362D59"],["mongodb","MongoDB","#47A248"],["postgresql","PostgreSQL","#4169E1"],["mysql","MySQL","#4479A1"],["redis","Redis","#FF4438"],["stripe","Stripe","#635BFF"],["coinbase","Coinbase","#0052FF"],["binance","Binance","#F0B90B"],["steam","Steam","#1B2838"],["xbox","Xbox","#107C10"],["playstation","PlayStation","#003791"],["epicgames","Epic Games","#313131"],["roblox","Roblox","#E2231A"],["quora","Quora","#B92B27"],["yelp","Yelp","#FF1A1A"],["tripadvisor","Tripadvisor","#00AA6C"],["vimeo","Vimeo","#1AB7EA"],["soundcloud","SoundCloud","#FF5500"],["imdb","IMDb","#F5C518"],["duolingo","Duolingo","#58CC02"],["coursera","Coursera","#0056D2"],["udemy","Udemy","#A435F0"],["grammarly","Grammarly","#15C39A"],["bing","必应","#2584FF"],["duckduckgo","DuckDuckGo","#DE5833"],["yandex","Yandex","#FC3F1D"],["googledocs","Google 文档","#4285F4"],["googlesheets","Google 表格","#0F9D58"],["googlecalendar","Google 日历","#4285F4"],["googlechrome","Chrome","#4285F4"],["firefox","Firefox","#FF7139"],["safari","Safari","#006CFF"],["microsoftedge","Edge","#0078D4"],["brave","Brave","#FB542B"],["opera","Opera","#FF1B2D"],["linux","Linux","#FCC624"],["ubuntu","Ubuntu","#E95420"],["windows","Windows","#0078D4"],["react","React","#61DAFB"],["vuedotjs","Vue.js","#4FC08D"],["nextdotjs","Next.js","#111111"],["nodedotjs","Node.js","#5FA04E"],["typescript","TypeScript","#3178C6"],["python","Python","#3776AB"],["rust","Rust","#111111"],["go","Go","#00ADD8"],["tailwindcss","Tailwind CSS","#06B6D4"],["bootstrap","Bootstrap","#7952B3"],["git","Git","#F05032"],["opencode","OpenCode","#111111"],["pi","Pi","#111111"],["orca","Orca","#242424"],["omarchy","Omarchy","#111111"],["claudecode","Claude Code","#D97757"],["cline","Cline","#3B6EF6"],["amp","Amp","#FF6B2C"],["trae","Trae","#16A34A"],["warp","Warp","#01A4FF"],["zedindustries","Zed","#084CCF"],["visualstudiocode","VS Code","#007ACC"],["vscodium","VSCodium","#2F80ED"],["jetbrains","JetBrains","#FF6B2C"],["intellijidea","IntelliJ IDEA","#FE315D"],["pycharm","PyCharm","#21D789"],["webstorm","WebStorm","#07C3F2"],["neovim","Neovim","#57A143"],["vim","Vim","#019733"],["sublimetext","Sublime Text","#FF9800"],["ghostty","Ghostty","#111111"],["alacritty","Alacritty","#F46D01"],["kitty","kitty","#333333"],["tmux","tmux","#1BB91F"],["iterm2","iTerm2","#111111"],["fishshell","fish shell","#3B82F6"],["homebrew","Homebrew","#FBB040"],["raycast","Raycast","#FF6363"],["archlinux","Arch Linux","#1793D1"],["cachyos","CachyOS","#00A9E0"],["hyprland","Hyprland","#58E1FF"],["gnome","GNOME","#4A86CF"],["kde","KDE","#1D99F3"],["nixos","NixOS","#5277C3"],["obsidian","Obsidian","#7C3AED"],["anytype","Anytype","#FF5C5C"]];
+  var MODERN_BRAND_LABELS = Object.create(null);
+  for (var _mb = 0; _mb < MODERN_BRANDS.length; _mb += 1) {
+    MODERN_BRAND_LABELS[MODERN_BRANDS[_mb][1]] = true;
+  }
+  function installModernBrandPalettes() {
+    try {
+      if (typeof Sidebar === "undefined" || !Sidebar.prototype || Sidebar.prototype.__biaoyueBrands) return;
+      Sidebar.prototype.__biaoyueBrands = true;
+      function build(sidebar, key, title, size, dir, prefix) {
+        sidebar.setCurrentSearchEntryLibrary("webicons", key);
+        var items = [];
+        for (var i = 0; i < MODERN_BRANDS.length; i += 1) {
+          var b = MODERN_BRANDS[i];
+          var style = "image;image=" + dir + "/" + b[0] + ".svg;html=1;aspect=fixed;";
+          items.push(sidebar.createVertexTemplateEntry(style, size, size, "", b[1], null, null, prefix + " " + b[1] + " " + b[0]));
+        }
+        sidebar.addPaletteFunctions(key, title, false, items);
+        sidebar.setCurrentSearchEntryLibrary();
+      }
+      // 网页徽标：品牌色圆角底 + 图形；网页图标：无底色、品牌色透明底图形，两者视觉明确区分。
+      Sidebar.prototype.addWebLogosPalette = function () { build(this, "weblogos", "网页徽标", 64, "resources/brands", "网页徽标"); };
+      Sidebar.prototype.addWebIconsPalette = function () { build(this, "webicons", "网页图标", 48, "resources/brand-icons", "网页图标"); };
+    } catch (e) {}
+  }
+  // 图形分类（更多图形 / 添加元素窗口读取 sidebar.entries）翻译
+  function translateSidebarEntries(ui) {
+    try {
+      var entries = ui && ui.sidebar && ui.sidebar.entries;
+      function walk(list) {
+        if (!Array.isArray(list)) return;
+        for (var i = 0; i < list.length; i += 1) {
+          var item = list[i];
+          if (!item) continue;
+          if (typeof item.title === "string") {
+            var tr = zhShapeTitle(item.title);
+            if (tr) item.title = tr;
+          }
+          if (item.entries) walk(item.entries);
+        }
+      }
+      walk(entries);
+    } catch (e) {}
+  }
+  var BRAND_NAMES = {
+    "adfty": "阿德夫蒂",
+    "adobe pdf": "奥多比 PDF",
+    "aim": "艾姆",
+    "allvoices": "众声",
+    "amazon": "亚马逊",
+    "android": "安卓",
+    "apache": "阿帕奇",
+    "app store": "应用商店",
+    "app store iphone": "应用商店（手机）",
+    "apple": "苹果",
+    "apple (classic)": "苹果（经典）",
+    "arduino": "阿尔杜伊诺",
+    "ask": "问问",
+    "atlassian": "艾特莱森",
+    "audioboo": "声波",
+    "aws": "亚马逊云",
+    "aws s3": "亚马逊云存储",
+    "baidu": "百度",
+    "bamboo": "竹子",
+    "bebo": "比博",
+    "behance": "贝汉斯",
+    "bing": "必应",
+    "bitbucket": "比特桶",
+    "blinklist": "闪阅清单",
+    "blogger": "博客",
+    "blogmarks": "博客书签",
+    "bookmarks.fr": "书签网",
+    "box": "盒子",
+    "buddymarks": "伙伴书签",
+    "buffer": "缓冲",
+    "buzzfeed": "嗡嗡喂",
+    "chrome": "谷歌浏览器",
+    "citeulike": "引用库",
+    "clover": "三叶草",
+    "confluence": "汇流",
+    "connotea": "笔记网",
+    "crowd": "人群",
+    "crucible": "坩埚",
+    "dealsplus": "优惠加",
+    "delicious": "美味书签",
+    "designfloat": "设计浮标",
+    "deviantart": "艺术站",
+    "diagrams.net": "图表网",
+    "digg": "顶客",
+    "diigo": "滴水书签",
+    "dopplr": "多普勒",
+    "draw.io": "绘图",
+    "dribbble": "运球",
+    "dropbox": "多宝箱",
+    "dropbox2": "多宝箱 2",
+    "drupal": "德鲁帕尔",
+    "dzone": "开发者区",
+    "ebay": "易贝",
+    "edmodo": "教育圈",
+    "evernote": "印象笔记",
+    "facebook": "脸书",
+    "fancy": "精美",
+    "fark": "法克",
+    "fashiolista": "时尚榜",
+    "feed": "订阅源",
+    "feedburner": "订阅烧录",
+    "fisheye": "鱼眼",
+    "flickr": "照片分享",
+    "folkd": "民间书签",
+    "forrst": "森林",
+    "fotolog": "照片日志",
+    "freshbump": "新鲜推",
+    "fresqui": "弗雷斯基",
+    "friendfeed": "好友动态",
+    "funp": "乐趣推",
+    "fwisp": "微语",
+    "gabbr": "盖博",
+    "gamespot": "游戏站",
+    "github": "代码仓库",
+    "gmail": "谷歌邮箱",
+    "google": "谷歌",
+    "google drive": "谷歌云端硬盘",
+    "google hangout": "谷歌环聊",
+    "google photos": "谷歌相册",
+    "google play": "谷歌应用商店",
+    "google play light": "谷歌应用商店浅色",
+    "google plus": "谷歌加",
+    "google+": "谷歌加",
+    "grooveshark": "音乐鲨鱼",
+    "hatena": "日文书签",
+    "hipchat": "嬉聊",
+    "html5": "网页5",
+    "identi.ca": "身份网",
+    "instagram": "图片墙",
+    "instapaper": "稍后读",
+    "ios": "苹果系统",
+    "jamespot": "詹姆斯",
+    "java": "爪哇",
+    "jira": "吉拉",
+    "jira core": "吉拉核心",
+    "jira service desk": "吉拉服务台",
+    "jira software": "吉拉软件",
+    "joomla": "宙姆拉",
+    "jquery": "查询库",
+    "json": "轻量数据",
+    "last.fm": "音乐电台",
+    "linkagogo": "链接词典",
+    "linkedin": "领英",
+    "livejournal": "生活日志",
+    "mail.ru": "邮箱网",
+    "mathoverflow": "数学问答",
+    "meetup": "聚会网",
+    "meneame": "收藏网",
+    "messenger": "即时通讯",
+    "mind body green": "身心健康",
+    "mongodb": "文档数据库",
+    "myspace": "我的空间",
+    "n4g": "游戏资讯",
+    "netlog": "网络日志",
+    "netvibes": "个性首页",
+    "netvouz": "网书签",
+    "networkedblogs": "博客网络",
+    "newsvine": "新闻藤",
+    "odnoklassniki": "同学网",
+    "oknotizie": "新闻速览",
+    "onedrive": "微软云盘",
+    "oracle": "甲骨文",
+    "paypal": "贝宝",
+    "phone": "手机",
+    "phonefavs": "手机收藏",
+    "pinterest": "品趣志",
+    "plaxo": "普拉索",
+    "playfire": "游戏火",
+    "plurk": "噗浪",
+    "pocket": "稍后读",
+    "protopage": "个人主页",
+    "readernaut": "阅读者",
+    "reddit": "红迪",
+    "rss": "订阅源",
+    "scoopit": "内容策展",
+    "scribd": "文档分享",
+    "segnalo": "信号",
+    "sina": "新浪",
+    "sitejot": "站点笔记",
+    "skype": "斯凯普",
+    "skyrock": "天空博客",
+    "slashdot": "斜杠点",
+    "sms": "短信",
+    "socialvibe": "社交氛围",
+    "society6": "艺术社群",
+    "sonico": "索尼克",
+    "soundcloud": "声云",
+    "sourceforge": "源码工坊",
+    "sourcetree": "源码树",
+    "spring.me": "春天网",
+    "stackexchange": "栈交换",
+    "stackoverflow": "栈溢出",
+    "startaid": "起步助手",
+    "startlap": "起步页",
+    "statuspage": "状态页",
+    "steam": "蒸汽平台",
+    "stride": "步幅",
+    "stumbleupon": "漫游发现",
+    "stumpedia": "问答百科",
+    "technorati": "技术检索",
+    "translate": "翻译",
+    "trello": "特勒洛",
+    "tumblr": "汤博乐",
+    "tunein": "收音机",
+    "twitter": "推特",
+    "two": "二",
+    "typepad": "打字板",
+    "viadeo": "维阿德奥",
+    "viber": "维伯",
+    "viddler": "维德乐",
+    "vimeo": "维美",
+    "virb": "维布",
+    "vkontakte": "连接网",
+    "wakoopa": "瓦库帕",
+    "weheartit": "我爱它",
+    "whatsapp": "瓦次艾普",
+    "wix": "维克斯",
+    "wordpress": "文字出版社",
+    "xanga": "赞加",
+    "xerpi": "谢尔皮",
+    "xing": "行网",
+    "yahoo": "雅虎",
+    "yammer": "企业圈",
+    "yandex": "央捷科斯",
+    "yelp": "点评网",
+    "yoolink": "优链",
+    "youmob": "你的移动",
+    "youtube": "油管",
+  };
+  var NAME_PHRASES = {
+    "internal storage": "内部存储",
+    "wedge callout": "楔形标注",
+    "data storage": "数据存储",
+    "horizontal container": "水平容器",
+    "list item": "列表项",
+    "bidirectional arrow": "双向箭头",
+    "dashed line": "虚线",
+    "dotted line": "点线",
+    "bidirectional connector": "双向连接线",
+    "directional connector": "单向连接线",
+    "connector with label": "带标签连接线",
+    "connector with labels": "带多标签连接线",
+    "connector with symbol": "带符号连接线",
+    "rounded rectangle": "圆角矩形",
+    "text box": "文本框",
+    "text box": "文本框",
+    "or": "或",
+    "and": "与",
+    "curve": "曲线",
+    "list": "列表",
+    "predefined process": "预定义流程",
+    "manual input": "手动输入",
+    "preparation": "准备",
+    "off-page connector": "跨页连接线",
+    "direct access storage": "直接存取存储",
+    "sequential access storage": "顺序存取存储",
+    "summing junction": "汇总节点",
+    "loop limit": "循环限制",
+    "use case": "用例",
+    "data flow diagram": "数据流图",
+    "entity relationship": "实体关系",
+    "flow chart": "流程图",
+    "organization chart": "组织结构图",
+    "swimlane": "泳道",
+    "swim lane": "泳道",
+    "active directory": "活动目录",
+    "mockup buttons": "原型按钮",
+    "mockup containers": "原型容器",
+    "mockup forms": "原型表单",
+    "data flow": "数据流",
+    "clip art": "剪贴画",
+    "clipart": "剪贴画",
+    "cone (adjustable)": "可调圆锥",
+    "diagonal stripe": "斜条纹",
+    "pointed oval": "尖椭圆",
+    "multi-instance, sequential": "多实例，顺序",
+    "multi-instance, parallel": "多实例，并行",
+    "multi-document": "多文档",
+    "off-page reference": "页外引用",
+    "on-page reference": "页内引用",
+    "sub-conversation": "子会话",
+    "process engineering": "流程工程",
+    "directed / directed data association": "有向数据关联",
+    "directed data association": "有向数据关联",
+    "allied telesis": "联合电信",
+    "alibaba cloud": "阿里云",
+    "google cloud platform": "谷歌云平台",
+    "google cloud platform 2026": "谷歌云平台 2026",
+    "ibm cloud": "IBM 云",
+    "gcp icons": "GCP 图标",
+    "cloud & enterprise": "云与企业",
+    "atlassian (legacy)": "旧版艾特莱森",
+    "citrix (legacy)": "旧版思杰",
+    "archimate 4": "架构建模 4",
+    "archimate 3.2": "架构建模 3.2",
+    "archimate 2.1": "架构建模 2.1",
+    "web icons": "网页图标",
+    "web logos": "网页徽标",
+    "4 wheeler": "四轮车",
+    "airbag": "安全气囊",
+    "airplane 1": "飞机 1",
+    "airplane 2": "飞机 2",
+    "airplane 3": "飞机 3",
+    "airplane 4": "飞机 4",
+    "airplane 5": "飞机 5",
+    "airplane 6": "飞机 6",
+    "airplane 7": "飞机 7",
+    "alternative medicine": "替代医学",
+    "ambulance": "救护车",
+    "amphiteater": "露天剧场",
+    "anesthesia": "麻醉",
+    "archery": "射箭",
+    "arriving flights": "到达航班",
+    "arrow ne": "东北箭头",
+    "arrow nw": "西北箭头",
+    "arrow se": "东南箭头",
+    "arrow sw": "西南箭头",
+    "assistive listening system": "助听系统",
+    "at 1": "@ 符号 1",
+    "at 2": "@ 符号 2",
+    "baby 1": "婴儿 1",
+    "baby 2": "婴儿 2",
+    "baggage": "行李",
+    "bank": "银行",
+    "barber shop": "理发店",
+    "baseball": "棒球",
+    "bear 1": "熊 1",
+    "bear 2": "熊 2",
+    "beauty salon": "美容院",
+    "bent left arrow": "左弯箭头",
+    "bent right arrow": "右弯箭头",
+    "bent up arrow": "上弯箭头",
+    "bicycle 1": "自行车 1",
+    "bicycle 2": "自行车 2",
+    "bicycle 3": "自行车 3",
+    "bicycle 4": "自行车 4",
+    "bicycle 5": "自行车 5",
+    "bicycler": "骑行者",
+    "binoculars": "双筒望远镜",
+    "biohazard": "生物危害",
+    "boardwalk": "木栈道",
+    "boat launch": "船下水坡道",
+    "book and souvenir shop": "书店与纪念品店",
+    "brain": "大脑",
+    "callout quad arrow": "标注四向箭头",
+    "camper 1": "露营车 1",
+    "camper 2": "露营车 2",
+    "campfire": "营火",
+    "campground": "露营地",
+    "canoe 1": "独木舟 1",
+    "canoe 2": "独木舟 2",
+    "cans and bottles": "罐装与瓶装",
+    "car rental": "租车",
+    "cardiology": "心脏科",
+    "care staff area": "护理人员区",
+    "cashier": "收银台",
+    "cath lab": "导管室",
+    "caution": "小心",
+    "chair lift": "吊椅索道",
+    "changing station": "婴儿护理台",
+    "chapel": "礼拜堂",
+    "chemical weapon": "化学武器",
+    "chevron arrow": "V 形箭头",
+    "circular arrow": "环形箭头",
+    "climbing": "攀登",
+    "cloud rect": "云形矩形",
+    "coat check": "衣帽寄存",
+    "command": "命令",
+    "construction": "施工",
+    "cross country skiing 1": "越野滑雪 1",
+    "cross country skiing 2": "越野滑雪 2",
+    "currency exchange": "货币兑换",
+    "cycling": "骑行",
+    "deaf": "听力障碍",
+    "deer 1": "鹿 1",
+    "deer 2": "鹿 2",
+    "dermatology": "皮肤科",
+    "diabetes": "糖尿病",
+    "dirt bike": "越野摩托车",
+    "divided highway": "分隔式公路",
+    "diving": "潜水",
+    "dog on leash": "牵绳的狗",
+    "downhill skiing 1": "高山滑雪 1",
+    "downhill skiing 2": "高山滑雪 2",
+    "downstairs": "下楼",
+    "drinking fountain": "饮水处",
+    "drinking water 1": "饮用水 1",
+    "drinking water 2": "饮用水 2",
+    "driving tour": "自驾游",
+    "duck": "鸭子",
+    "eject": "弹出",
+    "escalator": "自动扶梯",
+    "escalator down": "下行扶梯",
+    "escalator up": "上行扶梯",
+    "ethernet": "以太网",
+    "euro": "欧元",
+    "exercise": "锻炼",
+    "eye wash": "洗眼器",
+    "falling rocks": "落石",
+    "fallout shelter": "防辐射掩体",
+    "family practice": "家庭医学",
+    "fast food": "快餐",
+    "ferry": "渡轮",
+    "firetruck": "消防车",
+    "firewire": "火线",
+    "firewood": "柴火",
+    "first aid": "急救",
+    "fish cleaning": "鱼类清理",
+    "fish hatchery": "鱼类孵化场",
+    "fishing 1": "钓鱼 1",
+    "fishing 2": "钓鱼 2",
+    "fishing pier": "钓鱼码头",
+    "food truck": "餐车",
+    "fragile": "易碎",
+    "genetics": "遗传学",
+    "golf": "高尔夫",
+    "golfing": "打高尔夫",
+    "gondola": "缆车",
+    "ground transportation": "地面交通",
+    "haircut": "理发",
+    "handle with care": "小心轻放",
+    "hang gliding": "悬挂滑翔",
+    "harbor": "港口",
+    "health education": "健康教育",
+    "helicopter": "直升机",
+    "highway": "公路",
+    "hiker": "徒步者",
+    "hiking": "徒步",
+    "horseback trail": "骑马道",
+    "hospital 1": "医院 1",
+    "hospital 2": "医院 2",
+    "hotel": "酒店",
+    "hotel information": "酒店咨询",
+    "ice fishing": "冰钓",
+    "ice skating": "滑冰",
+    "immigration": "入境检查",
+    "immunizations": "免疫接种",
+    "indoor swimming": "室内游泳",
+    "infectious disease": "传染病",
+    "inpatient": "住院部",
+    "intensive care": "重症监护",
+    "internal medicine": "内科",
+    "jeep 1": "吉普车 1",
+    "jeep 2": "吉普车 2",
+    "jet ski": "水上摩托",
+    "jupiter": "木星",
+    "kayak": "皮划艇",
+    "keep dry": "保持干燥",
+    "kennel": "犬舍",
+    "kidney": "肾脏",
+    "knife": "刀",
+    "laboratory": "实验室",
+    "left sharp edged head arrow": "左锐角箭头",
+    "life jacket": "救生衣",
+    "lighthouse 1": "灯塔 1",
+    "lighthouse 2": "灯塔 2",
+    "locker": "储物柜",
+    "lost and found": "失物招领",
+    "lungs": "肺",
+    "mri": "磁共振成像",
+    "mammogram": "乳腺 X 光检查",
+    "man 1": "男士 1",
+    "man 2": "男士 2",
+    "maple leaf": "枫叶",
+    "mars": "火星",
+    "medical interpreter": "医疗口译",
+    "medical library": "医学图书馆",
+    "medical records": "病历",
+    "mental health": "心理健康",
+    "microscope": "显微镜",
+    "moose": "驼鹿",
+    "moped 1": "轻便摩托车 1",
+    "moped 2": "轻便摩托车 2",
+    "motorboat 1": "摩托艇 1",
+    "motorboat 2": "摩托艇 2",
+    "motorcycle": "摩托车",
+    "mummy": "木乃伊",
+    "museum": "博物馆",
+    "neptune": "海王星",
+    "neurology": "神经科",
+    "no parking": "禁止停车",
+    "no smoking": "禁止吸烟",
+    "non-ionizing radiation": "非电离辐射",
+    "nuclear 1": "核能 1",
+    "nuclear 2": "核能 2",
+    "nutrition": "营养",
+    "oncology": "肿瘤科",
+    "out patient": "门诊",
+    "parallelepiped": "平行六面体",
+    "parking 1": "停车场 1",
+    "parking 2": "停车场 2",
+    "partially submerged wreck": "部分沉没残骸",
+    "pedestrian": "行人",
+    "pedestrian crossing": "人行横道",
+    "pharmacy": "药房",
+    "physical therapy": "物理治疗",
+    "picnic shelter": "野餐凉亭",
+    "picnic table 1": "野餐桌 1",
+    "picnic table 2": "野餐桌 2",
+    "pluto": "冥王星",
+    "point of interest": "景点",
+    "pound": "英镑",
+    "quad arrow": "四向箭头",
+    "rv": "房车",
+    "radiation": "辐射",
+    "radiator water": "散热器水",
+    "ranger station 1": "护林站 1",
+    "ranger station 2": "护林站 2",
+    "registration": "挂号",
+    "restaurant 1": "餐厅 1",
+    "restaurant 2": "餐厅 2",
+    "rock climbing": "攀岩",
+    "rock collection": "岩石采集",
+    "rollerblading": "轮滑",
+    "rowboat": "划艇",
+    "running": "跑步",
+    "sail boat": "帆船",
+    "sanitary disposal station": "卫生倾倒站",
+    "saturn": "土星",
+    "scenic viewpoint": "观景点",
+    "scooter": "踏板车",
+    "scuba diving": "水肺潜水",
+    "sea plane": "水上飞机",
+    "seal": "海豹",
+    "seat belt": "安全带",
+    "seesaw": "跷跷板",
+    "self guiding trail": "自助导览步道",
+    "sharp edged arrow": "锐角箭头",
+    "shelter": "庇护所",
+    "shops": "商店",
+    "shower 1": "淋浴 1",
+    "shower 2": "淋浴 2",
+    "sign language": "手语",
+    "skateboarding": "滑板",
+    "ski jump": "跳台滑雪",
+    "sledding": "雪橇",
+    "sleeping shelter": "露营庇护所",
+    "slender left arrow": "细左箭头",
+    "slender two way arrow": "细双向箭头",
+    "slender wide tailed arrow": "细宽尾箭头",
+    "slip hazard": "小心地滑",
+    "sloth": "树懒",
+    "small boat launch": "小船下水坡道",
+    "snow shoeing": "雪鞋徒步",
+    "snowboarder": "单板滑雪者",
+    "snowflake": "雪花",
+    "snowmobile": "雪地摩托",
+    "stable": "马厩",
+    "stairs": "楼梯",
+    "stroller": "婴儿车",
+    "stylised notched arrow": "风格化缺口箭头",
+    "summing function": "求和功能",
+    "surfing": "冲浪",
+    "surgery": "外科",
+    "swimming 1": "游泳 1",
+    "swimming 2": "游泳 2",
+    "swing": "秋千",
+    "tdd": "TDD",
+    "tape ejecting": "纸带弹出",
+    "taxi": "出租车",
+    "teddy bear": "泰迪熊",
+    "telephone 1": "电话 1",
+    "telephone 2": "电话 2",
+    "telephone 3": "电话 3",
+    "telephone 4": "电话 4",
+    "telephone 5": "电话 5",
+    "tennis": "网球",
+    "ticket machine": "售票机",
+    "ticket purchase": "购票",
+    "tooth": "牙齿",
+    "tow away": "拖走",
+    "tractor 1": "拖拉机 1",
+    "tractor 2": "拖拉机 2",
+    "trail": "步道",
+    "train station": "火车站",
+    "tram 1": "有轨电车 1",
+    "tram 2": "有轨电车 2",
+    "triad arrow": "三向箭头",
+    "tsunami": "海啸",
+    "usb": "USB",
+    "ultrasound": "超声",
+    "uneven road": "不平路面",
+    "unisex": "男女通用",
+    "upstairs": "上楼",
+    "uranus": "天王星",
+    "vehicle ferry": "汽车渡轮",
+    "venus": "金星",
+    "wading": "涉水",
+    "waiting room 1": "候诊室 1",
+    "waiting room 2": "候诊室 2",
+    "walking": "步行",
+    "washing machine": "洗衣机",
+    "waterskiing": "滑水",
+    "whale viewing": "观鲸",
+    "wheelchair accessible 1": "无障碍轮椅通道 1",
+    "wheelchair accessible 2": "无障碍轮椅通道 2",
+    "wheelchair accessible 3": "无障碍轮椅通道 3",
+    "windmill": "风车",
+    "windsurfing": "帆板",
+    "woman 1": "女士 1",
+    "woman 2": "女士 2",
+    "wood gathering": "拾柴",
+    "bi-directional association": "双向关联",
+    "looking glass": "放大镜",
+    "most viewed": "最常查看",
+    "current location": "当前位置",
+    "envelope (empty)": "空信封",
+    "more 2": "更多 2",
+    "color picker": "颜色选择器",
+    "formatting toolbar 1": "格式工具栏 1",
+    "formatting toolbar 2": "格式工具栏 2",
+    "formatting toolbar 3": "格式工具栏 3",
+    "red x": "红色叉号",
+    "scratch out": "涂抹",
+    "wheel throbber 1": "圆形加载动画 1",
+    "wheel throbber 2": "圆形加载动画 2",
+    "map navigator": "地图导航器",
+    "ipad (landscape)": "横屏 iPad",
+    "ipad (portrait)": "竖屏 iPad",
+    "iphone (landscape)": "横屏 iPhone",
+    "iphone (portrait)": "竖屏 iPhone",
+    "ipad background (gray)": "灰色背景 iPad",
+    "ipad background (green)": "绿色背景 iPad",
+    "ipad background (map)": "地图背景 iPad",
+    "ipad background (striped)": "条纹背景 iPad",
+    "ipad background (white)": "白色背景 iPad",
+    "ipad (10'')": "10 英寸 iPad",
+    "ipad (13'')": "13 英寸 iPad",
+    "ipad (7'')": "7 英寸 iPad",
+    "ipad 10''keyboard (letters)": "10 英寸 iPad 键盘（字母）",
+    "ipad 13''keyboard (letters)": "13 英寸 iPad 键盘（字母）",
+    "ipad 7''keyboard (letters)": "7 英寸 iPad 键盘（字母）",
+    "x": "叉号",
+    "sort/find": "排序/查找",
+    "ad hoc, collapsed": "临时，已折叠",
+    "ad hoc, expanded": "临时，已展开",
+    "awesome use case actor": "优秀用例参与者",
+    "use case": "用例",
+    "tailed arrow with notch": "带缺口带尾箭头",
+    "notched signal-in arrow": "带缺口信号输入箭头",
+    "tailed arrow": "带尾箭头",
+    "notched arrow": "带缺口箭头",
+    "pn diode": "PN 二极管",
+    "field effect diode": "场效应二极管",
+    "field effect transistor": "场效应晶体管",
+    "four layer diode": "四层二极管",
+    "gunn diode": "耿氏二极管",
+    "schottky diode": "肖特基二极管",
+    "tunnel diode": "隧道二极管",
+    "zener diode": "齐纳二极管",
+    "varactor - varicap": "变容二极管",
+    "n-channel jfet": "N 沟道结型场效应管",
+    "p-channel jfet": "P 沟道结型场效应管",
+    "n-channel": "N沟道",
+    "p-channel": "P沟道",
+    "field effect": "场效应",
+    "flip-flop": "触发器",
+    "current transformer": "电流互感器",
+    "bridge rectifier": "桥式整流器",
+    "break contact": "常闭触点",
+    "make contact": "常开触点",
+    "changeover contact": "转换触点",
+    "four layer": "四层",
+    "dual gate": "双栅极",
+    "directional / directed data association": "有向数据关联",
+    "sankey link": "桑基图连线",
+    "jump-in arrow": "跳入箭头",
+    "jump-in arrow 1": "跳入箭头 1",
+    "jump-in arrow 2": "跳入箭头 2",
+    "reboiler": "再沸器",
+    "snake": "蛇形",
+    "bzzzzt": "调用编排活动",
+    "bzzzt": "调用编排活动",
+    "allied telesis": "联合电信",
+    "dynamics365": "微软动态365",
+    "openstack": "开放栈",
+    "threat modeling": "威胁建模",
+    "value stream mapping": "价值流图",
+    "fluid power (iso 1219)": "流体动力（ISO 1219）",
+    "fluid power": "流体动力",
+    "material design": "材质设计",
+    "sysml": "系统建模语言",
+    "archimate": "架构建模",
+    "cisco19": "思科19",
+    "cisco safe": "思科安全",
+    "cumulus": "积云",
+    "infographic": "信息图",
+    "office": "办公"
+  };
+  var INLINE_PHRASES = [
+    [/\bfield effect\b/gi, "场效应"],
+    [/\bflip-flop\b/gi, "触发器"],
+    [/\bcurrent transformer\b/gi, "电流互感器"],
+    [/\bbridge rectifier\b/gi, "桥式整流器"],
+    [/\bbreak contact\b/gi, "常闭触点"],
+    [/\bmake contact\b/gi, "常开触点"],
+    [/\bchangeover contact\b/gi, "转换触点"],
+    [/\bfour layer\b/gi, "四层"],
+    [/\bdual gate\b/gi, "双栅极"],
+    [/\bD Type\b/gi, "D型"],
+    [/\bJK Flip-Flop\b/gi, "JK触发器"],
+    [/\bRS Flip-Flop\b/gi, "RS触发器"],
+    [/\bn-channel\b/gi, "N沟道"],
+    [/\bp-channel\b/gi, "P沟道"]
+  ];
+  var NAME_WORDS = {
+    rectangle: "矩形", rounded: "圆角", ellipse: "椭圆形", circle: "圆形",
+    square: "正方形", diamond: "菱形", rhombus: "菱形", parallelogram: "平行四边形",
+    hexagon: "六边形", pentagon: "五边形", octagon: "八边形", triangle: "三角形",
+    trapezoid: "梯形", cylinder: "圆柱", cloud: "云朵", document: "文档",
+    cube: "立方体", step: "步骤", tape: "纸带", note: "备注", notes: "备注",
+    card: "卡片", callout: "标注", actor: "参与者", container: "容器",
+    horizontal: "水平", vertical: "垂直", arrow: "箭头", arrows: "箭头",
+    line: "线条", lines: "线条", dashed: "虚线", dotted: "点线",
+    curve: "曲线", curved: "曲线", connector: "连接线", connectors: "连接线",
+    bidirectional: "双向", directional: "单向", label: "标签", labels: "标签",
+    symbol: "符号", with: "带", and: "与", or: "或", list: "列表",
+    item: "项", items: "项", group: "组", groups: "组", process: "流程",
+    processes: "流程", decision: "判定", start: "开始", begin: "开始",
+    end: "结束", terminator: "终结符", input: "输入", output: "输出",
+    data: "数据", storage: "存储", internal: "内部", wedge: "楔形",
+    database: "数据库", server: "服务器", user: "用户", users: "用户",
+    system: "系统", box: "框", text: "文本", textbox: "文本框", title: "标题", heading: "标题",
+    analytics: "分析", application: "应用", applications: "应用", services: "服务",
+    service: "服务", security: "安全", compute: "计算", computing: "计算",
+    media: "媒体", wireless: "无线", industry: "行业", platform: "平台",
+    platforms: "平台", product: "产品", products: "产品", artificial: "人工",
+    intelligence: "智能", game: "游戏", development: "开发", messaging: "消息",
+    converter: "转换器", converters: "转换器", technology: "技术", tools: "工具",
+    enterprise: "企业", clients: "客户端", monitoring: "监控", management: "管理",
+    infrastructure: "基础设施", integration: "集成", machine: "机器",
+    learning: "学习", foundation: "基础", frameworks: "框架", business: "业务",
+    productivity: "生产力", design: "设计", developer: "开发者", developers: "开发者",
+    drop: "水滴", drops: "水滴", droplet: "水滴", donut: "甜甜圈", donuts: "甜甜圈",
+    sad: "悲伤", happy: "开心", neutral: "中性", smiley: "笑脸", smile: "微笑",
+    smileys: "笑脸", flash: "闪电", flashlight: "手电筒", lightning: "闪电",
+    sun: "太阳", moon: "月亮", star: "星形", stars: "星形", sparkle: "闪耀",
+    planet: "行星", earth: "地球", globe: "地球", fire: "火焰", snow: "雪",
+    rain: "雨", wind: "风", water: "水", bubble: "气泡", speech: "对话",
+    thought: "思考", face: "脸", faces: "脸", emoji: "表情", emoticon: "表情",
+    hand: "手", hands: "手", cat: "猫", dog: "狗", tree: "树", flower: "花",
+    leaf: "叶", apple: "苹果", coffee: "咖啡", cake: "蛋糕", drink: "饮料",
+    book: "书", pencil: "铅笔", camera: "相机", music: "音乐", game: "游戏",
+    ball: "球", flag: "旗帜", gift: "礼物", bag: "包", cup: "杯子", bottle: "瓶子",
+    happy: "开心", angry: "生气", surprised: "惊讶", wink: "眨眼",
+    add: "添加", delete: "删除", remove: "移除", edit: "编辑", new: "新建",
+    open: "打开", save: "保存", close: "关闭", cancel: "取消", ok: "确定",
+    done: "完成", stop: "停止", pause: "暂停", resume: "继续", play: "播放",
+    refresh: "刷新", reload: "重新加载", sync: "同步", upload: "上传",
+    download: "下载", import: "导入", export: "导出", find: "查找",
+    filter: "过滤器", sort: "排序", config: "配置", configuration: "配置",
+    option: "选项", options: "选项", view: "视图", show: "显示", hide: "隐藏",
+    enable: "启用", disable: "禁用", enabled: "已启用", disabled: "已禁用",
+    active: "活动", inactive: "非活动", on: "开启", off: "关闭",
+    yes: "是", no: "否", none: "无", default: "默认", automatic: "自动",
+    auto: "自动", manual: "手动", advanced: "高级", simple: "简单",
+    complex: "复杂", ready: "就绪", running: "运行中", stopped: "已停止",
+    closed: "已关闭", collapsed: "已折叠", expanded: "已展开", locked: "已锁定",
+    unlocked: "未锁定", secure: "安全", private: "私有", public: "公共",
+    shared: "共享", external: "外部", local: "本地", remote: "远程",
+    global: "全局", virtual: "虚拟", physical: "物理", real: "真实",
+    mock: "模拟", demo: "演示", test: "测试", example: "示例", sample: "示例",
+    template: "模板", placeholder: "占位符", generic: "通用", standard: "标准",
+    classic: "经典", modern: "现代", old: "旧", new: "新建", small: "小",
+    medium: "中", large: "大", mini: "迷你", micro: "微型", big: "大",
+    double: "双", single: "单", multiple: "多", multi: "多", first: "第一",
+    second: "第二", third: "第三", next: "下一个", previous: "上一个",
+    back: "返回", forward: "前进", up: "上", down: "下", left: "左",
+    right: "右", top: "顶部", bottom: "底部", center: "中心", middle: "中间",
+    front: "前", rear: "后", side: "侧", inside: "内部", outside: "外部",
+    inbound: "入站", outbound: "出站", instance: "实例", instances: "实例",
+    gateway: "网关", valve: "阀门", backup: "备份", controller: "控制器",
+    manager: "管理器", access: "访问", vm: "虚拟机", module: "模块",
+    modules: "模块", filter: "过滤器", event: "事件", events: "事件",
+    hub: "集线器", mobility: "移动性", web: "网页", site: "站点",
+    load: "负载", terminal: "终端", engine: "引擎", agent: "代理",
+    contact: "联系人", video: "视频", role: "角色", host: "主机",
+    studio: "工作室", appliance: "设备", monitor: "显示器", gate: "门",
+    image: "图像", images: "图像", bus: "总线", identity: "身份",
+    circuit: "电路", time: "时间", repository: "仓库", connection: "连接",
+    connections: "连接", customer: "客户", participants: "参与者",
+    port: "端口", ports: "端口", core: "核心", code: "代码", participant: "参与者",
+    capacitor: "电容", client: "客户端", clients: "客户端", mailbox: "邮箱",
+    door: "门", keyboard: "键盘", call: "呼叫", resource: "资源",
+    resources: "资源", point: "点", points: "点", address: "地址",
+    breaker: "断路器", balancer: "均衡器", recovery: "恢复", director: "管理器",
+    number: "编号", link: "链接", links: "链接", motor: "电机",
+    migration: "迁移", parallel: "并行", certificate: "证书",
+    endpoint: "端点", endpoints: "端点", store: "存储", volume: "卷",
+    source: "源", liquid: "液体", express: "快速", avpn: "VPN",
+    content: "内容", relay: "继电器", policy: "策略", policies: "策略",
+    indicator: "指示器", log: "日志", logs: "日志", master: "主",
+    zone: "区域", insights: "洞察", plan: "计划", plans: "计划",
+    channel: "通道", software: "软件", tower: "塔", route: "路由",
+    datastore: "数据存储", protocol: "协议", resistor: "电阻",
+    workspaces: "工作区", series: "系列", proxy: "代理", smart: "智能",
+    accounts: "账户", availability: "可用性", support: "支持",
+    strainer: "滤网", conditional: "条件", connect: "连接",
+    conveyor: "传送带", cooling: "冷却", gas: "气体", partner: "合作伙伴",
+    partners: "合作伙伴", lozenge: "菱形", threat: "威胁",
+    graphics: "图形", graphic: "图形", markup: "标记", streaming: "流式",
+    engagement: "互动", workforce: "劳动力", "on-demand": "按需",
+    interactions: "交互", interaction: "交互", contacts: "联系人",
+    blocked: "已阻止", allowed: "已允许", decision: "判定", branch: "分支",
+    "internet of things": "物联网", "artificial intelligence": "人工智能",
+    "machine learning": "机器学习", "customer engagement": "客户互动",
+    arc: "圆弧", bang: "爆炸", cone: "圆锥", plaque: "铭牌", polygon: "多边形",
+    polyline: "折线", pyramid: "金字塔", tick: "勾号", wave: "波浪",
+    block: "块", destruction: "销毁", lifeline: "生命线", color: "颜色",
+    quickscroll: "快速滚动", scrollbars: "滚动条", textfield: "文本框",
+    activated: "激活", normal: "普通", function: "功能", grouping: "分组",
+    location: "位置", motivation: "动机", element: "元素", passive: "被动",
+    structure: "结构", contract: "合同", representation: "表示",
+    deliverable: "交付物", gap: "差距", plateau: "平台", assessment: "评估",
+    constraint: "约束", driver: "驱动因素", goal: "目标", meaning: "含义",
+    outcome: "结果", principle: "原则", requirement: "需求",
+    stakeholder: "利益相关者", capability: "能力", equipment: "设备",
+    facility: "设施", material: "材料", path: "路径", carousel: "轮播",
+    initiating: "发起", "non-initiating": "非发起", terminate: "终止",
+    decorator: "装饰器", association: "关联", "bi-directional": "双向",
+    "multi-instance": "多实例", sequential: "顺序", radiobutton: "单选按钮",
+    radiobuttons: "单选按钮", checkboxes: "复选框", checkbox: "复选框",
+    rating: "评分", combobox: "组合框", copy: "复制", direction: "方向",
+    pin: "图钉", find: "查找", landscape: "横屏", portrait: "竖屏",
+    background: "背景", gray: "灰色", green: "绿色", striped: "条纹",
+    white: "白色", map: "地图", adjust: "调整", backward: "后退",
+    basketball: "篮球", battery: "电池", bell: "铃铛", bluetooth: "蓝牙",
+    bookmark: "书签", briefcase: "公文包", broadcast: "广播",
+    calculator: "计算器", chat: "聊天", compose: "撰写", crop: "裁剪",
+    current: "当前", envelope: "信封", empty: "空", expand: "展开",
+    eye: "眼睛", flagged: "已标记", gauge: "仪表", glasses: "眼镜",
+    increase: "增加", keypad: "键盘", lightbulb: "灯泡", loud: "大声",
+    magnet: "磁铁", microphone: "麦克风", more: "更多", most: "最",
+    viewed: "已查看", night: "夜间", paint: "绘制", pen: "笔",
+    pointer: "指针", preferences: "偏好设置", printer: "打印机",
+    privacy: "隐私", repeat: "重复", retry: "重试", share: "分享",
+    shuffle: "随机播放", silent: "静音", smartphone: "智能手机",
+    stopwatch: "秒表", trashcan: "垃圾桶", travel: "旅行", trophy: "奖杯",
+    umbrella: "雨伞", wallet: "钱包", wifi: "无线网络", vpn: "虚拟专用网络", url: "网址",
+    transfer: "传输",
+    event: "事件", bright: "明亮", catching: "捕获", throwing: "抛出",
+    focused: "聚焦", pressed: "按下", fill: "填充", diagonal: "对角",
+    additional: "额外", dark: "深色", light: "浅色", level: "级别",
+    pseudo: "伪", scroll: "滚动", use: "使用", case: "用例",
+    danger: "危险", primary: "主要", secondary: "次要", behavior: "行为",
+    collection: "集合", specification: "规范", scrubber: "滑块",
+    three: "三", rule: "规则", operation: "操作", pad: "垫",
+    without: "无", corner: "角", of: "的", curly: "花括号", brace: "括号",
+    ruler: "标尺", splitter: "分隔器", swimlane: "泳道",
+    indeterminate: "不确定", north: "北", letters: "字母", loop: "循环",
+    partial: "部分", password: "密码", required: "必填",
+    rectangular: "矩形", transaction: "事务", weak: "弱",
+    accept: "接受", activation: "激活", acute: "锐角", alarm: "警报",
+    alphabet: "字母", associative: "关联", awesome: "优秀", basket: "篮子",
+    border: "边框", one: "一", two: "二", bulleted: "项目符号",
+    shaded: "阴影", choice: "选择", combo: "组合", communication: "通信",
+    composite: "复合", operator: "操作符", course: "过程", cover: "封面",
+    credit: "信用", derived: "派生", snip: "剪取", direct: "直接",
+    distribution: "分配", entry: "入口", exit: "退出", measurement: "测量",
+    half: "半", hollow: "空心", identifying: "标识", implementation: "实现",
+    preudostate: "伪状态", interruptible: "可中断", isometric: "等距",
+    east: "东", in: "内", join: "汇合", fork: "分叉", layered: "分层",
+    loading: "加载", misc: "杂项", move: "移动", to: "到",
+    multivalue: "多值", obtuse: "钝角", opaque: "不透明",
+    orientation: "方向", orthogonal: "正交", oval: "椭圆",
+    paragraph: "段落", mode: "模式", concentric: "同心", playback: "播放",
+    plot: "绘图", prev: "上一个", next: "下一个", print: "打印",
+    provided: "提供", range: "范围", readonly: "只读", reverse: "反向",
+    regular: "常规", corners: "角", sequence: "序列", shopping: "购物",
+    execution: "执行", sticky: "便利贴", stored: "存储",
+    structured: "结构化", signature: "签名", insertion: "插入",
+    selection: "选择", size: "尺寸", female: "女性", male: "男性",
+    player: "播放器", distribution: "分配", numbers: "数字",
+    "sub-conversation": "子会话",
+    notch: "缺口", notched: "带缺口", tailed: "带尾",
+    mosfet: "场效应管", inductor: "电感", conductor: "导体", diode: "二极管",
+    transformer: "变压器", transistor: "晶体管", npn: "NPN", pnp: "PNP",
+    igbt: "IGBT", jfet: "结型场效应管", nmos: "NMOS", pmos: "PMOS",
+    plug: "插头", jack: "插孔", lamp: "灯", actuated: "驱动", trimmer: "微调",
+    position: "位置", amp: "放大器", amplifier: "放大器", fuse: "保险丝",
+    make: "接通", break: "断开", not: "非", variable: "可变", segment: "段",
+    coaxial: "同轴", clear: "清零", limit: "限位", bulk: "衬底",
+    normalled: "常闭", selector: "选择开关", timing: "定时", phase: "相",
+    induction: "感应", antenna: "天线", return: "返回", bridge: "桥式",
+    rectifier: "整流器", cable: "电缆", voltage: "电压", nc: "常闭",
+    ota: "跨导放大器", photo: "光", pot: "电位器", pulse: "脉冲",
+    pushbutton: "按钮", transducer: "传感器", thermistor: "热敏电阻",
+    mark: "标记", zener: "齐纳", volt: "伏特", reg: "稳压", way: "路",
+    ac: "交流", adjustable: "可调", aerial: "天线", bandpass: "带通",
+    changeover: "转换", choke: "扼流圈", clutch: "离合器", comparator: "比较器",
+    unijunction: "单结", crystal: "晶体", dpdt: "双刀双掷", invalid: "无效",
+    detector: "检波器", diac: "双向触发二极管", differential: "差分",
+    triode: "三极管", ramp: "斜坡", igct: "门极可关断晶闸管",
+    igniter: "点火器", bulb: "灯泡", regulator: "稳压器", inverter: "逆变器",
+    inverting: "反相", led: "发光二极管", ic: "集成电路", interlock: "联锁",
+    memristor: "忆阻器", mercury: "汞", mixer: "混频器", multicell: "多单元",
+    tapped: "抽头", electrolytic: "电解", comm: "公共", nand: "与非",
+    fet: "场效应管", nor: "或非", neon: "霓虹", jacks: "插孔",
+    operational: "运算", optical: "光", fiber: "光纤", potential: "电位",
+    potentiometer: "电位器", push: "按钮", latch: "锁存", coil: "线圈",
+    shunt: "分流", spring: "弹簧", surge: "浪涌", protector: "保护器",
+    symmetrical: "对称", temperature: "温度", transorb: "瞬态抑制器",
+    triac: "双向晶闸管", tunnel: "隧道", adapter: "适配器",
+    ampermeter: "电流表", anticreepage: "防爬电", armature: "电枢",
+    att: "衰减器", attenuator: "衰减器", bandstop: "带阻",
+    convert: "转换", blocking: "阻塞", width: "宽度", buzzer: "蜂鸣器",
+    termination: "终端", chassis: "机箱", circulator: "环行器",
+    "co-ax": "同轴", combine: "组合", complementary: "互补",
+    controlled: "受控", corrector: "校正器", darlington: "达林顿",
+    pair: "对", changing: "切换", ending: "结束", starting: "启动",
+    valid: "有效", decrypt: "解密", delayed: "延时", delta: "三角",
+    demodulator: "解调器", demux: "解复用", detent: "定位",
+    differentiator: "微分器", diplexer: "双工器", dipole: "偶极",
+    divide: "分频", by: "由", electret: "驻极体", encrypt: "加密",
+    equipotential: "等电位", explosive: "爆炸", feed: "馈", through: "通",
+    ferrite: "铁氧体", effect: "效应", flourescent: "荧光", four: "四",
+    fusable: "可熔", gto: "门极可关断", galvanometer: "电流计",
+    ganged: "联动", gearing: "齿轮", gunn: "耿氏", headphones: "耳机",
+    highpass: "高通", hipass: "高通", hybrid: "混合", ideal: "理想",
+    illuminating: "照明", inertia: "惯性", integrator: "积分器",
+    iron: "铁", isolator: "隔离器", latching: "锁存", limiter: "限幅器",
+    concentrator: "集中器", varactor: "变容二极管", varicap: "变容二极管",
+    scr: "可控硅", diac: "双向触发二极管", triac: "双向晶闸管",
+    dependent: "受控", squib: "点火头", type: "型", linear: "线性",
+    ac: "交流", dc: "直流", igbt: "绝缘栅双极晶体管",
+    tree: "树", parent: "父级", child: "子级", central: "中心", idea: "想法",
+    sub: "子", topic: "主题", organization: "组织", division: "部门",
+    orgchart: "组织结构图", "org chart": "组织结构图", sections: "区域",
+    pump: "泵", pumps: "泵", heat: "热", exchanger: "交换器",
+    compressor: "压缩机", compressors: "压缩机", pressure: "压力",
+    gauge: "仪表", tank: "储罐", vessel: "罐体", valve: "阀门",
+    valves: "阀门", feeder: "进料器", feeders: "进料器", drier: "干燥机",
+    dryer: "干燥机", driers: "干燥机", drying: "干燥", consumer: "消费者",
+    rotary: "旋转式", spray: "喷雾", moving: "移动", proportional: "比例",
+    meter: "计量表", blower: "鼓风机", fan: "风扇", crusher: "破碎机",
+    grinding: "研磨", mixer: "混合器", agitator: "搅拌器",
+    separator: "分离器", separators: "分离器", pipe: "管道", piping: "管路",
+    vibrating: "振动", screw: "螺杆", centrifugal: "离心", gear: "齿轮",
+    gears: "齿轮", inductor: "电感", conduit: "导管",
+    nigbt: "N沟道绝缘栅双极晶体管", pigbt: "P沟道绝缘栅双极晶体管",
+    nmos: "N沟道场效应管", pmos: "P沟道场效应管",
+    npn: "NPN型三极管", pnp: "PNP型三极管",
+    dac: "数模转换器", adc: "模数转换器", dp: "双刀", sp: "单刀",
+    spdt: "单刀双掷", spst: "单刀单掷", dpdt: "双刀双掷", dpst: "双刀单掷",
+    coupler: "耦合器", lopass: "低通", lowpass: "低通", loudspeaker: "扬声器",
+    magnetic: "磁", magnetoresistor: "磁敏电阻", mechanical: "机械",
+    modem: "调制解调器", modulator: "调制器", monocell: "单电池",
+    neg: "负", pos: "正", multiplier: "乘法器", multivibrator: "多谐振荡器",
+    mux: "复用器", noise: "噪声", "non-inverting": "同相", nonlinear: "非线性",
+    "opto-coupler": "光耦", "opto-transistor": "光电晶体管",
+    oscilloscope: "示波器", outdoor: "户外", metering: "计量",
+    overground: "地面", underground: "地下", indoor: "室内",
+    "aerator": "曝气器",
+    "air": "空气",
+    "analyzer": "分析仪",
+    "anchor": "锚式",
+    "angle": "角度",
+    "arrestor": "阻火器",
+    "automatic": "自动",
+    "averaging": "平均",
+    "averging": "平均",
+    "barrel": "桶",
+    "bed": "床层",
+    "belt": "皮带",
+    "bin": "料仓",
+    "blank": "空白",
+    "bleeder": "排放阀",
+    "blind": "盲板",
+    "boiler": "锅炉",
+    "boot": "罩",
+    "breakthrough": "穿透",
+    "breather": "呼吸阀",
+    "bucket": "斗",
+    "bunker": "料斗",
+    "butterfly": "蝶形",
+    "candle": "烛式",
+    "cap": "盖",
+    "cartridge": "滤芯",
+    "cavity": "腔体",
+    "centrifuge": "离心机",
+    "chamber": "腔室",
+    "chiller": "冷水机",
+    "cistern": "水池",
+    "clamped": "夹紧",
+    "coarse": "粗",
+    "combustion": "燃烧",
+    "concrete": "混凝土",
+    "condenser": "冷凝器",
+    "conical": "锥形",
+    "cooler": "冷却器",
+    "coupling": "联轴器",
+    "covered": "带盖",
+    "cross-beam": "横梁",
+    "cyclone": "旋风",
+    "damper": "风门",
+    "decanter": "倾析器",
+    "detonation-proof": "防爆",
+    "diaphragm": "隔膜",
+    "disc": "圆盘",
+    "dished": "碟形",
+    "displacement": "排量",
+    "dome": "拱顶",
+    "double": "双",
+    "draft": "抽风",
+    "draught": "抽风",
+    "driven": "驱动",
+    "drum": "桶",
+    "dry": "干式",
+    "eccentric": "偏心",
+    "electric": "电动",
+    "electromagnetic": "电磁",
+    "electrostatic": "静电",
+    "elevator": "提升机",
+    "elliptical": "椭圆",
+    "excess": "过量",
+    "extruder": "挤出机",
+    "figure": "图",
+    "filling": "灌装",
+    "fine": "细",
+    "finned": "翅片",
+    "fire-resistant": "耐火",
+    "fixed": "固定",
+    "flame": "火焰",
+    "flange": "法兰",
+    "flanged": "法兰式",
+    "flate-blade": "平桨",
+    "flexible": "柔性",
+    "floating": "浮顶",
+    "forced": "强制",
+    "forklift": "叉车",
+    "furnace": "炉",
+    "gasketed": "垫片式",
+    "gat": "门式",
+    "generator": "发电机",
+    "glass": "玻璃",
+    "gravity": "重力",
+    "grooved": "沟槽式",
+    "hammer": "锤",
+    "head": "封头",
+    "heater": "加热器",
+    "heating-cooling": "加热冷却",
+    "helical": "螺旋",
+    "high": "高",
+    "horizontal": "卧式",
+    "hose": "软管",
+    "hot": "热",
+    "hydraulic": "液压",
+    "impact": "冲击",
+    "impeller": "叶轮",
+    "induced": "引风",
+    "interchangeable": "可互换",
+    "iso": "ISO",
+    "jet": "喷射",
+    "large": "大",
+    "legs": "支腿",
+    "machine": "机器",
+    "manual": "手动",
+    "mill": "磨机",
+    "mini": "微型",
+    "mixing": "混合",
+    "mobile": "移动式",
+    "motor": "电机",
+    "mounted": "安装式",
+    "multi": "多",
+    "natural": "自然",
+    "nozzle": "喷嘴",
+    "operated": "驱动",
+    "orifice": "孔板",
+    "paddle": "桨叶",
+    "palletizer": "码垛机",
+    "perforated": "多孔",
+    "permanent": "永磁",
+    "piston": "活塞",
+    "pitot": "皮托管",
+    "plate": "板",
+    "pneumatic": "气动",
+    "portable": "便携",
+    "positive": "正",
+    "precipitator": "除尘器",
+    "press": "压机",
+    "propeller": "螺旋桨",
+    "pulverizer": "磨粉机",
+    "pusher": "推料",
+    "rake": "耙",
+    "reactor": "反应器",
+    "reciprocating": "往复",
+    "recorder": "记录仪",
+    "reducer": "异径管",
+    "reversible": "可逆",
+    "ribbed": "带肋",
+    "ring": "环",
+    "roll": "辊",
+    "roller": "滚筒",
+    "roof": "顶部",
+    "safety": "安全",
+    "screening": "筛分",
+    "self-operating": "自力式",
+    "series": "系列",
+    "settling": "沉降",
+    "shaping": "成型",
+    "shelf": "架",
+    "shell": "壳体",
+    "sieve": "筛",
+    "sifter": "筛分机",
+    "silencer": "消音器",
+    "single": "单",
+    "skimmer": "撇渣器",
+    "small": "小",
+    "solid": "固体",
+    "solidifier": "固化器",
+    "sparger": "散布器",
+    "speed": "速度",
+    "spherical": "球形",
+    "spiral": "螺旋",
+    "stationary": "固定式",
+    "steam": "蒸汽",
+    "stepped": "阶梯",
+    "stirrer": "搅拌器",
+    "straight": "直",
+    "tapered": "锥形",
+    "transmitter": "变送器",
+    "trap": "疏水阀",
+    "triple": "三",
+    "tube": "管",
+    "tubes": "管",
+    "turbine": "涡轮",
+    "turbo": "涡轮",
+    "type": "型",
+    "vacuum": "真空",
+    "vent": "通风口",
+    "venturi": "文丘里",
+    "vertical": "立式",
+    "vibration": "振动",
+    "viewing": "观察",
+    "welded": "焊接",
+    "wet": "湿式",
+    "message-event": "消息事件", "error-event": "错误事件",
+    "signal-event": "信号事件", "timer-event": "定时器事件",
+    "conditional-event": "条件事件", "escalation-event": "升级事件",
+    "compensation-event": "补偿事件", "multiple-event": "多重事件",
+    picker: "选择器", formatting: "格式", toolbar: "工具栏", navigator: "导航器",
+    throbber: "加载动画", wheel: "轮", alphanumeric: "字母数字",
+    captcha: "验证码", model: "模型", problem: "问题", rationale: "理由",
+    abstract: "抽象", definition: "定义", quantity: "量", kind: "种类",
+    stereotype: "构造型", compartment: "分区", unit: "单位",
+    activity: "活动", partition: "分区", parameter: "参数", set: "集",
+    subject: "主题", metaclass: "元类", library: "库", classifier: "分类器",
+    comment: "注释", deep: "深", history: "历史", junction: "连接点",
+    property: "属性", qualifier: "限定符", shallow: "浅", trigger: "触发器",
+    registered: "注册商标", copyright: "版权", scratch: "涂抹", out: "外",
+    viewed: "已查看", most: "最", adjust: "调整", backward: "后退",
+    authentication: "认证", protection: "保护", retired: "已停用",
+    deprecated: "已弃用", legacy: "旧版", preview: "预览", beta: "测试版",
+    interrupting: "中断", "non-interrupting": "非中断", "sub-process": "子流程",
+    subprocess: "子流程", intermediate: "中间", boundary: "边界",
+    timer: "定时器", escalation: "升级", compensation: "补偿",
+    task: "任务", tasks: "任务", script: "脚本", send: "发送",
+    receive: "接收", annotation: "注释", annotations: "注释", object: "对象",
+    objects: "对象", pool: "池", pools: "池", lane: "泳道", lanes: "泳道",
+    choreography: "编排", conversation: "会话", collaboration: "协作",
+    exclusive: "排他", inclusive: "包容", based: "基于", choreography: "编排",
+    field: "字段", fields: "字段", input: "输入", inputs: "输入",
+    checkbox: "复选框", radio: "单选", toggle: "开关", slider: "滑块",
+    dropdown: "下拉", navbar: "导航栏", navigation: "导航", sidebar: "侧栏",
+    header: "页眉", headers: "页眉", footer: "页脚", modal: "模态框",
+    popup: "弹窗", toast: "提示条", notification: "通知",
+    notifications: "通知", breadcrumb: "面包屑", pagination: "分页",
+    avatar: "头像", spinner: "加载中", loader: "加载器", skeleton: "骨架屏",
+    form: "表单", forms: "表单", dialog: "对话框", layout: "布局",
+    divider: "分隔线", chip: "标签", tag: "标签", tags: "标签",
+    pill: "胶囊", hero: "首屏", pricing: "定价", profile: "个人资料",
+    login: "登录", signup: "注册", dashboard: "仪表盘", team: "团队",
+    teams: "团队", home: "首页", about: "关于", blog: "博客", news: "新闻",
+    faq: "常见问题", feature: "功能", features: "功能", company: "公司",
+    portfolio: "作品集", testimonial: "客户评价", testimonials: "客户评价",
+    social: "社交", illustration: "插画", illustrations: "插画",
+    shapes: "形状", shape: "形状", arrows: "箭头", lines: "线条",
+    backup: "备份", backups: "备份", restore: "还原", clone: "克隆",
+    clone: "克隆", hosts: "主机", server: "服务器", servers: "服务器",
+    database: "数据库", databases: "数据库", table: "表格", tables: "表格",
+    file: "文件", files: "文件", folder: "文件夹", folders: "文件夹",
+    detail: "详情", details: "详情", info: "信息", information: "信息",
+    help: "帮助", error: "错误", errors: "错误", warning: "警告",
+    success: "成功", failed: "失败", failure: "失败", complete: "完成",
+    completed: "已完成", pending: "待处理", approved: "已批准",
+    rejected: "已拒绝", request: "请求", response: "响应", message: "消息",
+    messages: "消息", email: "邮件", mail: "邮件", phone: "电话",
+    mobile: "移动", laptop: "笔记本", desktop: "桌面", tablet: "平板",
+    device: "设备", devices: "设备", component: "组件", components: "组件",
+    service: "服务", services: "服务", system: "系统", systems: "系统",
+    network: "网络", networks: "网络", internet: "互联网", wireless: "无线",
+    router: "路由器", switch: "交换机", switches: "交换机",
+    firewall: "防火墙", firewall: "防火墙", proxy: "代理", dns: "DNS",
+    load: "负载", balance: "均衡", balancer: "均衡器", cluster: "集群",
+    clusters: "集群", node: "节点", nodes: "节点", pod: "Pod",
+    pods: "Pod", container: "容器", containers: "容器", registry: "仓库",
+    repo: "仓库", branch: "分支", commit: "提交", merge: "合并",
+    deploy: "部署", deployment: "部署", release: "发布", build: "构建",
+    pipeline: "流水线", workflow: "工作流", job: "任务", jobs: "任务",
+    queue: "队列", topic: "主题", topics: "主题", broker: "代理",
+    consumer: "消费者", producer: "生产者", stream: "流", streams: "流",
+    analytics: "分析", cache: "缓存", caches: "缓存", search: "搜索",
+    index: "索引", metric: "指标", metrics: "指标", trace: "追踪",
+    tracing: "追踪", logging: "日志", monitoring: "监控", alerting: "告警",
+    incident: "事件", incident: "事件", audit: "审计", compliance: "合规",
+    identity: "身份", permission: "权限", permissions: "权限", role: "角色",
+    roles: "角色", user: "用户", users: "用户", account: "账户",
+    tenant: "租户", organization: "组织", project: "项目", projects: "项目",
+    workspace: "工作区", environment: "环境", environments: "环境",
+    region: "区域", zone: "区域", availability: "可用性", edge: "边缘",
+    hardware: "硬件", sensor: "传感器", device: "设备", phone: "电话",
+    display: "显示", screen: "屏幕", window: "窗口", windows: "窗口",
+    tab: "标签页", tabs: "标签页", menu: "菜单", buttons: "按钮",
+    checkbox: "复选框", radio: "单选按钮", input: "输入框", textarea: "文本域",
+    select: "选择", search: "搜索", filter: "过滤", sort: "排序",
+    grid: "网格", list: "列表", lists: "列表", row: "行", rows: "行",
+    column: "列", columns: "列", cell: "单元格", cells: "单元格",
+    label: "标签", labels: "标签", value: "值", values: "值",
+    name: "名称", type: "类型", types: "类型", status: "状态",
+    date: "日期", time: "时间", count: "数量", total: "总计",
+    amount: "金额", price: "价格", cost: "成本", payment: "支付",
+    invoice: "发票", order: "订单", product: "产品", products: "产品",
+    cart: "购物车", checkout: "结账", customer: "客户", customers: "客户",
+    badge: "徽章", button: "按钮", buttons: "按钮", menu: "菜单",
+    tab: "标签页", panel: "面板", panels: "面板", window: "窗口",
+    dialog: "对话框", table: "表格", grid: "网格", column: "列",
+    columns: "列", row: "行", rows: "行", chart: "图表", bar: "柱",
+    pie: "饼", draw: "绘图", drawing: "绘图", custom: "自定义",
+    basic: "基本", general: "通用", flowchart: "流程图", flow: "流程",
+    diagram: "图", diagrams: "图", mockup: "原型", mockups: "原型",
+    icon: "图标", icons: "图标", logo: "徽标", logos: "徽标",
+    computer: "计算机", computers: "计算机", finance: "财务",
+    various: "杂项", networking: "网络", people: "人物", person: "人物",
+    telecommunication: "电信", apps: "应用", app: "应用", work: "工作",
+    types: "类型", containers: "容器", forms: "表单", active: "活动",
+    directory: "目录", entity: "实体", relationship: "关系", relationships: "关系",
+    clipart: "剪贴画", iconset: "图标集", ui: "界面", device: "设备",
+    devices: "设备", computer: "计算机", person: "人物", queue: "队列",
+    stack: "栈", folder: "文件夹", file: "文件", laptop: "笔记本电脑",
+    mobile: "手机", phone: "电话", tablet: "平板", router: "路由器",
+    switch: "交换机", firewall: "防火墙", internet: "互联网", network: "网络",
+    message: "消息", mail: "邮件", email: "电子邮件", calendar: "日历",
+    clock: "时钟", gear: "齿轮", settings: "设置", search: "搜索",
+    lock: "锁", key: "钥匙", shield: "盾牌", star: "星形", heart: "心形",
+    check: "勾选", cross: "叉", plus: "加号", minus: "减号",
+    warning: "警告", info: "信息", help: "帮助", error: "错误",
+    success: "成功", preparation: "准备", delay: "延迟", display: "显示",
+    disk: "磁盘", sort: "排序", merge: "合并", extract: "提取",
+    collate: "排序", class: "类", interface: "接口", package: "包",
+    component: "组件", node: "节点", nodes: "节点", artifact: "制品",
+    state: "状态", initial: "初始", final: "终止", fork: "分叉",
+    join: "汇合", object: "对象", objects: "对象", boundary: "边界",
+    control: "控制", relation: "关系", attribute: "属性", field: "字段",
+    fields: "字段", layer: "图层", layers: "图层", page: "页面",
+    pages: "页面", frame: "框架", section: "区域", divider: "分隔符",
+    separator: "分隔符", handle: "手柄", ribbon: "丝带", banner: "横幅",
+    tooltip: "提示", popover: "浮层", modal: "模态框", checkbox: "复选框",
+    radio: "单选按钮", dropdown: "下拉框", progress: "进度",
+    slider: "滑块", toggle: "开关", action: "操作", actions: "操作",
+    alert: "提醒", alerts: "提醒", notification: "通知", notifications: "通知",
+    signal: "信号", power: "电源", energy: "能源", factory: "工厂",
+    building: "建筑", house: "房屋", home: "首页", car: "汽车",
+    truck: "卡车", plane: "飞机", ship: "船", train: "火车",
+    timeline: "时间线", roadmap: "路线图", mindmap: "思维导图",
+    matrix: "矩阵", es: "ES", er: "ER", uml: "UML", bpmn: "BPMN",
+    ios: "iOS", android: "Android", bootstrap: "Bootstrap",
+    // round 10：整词/分类补充（置于末尾覆盖上文旧条目）
+    reboiler: "再沸器", snake: "蛇形", directed: "有向", directional: "单向",
+    engineering: "工程", other: "其他", electrical: "电气", rack: "机柜",
+    signs: "标识", floorplan: "平面图", networking: "网络", business: "商业", sports: "运动",
+    software: "软件", hardware: "硬件", cloud: "云", sitemap: "站点地图",
+    bootstrap: "引导框架", kubernetes: "容器编排", salesforce: "赛富时",
+    microsoft: "微软", azure: "微软云", oracle: "甲骨文", sap: "思爱普",
+    ibm: "国际商业机器", vmware: "威睿", cisco: "思科", citrix: "思杰",
+    veeam: "卫盟", alibaba: "阿里巴巴", alibabacloud: "阿里云",
+    google: "谷歌", amazon: "亚马逊", atlassian: "艾特莱森", android: "Android",
+    ios: "iOS", modeling: "建模", mapping: "映射", openstack: "开放栈",
+    cumulus: "积云", infographic: "信息图", office: "办公", safe: "安全",
+    value: "价值", stream: "流", sysml: "系统建模语言", archimate: "架构建模",
+    platform: "平台", enterprise: "企业", legacy: "旧版", icons: "图标", icon: "图标",
+    advanced: "高级", basic: "基本", arrows: "箭头", arrow: "箭头"
+  };
+  function hasCJK(v) {
+    return /[\u2E80-\u2FFF\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]/.test(v);
+  }
+  function joinTranslated(parts) {
+    var out = "";
+    for (var i = 0; i < parts.length; i++) {
+      var tok = parts[i];
+      if (!tok) continue;
+      if (out && (/[\x00-\x7F]$/.test(out) && /^[\u4e00-\u9fff]/.test(tok) || /[\u4e00-\u9fff]$/.test(out) && /^[\x00-\x7F]/.test(tok))) out += " ";
+      out += tok;
+    }
+    return out;
+  }
+  var resCache = null;
+  function zhWord(word) {
+    if (Object.prototype.hasOwnProperty.call(NAME_WORDS, word)) return NAME_WORDS[word];
+    try {
+      if (!resCache) resCache = (window.mxResources && mxResources.resources) || {};
+      var val = resCache[word];
+      if (typeof val === "string" && val && val !== word && hasCJK(val)) return val;
+    } catch (e) {}
+    // 连字符复合词逐段翻译（如 Compensation-Event → 补偿事件；2-Way → 2路）
+    if (word && word.indexOf("-") > 0) {
+      var parts = word.split("-");
+      var out = "";
+      var ok = true;
+      for (var i = 0; i < parts.length; i++) {
+        if (!parts[i]) continue;
+        if (/^\d+$/.test(parts[i])) { out += parts[i]; continue; }
+        var part = zhWord(parts[i]);
+        if (!part || part.toLowerCase() === parts[i]) { ok = false; break; }
+        out += part;
+      }
+      if (ok && out) return out;
+    }
+    return "";
+  }
+  function zhShapeTitle(name) {
+    if (typeof name !== "string" || name.length === 0) return name;
+    try {
+      if (hasCJK(name)) {
+        // 已含中文的标题保留原文，但「标识 / Sports」这类中英分类仍翻译英文分段
+        if (name.indexOf(" / ") >= 0) {
+          var mixedSegs = name.split(" / ");
+          var mixedChanged = false;
+          var mixedMapped = [];
+          for (var ms = 0; ms < mixedSegs.length; ms += 1) {
+            if (hasCJK(mixedSegs[ms])) { mixedMapped.push(mixedSegs[ms]); continue; }
+            var mt = zhShapeTitle(mixedSegs[ms]);
+            if (mt && mt !== mixedSegs[ms]) mixedChanged = true;
+            mixedMapped.push(mt || mixedSegs[ms]);
+          }
+          if (mixedChanged) return mixedMapped.join(" / ");
+        }
+        return name;
+      }
+      var trimmed = name.trim().replace(/\s+/g, " ");
+      if (!trimmed) return name;
+      var lower = trimmed.toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(BRAND_NAMES, lower)) return BRAND_NAMES[lower];
+      if (Object.prototype.hasOwnProperty.call(NAME_PHRASES, lower)) return NAME_PHRASES[lower];
+      // 资源精确匹配（保留既有行为：round 1 已翻译项）
+      var res = (window.mxResources && mxResources.resources) || {};
+      var compact = lower.replace(/\s+/g, "");
+      var exact = [lower, compact, lower.charAt(0).toLowerCase() + lower.slice(1)];
+      for (var i = 0; i < exact.length; i++) {
+        if (Object.prototype.hasOwnProperty.call(res, exact[i]) && /^[a-z]/.test(exact[i])) {
+          var v = mxResources.get(exact[i]);
+          // 只接受中文译名；资源里形如 url=URL 的原样值继续走术语表/组合
+          if (typeof v === "string" && v && v !== exact[i] && hasCJK(v)) return v;
+        }
+      }
+      // 多词术语内联替换（如 Field Effect → 场效应）
+      for (var pi = 0; pi < INLINE_PHRASES.length; pi++) {
+        trimmed = trimmed.replace(INLINE_PHRASES[pi][0], INLINE_PHRASES[pi][1]);
+      }
+      // X with Y → 带Y的X
+      var m = /^(.+?)\s+with\s+(.+)$/i.exec(trimmed);
+      if (m) {
+        var left = zhShapeTitle(m[1]);
+        var right = zhShapeTitle(m[2]);
+        if (left !== m[1] || right !== m[2]) return "带" + right + "的" + left;
+      }
+      // A / B 分段翻译：中文段放前、未译英文段放后（中英混合统一中文前置）
+      if (trimmed.indexOf(" / ") >= 0) {
+        var segs = trimmed.split(" / ");
+        var mapped = segs.map(function (seg) { return zhShapeTitle(seg); });
+        if (mapped.some(function (x, idx) { return x !== segs[idx]; })) {
+          var zhSegs = [], enSegs = [];
+          for (var si = 0; si < mapped.length; si++) {
+            if (hasCJK(mapped[si])) zhSegs.push(mapped[si]); else enSegs.push(mapped[si]);
+          }
+          return zhSegs.concat(enSegs).join(" / ");
+        }
+      }
+      var words = trimmed.split(/\s+/);
+      var trans = [], untrans = [];
+      var any = false;
+      for (var w = 0; w < words.length; w++) {
+        var raw = words[w];
+        var core = raw.replace(/^[(\["'“”]+|[)\]"'“”:,.;!?]+$/g, "");
+        var prefix = raw.slice(0, raw.indexOf(core));
+        var suffix = raw.slice(raw.indexOf(core) + core.length);
+        if (hasCJK(core)) {
+          any = true;
+          trans.push(prefix + core + suffix.replace(/,/g, "，"));
+          continue;
+        }
+        var key = core.toLowerCase();
+        var tr = zhWord(key);
+        if (!tr && /s$/i.test(key) && key.length > 3) tr = zhWord(key.slice(0, -1));
+        // 专名映射为其自身（如 iOS/Android/UML）不算已翻译，保持英文并后置
+        if (tr && String(tr).toLowerCase() === key.toLowerCase()) tr = "";
+        if (!tr && core.indexOf("/") > 0) {
+          var slashParts = core.split("/");
+          var slashOut = [];
+          var slashOk = true;
+          for (var spi = 0; spi < slashParts.length; spi++) {
+            var sp = slashParts[spi];
+            var spt = zhWord(sp.toLowerCase());
+            if (!spt || spt.toLowerCase() === sp.toLowerCase()) { slashOk = false; break; }
+            slashOut.push(spt);
+          }
+          if (slashOk) tr = slashOut.join("/");
+        }
+        if (tr) {
+          any = true;
+          trans.push(prefix + tr + suffix.replace(/,/g, "，"));
+        }
+        else untrans.push(raw);
+      }
+      if (!any) return name;
+      // 中文优先、未译英文/专名在后
+      var lead = trans.join("");
+      var tail = untrans.join(" ");
+      return tail ? (lead ? lead + " " + tail : tail) : lead;
+    } catch (e) { return name; }
+  }
+  function translateSidebarTitles() {
+    try {
+      var Sidebar = window.Sidebar;
+      if (!Sidebar || !Sidebar.prototype) return;
+      function wrap(method, indexes) {
+        var orig = Sidebar.prototype[method];
+        if (typeof orig !== "function" || orig.__biaoyueZh) return;
+        var wrapped = function () {
+          var args = Array.prototype.slice.call(arguments);
+          for (var i = 0; i < indexes.length; i++) {
+            var idx = indexes[i];
+            if (args.length <= idx) continue;
+            var raw = args[idx];
+            if (raw && typeof raw === "object" && typeof raw.getAttribute === "function") {
+              raw = raw.getAttribute("label") || raw.textContent || "";
+            }
+            if (typeof raw === "string" && MODERN_BRAND_LABELS[raw]) continue;
+            if (typeof raw === "string") args[idx] = zhShapeTitle(raw);
+          }
+          return orig.apply(this, args);
+        };
+        wrapped.__biaoyueZh = true;
+        Sidebar.prototype[method] = wrapped;
+      }
+      // 所有侧栏条目最终经 createItem(title 在参数 1) 生成 aria-label/可见名称；
+      // 分类标题经 createTitle / createSection；早期方法保持兼容。
+      wrap("createItem", [1]);
+      wrap("createTitle", [0]);
+      wrap("createSection", [0]);
+      wrap("createVertexTemplateEntry", [4]);
+      wrap("createVertexTemplate", [4]);
+      wrap("createEdgeTemplateEntry", [4, 6]);
+      wrap("createEdgeTemplate", [4, 6]);
+    } catch (e) {}
+  }
+
+  // 隐藏顶栏「折叠 / 展开」按钮（第二轮保留全屏/格式，第三轮反馈 #3）。
+  function hideCollapseExpandButton() {
+    try {
+      var label = (window.mxResources && mxResources.get) ? mxResources.get("collapseExpand") : "折叠 / 展开";
+      if (!label) label = "折叠 / 展开";
+      var buttons = document.querySelectorAll(".geToolbarContainer .geButton");
+      for (var i = 0; i < buttons.length; i++) {
+        var b = buttons[i];
+        var title = b.getAttribute("title") || b.getAttribute("aria-label") || "";
+        if (title === label || title === "折叠 / 展开" || title === "Collapse / Expand") {
+          b.style.display = "none";
+          b.setAttribute("data-biaoyue-hide", "1");
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 应用内轻提示（替代未选中时官方模态错误框）。
+  var toastTimer = null;
+  function showToast(message) {
+    try {
+      var el = document.querySelector(".biaoyue-toast");
+      if (!el) {
+        el = document.createElement("div");
+        el.className = "biaoyue-toast";
+        el.setAttribute("role", "status");
+        document.body.appendChild(el);
+      }
+      el.textContent = message;
+      el.classList.add("is-shown");
+      if (toastTimer !== null) window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () {
+        toastTimer = null;
+        try { el.classList.remove("is-shown"); } catch (e) {}
+      }, 2200);
+    } catch (e) {}
+  }
+
+  // 便笺本（第三轮反馈 #1）：
+  // - 官方「+」在无选中时弹模态错误框；这里改为轻提示且不弹窗。
+  // - 拖入依赖官方 G mouseup 闭包里的 T.isMouseDown；WKWebView 下可能被
+  //   GraphHandler 提前复位导致静默无效。加独立兜底：拖拽起点在画布、
+  //   落点在便笺本区域时，若官方未写入则补调 addSelectionToScratchpad。
+  function scratchpadRoot() {
+    try {
+      var drop = document.querySelector(".geDropTarget");
+      if (drop) {
+        var content = drop.closest && drop.closest(".geSidebar");
+        return content && content.parentElement ? content.parentElement : drop.parentElement;
+      }
+      var btns = document.querySelectorAll(".geLibraryButton");
+      for (var i = 0; i < btns.length; i++) {
+        var t = btns[i].getAttribute("title") || "";
+        if (t === "添加" || t === "Add") {
+          var el = btns[i].parentElement;
+          while (el && el !== document.body) {
+            if (el.querySelector && el.querySelector(".geSidebar")) return el;
+            el = el.parentElement;
+          }
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+  function ensureScratchpadBehavior(ui) {
+    if (ui.__biaoyueScratchInstalled) return;
+    ui.__biaoyueScratchInstalled = true;
+    // 1) 「+」无选中 → 轻提示（拦截 capture，阻止官方 na 弹窗）
+    document.addEventListener("click", function (ev) {
+      try {
+        var t = ev.target;
+        if (!t || !t.closest) return;
+        var btn = t.closest(".geLibraryButton");
+        if (!btn) return;
+        var addTitle = (window.mxResources && mxResources.get) ? mxResources.get("add") : "添加";
+        var btnTitle = btn.getAttribute("title") || "";
+        if (btnTitle !== addTitle && btnTitle !== "添加") return;
+        var g = ui.editor && ui.editor.graph;
+        if (g && typeof g.isSelectionEmpty === "function" && g.isSelectionEmpty()) {
+          if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+          ev.preventDefault();
+          showToast("请先在画布中选中元素，再点击添加或拖入便笺本");
+        }
+      } catch (e) {}
+    }, true);
+    // 2) 拖入兜底
+    var dragStartedInGraph = false;
+    var downAt = 0;
+    document.addEventListener("mousedown", function (ev) {
+      try {
+        dragStartedInGraph = !!(ev.target && ev.target.closest && ev.target.closest(".geDiagramContainer"));
+        downAt = Date.now();
+      } catch (e) { dragStartedInGraph = false; }
+    }, true);
+    document.addEventListener("mouseup", function (ev) {
+      try {
+        if (!dragStartedInGraph || Date.now() - downAt > 15000) return;
+        dragStartedInGraph = false;
+        var g = ui.editor && ui.editor.graph;
+        if (!g || typeof g.isSelectionEmpty !== "function" || g.isSelectionEmpty()) return;
+        var root = scratchpadRoot();
+        if (!root) return;
+        var x = ev.clientX, y = ev.clientY;
+        var el = document.elementFromPoint ? document.elementFromPoint(x, y) : ev.target;
+        var inside = false;
+        if (el && root.contains && root.contains(el)) inside = true;
+        if (!inside) {
+          var r = root.getBoundingClientRect();
+          inside = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+        }
+        if (!inside) return;
+        var countItems = function () {
+          try { return root.querySelectorAll(".geItem").length; } catch (e) { return 0; }
+        };
+        var before = countItems();
+        var savedEvent = ev;
+        window.setTimeout(function () {
+          try {
+            // 官方添加会同步 append 新条目到便笺本 DOM（.geItem）；数量已涨说明官方已处理，
+            // 未涨才走兜底（WKWebView 下官方 mouseup 被提前复位导致静默无效）。
+            if (savedEvent.defaultPrevented || savedEvent.cancelBubble) return;
+            if (countItems() > before) return;
+            if (typeof ui.addSelectionToScratchpad === "function") ui.addSelectionToScratchpad(savedEvent);
+          } catch (e) {}
+        }, 0);
+      } catch (e) {}
+    }, true);
+  }
+
+  // 形状选择框（悬停图标弹出的「下一个图形」）：官方 hoverIcons reset 会立刻
+  // hideShapePicker(true)，鼠标从箭头移入弹层前就消失；这里延迟隐藏并在指针进入
+  // 弹层后取消，保留离开弹层立即关闭。
+  function ensureShapePickerGrace(ui) {
+    if (ui.__biaoyuePickerGrace) return;
+    ui.__biaoyuePickerGrace = true;
+    var origHide = ui.hideShapePicker;
+    if (typeof origHide !== "function") return;
+    var hideTimer = null;
+    var insidePicker = false;
+    function cancel() {
+      if (hideTimer !== null) { window.clearTimeout(hideTimer); hideTimer = null; }
+    }
+    ui.hideShapePicker = function () {
+      var args = arguments;
+      if (insidePicker) return;
+      if (!ui.shapePicker) { cancel(); return origHide.apply(ui, args); }
+      cancel();
+      hideTimer = window.setTimeout(function () {
+        hideTimer = null;
+        if (!insidePicker) origHide.apply(ui, args);
+      }, 240);
+    };
+    document.addEventListener("mouseover", function (ev) {
+      try {
+        if (ev.target && ev.target.closest && ev.target.closest(".geShapePicker")) {
+          insidePicker = true;
+          cancel();
+        }
+      } catch (e) {}
+    }, true);
+    document.addEventListener("mouseout", function (ev) {
+      try {
+        var from = ev.target && ev.target.closest ? ev.target.closest(".geShapePicker") : null;
+        var to = ev.relatedTarget && ev.relatedTarget.closest ? ev.relatedTarget.closest(".geShapePicker") : null;
+        if (from && !to) {
+          insidePicker = false;
+          cancel();
+          origHide.call(ui, false);
+        }
+      } catch (e) {}
+    }, true);
+    document.addEventListener("mousedown", function (ev) {
+      try {
+        if (!(ev.target && ev.target.closest && ev.target.closest(".geShapePicker"))) {
+          insidePicker = false;
+          cancel();
+        }
+      } catch (e) {}
+    }, true);
+  }
+
+  // 字体显示名：family → localized（兼容带引号 family；无映射回落原值）。
+  function localizedFontLabel(value) {
+    if (typeof value !== "string" || value.length === 0) return value;
+    try {
+      var map = window.__BI_FONT_LABELS__ || {};
+      if (Object.prototype.hasOwnProperty.call(map, value) && map[value]) return map[value];
+      var unq = value.replace(/^["']+|["']+$/g, "");
+      if (unq !== value && Object.prototype.hasOwnProperty.call(map, unq) && map[unq]) return map[unq];
+    } catch (e) {}
+    return value;
+  }
+  // 字体菜单显示中文名（写入仍用 family）——拦截 styleChange 的 label 参数。
+  function installFontLabelPatch() {
+    try {
+      var Menus = window.Menus;
+      if (!Menus || !Menus.prototype || Menus.prototype.styleChange.__biaoyueLabel) return;
+      var orig = Menus.prototype.styleChange;
+      if (typeof orig !== "function") return;
+      var wrapped = function () {
+        try {
+          var args = Array.prototype.slice.call(arguments);
+          if (typeof args[1] === "string") args[1] = localizedFontLabel(args[1]);
+          return orig.apply(this, args);
+        } catch (e) {
+          return orig.apply(this, arguments);
+        }
+      };
+      wrapped.__biaoyueLabel = true;
+      Menus.prototype.styleChange = wrapped;
+    } catch (e) {}
+  }
+  // 格式面板选中字体的显示框（Toolbar.setMenuText）同样显示本地化中文名。
+  function installFontMenuTextPatch() {
+    try {
+      var Toolbar = window.Toolbar;
+      if (!Toolbar || !Toolbar.prototype || Toolbar.prototype.setMenuText.__biaoyueFontLabel) return;
+      var orig = Toolbar.prototype.setMenuText;
+      if (typeof orig !== "function") return;
+      var wrapped = function (menuEl, text) {
+        try {
+          var args = Array.prototype.slice.call(arguments);
+          args[1] = localizedFontLabel(args[1]);
+          return orig.apply(this, args);
+        } catch (e) {
+          return orig.apply(this, arguments);
+        }
+      };
+      wrapped.__biaoyueFontLabel = true;
+      Toolbar.prototype.setMenuText = wrapped;
+    } catch (e) {}
+  }
+
+  // 主题：官方 setDarkMode 才驱动 .geDarkMode + color-scheme。
+  // 切换主题会触发颜色映射刷新（可能带 model 事件）——期间抑制 200ms 回传，避免
+  // 仅切主题就被宿主当成「有改动」。
+  function applyDark(dark) {
+    var want = !!dark;
+    try {
+      var cur = false;
+      try { cur = !!(window.Editor && typeof window.Editor.isDarkMode === "function" && window.Editor.isDarkMode()); } catch (e) {}
+      if (cur === want) return;
+    } catch (e) {}
+    var prevLoading = loading;
+    loading = true;
+    try {
+      var ui = window.__drawioEditorUi;
+      if (ui && typeof ui.setDarkMode === "function") { ui.setDarkMode(want); return; }
+    } catch (e) {
+    } finally {
+      loading = prevLoading;
+      try { if (!loading && flushTimer !== null) { window.clearTimeout(flushTimer); flushTimer = null; } } catch (e) {}
+    }
+    try { document.documentElement.classList.toggle("dark", want); } catch (e) {}
+  }
+
+  // 关 Page View：编辑画布无纸张页宽边界。
+  function disablePageView(ui) {
+    try {
+      var g = ui && ui.editor && ui.editor.graph;
+      if (!g) return;
+      if (typeof ui.setPageVisible === "function") { try { ui.setPageVisible(false); } catch (e) {} }
+      g.pageVisible = false;
+      g.pageBreaksVisible = false;
+      try { g.sizeDidChange(); } catch (e) {}
+    } catch (e) {}
+  }
+
+  // drawio 动作 id 带省略号（saveAs... / print... / new... 等）。
+  function attachActions(ui) {
+    if (!ui || !ui.actions || !ui.actions.get) return;
+    function override(name, fn) {
+      try {
+        var action = ui.actions.get(name);
+        if (action) { action.enabled = true; action.funct = fn; }
+      } catch (e) {}
+    }
+    override("save", function () { flushNow(); post({ type: "drawio:editor:saveRequest" }); });
+    override("saveAs", function () { flushNow(); post({ type: "drawio:editor:saveAsRequest" }); });
+    override("print", function () { printCurrent(); });
+    ["new", "open", "export"].forEach(function (name) {
+      override(name, function () { flushNow(); });
+    });
+  }
+
+  function currentSvg() {
+    try {
+      var g = window.__drawioEditorUi && window.__drawioEditorUi.editor && window.__drawioEditorUi.editor.graph;
+      if (!g) return "";
+      // 打印/导出用：官方 getSvg 按图形内容包围盒（含边距）生成独立 SVG，
+      // 不依赖当前视口缩放/滚动。
+      var theme = "light";
+      try { theme = (window.Editor && typeof window.Editor.isDarkMode === "function" && window.Editor.isDarkMode()) ? "dark" : "light"; } catch (e) {}
+      try {
+        var content = g.getSvg(null, 1, 8, false, null, true, null, null, null, false, null, theme);
+        if (content) return mxUtils.getXml(content);
+      } catch (e) {}
+      var container = g.container;
+      var svgEl = null;
+      if (container && container.querySelectorAll) {
+        var list = container.querySelectorAll("svg");
+        for (var i = 0; i < list.length; i++) {
+          if (!svgEl || (list[i].childElementCount || 0) > (svgEl.childElementCount || 0)) svgEl = list[i];
+        }
+      }
+      if (!svgEl) {
+        var el = document.querySelector(".geDiagramContainer svg");
+        if (el) svgEl = el;
+      }
+      if (!svgEl) return "";
+      return new XMLSerializer().serializeToString(svgEl);
+    } catch (e) { return ""; }
+  }
+
+  function printCurrent() {
+    var svg = currentSvg();
+    if (svg) post({ type: "drawio:editor:printRequest", svg: svg });
+  }
+
   function install() {
     if (!window.App || typeof window.App.main !== "function") { post({ type: "drawio:editor:error", message: "editor-missing" }); return; }
+    // 恢复全局 pako 供 stencils.min.js 解压内置 stencil 与搜索索引；同时给
+    // Graph.decompress 加 XML 守卫（未压缩页/内联 mxGraphModel 原样返回），
+    // 避免官方对未压缩 XML 做 atob 报错（此前靠删除 window.pako 规避）。
+    try {
+      if (PAKO) {
+        var origDecompress = window.Graph && window.Graph.decompress;
+        if (typeof origDecompress === "function") {
+          window.Graph.decompress = function (a, b, c) {
+            if (typeof a === "string" && a.replace(/^\s+/, "").charAt(0) === "<") return a;
+            return origDecompress.apply(this, arguments);
+          };
+        }
+        var origCompress = window.Graph && window.Graph.compress;
+        if (typeof origCompress === "function") {
+          // 页面 XML 保持未压缩保存（与历史行为/测试一致）；仅非 XML 数据走压缩。
+          window.Graph.compress = function (a, b) {
+            if (typeof a === "string" && a.replace(/^\s+/, "").charAt(0) === "<") return a;
+            return origCompress.apply(this, arguments);
+          };
+        }
+        window.pako = PAKO;
+      }
+    } catch (e) {}
     // 官方默认进 compact 模式（隐藏画布区）；强制完整模式。
     try { document.body.classList.remove("geCompactMode"); } catch (e) {}
     // sandbox 无 allow-same-origin → opaque origin，官方 XHR 拉语言包被 CORS 拦。
@@ -17502,26 +19408,45 @@ html
         if (all.length > 0) { if (callback) callback(all); return; }
         return origGetAll.apply(this, arguments);
       };
+      // mxResources.add 走 mxUtils.get（非 getAll）拉 dia_zh.txt；同样用内联文本兜住，
+      // 避免沙箱内 XHR 被 CSP connect-src 'none' 拦掉（并产生 console error）。
+      var origGet = mxUtils.get;
+      mxUtils.get = function (url, onload, onerror, timeout) {
+        var key = String(url || "");
+        if (key.indexOf("dia") >= 0 && window.__DIA_TEXT__) {
+          var fake = { getText: function () { return window.__DIA_TEXT__; }, getStatus: function () { return 200; } };
+          if (onload) { try { onload(fake); } catch (e) {} }
+          return fake;
+        }
+        return origGet.apply(this, arguments);
+      };
     } catch (e) {}
+    try { if (window.__biaoyueApplyFonts) window.__biaoyueApplyFonts(window.__BI_FONTS__ || []); } catch (e) {}
+    try { installModernBrandPalettes(); } catch (e) {}
+    try { translateSidebarTitles(); } catch (e) {}
+    try { installFontLabelPatch(); } catch (e) {}
+    try { installFontMenuTextPatch(); } catch (e) {}
+    try { window.__biaoyueZhTitle = zhShapeTitle; } catch (e) {}
     var orig = window.App.main;
     var wrapped = false;
     window.App.main = function (a, b) {
-      if (wrapped) { return orig.apply(this, arguments); }
+      if (wrapped) { return; }
       wrapped = true;
       var cb = function (ui) {
         try {
           window.__drawioEditorUi = ui;
           document.body.classList.remove("geCompactMode");
           installFlush(ui);
-          ["save", "saveAs", "new", "open", "export", "print"].forEach(function (name) {
-            try {
-              var action = ui.actions && ui.actions.get && ui.actions.get(name);
-              if (action) {
-                action.enabled = true;
-                action.funct = function () { flushNow(); };
-              }
-            } catch (e) {}
-          });
+          try { if (window.mxLanguage && typeof mxClient !== "undefined") mxClient.language = window.mxLanguage; } catch (e) {}
+          decorateUi(ui);
+          translateSidebarEntries(ui);
+          ensureScratchpad(ui);
+          ensureScratchpadBehavior(ui);
+          ensureShapePickerGrace(ui);
+          installFontLabelPatch();
+          installFontMenuTextPatch();
+          hideCollapseExpandButton();
+          attachActions(ui);
         } catch (e) {}
         post({ type: "drawio:editor:ready" });
         if (typeof a === "function") { try { a(ui); } catch (e) {} }
@@ -17563,16 +19488,34 @@ html
             // 保证保存产物逐字段保真（drawio-editing 1.3 / A-3.4）。
             restoreMxfileAttributes(ui, root);
             ui.editor.modified = false;
+            decorateUi(ui);
+            disablePageView(ui);
           } finally {
             loading = false;
+            loadedOnce = true;
+            settleUntil = Date.now() + 50;
           }
-          try { document.documentElement.classList.toggle("dark", !!data.dark); } catch (e) {}
+          applyDark(!!data.dark);
+          try { if (ui && typeof ui.clearStatus === "function") ui.clearStatus(); } catch (e) {}
           post({ type: "drawio:editor:loaded" });
         } catch (e) {
           post({ type: "drawio:editor:error", message: String(e && e.message ? e.message : e) });
         }
       } else if (data.type === "drawio:editor:theme") {
-        try { document.documentElement.classList.toggle("dark", !!data.dark); } catch (e) {}
+        if (data.colors && window.__biaoyueApplyColors) window.__biaoyueApplyColors(data.colors);
+        applyDark(!!data.dark);
+      } else if (data.type === "drawio:editor:saved") {
+        try {
+          if (ui && ui.editor) {
+            if (typeof ui.editor.setModified === "function") ui.editor.setModified(false);
+            else ui.editor.modified = false;
+            try { if (ui.clearStatus) ui.clearStatus(); } catch (e) {}
+            try { if (ui.updateUi) ui.updateUi(); } catch (e) {}
+            decorateUi(ui);
+          }
+        } catch (e) {}
+      } else if (data.type === "drawio:get-svg") {
+        post({ type: "drawio:svg", requestId: data.requestId, svg: currentSvg() });
       } else if (data.type === "drawio:editor:import-vsdx") {
         importVsdx(data.base64, data.fileName);
       } else if (data.type === "drawio:editor:flush") {
@@ -17585,10 +19528,161 @@ html
     });
     post({ type: "drawio:editor:bridge-installed" });
   }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", install);
-  else install();
+  install();
+};
+</script>
+<script>
+(function () {
+  var started = false;
+  function post(msg) {
+    try { if (window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); } catch (e) {}
+  }
+  function makeStorage(initial) {
+    var data = {};
+    if (initial && typeof initial === "object") {
+      for (var k in initial) if (Object.prototype.hasOwnProperty.call(initial, k)) data[k] = String(initial[k]);
+    }
+    function snapshot() {
+      var out = {};
+      for (var key in data) if (Object.prototype.hasOwnProperty.call(data, key)) out[key] = data[key];
+      return out;
+    }
+    function notify() { post({ type: "drawio:editor:storage", storage: snapshot() }); }
+    var api = {
+      getItem: function (k) { k = String(k); return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null; },
+      setItem: function (k, v) { k = String(k); v = String(v); if (data[k] !== v) { data[k] = v; notify(); } },
+      removeItem: function (k) { k = String(k); if (Object.prototype.hasOwnProperty.call(data, k)) { delete data[k]; notify(); } },
+      clear: function () { data = {}; notify(); },
+      key: function (i) { var ks = Object.keys(data); i = Number(i); return i >= 0 && i < ks.length ? ks[i] : null; }
+    };
+    try { Object.defineProperty(api, "length", { get: function () { return Object.keys(data).length; } }); } catch (e) {}
+    return api;
+  }
+  function applyColorVars(vars) {
+    try {
+      if (!vars || typeof vars !== "object") return;
+      for (var k in vars) {
+        if (Object.prototype.hasOwnProperty.call(vars, k) && typeof vars[k] === "string") {
+          document.documentElement.style.setProperty(k, vars[k]);
+        }
+      }
+    } catch (e) {}
+  }
+  window.__biaoyueApplyColors = applyColorVars;
+  window.__biaoyueApplyFonts = function (fonts) {
+    try {
+      var src = Array.isArray(fonts) ? fonts : [];
+      var list = [];
+      var labels = {};
+      for (var i = 0; i < src.length; i++) {
+        var item = src[i];
+        var family = "";
+        var localized = "";
+        if (typeof item === "string") { family = item; localized = item; }
+        else if (item && typeof item === "object") {
+          family = typeof item.family === "string" ? item.family : "";
+          localized = typeof item.localized === "string" ? item.localized : family;
+        }
+        family = String(family || "").trim();
+        localized = String(localized || family).trim();
+        if (!family) continue;
+        if (/(wingdings|webdings|dingbats|\bsymbol\b|emoji|ornament|braille|marlett)/i.test(family)) continue;
+        labels[family] = localized || family;
+        list.push({ family: family, localized: localized || family });
+      }
+      window.__BI_FONTS__ = list;
+      window.__BI_FONT_LABELS__ = labels;
+      var Menus = window.Menus;
+      if (!Menus || !Menus.prototype || !Array.isArray(Menus.prototype.defaultFonts)) return;
+      var arr = Menus.prototype.defaultFonts;
+      for (var j = 0; j < list.length; j++) {
+        var fam = list[j].family;
+        if (fam && arr.indexOf(fam) < 0) arr.push(fam);
+      }
+    } catch (e) {}
+  };
+  function loadScript(src, done) {
+    var s = document.createElement("script");
+    s.src = src;
+    s.async = false;
+    s.onload = function () { done && done(); };
+    s.onerror = function () { post({ type: "drawio:editor:error", message: "script-load-failed:" + src }); };
+    document.body.appendChild(s);
+  }
+  function boot(data) {
+    if (started) return;
+    started = true;
+    var lang = data && data.lang === "en" ? "en" : "zh";
+    try { window.mxLanguage = lang; } catch (e) {}
+    try { window.__BI_BOOT_DARK__ = !!(data && data.dark); } catch (e) {}
+    try { window.__biaoyueApplyColors(data && data.colors); } catch (e) {}
+    try { window.__biaoyueApplyFonts((data && data.fonts) || []); } catch (e) {}
+    try {
+      var shim = makeStorage(data && data.storage);
+      Object.defineProperty(window, "localStorage", { value: shim, configurable: true });
+    } catch (e) {}
+    var scripts = [
+      lang === "en" ? "resources/dia.js" : "resources/dia_zh.js",
+      "js/bootstrap.js",
+      "js/deflate/pako.min.js"
+    ];
+    function waitApp(tries) {
+      if (tries > 800) {
+        post({ type: "drawio:editor:error", message: "editor-app-timeout" });
+        return;
+      }
+      if (window.App && typeof window.App.main === "function" && window.mxUtils && window.mxResources) {
+        try { if (typeof window.__biaoyueBridgeStart === "function") window.__biaoyueBridgeStart(); } catch (e) {}
+        loadScript("js/main.js", function () {
+          // 动态加载晚于 window load 事件：置位 mxWinLoaded 并主动驱动 checkAllLoaded()。
+          // mxScriptsLoaded 由 bootstrap.js 的 app.min.js 回调置位；两边任一先到都会
+          // 触发 App.main，此时 App.main 已被 bridgeStart 包装。
+          try {
+            window.mxWinLoaded = true;
+            if (typeof window.checkAllLoaded === "function") window.checkAllLoaded();
+          } catch (e) {}
+        });
+        return;
+      }
+      window.setTimeout(function () { waitApp(tries + 1); }, 25);
+    }
+    function next(i) {
+      if (i >= scripts.length) {
+        waitApp(0);
+        return;
+      }
+      loadScript(scripts[i], function () {
+        if (i === 1) {
+          // 启用 localStorage 后 drawio 会尝试加载 Google/云客户端脚本；离线约束下关闭。
+          try {
+            var up = window.urlParams;
+            if (up) {
+              if (typeof up.dark === "undefined") up.dark = (data && data.dark) ? "1" : "0";
+              up.gapi = "0";
+              up.od = "0";
+              up.gh = "0";
+              up.gl = "0";
+              up.tr = "0";
+              up.ms365 = "0";
+              up.picker = "0";
+            }
+          } catch (e) {}
+        }
+        next(i + 1);
+      });
+    }
+    next(0);
+  }
+  window.addEventListener("message", function (ev) {
+    if (ev.source !== window.parent) return;
+    var data = ev.data;
+    if (!data || typeof data !== "object" || typeof data.type !== "string") return;
+    if (data.type === "drawio:editor:boot") boot(data);
+    else if (data.type === "drawio:editor:fonts") window.__biaoyueApplyFonts(data.fonts);
+    else if (data.type === "drawio:editor:theme" && data.colors) applyColorVars(data.colors);
+  });
+  post({ type: "drawio:editor:hello" });
 })();
 </script>
-<script src="js/main.js"></script>
 </body>
 </html>

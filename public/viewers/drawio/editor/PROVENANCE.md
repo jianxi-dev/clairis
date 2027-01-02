@@ -98,3 +98,38 @@ vsdx 外的目录 / `mxgraph/src/`（app.min.js 已内联 mxClient）/
 - 资产：新增 `images/`（官方 UI 图标，消除 404）、`resources/dia.js`
   （语言包内联，绕 CORS）。本目录资产不参与 Vite bundle（`public/` 静态
   直通），仅在编辑态按需加载。
+
+## 中文语言包（drawio-editing-feedback 1.1 / 2027-01-01）
+
+- 文件：`resources/dia_zh.js`（`window.__DIA_TEXT__ = "<官方 dia_zh.txt 内容>"`，与
+  英文 `resources/dia.js` 同形态；沙箱 opaque origin 不能 XHR，改用经典 `<script>`
+  内联，`mxUtils.getAll` / `mxUtils.get` 由 bridge 用内联文本兜住）。
+- 来源：上游 `jgraph/drawio` tag `v32.8.8` 的
+  `src/main/webapp/resources/dia_zh.txt`（GitHub raw，200 OK，181,077 B；
+  sha256 `389b73b0db1a2b082609507759e2d7eaf80a25831d62573c33dd497a93b5bfbc`）。
+- 用途：编辑态默认中文（`mxLanguage = "zh"`）；含菜单 / 对话框 / 侧栏分类名（`general=通用`、`scratchpad=便笺本` 等）。
+- 许可：与 draw.io 主体一致（Apache-2.0，上游 jgraph/drawio 仓库 LICENSE）。
+
+## 补充资产（第八轮反馈，2027-01-02）
+
+- 本机 `/Applications/draw.io.app`（draw.io 29.6）离线包 `app.asar` 内的 `img/**`（含 `img/lib/atlassian` 等 logo、clipart 图片，附 `LICENSE`）与 `stencils/clipart/Gear_128x128.png` 补入本目录：修复离线包缺失图片型图形资源导致 Atlassian / Web Logos 等显示问号的问题。
+- stencil XML 仍由既有 `js/stencils.min.js` 内置压缩数据提供（未新增 XML）；bridge 恢复全局 `pako` 并为 `Graph.decompress` 加 XML 守卫后，`stencils.min.js` 解码与搜索索引解压均可用（工程/电路分类恢复图形、搜索不再报 JSON Parse error）。
+
+## 现代网页品牌 SVG（第十轮反馈，2027-01-02）
+
+- 新增 `resources/brands/<slug>.svg` 共 68 个，用于替换 Web Logos / Web Icons 旧品牌库（`biaoyue.html` 的 `MODERN_BRANDS` / `installModernBrandPalettes`）。
+- 图标图形取自 [simple-icons](https://simpleicons.org/)（npm 包 `simple-icons`，经 jsDelivr `https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/<slug>.svg` 获取，2027-01-02）；simple-icons 以 **CC0 1.0 Universal** 发布，品牌名称与商标归各自权利人所有，本目录仅作为离线绘图的品牌示例图形使用。
+- 每个文件为单个 SVG：品牌色圆角底 + 白色/黑色图标路径，随编辑器离线分发（CSP 仅允许 `self`/`data:`/`blob:`，无远程请求）。
+
+## 现代网页品牌资产扩充与两套样式（第十一轮反馈，2027-01-02）
+
+- 品牌资产从 68 个扩充到 171 个（`biaoyue.html` 的 `MODERN_BRANDS` 171 条）：新增 DeepSeek、Kimi、通义千问、MiniMax、网易云音乐、快手、字节跳动、微信读书、阿里巴巴、Signal、Anthropic、Google Gemini、Perplexity、Hugging Face、Cursor、GitHub Copilot、Windsurf、Meta AI、Meta、Ollama、Mistral AI、OpenRouter、LangChain、Replicate、Suno、ElevenLabs、Vercel、Cloudflare、Netlify、DigitalOcean、AWS、Azure、Firebase、Supabase、WordPress、Webflow、Wix、Trello、Jira、Confluence、Bitbucket、Asana、ClickUp、Linear、Zapier、IFTTT、Airtable、Miro、Grafana、Postman、Prometheus、Datadog、Sentry、MongoDB、PostgreSQL、MySQL、Redis、Stripe、Coinbase、Binance、Steam、Xbox、PlayStation、Epic Games、Roblox、Quora、Yelp、Tripadvisor、Vimeo、SoundCloud、IMDb、Duolingo、Coursera、Udemy、Grammarly、必应、DuckDuckGo、Yandex、Google 文档/表格/日历、Chrome、Firefox、Safari、Edge、Brave、Opera、Linux、Ubuntu、Windows、React、Vue.js、Next.js、Node.js、TypeScript、Python、Rust、Go、Tailwind CSS、Bootstrap、Git 等（均来自 simple-icons 2027-01-02 可用图标）。
+- 两套本地 SVG：`resources/brands/<slug>.svg`（品牌色圆角底 + 对比色图形，用于网页徽标，64px 模板）与 `resources/brand-icons/<slug>.svg`（透明底 + 品牌色图形，深色品牌使用 `#6B7280` 保证暗色主题可见，用于网页图标，48px 模板）。许可同 simple-icons（CC0 1.0）；品牌名称与商标归各自权利人所有。
+- `tiktok` 的显示标签为「抖音」，搜索仍保留 `tiktok` slug 关键字。
+
+## 热门 AI / 开发工具品牌补充（第十二轮反馈，2027-01-02）
+
+- 品牌库由 171 扩充至 206（`biaoyue.html` 的 `MODERN_BRANDS`），新增：OpenCode、Pi、Orca、Omarchy、Claude Code、Cline、Amp、Trae、Warp、Zed、VS Code、VSCodium、JetBrains、IntelliJ IDEA、PyCharm、WebStorm、Neovim、Vim、Sublime Text、Ghostty、Alacritty、kitty、tmux、iTerm2、fish shell、Homebrew、Raycast、Arch Linux、CachyOS、Hyprland、GNOME、KDE、NixOS、Obsidian、Anytype。
+- 来源：OpenCode、Omarchy、Claude Code、Cline、Amp、Trae、Warp、Zed、VS Code、VSCodium、JetBrains/IntelliJ/PyCharm/WebStorm、Neovim、Vim、Sublime Text、Ghostty、Alacritty、kitty、tmux、iTerm2、fish shell、Homebrew、Raycast、Arch Linux、CachyOS、Hyprland、GNOME、KDE、NixOS、Obsidian、Anytype 取自 simple-icons（CC0 1.0）。
+- Pi 取自官方 `https://pi.dev/logo-auto.svg`（三色像素 π，保留原始 `#F09082`/`#4D9ABF`/`#F1BE58` 填色，缩放至 24×24）；Orca 取自本机正式应用 `/Applications/Orca.app/Contents/Resources/app.asar.unpacked/resources/logo.svg` 的鲸鱼路径（缩放居中至 24×24，品牌底色取应用图标主色 `#242424`）。品牌名称与商标归各自权利人所有，仅作离线绘图示例图形。
+- 两套资产均已重新生成：`resources/brands/*.svg`（彩色圆角底徽标）与 `resources/brand-icons/*.svg`（透明底品牌色图形），各 206 个。
