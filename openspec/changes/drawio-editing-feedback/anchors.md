@@ -230,3 +230,16 @@ vsdx 默认只读预览、可编辑、退出回预览；图形选择框延迟隐
 | A-27.1 | exact | 高级树形名称翻译 | `__biaoyueZhTitle`：Sub Topic=子主题、Orgchart=组织结构图、Organization=组织、Division=部门、Sub Section=子区域、Tree Container=树容器、Central Idea=中心想法、Branch=分支 | 一手观察:九轮#1;决策:D33 |
 | A-27.2 | exact | 流程工程词表 | `__biaoyueZhTitle`：Centrifugal Pump 1=离心泵 1、Gear Pump=齿轮泵、Heat Exchanger=热交换器 | 一手观察:九轮#3;决策:D33 |
 | A-27.3 | state-machine | 不再出现 [object Element] 标题 | 展开高级库后侧栏 aria-label 不含 `[object`，并包含 子主题/组织结构图/子区域 | 一手观察:九轮#2;决策:D33 |
+
+## R-28 第十轮：整词整体翻译 + 分类/添加元素窗口中文（第十轮 #1 #2）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-28.1 | exact | 整词短语与分类名称翻译 | `__biaoyueZhTitle`：Directed / Directed Data Association=有向数据关联、Sankey Link=桑基图连线、Jump-In Arrow=跳入箭头、Jump-In Arrow 1=跳入箭头 1、bzzzzt=调用编排活动、bzzzt=调用编排活动、Reboiler=再沸器、Snake=蛇形、Engineering=工程、Process Engineering=流程工程、Electrical=电路、Software=软件、Networking=网络、Other=其他 | 一手观察:十轮#1;决策:D34 |
+| A-28.2 | state-machine | 添加元素窗口分类与条目中文 | 打开「更多图形」窗口：分类标题严格等于 标准/软件/网络/商务/其他；条目含 通用/阿里云/谷歌云平台/旧版艾特莱森/旧版思杰/架构建模 4/价值流图/系统建模语言/威胁建模/流体动力（ISO 1219）；不含 Alibaba Cloud/Google Cloud/legacy/Atlassian ( 等英文残留 | 一手观察:十轮#2;决策:D34 |
+
+## R-29 第十轮：现代 Web Icons / Web Logos 品牌库（第十轮 #3）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-29.1 | state-machine | 现代网页品牌徽标/图标 | 启用 Web Icons 库后侧栏出现 网页图标/网页徽标；展开网页徽标后 `.geItem` 数 ≥ 60，aria-label 含 微信/哔哩哔哩/小红书/OpenAI/Claude/GitHub 且不含 Windows/Skype/Picasa；`resources/brands/wechat.svg` 加载 naturalWidth > 0 | 一手观察:十轮#3;决策:D35 |

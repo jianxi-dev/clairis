@@ -228,3 +228,19 @@
   - **为什么**: 真机反馈 `主题 Sub`、`Orgchart` 未译；高级库某图形显示 `[object Element]` 且缩略图无名称；流程工程 / Compressors ISO / Driers / Feeders 大量名称仍英文。
   - **验收**: `__biaoyueZhTitle` 输出 Sub Topic=子主题、Orgchart=组织结构图、Organization=组织、Division=部门、Sub Section=子区域、Tree Container=树容器、Central Idea=中心想法、Gear Pump=齿轮泵、Heat Exchanger=热交换器；展开高级库无包含 `[object` 的标题且出现 子主题/组织结构图/子区域。
   - **数据面**: 无
+
+## 28. 第十轮：整词整体翻译 + 分类 / 添加元素窗口中文（对账第十轮 #1 #2）
+
+- [x] 28.1 `[change=drawio-editing-feedback/28.1]` 整词短语翻译（Directed/Sankey Link/Jump-In Arrow/再沸器/蛇形/bzzzzt）与图形分类、添加元素窗口分类/条目全中文
+  - **做什么**: `biaoyue.html` 将整词短语（`directed / directed data association`→有向数据关联、`sankey link`→桑基图连线、`jump-in arrow`→跳入箭头、`reboiler`→再沸器、`snake`→蛇形、`bzzzzt`/`bzzzt`→调用编排活动）加入 `NAME_PHRASES`；单字分类/厂商词移入 `NAME_WORDS` 末尾覆盖旧条目（engineering/electrical/software/networking/atlassian/archimate/... 及 alibaba cloud/google cloud platform/ibm cloud/atlassian (legacy) 等短语）；`translateSidebarEntries(ui)` 在 `App.main` 回调递归翻译 `sidebar.entries` 标题，使添加元素（更多图形）窗口分类标题与条目名中文。
+  - **为什么**: 用户第 10 轮反馈图形名要整体翻译而非只译某个单词（Sankey/Directed/Jump-In 等），bzzzt 名称错误，部分词/分类未译，并要求添加元素窗口中的分类名称也翻译。
+  - **验收**: `__biaoyueZhTitle` 整词/分类样本严格等于预期；添加元素窗口分类头为 标准/软件/网络/商务/其他，条目含 阿里云/谷歌云平台/旧版艾特莱森/旧版思杰/架构建模 4/价值流图/系统建模语言/威胁建模/流体动力（ISO 1219）且无 Alibaba Cloud/Google Cloud/legacy/Atlassian ( 残留。
+  - **数据面**: 无
+
+## 29. 第十轮：现代 Web Icons / Web Logos 品牌替换（对账第十轮 #3）
+
+- [x] 29.1 `[change=drawio-editing-feedback/29.1]` 网页徽标/网页图标库改为 68 个当前主流互联网品牌本地 SVG
+  - **做什么**: 新增 `public/viewers/drawio/editor/resources/brands/*.svg`（68 个，simple-icons 图标 + 品牌色圆角底）；`biaoyue.html` 新增 `MODERN_BRANDS` 与 `installModernBrandPalettes()`，覆盖 `Sidebar.prototype.addWebLogosPalette`（网页徽标，64px）与 `addWebIconsPalette`（网页图标，48px），条目使用本地 `resources/brands/<slug>.svg` 并保留搜索标签；现代品牌标签加入 `MODERN_BRAND_LABELS` 跳过二次翻译，保持官方名称（GitHub/YouTube/微信/哔哩哔哩/OpenAI 等）。
+  - **为什么**: 用户要求把网页徽标和图标换成当前流行品牌，旧库绝大多数已过时、使用频率低。
+  - **验收**: 启用 Web Icons 库后侧栏出现「网页图标」「网页徽标」；展开网页徽标有 ≥60 个条目，aria-label 含 微信/哔哩哔哩/小红书/OpenAI/Claude/GitHub，不含 Windows/Skype/Picasa；`resources/brands/wechat.svg` 可加载（naturalWidth > 0）。
+  - **数据面**: 无

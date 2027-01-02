@@ -114,3 +114,9 @@ vsdx 外的目录 / `mxgraph/src/`（app.min.js 已内联 mxClient）/
 
 - 本机 `/Applications/draw.io.app`（draw.io 29.6）离线包 `app.asar` 内的 `img/**`（含 `img/lib/atlassian` 等 logo、clipart 图片，附 `LICENSE`）与 `stencils/clipart/Gear_128x128.png` 补入本目录：修复离线包缺失图片型图形资源导致 Atlassian / Web Logos 等显示问号的问题。
 - stencil XML 仍由既有 `js/stencils.min.js` 内置压缩数据提供（未新增 XML）；bridge 恢复全局 `pako` 并为 `Graph.decompress` 加 XML 守卫后，`stencils.min.js` 解码与搜索索引解压均可用（工程/电路分类恢复图形、搜索不再报 JSON Parse error）。
+
+## 现代网页品牌 SVG（第十轮反馈，2027-01-02）
+
+- 新增 `resources/brands/<slug>.svg` 共 68 个，用于替换 Web Logos / Web Icons 旧品牌库（`biaoyue.html` 的 `MODERN_BRANDS` / `installModernBrandPalettes`）。
+- 图标图形取自 [simple-icons](https://simpleicons.org/)（npm 包 `simple-icons`，经 jsDelivr `https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/<slug>.svg` 获取，2027-01-02）；simple-icons 以 **CC0 1.0 Universal** 发布，品牌名称与商标归各自权利人所有，本目录仅作为离线绘图的品牌示例图形使用。
+- 每个文件为单个 SVG：品牌色圆角底 + 白色/黑色图标路径，随编辑器离线分发（CSP 仅允许 `self`/`data:`/`blob:`，无远程请求）。

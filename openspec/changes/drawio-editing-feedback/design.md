@@ -180,3 +180,17 @@ bridge 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonCont
 - `createItem` 等包装的参数若为 DOM Element（`setAttributeForCell` 会把 `l.value` 包成 `UserObject` 元素，随后被当作模板标题传入），先取 `getAttribute("label") || textContent || ""` 再走 `zhShapeTitle` 翻译，避免侧栏出现 `[object Element]` / 缩略图无标题。
 - 补词：sub/topic/organization/division/orgchart/tree/parent/child/central/idea 等树形图词；PID/流程工程 180+ 术语（pump/compressor/drier/feeder/valve/exchanger/centrifuge/agitator/transmitter/pressure/flange/turbine/damper/cyclone/...）。
 - 翻译口径收窄：仅对多词缩写/专有代号（ISO/PSV/ISO model code 等）保留原文，其余通用词与品牌/项目名尽量中文化。
+
+## 第十轮反馈决策（D34–D35）
+
+### D34 整词整体翻译 + 分类/添加元素窗口本地化
+
+- 图形名作为整体查短语表：新增 `directed / directed data association`→有向数据关联、`sankey link`→桑基图连线、`jump-in arrow`→跳入箭头、`reboiler`→再沸器、`snake`→蛇形、`bzzzzt`/`bzzzt`→调用编排活动等整词映射，避免仅按单词逐词直译导致短语含义偏差。
+- 分类/厂商词从短语表移入 `NAME_WORDS` 末尾覆盖旧条目（`engineering`/`electrical`/`software`/`networking`/`atlassian`/`archimate` 等），并补 `alibaba cloud`→阿里云、`google cloud platform`→谷歌云平台、`ibm cloud`→IBM 云、`atlassian (legacy)`→旧版艾特莱森 等分类短语。
+- `translateSidebarEntries(ui)` 在 `App.main` 回调递归翻译 `sidebar.entries` 的 title，更多图形（添加元素）窗口分类标题与条目名随之中文；分类标题仍由资源文件/词表组合得到。
+
+### D35 现代 Web Logos / Web Icons
+
+- 新增 `public/viewers/drawio/editor/resources/brands/*.svg` 68 个本地品牌 SVG（simple-icons 图形 + 品牌色圆角底）。
+- 覆盖 `Sidebar.prototype.addWebLogosPalette` / `addWebIconsPalette` 用 `MODERN_BRANDS` 重建（保留 `webicons`/`weblogos` 库 id 与 64/48px 尺寸、搜索标签），品牌库启用后网页图标/网页徽标均为现代品牌。
+- `MODERN_BRAND_LABELS` 跳过 `zhShapeTitle` 二次翻译，现代品牌条目保持既定名称（如 GitHub、YouTube、微信、哔哩哔哩、OpenAI）。

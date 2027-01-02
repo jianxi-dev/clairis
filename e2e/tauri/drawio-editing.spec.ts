@@ -3596,3 +3596,144 @@ test("Visio：含内容 vsdx 夹具导入渲染出形状与文字（R-6 / 对账
   );
   expect(disk).toBe(b64);
 });
+
+test("drawio 编辑态：第十轮反馈（整词整体翻译、分类/添加元素窗口中文、现代 Web Icons/Logos）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  const samples = await frame.locator("body").evaluate(() => {
+    const w = window as unknown as {
+      __biaoyueZhTitle?: (s: string) => string;
+    };
+    const titles = [
+      "Directed / Directed Data Association",
+      "Sankey Link",
+      "Jump-In Arrow",
+      "Jump-In Arrow 1",
+      "bzzzzt",
+      "bzzzt",
+      "Reboiler",
+      "Snake",
+      "Engineering",
+      "Process Engineering",
+      "Electrical",
+      "Software",
+      "Networking",
+      "Other",
+    ];
+    return titles.map((t) => [t, w.__biaoyueZhTitle?.(t) ?? ""]);
+  });
+  expect(Object.fromEntries(samples)).toMatchObject({
+    "Directed / Directed Data Association": "有向数据关联",
+    "Sankey Link": "桑基图连线",
+    "Jump-In Arrow": "跳入箭头",
+    "Jump-In Arrow 1": "跳入箭头 1",
+    bzzzzt: "调用编排活动",
+    bzzzt: "调用编排活动",
+    Reboiler: "再沸器",
+    Snake: "蛇形",
+    Engineering: "工程",
+    "Process Engineering": "流程工程",
+    Electrical: "电路",
+    Software: "软件",
+    Networking: "网络",
+    Other: "其他",
+  });
+
+  // 添加元素（更多图形）窗口：分类标题与条目名中文，不再残留英文分类名。
+  const more = frame
+    .locator(".geSidebarFooter button, button", { hasText: /更多图形/ })
+    .first();
+  await expect(more).toBeVisible({ timeout: 10000 });
+  await more.click();
+  await page.waitForTimeout(500);
+  const dlg = await frame.locator("body").evaluate(() => ({
+    headers: Array.from(
+      document.querySelectorAll(".geMoreShapesSectionHeader"),
+    ).map((e) => (e.textContent ?? "").trim()),
+    items: Array.from(document.querySelectorAll(".geMoreShapesItem")).map((e) =>
+      (e.textContent ?? "").trim(),
+    ),
+  }));
+  expect(dlg.headers).toEqual(["标准", "软件", "网络", "商务", "其他"]);
+  expect(dlg.items).toEqual(
+    expect.arrayContaining([
+      "通用",
+      "阿里云",
+      "谷歌云平台",
+      "旧版艾特莱森",
+      "旧版思杰",
+      "架构建模 4",
+      "价值流图",
+      "系统建模语言",
+      "威胁建模",
+      "流体动力（ISO 1219）",
+    ]),
+  );
+  expect(
+    dlg.items.some((x) =>
+      /Alibaba Cloud|Google Cloud|legacy|Atlassian \(/.test(x),
+    ),
+  ).toBe(false);
+  await page.keyboard.press("Escape");
+
+  // 现代 Web Icons / Web Logos：启用该库后展开，条目为当红品牌中文名 + 新 SVG 可加载。
+  const pal = await frame.locator("body").evaluate(async () => {
+    const w = window as unknown as {
+      __drawioEditorUi?: {
+        sidebar?: {
+          showEntries: (k: string, m: boolean, n: boolean) => void;
+        };
+      };
+    };
+    w.__drawioEditorUi?.sidebar?.showEntries("webicons", false, true);
+    await new Promise((r) => setTimeout(r, 500));
+    return Array.from(document.querySelectorAll(".geTitle"), (e) =>
+      (e.textContent ?? "").trim(),
+    ).filter((t) => /网页/.test(t));
+  });
+  expect(pal).toEqual(expect.arrayContaining(["网页图标", "网页徽标"]));
+  await frame
+    .locator(".geTitle", { hasText: /^网页徽标$/ })
+    .first()
+    .click();
+  await page.waitForTimeout(1000);
+  const web = await frame.locator("body").evaluate(async () => {
+    const labels = Array.from(
+      document.querySelectorAll(".geSidebar [aria-label], .geSidebar [title]"),
+      (e) => e.getAttribute("aria-label") || e.getAttribute("title") || "",
+    ).filter(Boolean);
+    const img = await new Promise<number>((resolve) => {
+      const el = new Image();
+      el.onload = () => resolve(el.naturalWidth);
+      el.onerror = () => resolve(0);
+      el.src = "resources/brands/wechat.svg";
+    });
+    return {
+      labels,
+      items: document.querySelectorAll(".geSidebar .geItem").length,
+      img,
+    };
+  });
+  expect(web.items).toBeGreaterThanOrEqual(60);
+  for (const brand of [
+    "微信",
+    "哔哩哔哩",
+    "小红书",
+    "OpenAI",
+    "Claude",
+    "GitHub",
+  ]) {
+    expect(
+      web.labels.some((x) => x.includes(brand)),
+      `应包含现代品牌 ${brand}`,
+    ).toBe(true);
+  }
+  expect(web.labels.some((x) => /Windows|Skype|Picasa/.test(x))).toBe(false);
+  expect(web.img, "现代品牌 SVG 应可加载").toBeGreaterThan(0);
+});

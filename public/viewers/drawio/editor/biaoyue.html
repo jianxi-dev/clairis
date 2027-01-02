@@ -17580,6 +17580,49 @@ window.__biaoyueBridgeStart = function () {
 
   // 图形/分类名称中文：官方 zh 资源（精确 + 单词） → 术语对照表 → 短语规则 / 逐词组合。
   // 未知词与厂商专有名词保留原文，避免生硬机翻。
+  var MODERN_BRANDS = [["wechat","微信","#07C160"],["qq","QQ","#12B7F5"],["tiktok","TikTok","#111111"],["bilibili","哔哩哔哩","#00A1D6"],["xiaohongshu","小红书","#FF2442"],["zhihu","知乎","#056DE8"],["taobao","淘宝","#FF5000"],["alipay","支付宝","#1677FF"],["baidu","百度","#2932E1"],["douban","豆瓣","#2D963D"],["meituan","美团","#FFD100"],["youtube","YouTube","#FF0000"],["instagram","Instagram","#E4405F"],["facebook","Facebook","#0866FF"],["x","X","#111111"],["whatsapp","WhatsApp","#25D366"],["telegram","Telegram","#26A5E4"],["discord","Discord","#5865F2"],["reddit","Reddit","#FF4500"],["linkedin","LinkedIn","#0A66C2"],["snapchat","Snapchat","#FFFC00"],["pinterest","Pinterest","#BD081C"],["threads","Threads","#111111"],["twitch","Twitch","#9146FF"],["spotify","Spotify","#1DB954"],["netflix","Netflix","#E50914"],["github","GitHub","#181717"],["gitlab","GitLab","#FC6D26"],["google","Google","#4285F4"],["gmail","Gmail","#EA4335"],["googledrive","Google Drive","#4285F4"],["googleplay","Google Play","#414141"],["apple","Apple","#111111"],["appstore","App Store","#0D96F6"],["microsoft","Microsoft","#5E5E5E"],["microsoftteams","Microsoft Teams","#6264A7"],["onedrive","OneDrive","#0078D4"],["notion","Notion","#111111"],["figma","Figma","#F24E1E"],["slack","Slack","#4A154B"],["zoom","Zoom","#0B5CFF"],["dropbox","Dropbox","#0061FF"],["canva","Canva","#00C4CC"],["openai","OpenAI","#412991"],["claude","Claude","#D97757"],["paypal","PayPal","#003087"],["amazon","Amazon","#FF9900"],["ebay","eBay","#E53238"],["shopify","Shopify","#7AB55C"],["airbnb","Airbnb","#FF5A5F"],["uber","Uber","#111111"],["bookingdotcom","Booking","#003580"],["wikipedia","维基百科","#111111"],["medium","Medium","#111111"],["substack","Substack","#FF6719"],["patreon","Patreon","#FF424D"],["mastodon","Mastodon","#6364FF"],["bluesky","Bluesky","#0285FF"],["line","LINE","#00C300"],["stackoverflow","Stack Overflow","#F58025"],["npm","npm","#CB3837"],["docker","Docker","#2496ED"],["kubernetes","Kubernetes","#326CE5"],["huawei","华为","#FF0000"],["xiaomi","小米","#FF6900"],["alibabacloud","阿里云","#FF6A00"],["sinaweibo","微博","#E6162D"],["microsoftoutlook","Outlook","#0078D4"]];
+  var MODERN_BRAND_LABELS = Object.create(null);
+  for (var _mb = 0; _mb < MODERN_BRANDS.length; _mb += 1) {
+    MODERN_BRAND_LABELS[MODERN_BRANDS[_mb][1]] = true;
+  }
+  function installModernBrandPalettes() {
+    try {
+      if (typeof Sidebar === "undefined" || !Sidebar.prototype || Sidebar.prototype.__biaoyueBrands) return;
+      Sidebar.prototype.__biaoyueBrands = true;
+      function build(sidebar, key, title, size) {
+        sidebar.setCurrentSearchEntryLibrary("webicons", key);
+        var items = [];
+        for (var i = 0; i < MODERN_BRANDS.length; i += 1) {
+          var b = MODERN_BRANDS[i];
+          var style = "image;image=resources/brands/" + b[0] + ".svg;html=1;aspect=fixed;";
+          items.push(sidebar.createVertexTemplateEntry(style, size, size, "", b[1], null, null, "品牌 图标 " + b[1] + " " + b[0]));
+        }
+        sidebar.addPaletteFunctions(key, title, false, items);
+        sidebar.setCurrentSearchEntryLibrary();
+      }
+      Sidebar.prototype.addWebLogosPalette = function () { build(this, "weblogos", "网页徽标", 64); };
+      Sidebar.prototype.addWebIconsPalette = function () { build(this, "webicons", "网页图标", 48); };
+    } catch (e) {}
+  }
+  // 图形分类（更多图形 / 添加元素窗口读取 sidebar.entries）翻译
+  function translateSidebarEntries(ui) {
+    try {
+      var entries = ui && ui.sidebar && ui.sidebar.entries;
+      function walk(list) {
+        if (!Array.isArray(list)) return;
+        for (var i = 0; i < list.length; i += 1) {
+          var item = list[i];
+          if (!item) continue;
+          if (typeof item.title === "string") {
+            var tr = zhShapeTitle(item.title);
+            if (tr) item.title = tr;
+          }
+          if (item.entries) walk(item.entries);
+        }
+      }
+      walk(entries);
+    } catch (e) {}
+  }
   var BRAND_NAMES = {
     "adfty": "阿德夫蒂",
     "adobe pdf": "奥多比 PDF",
@@ -17822,6 +17865,23 @@ window.__biaoyueBridgeStart = function () {
     "off-page reference": "页外引用",
     "on-page reference": "页内引用",
     "sub-conversation": "子会话",
+    "process engineering": "流程工程",
+    "directed / directed data association": "有向数据关联",
+    "directed data association": "有向数据关联",
+    "allied telesis": "联合电信",
+    "alibaba cloud": "阿里云",
+    "google cloud platform": "谷歌云平台",
+    "google cloud platform 2026": "谷歌云平台 2026",
+    "ibm cloud": "IBM 云",
+    "gcp icons": "GCP 图标",
+    "cloud & enterprise": "云与企业",
+    "atlassian (legacy)": "旧版艾特莱森",
+    "citrix (legacy)": "旧版思杰",
+    "archimate 4": "架构建模 4",
+    "archimate 3.2": "架构建模 3.2",
+    "archimate 2.1": "架构建模 2.1",
+    "web icons": "网页图标",
+    "web logos": "网页徽标",
     "bi-directional association": "双向关联",
     "looking glass": "放大镜",
     "most viewed": "最常查看",
@@ -17883,7 +17943,31 @@ window.__biaoyueBridgeStart = function () {
     "make contact": "常开触点",
     "changeover contact": "转换触点",
     "four layer": "四层",
-    "dual gate": "双栅极"
+    "dual gate": "双栅极",
+    "directional / directed data association": "有向数据关联",
+    "sankey link": "桑基图连线",
+    "jump-in arrow": "跳入箭头",
+    "jump-in arrow 1": "跳入箭头 1",
+    "jump-in arrow 2": "跳入箭头 2",
+    "reboiler": "再沸器",
+    "snake": "蛇形",
+    "bzzzzt": "调用编排活动",
+    "bzzzt": "调用编排活动",
+    "allied telesis": "联合电信",
+    "dynamics365": "微软动态365",
+    "openstack": "开放栈",
+    "threat modeling": "威胁建模",
+    "value stream mapping": "价值流图",
+    "fluid power (iso 1219)": "流体动力（ISO 1219）",
+    "fluid power": "流体动力",
+    "material design": "材质设计",
+    "sysml": "系统建模语言",
+    "archimate": "架构建模",
+    "cisco19": "思科19",
+    "cisco safe": "思科安全",
+    "cumulus": "积云",
+    "infographic": "信息图",
+    "office": "办公"
   };
   var INLINE_PHRASES = [
     [/\bfield effect\b/gi, "场效应"],
@@ -18461,7 +18545,22 @@ window.__biaoyueBridgeStart = function () {
     truck: "卡车", plane: "飞机", ship: "船", train: "火车",
     timeline: "时间线", roadmap: "路线图", mindmap: "思维导图",
     matrix: "矩阵", es: "ES", er: "ER", uml: "UML", bpmn: "BPMN",
-    ios: "iOS", android: "Android", bootstrap: "Bootstrap"
+    ios: "iOS", android: "Android", bootstrap: "Bootstrap",
+    // round 10：整词/分类补充（置于末尾覆盖上文旧条目）
+    reboiler: "再沸器", snake: "蛇形", directed: "有向", directional: "单向",
+    engineering: "工程", other: "其他", electrical: "电气", rack: "机柜",
+    signs: "标识", floorplan: "平面图", networking: "网络", business: "商业",
+    software: "软件", hardware: "硬件", cloud: "云", sitemap: "站点地图",
+    bootstrap: "引导框架", kubernetes: "容器编排", salesforce: "赛富时",
+    microsoft: "微软", azure: "微软云", oracle: "甲骨文", sap: "思爱普",
+    ibm: "国际商业机器", vmware: "威睿", cisco: "思科", citrix: "思杰",
+    veeam: "卫盟", alibaba: "阿里巴巴", alibabacloud: "阿里云",
+    google: "谷歌", amazon: "亚马逊", atlassian: "艾特莱森", android: "Android",
+    ios: "iOS", modeling: "建模", mapping: "映射", openstack: "开放栈",
+    cumulus: "积云", infographic: "信息图", office: "办公", safe: "安全",
+    value: "价值", stream: "流", sysml: "系统建模语言", archimate: "架构建模",
+    platform: "平台", enterprise: "企业", legacy: "旧版", icons: "图标", icon: "图标",
+    advanced: "高级", basic: "基本", arrows: "箭头", arrow: "箭头"
   };
   function hasCJK(v) {
     return /[\u2E80-\u2FFF\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]/.test(v);
@@ -18602,6 +18701,7 @@ window.__biaoyueBridgeStart = function () {
             if (raw && typeof raw === "object" && typeof raw.getAttribute === "function") {
               raw = raw.getAttribute("label") || raw.textContent || "";
             }
+            if (typeof raw === "string" && MODERN_BRAND_LABELS[raw]) continue;
             if (typeof raw === "string") args[idx] = zhShapeTitle(raw);
           }
           return orig.apply(this, args);
@@ -19002,6 +19102,7 @@ window.__biaoyueBridgeStart = function () {
       };
     } catch (e) {}
     try { if (window.__biaoyueApplyFonts) window.__biaoyueApplyFonts(window.__BI_FONTS__ || []); } catch (e) {}
+    try { installModernBrandPalettes(); } catch (e) {}
     try { translateSidebarTitles(); } catch (e) {}
     try { installFontLabelPatch(); } catch (e) {}
     try { installFontMenuTextPatch(); } catch (e) {}
@@ -19018,6 +19119,7 @@ window.__biaoyueBridgeStart = function () {
           installFlush(ui);
           try { if (window.mxLanguage && typeof mxClient !== "undefined") mxClient.language = window.mxLanguage; } catch (e) {}
           decorateUi(ui);
+          translateSidebarEntries(ui);
           ensureScratchpad(ui);
           ensureScratchpadBehavior(ui);
           ensureShapePickerGrace(ui);
