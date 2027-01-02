@@ -13,5 +13,6 @@ pub mod lamp_cmd;
 pub mod recent;
 pub mod search;
 pub mod sessions_cmd;
+pub mod shape_library_cmd;
 pub mod suggestion_cmd;
 pub mod translate;

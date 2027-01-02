@@ -17,6 +17,12 @@ import { preferredDrawioLang } from "../../lib/drawioLocale";
 import { readDrawioThemeVars } from "../../lib/drawioTheme";
 import { readDrawioStorage, writeDrawioStorage } from "../../lib/drawioStorage";
 import {
+  EMPTY_SHAPE_LIBRARY,
+  loadShapeLibrary,
+  onShapeLibraryChanged,
+  type ShapeLibraryDoc,
+} from "../../lib/shapeLibrary";
+import {
   registerDrawioSvgProvider,
   unregisterDrawioSvgProvider,
 } from "../../lib/drawioSvgRegistry";
@@ -71,7 +77,9 @@ type HostMessage =
       storage: Record<string, string>;
       colors?: Record<string, string>;
       fonts?: DrawioFont[];
+      shapeLibrary?: ShapeLibraryDoc;
     }
+  | { type: "drawio:editor:shape-library"; library: ShapeLibraryDoc }
   | { type: "drawio:editor:saved" }
   | { type: "drawio:get-svg"; requestId: number }
   | {
@@ -154,6 +162,8 @@ export default function DrawioEditor({
   const svgPendingRef = useRef(new Map<number, (svg: string | null) => void>());
   const svgReqRef = useRef(0);
   const fontsRef = useRef<DrawioFont[]>([]);
+  const shapeLibraryRef = useRef<ShapeLibraryDoc>(EMPTY_SHAPE_LIBRARY);
+  const readyRef = useRef(false);
   // 首帧主题：iframe 地址带 ?dark=0/1，drawio 初始化就按应用主题（避免系统暗色先闪）。
   const entrySrcRef = useRef<string>(
     `${EDITOR_ENTRY_PATH}?dark=${dark ? "1" : "0"}`,
@@ -236,6 +246,21 @@ export default function DrawioEditor({
   const xmlInvalid = ready && initialXml !== null && sanitizedXml === null;
 
   // 响应 iframe hello / iframe onLoad：发 boot（语言 + 主题 + 持久化存储快照）。
+  const postShapeLibrary = useCallback(() => {
+    const iframe = iframeRef.current;
+    if (!iframe || !iframe.contentWindow) return;
+    try {
+      iframe.contentWindow.postMessage(
+        {
+          type: "drawio:editor:shape-library",
+          library: shapeLibraryRef.current,
+        } satisfies HostMessage,
+        "*",
+      );
+    } catch {
+      /* 宿主已卸载 */
+    }
+  }, []);
   const sendBoot = useCallback(() => {
     const iframe = iframeRef.current;
     if (!iframe || !iframe.contentWindow) return;
@@ -248,6 +273,7 @@ export default function DrawioEditor({
       storage: readDrawioStorage(),
       colors: readDrawioThemeVars(),
       fonts: fontsRef.current,
+      shapeLibrary: shapeLibraryRef.current,
     };
     try {
       iframe.contentWindow.postMessage(msg, "*");
@@ -255,6 +281,23 @@ export default function DrawioEditor({
       /* 宿主已卸载 */
     }
   }, []);
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      const load = await loadShapeLibrary();
+      if (cancelled) return;
+      shapeLibraryRef.current = load.library;
+      if (readyRef.current) postShapeLibrary();
+    };
+    void refresh();
+    const unsubscribe = onShapeLibraryChanged(() => {
+      void refresh();
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [postShapeLibrary]);
   const notifySaved = useCallback(() => {
     try {
       iframeRef.current?.contentWindow?.postMessage(
@@ -278,7 +321,9 @@ export default function DrawioEditor({
       if (data.type === "drawio:editor:hello") {
         sendBoot();
       } else if (data.type === "drawio:editor:ready") {
+        readyRef.current = true;
         setReadyNonce((n) => n + 1);
+        postShapeLibrary();
       } else if (data.type === "drawio:editor:loaded") {
         setLoaded(true);
         setError(null);
@@ -315,7 +360,7 @@ export default function DrawioEditor({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [sendBoot, tabId]);
+  }, [sendBoot, postShapeLibrary, tabId]);
 
   // 保存前请求桥 flush 最新 mxfile：桥收到后同步回传一条 changed。
   const requestFlush = useCallback(() => {
@@ -588,6 +633,7 @@ export default function DrawioEditor({
   }, [dark, loaded, themeRev]);
 
   const handleExit = useCallback(() => {
+    readyRef.current = false;
     setLoaded(false);
     setDirty(false);
     try {

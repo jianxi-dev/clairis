@@ -459,6 +459,66 @@ pub fn tool_schemas() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
+                "name": "shape_library_list",
+                "description": "列出用户图形库：自定义 SVG 图形（items：id/label/palettes/svg）、隐藏的内置品牌（hiddenBuiltins）、内置品牌清单（builtins）、写前快照列表与加载告警。只读，不改动文件。",
+                "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "shape_library_add",
+                "description": "向用户图形库添加或更新一个自定义 SVG 图形（id 已存在则替换）。label 为显示名；palettes 可选 logos/icons（缺省两项）；svg 必须是安全 SVG（≤48KB，禁止脚本/事件/外链/foreignObject）。不接受文件路径；写前快照、校验失败不落盘。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "图形 id：小写字母/数字/短横线，1–40 位，不得与内置品牌 id 冲突" },
+                        "label": { "type": "string", "description": "显示名称（1–40 字符）" },
+                        "palettes": {
+                            "type": "array",
+                            "items": { "type": "string", "enum": ["logos", "icons"] },
+                            "description": "显示在哪些品牌库：logos=网页徽标，icons=网页图标；缺省两项都显示"
+                        },
+                        "svg": { "type": "string", "description": "完整 SVG 文本（只允许白名单标签，≤48KB）" }
+                    },
+                    "required": ["id", "label", "svg"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "shape_library_remove",
+                "description": "从用户图形库删除自定义图形；若 id 是内置品牌 id，则仅将内置品牌加入 hiddenBuiltins 隐藏（不删除安装包资产，可用 shape_library_restore 恢复）。写前快照。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "自定义图形 id 或内置品牌 id" }
+                    },
+                    "required": ["id"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "shape_library_restore",
+                "description": "恢复用户图形库：省略 id/snapshot 时清空自定义图形与隐藏的内置品牌（恢复默认）；带 id 时恢复该内置品牌（从 hiddenBuiltins 移出）；带 snapshot 时从指定写前快照恢复。恢复前会再快照当前状态。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string", "description": "可选，要恢复的内置品牌 id" },
+                        "snapshot": { "type": "string", "description": "可选，快照文件名（shape_library_list 返回）" }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
                 "name": "doc_outline",
                 "description": "读取文档的结构清单（标题 / 段落 / 表格 / 工作表区间 / 图页），返回单元引用与证据单元。接受当前文档句柄 handleId，或已索引数据源文档的 sourceId + docKey；不接受路径。",
                 "parameters": {
@@ -684,7 +744,11 @@ pub fn tool_schemas() -> Vec<Value> {
 
 /// 全部工具 schema 是否含 `path` 属性（安全边界：模型不得传路径）。
 fn new_tool_schemas_have_no_path() -> bool {
-    const NEW_TOOLS: [&str; 10] = [
+    const NEW_TOOLS: [&str; 14] = [
+        "shape_library_list",
+        "shape_library_add",
+        "shape_library_remove",
+        "shape_library_restore",
         "doc_outline",
         "doc_read_units",
         "suggestion_create",
@@ -3212,6 +3276,95 @@ pub fn dispatch_tool_with_scope(
                 Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
             }
         }
+        "shape_library_list" => {
+            let load = crate::shape_library::load_shape_library_at(base);
+            let value = serde_json::to_value(load).map_err(|e| AgentError::Io {
+                context: "shape_library_list".into(),
+                message: e.to_string(),
+            })?;
+            Ok(tool_ok(value))
+        }
+        "shape_library_add" => {
+            let Some(id) = args.get("id").and_then(|v| v.as_str()) else {
+                return Ok(tool_err(&AgentError::validation("id", "缺少 id 参数")));
+            };
+            let Some(label) = args.get("label").and_then(|v| v.as_str()) else {
+                return Ok(tool_err(&AgentError::validation(
+                    "label",
+                    "缺少 label 参数",
+                )));
+            };
+            let Some(svg) = args.get("svg").and_then(|v| v.as_str()) else {
+                return Ok(tool_err(&AgentError::validation("svg", "缺少 svg 参数")));
+            };
+            let palettes: Vec<String> = match args.get("palettes") {
+                None | Some(Value::Null) => vec!["logos".into(), "icons".into()],
+                Some(Value::Array(items)) => {
+                    let mut out = Vec::new();
+                    for item in items {
+                        let Some(s) = item.as_str() else {
+                            return Ok(tool_err(&AgentError::validation(
+                                "palettes",
+                                "palettes 必须是字符串数组（logos / icons）",
+                            )));
+                        };
+                        out.push(s.to_string());
+                    }
+                    out
+                }
+                _ => {
+                    return Ok(tool_err(&AgentError::validation(
+                        "palettes",
+                        "palettes 必须是数组（logos / icons）",
+                    )));
+                }
+            };
+            let item = crate::shape_library::UserShape {
+                id: id.to_string(),
+                label: label.to_string(),
+                palettes,
+                svg: svg.to_string(),
+            };
+            match crate::shape_library::add_shape_library_item_at(base, item) {
+                Ok(load) => {
+                    let value = serde_json::to_value(load).map_err(|e| AgentError::Io {
+                        context: "shape_library_add".into(),
+                        message: e.to_string(),
+                    })?;
+                    Ok(tool_ok(value))
+                }
+                Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
+            }
+        }
+        "shape_library_remove" => {
+            let Some(id) = args.get("id").and_then(|v| v.as_str()) else {
+                return Ok(tool_err(&AgentError::validation("id", "缺少 id 参数")));
+            };
+            match crate::shape_library::remove_shape_library_item_at(base, id) {
+                Ok(load) => {
+                    let value = serde_json::to_value(load).map_err(|e| AgentError::Io {
+                        context: "shape_library_remove".into(),
+                        message: e.to_string(),
+                    })?;
+                    Ok(tool_ok(value))
+                }
+                Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
+            }
+        }
+        "shape_library_restore" => {
+            let id = args.get("id").and_then(|v| v.as_str());
+            let snapshot = args.get("snapshot").and_then(|v| v.as_str());
+            match crate::shape_library::restore_shape_library_at(base, id, snapshot) {
+                Ok(load) => {
+                    let value = serde_json::to_value(load).map_err(|e| AgentError::Io {
+                        context: "shape_library_restore".into(),
+                        message: e.to_string(),
+                    })?;
+                    Ok(tool_ok(value))
+                }
+                Err(e) => Ok(tool_err(&AgentError::from_app(name, e))),
+            }
+        }
         "doc_outline" | "doc_read_units" => {
             // 安全边界：模型传 `path` 即参数校验错误，且不读任何文件。
             if let Some(err) = reject_path(args, name) {
@@ -4881,12 +5034,12 @@ mod tests {
     }
 
     #[test]
-    fn tool_schemas_cover_seventeen_tools() {
+    fn tool_schemas_cover_twenty_one_tools() {
         let names: Vec<String> = tool_schemas()
             .iter()
             .map(|s| s["function"]["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names.len(), 17, "工具面应为 17 项");
+        assert_eq!(names.len(), 21, "工具面应为 21 项");
         assert_eq!(
             names,
             vec![
@@ -4897,6 +5050,10 @@ mod tests {
                 "read_data_surface",
                 "list_data_surfaces",
                 "patch_data_surface",
+                "shape_library_list",
+                "shape_library_add",
+                "shape_library_remove",
+                "shape_library_restore",
                 "doc_outline",
                 "doc_read_units",
                 "suggestion_create",
@@ -9177,5 +9334,85 @@ mod tests {
         // index / sources 不写
         assert!(!dir.path().join("index").exists());
         assert!(!dir.path().join("user").join("sources.json").exists());
+    }
+    #[test]
+    fn shape_library_tools_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let good_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#4F46E5"/></svg>"##;
+
+        let list0: Value =
+            serde_json::from_str(&dispatch_tool(base, "shape_library_list", &json!({})).unwrap())
+                .unwrap();
+        assert_eq!(list0["ok"], json!(true));
+        assert_eq!(list0["result"]["library"]["items"], json!([]));
+        assert_eq!(list0["result"]["builtins"].as_array().unwrap().len(), 226);
+
+        let added: Value = serde_json::from_str(
+            &dispatch_tool(
+                base,
+                "shape_library_add",
+                &json!({
+                    "id": "my-icon",
+                    "label": "我的图标",
+                    "svg": good_svg
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(added["ok"], json!(true));
+        assert_eq!(
+            added["result"]["library"]["items"][0]["id"],
+            json!("my-icon")
+        );
+        assert_eq!(
+            added["result"]["library"]["items"][0]["palettes"],
+            json!(["logos", "icons"])
+        );
+        assert!(crate::shape_library::shape_library_path(base).exists());
+
+        let bad: Value = serde_json::from_str(
+            &dispatch_tool(
+                base,
+                "shape_library_add",
+                &json!({
+                    "id": "bad-icon",
+                    "label": "坏图标",
+                    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(bad["ok"], json!(false));
+        assert_eq!(bad["error"]["kind"], json!("validation"));
+
+        let removed: Value = serde_json::from_str(
+            &dispatch_tool(base, "shape_library_remove", &json!({ "id": "my-icon" })).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(removed["result"]["library"]["items"], json!([]));
+
+        let hidden: Value = serde_json::from_str(
+            &dispatch_tool(base, "shape_library_remove", &json!({ "id": "wechat" })).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            hidden["result"]["library"]["hiddenBuiltins"],
+            json!(["wechat"])
+        );
+
+        let restored: Value = serde_json::from_str(
+            &dispatch_tool(base, "shape_library_restore", &json!({ "id": "wechat" })).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(restored["result"]["library"]["hiddenBuiltins"], json!([]));
+
+        let reset: Value = serde_json::from_str(
+            &dispatch_tool(base, "shape_library_restore", &json!({})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reset["result"]["library"]["items"], json!([]));
     }
 }

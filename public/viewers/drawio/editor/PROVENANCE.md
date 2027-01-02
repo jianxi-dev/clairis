@@ -133,3 +133,9 @@ vsdx 外的目录 / `mxgraph/src/`（app.min.js 已内联 mxClient）/
 - 来源：OpenCode、Omarchy、Claude Code、Cline、Amp、Trae、Warp、Zed、VS Code、VSCodium、JetBrains/IntelliJ/PyCharm/WebStorm、Neovim、Vim、Sublime Text、Ghostty、Alacritty、kitty、tmux、iTerm2、fish shell、Homebrew、Raycast、Arch Linux、CachyOS、Hyprland、GNOME、KDE、NixOS、Obsidian、Anytype 取自 simple-icons（CC0 1.0）。
 - Pi 取自官方 `https://pi.dev/logo-auto.svg`（三色像素 π，保留原始 `#F09082`/`#4D9ABF`/`#F1BE58` 填色，缩放至 24×24）；Orca 取自本机正式应用 `/Applications/Orca.app/Contents/Resources/app.asar.unpacked/resources/logo.svg` 的鲸鱼路径（缩放居中至 24×24，品牌底色取应用图标主色 `#242424`）。品牌名称与商标归各自权利人所有，仅作离线绘图示例图形。
 - 两套资产均已重新生成：`resources/brands/*.svg`（彩色圆角底徽标）与 `resources/brand-icons/*.svg`（透明底品牌色图形），各 206 个。
+
+## 中国热门品牌补充、Orca 图标修复与版权口径（2027-01-02，user-shape-library change 期间）
+
+- 新增 20 个中国/中美热门品牌（品牌库 206 → 226）：携程（Trip.com）、搜狗、月之暗面（Moonshot AI）、魔搭社区（ModelScope）、大疆（DJI）、影石（Insta360）、OPPO、vivo、一加（OnePlus）、魅族、联想、荣耀、米哈游（miHoYo）、速卖通（AliExpress）、Ant Design、Dify、扣子（Coze）、LM Studio、n8n、vLLM。全部取自 simple-icons（CC0 1.0）；`resources/brands/` 与 `resources/brand-icons/` 同步生成，`src-tauri/src/resources/shape-library-builtins.json` 同步更新为 226 条（内置品牌清单唯一来源与 `MODERN_BRANDS` 对齐）。
+- **Orca 图标修复**：此前从本机 `Orca.app` 的 `logo.svg` 提取路径时，正则误匹配 `id="path1"` 的 `d="path1"`，导致图标为空；改为正确提取 `<path>` 的 `d` 属性后重新生成两套 Orca 资产。
+- **版权/商用口径**：本目录品牌资产仅使用明确许可的来源——simple-icons（CC0 1.0）、Pi 官方仓库 `earendil-works/pi`（MIT，`pi.dev/logo-auto.svg` 三色像素 π）、Orca 官方仓库 `stablyai/orca`（MIT，取自应用包 `logo.svg` 路径）。不收录版权/商用许可不明的图标或徽标；品牌商标权仍归各自权利人所有。

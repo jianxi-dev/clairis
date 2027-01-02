@@ -22,6 +22,7 @@ mod media_protocol;
 mod plugin_sandbox;
 mod pptx_hifi;
 mod pptx_viewer;
+mod shape_library;
 mod sources;
 mod suggestion;
 mod surfaces;
@@ -56,6 +57,10 @@ use commands::file::{
 };
 use commands::recent::list_recent_documents;
 use commands::search::search_documents;
+use commands::shape_library_cmd::{
+    add_shape_library_item, load_shape_library, pick_shape_library_svg, remove_shape_library_item,
+    restore_shape_library,
+};
 use commands::translate::{stop_translation, translate_text};
 use competitor_theme::{
     import_competitor_theme, import_competitor_theme_and_activate, pick_competitor_theme_source,
@@ -583,6 +588,11 @@ pub fn run() {
             restore_migration_snapshot,
             list_migration_snapshots,
             restore_surface_snapshot,
+            load_shape_library,
+            add_shape_library_item,
+            remove_shape_library_item,
+            restore_shape_library,
+            pick_shape_library_svg,
             save_surface_override,
             list_system_fonts,
             list_extensions,

@@ -103,6 +103,7 @@ import {
   useShortcuts,
 } from "../lib/shortcuts";
 import PluginCommandShortcuts from "./PluginCommandShortcuts";
+import ShapeLibrarySettings from "./ShapeLibrarySettings";
 import {
   collectContributions,
   contributionSummary,
@@ -271,6 +272,7 @@ const SECTIONS = [
   { id: "shortcuts", label: "快捷键" },
   { id: "data", label: "数据与备份" },
   { id: "about", label: "关于" },
+  { id: "shape-library", label: "图形库" },
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]["id"];
@@ -4981,6 +4983,8 @@ export default function SettingsView({ onClose }: SettingsViewProps) {
               </div>
             </section>
           )}
+
+          {active === "shape-library" && <ShapeLibrarySettings />}
 
           {active === "extensions" && (
             <ExtensionsSection

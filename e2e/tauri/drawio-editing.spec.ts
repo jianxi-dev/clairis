@@ -3992,7 +3992,7 @@ test("drawio 编辑态：第十二轮反馈（加入 OpenCode/Pi/Orca/Omarchy �
   });
   expect(res.pals).toHaveLength(2);
   for (const p of res.pals) {
-    expect(p.n).toBeGreaterThanOrEqual(200);
+    expect(p.n).toBeGreaterThanOrEqual(225);
     for (const label of [
       "OpenCode",
       "Pi",
@@ -4012,6 +4012,26 @@ test("drawio 编辑态：第十二轮反馈（加入 OpenCode/Pi/Orca/Omarchy �
       "Homebrew",
       "Arch Linux",
       "Hyprland",
+      "携程",
+      "搜狗",
+      "月之暗面",
+      "魔搭社区",
+      "大疆",
+      "影石",
+      "OPPO",
+      "vivo",
+      "一加",
+      "魅族",
+      "联想",
+      "荣耀",
+      "米哈游",
+      "速卖通",
+      "Ant Design",
+      "Dify",
+      "扣子",
+      "LM Studio",
+      "n8n",
+      "vLLM",
     ]) {
       expect(p.labels, `品牌库应包含 ${label}`).toContain(label);
     }
@@ -4025,7 +4045,8 @@ test("drawio 编辑态：第十二轮反馈（加入 OpenCode/Pi/Orca/Omarchy �
   expect(readFileSync(path.join(brandDir, "pi.svg"), "utf-8")).toContain(
     "#F09082",
   );
-  expect(readFileSync(path.join(brandDir, "orca.svg"), "utf-8")).toContain(
-    "#242424",
-  );
+  const orcaSvg = readFileSync(path.join(brandDir, "orca.svg"), "utf-8");
+  expect(orcaSvg).toContain("#242424");
+  expect(orcaSvg).not.toContain('d="path1"');
+  expect(orcaSvg).toMatch(/d="m /);
 });

@@ -17580,10 +17580,73 @@ window.__biaoyueBridgeStart = function () {
 
   // 图形/分类名称中文：官方 zh 资源（精确 + 单词） → 术语对照表 → 短语规则 / 逐词组合。
   // 未知词与厂商专有名词保留原文，避免生硬机翻。
-  var MODERN_BRANDS = [["wechat","微信","#07C160"],["qq","QQ","#12B7F5"],["tiktok","抖音","#111111"],["bilibili","哔哩哔哩","#00A1D6"],["xiaohongshu","小红书","#FF2442"],["zhihu","知乎","#056DE8"],["taobao","淘宝","#FF5000"],["alipay","支付宝","#1677FF"],["baidu","百度","#2932E1"],["douban","豆瓣","#2D963D"],["meituan","美团","#FFD100"],["youtube","YouTube","#FF0000"],["instagram","Instagram","#E4405F"],["facebook","Facebook","#0866FF"],["x","X","#111111"],["whatsapp","WhatsApp","#25D366"],["telegram","Telegram","#26A5E4"],["discord","Discord","#5865F2"],["reddit","Reddit","#FF4500"],["linkedin","LinkedIn","#0A66C2"],["snapchat","Snapchat","#FFFC00"],["pinterest","Pinterest","#BD081C"],["threads","Threads","#111111"],["twitch","Twitch","#9146FF"],["spotify","Spotify","#1DB954"],["netflix","Netflix","#E50914"],["github","GitHub","#181717"],["gitlab","GitLab","#FC6D26"],["google","Google","#4285F4"],["gmail","Gmail","#EA4335"],["googledrive","Google Drive","#4285F4"],["googleplay","Google Play","#414141"],["apple","Apple","#111111"],["appstore","App Store","#0D96F6"],["microsoft","Microsoft","#5E5E5E"],["microsoftteams","Microsoft Teams","#6264A7"],["onedrive","OneDrive","#0078D4"],["notion","Notion","#111111"],["figma","Figma","#F24E1E"],["slack","Slack","#4A154B"],["zoom","Zoom","#0B5CFF"],["dropbox","Dropbox","#0061FF"],["canva","Canva","#00C4CC"],["openai","OpenAI","#412991"],["claude","Claude","#D97757"],["paypal","PayPal","#003087"],["amazon","Amazon","#FF9900"],["ebay","eBay","#E53238"],["shopify","Shopify","#7AB55C"],["airbnb","Airbnb","#FF5A5F"],["uber","Uber","#111111"],["bookingdotcom","Booking","#003580"],["wikipedia","维基百科","#111111"],["medium","Medium","#111111"],["substack","Substack","#FF6719"],["patreon","Patreon","#FF424D"],["mastodon","Mastodon","#6364FF"],["bluesky","Bluesky","#0285FF"],["line","LINE","#00C300"],["stackoverflow","Stack Overflow","#F58025"],["npm","npm","#CB3837"],["docker","Docker","#2496ED"],["kubernetes","Kubernetes","#326CE5"],["huawei","华为","#FF0000"],["xiaomi","小米","#FF6900"],["alibabacloud","阿里云","#FF6A00"],["sinaweibo","微博","#E6162D"],["microsoftoutlook","Outlook","#0078D4"],["signal","Signal","#3A76F0"],["alibabadotcom","阿里巴巴","#FF6A00"],["deepseek","DeepSeek","#4D6BFE"],["kimi","Kimi","#111111"],["qwen","通义千问","#615CED"],["minimax","MiniMax","#E73562"],["neteasecloudmusic","网易云音乐","#C20C0C"],["kuaishou","快手","#FF4906"],["bytedance","字节跳动","#3C8CFF"],["weread","微信读书","#007AFF"],["anthropic","Anthropic","#D97757"],["googlegemini","Google Gemini","#8E75B2"],["perplexity","Perplexity","#20808D"],["huggingface","Hugging Face","#FFD21E"],["cursor","Cursor","#111111"],["githubcopilot","GitHub Copilot","#181717"],["windsurf","Windsurf","#12B886"],["metaai","Meta AI","#0866FF"],["meta","Meta","#0866FF"],["ollama","Ollama","#111111"],["mistralai","Mistral AI","#F97316"],["openrouter","OpenRouter","#6417F5"],["langchain","LangChain","#1C3C3C"],["replicate","Replicate","#111111"],["suno","Suno","#111111"],["elevenlabs","ElevenLabs","#111111"],["railway","Railway","#0B0D0E"],["vercel","Vercel","#111111"],["cloudflare","Cloudflare","#F38020"],["netlify","Netlify","#00C7B7"],["digitalocean","DigitalOcean","#0080FF"],["amazonwebservices","AWS","#FF9900"],["microsoftazure","Azure","#0078D4"],["firebase","Firebase","#FFCA28"],["supabase","Supabase","#3ECF8E"],["wordpress","WordPress","#21759B"],["webflow","Webflow","#4353FF"],["squarespace","Squarespace","#111111"],["wix","Wix","#111111"],["trello","Trello","#0052CC"],["jira","Jira","#0052CC"],["confluence","Confluence","#172B4D"],["bitbucket","Bitbucket","#0052CC"],["asana","Asana","#F06A6A"],["clickup","ClickUp","#7B68EE"],["linear","Linear","#5E6AD2"],["zapier","Zapier","#FF4F00"],["ifttt","IFTTT","#111111"],["airtable","Airtable","#18BFFF"],["miro","Miro","#FFD02F"],["grafana","Grafana","#F46800"],["postman","Postman","#FF6C37"],["prometheus","Prometheus","#E6522C"],["datadog","Datadog","#632CA6"],["sentry","Sentry","#362D59"],["mongodb","MongoDB","#47A248"],["postgresql","PostgreSQL","#4169E1"],["mysql","MySQL","#4479A1"],["redis","Redis","#FF4438"],["stripe","Stripe","#635BFF"],["coinbase","Coinbase","#0052FF"],["binance","Binance","#F0B90B"],["steam","Steam","#1B2838"],["xbox","Xbox","#107C10"],["playstation","PlayStation","#003791"],["epicgames","Epic Games","#313131"],["roblox","Roblox","#E2231A"],["quora","Quora","#B92B27"],["yelp","Yelp","#FF1A1A"],["tripadvisor","Tripadvisor","#00AA6C"],["vimeo","Vimeo","#1AB7EA"],["soundcloud","SoundCloud","#FF5500"],["imdb","IMDb","#F5C518"],["duolingo","Duolingo","#58CC02"],["coursera","Coursera","#0056D2"],["udemy","Udemy","#A435F0"],["grammarly","Grammarly","#15C39A"],["bing","必应","#2584FF"],["duckduckgo","DuckDuckGo","#DE5833"],["yandex","Yandex","#FC3F1D"],["googledocs","Google 文档","#4285F4"],["googlesheets","Google 表格","#0F9D58"],["googlecalendar","Google 日历","#4285F4"],["googlechrome","Chrome","#4285F4"],["firefox","Firefox","#FF7139"],["safari","Safari","#006CFF"],["microsoftedge","Edge","#0078D4"],["brave","Brave","#FB542B"],["opera","Opera","#FF1B2D"],["linux","Linux","#FCC624"],["ubuntu","Ubuntu","#E95420"],["windows","Windows","#0078D4"],["react","React","#61DAFB"],["vuedotjs","Vue.js","#4FC08D"],["nextdotjs","Next.js","#111111"],["nodedotjs","Node.js","#5FA04E"],["typescript","TypeScript","#3178C6"],["python","Python","#3776AB"],["rust","Rust","#111111"],["go","Go","#00ADD8"],["tailwindcss","Tailwind CSS","#06B6D4"],["bootstrap","Bootstrap","#7952B3"],["git","Git","#F05032"],["opencode","OpenCode","#111111"],["pi","Pi","#111111"],["orca","Orca","#242424"],["omarchy","Omarchy","#111111"],["claudecode","Claude Code","#D97757"],["cline","Cline","#3B6EF6"],["amp","Amp","#FF6B2C"],["trae","Trae","#16A34A"],["warp","Warp","#01A4FF"],["zedindustries","Zed","#084CCF"],["visualstudiocode","VS Code","#007ACC"],["vscodium","VSCodium","#2F80ED"],["jetbrains","JetBrains","#FF6B2C"],["intellijidea","IntelliJ IDEA","#FE315D"],["pycharm","PyCharm","#21D789"],["webstorm","WebStorm","#07C3F2"],["neovim","Neovim","#57A143"],["vim","Vim","#019733"],["sublimetext","Sublime Text","#FF9800"],["ghostty","Ghostty","#111111"],["alacritty","Alacritty","#F46D01"],["kitty","kitty","#333333"],["tmux","tmux","#1BB91F"],["iterm2","iTerm2","#111111"],["fishshell","fish shell","#3B82F6"],["homebrew","Homebrew","#FBB040"],["raycast","Raycast","#FF6363"],["archlinux","Arch Linux","#1793D1"],["cachyos","CachyOS","#00A9E0"],["hyprland","Hyprland","#58E1FF"],["gnome","GNOME","#4A86CF"],["kde","KDE","#1D99F3"],["nixos","NixOS","#5277C3"],["obsidian","Obsidian","#7C3AED"],["anytype","Anytype","#FF5C5C"]];
+  var MODERN_BRANDS = [["wechat","微信","#07C160"],["qq","QQ","#12B7F5"],["tiktok","抖音","#111111"],["bilibili","哔哩哔哩","#00A1D6"],["xiaohongshu","小红书","#FF2442"],["zhihu","知乎","#056DE8"],["taobao","淘宝","#FF5000"],["alipay","支付宝","#1677FF"],["baidu","百度","#2932E1"],["douban","豆瓣","#2D963D"],["meituan","美团","#FFD100"],["youtube","YouTube","#FF0000"],["instagram","Instagram","#E4405F"],["facebook","Facebook","#0866FF"],["x","X","#111111"],["whatsapp","WhatsApp","#25D366"],["telegram","Telegram","#26A5E4"],["discord","Discord","#5865F2"],["reddit","Reddit","#FF4500"],["linkedin","LinkedIn","#0A66C2"],["snapchat","Snapchat","#FFFC00"],["pinterest","Pinterest","#BD081C"],["threads","Threads","#111111"],["twitch","Twitch","#9146FF"],["spotify","Spotify","#1DB954"],["netflix","Netflix","#E50914"],["github","GitHub","#181717"],["gitlab","GitLab","#FC6D26"],["google","Google","#4285F4"],["gmail","Gmail","#EA4335"],["googledrive","Google Drive","#4285F4"],["googleplay","Google Play","#414141"],["apple","Apple","#111111"],["appstore","App Store","#0D96F6"],["microsoft","Microsoft","#5E5E5E"],["microsoftteams","Microsoft Teams","#6264A7"],["onedrive","OneDrive","#0078D4"],["notion","Notion","#111111"],["figma","Figma","#F24E1E"],["slack","Slack","#4A154B"],["zoom","Zoom","#0B5CFF"],["dropbox","Dropbox","#0061FF"],["canva","Canva","#00C4CC"],["openai","OpenAI","#412991"],["claude","Claude","#D97757"],["paypal","PayPal","#003087"],["amazon","Amazon","#FF9900"],["ebay","eBay","#E53238"],["shopify","Shopify","#7AB55C"],["airbnb","Airbnb","#FF5A5F"],["uber","Uber","#111111"],["bookingdotcom","Booking","#003580"],["wikipedia","维基百科","#111111"],["medium","Medium","#111111"],["substack","Substack","#FF6719"],["patreon","Patreon","#FF424D"],["mastodon","Mastodon","#6364FF"],["bluesky","Bluesky","#0285FF"],["line","LINE","#00C300"],["stackoverflow","Stack Overflow","#F58025"],["npm","npm","#CB3837"],["docker","Docker","#2496ED"],["kubernetes","Kubernetes","#326CE5"],["huawei","华为","#FF0000"],["xiaomi","小米","#FF6900"],["alibabacloud","阿里云","#FF6A00"],["sinaweibo","微博","#E6162D"],["microsoftoutlook","Outlook","#0078D4"],["signal","Signal","#3A76F0"],["alibabadotcom","阿里巴巴","#FF6A00"],["deepseek","DeepSeek","#4D6BFE"],["kimi","Kimi","#111111"],["qwen","通义千问","#615CED"],["minimax","MiniMax","#E73562"],["neteasecloudmusic","网易云音乐","#C20C0C"],["kuaishou","快手","#FF4906"],["bytedance","字节跳动","#3C8CFF"],["weread","微信读书","#007AFF"],["anthropic","Anthropic","#D97757"],["googlegemini","Google Gemini","#8E75B2"],["perplexity","Perplexity","#20808D"],["huggingface","Hugging Face","#FFD21E"],["cursor","Cursor","#111111"],["githubcopilot","GitHub Copilot","#181717"],["windsurf","Windsurf","#12B886"],["metaai","Meta AI","#0866FF"],["meta","Meta","#0866FF"],["ollama","Ollama","#111111"],["mistralai","Mistral AI","#F97316"],["openrouter","OpenRouter","#6417F5"],["langchain","LangChain","#1C3C3C"],["replicate","Replicate","#111111"],["suno","Suno","#111111"],["elevenlabs","ElevenLabs","#111111"],["railway","Railway","#0B0D0E"],["vercel","Vercel","#111111"],["cloudflare","Cloudflare","#F38020"],["netlify","Netlify","#00C7B7"],["digitalocean","DigitalOcean","#0080FF"],["amazonwebservices","AWS","#FF9900"],["microsoftazure","Azure","#0078D4"],["firebase","Firebase","#FFCA28"],["supabase","Supabase","#3ECF8E"],["wordpress","WordPress","#21759B"],["webflow","Webflow","#4353FF"],["squarespace","Squarespace","#111111"],["wix","Wix","#111111"],["trello","Trello","#0052CC"],["jira","Jira","#0052CC"],["confluence","Confluence","#172B4D"],["bitbucket","Bitbucket","#0052CC"],["asana","Asana","#F06A6A"],["clickup","ClickUp","#7B68EE"],["linear","Linear","#5E6AD2"],["zapier","Zapier","#FF4F00"],["ifttt","IFTTT","#111111"],["airtable","Airtable","#18BFFF"],["miro","Miro","#FFD02F"],["grafana","Grafana","#F46800"],["postman","Postman","#FF6C37"],["prometheus","Prometheus","#E6522C"],["datadog","Datadog","#632CA6"],["sentry","Sentry","#362D59"],["mongodb","MongoDB","#47A248"],["postgresql","PostgreSQL","#4169E1"],["mysql","MySQL","#4479A1"],["redis","Redis","#FF4438"],["stripe","Stripe","#635BFF"],["coinbase","Coinbase","#0052FF"],["binance","Binance","#F0B90B"],["steam","Steam","#1B2838"],["xbox","Xbox","#107C10"],["playstation","PlayStation","#003791"],["epicgames","Epic Games","#313131"],["roblox","Roblox","#E2231A"],["quora","Quora","#B92B27"],["yelp","Yelp","#FF1A1A"],["tripadvisor","Tripadvisor","#00AA6C"],["vimeo","Vimeo","#1AB7EA"],["soundcloud","SoundCloud","#FF5500"],["imdb","IMDb","#F5C518"],["duolingo","Duolingo","#58CC02"],["coursera","Coursera","#0056D2"],["udemy","Udemy","#A435F0"],["grammarly","Grammarly","#15C39A"],["bing","必应","#2584FF"],["duckduckgo","DuckDuckGo","#DE5833"],["yandex","Yandex","#FC3F1D"],["googledocs","Google 文档","#4285F4"],["googlesheets","Google 表格","#0F9D58"],["googlecalendar","Google 日历","#4285F4"],["googlechrome","Chrome","#4285F4"],["firefox","Firefox","#FF7139"],["safari","Safari","#006CFF"],["microsoftedge","Edge","#0078D4"],["brave","Brave","#FB542B"],["opera","Opera","#FF1B2D"],["linux","Linux","#FCC624"],["ubuntu","Ubuntu","#E95420"],["windows","Windows","#0078D4"],["react","React","#61DAFB"],["vuedotjs","Vue.js","#4FC08D"],["nextdotjs","Next.js","#111111"],["nodedotjs","Node.js","#5FA04E"],["typescript","TypeScript","#3178C6"],["python","Python","#3776AB"],["rust","Rust","#111111"],["go","Go","#00ADD8"],["tailwindcss","Tailwind CSS","#06B6D4"],["bootstrap","Bootstrap","#7952B3"],["git","Git","#F05032"],["opencode","OpenCode","#111111"],["pi","Pi","#111111"],["orca","Orca","#242424"],["omarchy","Omarchy","#111111"],["claudecode","Claude Code","#D97757"],["cline","Cline","#3B6EF6"],["amp","Amp","#FF6B2C"],["trae","Trae","#16A34A"],["warp","Warp","#01A4FF"],["zedindustries","Zed","#084CCF"],["visualstudiocode","VS Code","#007ACC"],["vscodium","VSCodium","#2F80ED"],["jetbrains","JetBrains","#FF6B2C"],["intellijidea","IntelliJ IDEA","#FE315D"],["pycharm","PyCharm","#21D789"],["webstorm","WebStorm","#07C3F2"],["neovim","Neovim","#57A143"],["vim","Vim","#019733"],["sublimetext","Sublime Text","#FF9800"],["ghostty","Ghostty","#111111"],["alacritty","Alacritty","#F46D01"],["kitty","kitty","#333333"],["tmux","tmux","#1BB91F"],["iterm2","iTerm2","#111111"],["fishshell","fish shell","#3B82F6"],["homebrew","Homebrew","#FBB040"],["raycast","Raycast","#FF6363"],["archlinux","Arch Linux","#1793D1"],["cachyos","CachyOS","#00A9E0"],["hyprland","Hyprland","#58E1FF"],["gnome","GNOME","#4A86CF"],["kde","KDE","#1D99F3"],["nixos","NixOS","#5277C3"],["obsidian","Obsidian","#7C3AED"],["anytype","Anytype","#FF5C5C"],["tripdotcom","携程","#2577E3"],["sogou","搜狗","#FF6A00"],["moonshotai","月之暗面","#111111"],["modelscope","魔搭社区","#6366F1"],["dji","大疆","#111111"],["insta360","影石","#FFD400"],["oppo","OPPO","#009A44"],["vivo","vivo","#415FFF"],["oneplus","一加","#F5010C"],["meizu","魅族","#3B82F6"],["lenovo","联想","#E2231A"],["honor","荣耀","#0072CE"],["mihoyo","米哈游","#1E90FF"],["aliexpress","速卖通","#FF4747"],["antdesign","Ant Design","#0170FE"],["dify","Dify","#4F46E5"],["coze","扣子","#4F46E8"],["lmstudio","LM Studio","#6C5CE7"],["n8n","n8n","#EA4B71"],["vllm","vLLM","#FF6B35"]];
   var MODERN_BRAND_LABELS = Object.create(null);
   for (var _mb = 0; _mb < MODERN_BRANDS.length; _mb += 1) {
     MODERN_BRAND_LABELS[MODERN_BRANDS[_mb][1]] = true;
+  }
+  // 用户图形库（user-shape-library change）：宿主 boot/热消息注入，内置品牌只读。
+  var USER_SHAPE_LIBRARY = { items: [], hiddenBuiltins: [] };
+  var USER_BRAND_LABELS = Object.create(null);
+  function svgDataUrl(svg) {
+    try {
+      return "data:image/svg+xml;base64," + window.btoa(unescape(encodeURIComponent(String(svg || ""))));
+    } catch (e) {
+      return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(String(svg || ""));
+    }
+  }
+  function normalizeShapeLibrary(raw) {
+    var out = { items: [], hiddenBuiltins: [] };
+    if (!raw || typeof raw !== "object") return out;
+    if (Array.isArray(raw.hiddenBuiltins)) {
+      for (var h = 0; h < raw.hiddenBuiltins.length; h += 1) {
+        if (typeof raw.hiddenBuiltins[h] === "string" && out.hiddenBuiltins.indexOf(raw.hiddenBuiltins[h]) < 0) out.hiddenBuiltins.push(raw.hiddenBuiltins[h]);
+      }
+    }
+    if (Array.isArray(raw.items)) {
+      for (var i = 0; i < raw.items.length; i += 1) {
+        var it = raw.items[i];
+        if (!it || typeof it !== "object" || typeof it.id !== "string" || typeof it.label !== "string" || typeof it.svg !== "string") continue;
+        var pals = [];
+        if (Array.isArray(it.palettes)) {
+          for (var j = 0; j < it.palettes.length; j += 1) {
+            if (it.palettes[j] === "logos" || it.palettes[j] === "icons") pals.push(it.palettes[j]);
+          }
+        }
+        if (!pals.length || !it.id || !it.label || !it.svg) continue;
+        out.items.push({ id: it.id, label: it.label, palettes: pals, svg: it.svg });
+      }
+    }
+    return out;
+  }
+  function applyShapeLibrary(raw, refresh) {
+    try {
+      USER_SHAPE_LIBRARY = normalizeShapeLibrary(raw);
+      USER_BRAND_LABELS = Object.create(null);
+      for (var i = 0; i < USER_SHAPE_LIBRARY.items.length; i += 1) {
+        USER_BRAND_LABELS[USER_SHAPE_LIBRARY.items[i].label] = true;
+      }
+      if (refresh) refreshModernBrandPalettes();
+    } catch (e) {}
+  }
+  function makeBrandEntries(sidebar, key, size, dir, prefix) {
+    var items = [];
+    var hidden = Object.create(null);
+    for (var h = 0; h < USER_SHAPE_LIBRARY.hiddenBuiltins.length; h += 1) hidden[USER_SHAPE_LIBRARY.hiddenBuiltins[h]] = true;
+    for (var i = 0; i < MODERN_BRANDS.length; i += 1) {
+      var b = MODERN_BRANDS[i];
+      if (hidden[b[0]]) continue;
+      var style = "image;image=" + dir + "/" + b[0] + ".svg;html=1;aspect=fixed;";
+      items.push(sidebar.createVertexTemplateEntry(style, size, size, "", b[1], null, null, prefix + " " + b[1] + " " + b[0]));
+    }
+    var paletteKey = key === "weblogos" ? "logos" : "icons";
+    for (var u = 0; u < USER_SHAPE_LIBRARY.items.length; u += 1) {
+      var item = USER_SHAPE_LIBRARY.items[u];
+      if (!item.palettes || item.palettes.indexOf(paletteKey) < 0) continue;
+      var customStyle = "image;image=" + svgDataUrl(item.svg) + ";html=1;aspect=fixed;";
+      items.push(sidebar.createVertexTemplateEntry(customStyle, size, size, "", item.label, null, null, prefix + " " + item.label + " " + item.id));
+    }
+    return items;
   }
   function installModernBrandPalettes() {
     try {
@@ -17591,18 +17654,60 @@ window.__biaoyueBridgeStart = function () {
       Sidebar.prototype.__biaoyueBrands = true;
       function build(sidebar, key, title, size, dir, prefix) {
         sidebar.setCurrentSearchEntryLibrary("webicons", key);
-        var items = [];
-        for (var i = 0; i < MODERN_BRANDS.length; i += 1) {
-          var b = MODERN_BRANDS[i];
-          var style = "image;image=" + dir + "/" + b[0] + ".svg;html=1;aspect=fixed;";
-          items.push(sidebar.createVertexTemplateEntry(style, size, size, "", b[1], null, null, prefix + " " + b[1] + " " + b[0]));
-        }
+        var items = makeBrandEntries(sidebar, key, size, dir, prefix);
         sidebar.addPaletteFunctions(key, title, false, items);
         sidebar.setCurrentSearchEntryLibrary();
       }
       // 网页徽标：品牌色圆角底 + 图形；网页图标：无底色、品牌色透明底图形，两者视觉明确区分。
       Sidebar.prototype.addWebLogosPalette = function () { build(this, "weblogos", "网页徽标", 64, "resources/brands", "网页徽标"); };
       Sidebar.prototype.addWebIconsPalette = function () { build(this, "webicons", "网页图标", 48, "resources/brand-icons", "网页图标"); };
+    } catch (e) {}
+  }
+  function refreshModernBrandPalettes() {
+    try {
+      if (typeof Sidebar === "undefined" || !Sidebar.prototype) return;
+      var ui = window.__drawioEditorUi;
+      var sb = ui && ui.sidebar;
+      if (!sb || !sb.palettes) return;
+      var defs = [
+        ["webicons", "addWebIconsPalette", 48, "resources/brand-icons", "网页图标"],
+        ["weblogos", "addWebLogosPalette", 64, "resources/brands", "网页徽标"]
+      ];
+      for (var i = 0; i < defs.length; i += 1) {
+        var key = defs[i][0], method = defs[i][1];
+        var p = sb.palettes[key];
+        if (p && p[0] && p[1]) {
+          var content = p[1].firstChild || p[1];
+          var expanded = !!(content && content.style.display !== "none");
+          var visible = !!(p[0].style.display !== "none");
+          if (expanded && content && content.querySelector) {
+            // 已展开：原地替换条目，保持展开/滚动与折叠处理器有效。
+            try {
+              sb.setCurrentSearchEntryLibrary("webicons", key);
+              var entries = makeBrandEntries(sb, key, defs[i][2], defs[i][3], defs[i][4]);
+              content.innerHTML = "";
+              for (var e = 0; e < entries.length; e += 1) {
+                var node = entries[e](content);
+                if (node) content.appendChild(node);
+              }
+              sb.setCurrentSearchEntryLibrary();
+            } catch (e) {}
+          } else {
+            // 未展开：移除旧 palette（其延迟回调持有旧条目），重建但保持折叠/可见状态。
+            try {
+              if (p[0].parentNode) p[0].parentNode.removeChild(p[0]);
+              if (p[1].parentNode) p[1].parentNode.removeChild(p[1]);
+            } catch (e) {}
+            try { delete sb.palettes[key]; } catch (e) { sb.palettes[key] = null; }
+            try {
+              Sidebar.prototype[method].call(sb);
+              sb.showPalette(key, visible);
+            } catch (e) {}
+          }
+        } else {
+          try { Sidebar.prototype[method].call(sb); } catch (e) {}
+        }
+      }
     } catch (e) {}
   }
   // 图形分类（更多图形 / 添加元素窗口读取 sidebar.entries）翻译
@@ -19021,7 +19126,7 @@ window.__biaoyueBridgeStart = function () {
             if (raw && typeof raw === "object" && typeof raw.getAttribute === "function") {
               raw = raw.getAttribute("label") || raw.textContent || "";
             }
-            if (typeof raw === "string" && MODERN_BRAND_LABELS[raw]) continue;
+            if (typeof raw === "string" && (MODERN_BRAND_LABELS[raw] || USER_BRAND_LABELS[raw])) continue;
             if (typeof raw === "string") args[idx] = zhShapeTitle(raw);
           }
           return orig.apply(this, args);
@@ -19422,6 +19527,8 @@ window.__biaoyueBridgeStart = function () {
       };
     } catch (e) {}
     try { if (window.__biaoyueApplyFonts) window.__biaoyueApplyFonts(window.__BI_FONTS__ || []); } catch (e) {}
+    try { applyShapeLibrary(window.__BI_SHAPE_LIBRARY__, false); } catch (e) {}
+    try { window.__biaoyueApplyShapeLibrary = applyShapeLibrary; } catch (e) {}
     try { installModernBrandPalettes(); } catch (e) {}
     try { translateSidebarTitles(); } catch (e) {}
     try { installFontLabelPatch(); } catch (e) {}
@@ -19524,6 +19631,8 @@ window.__biaoyueBridgeStart = function () {
           if (flushTimer !== null) { window.clearTimeout(flushTimer); flushTimer = null; }
         } catch (e) {}
         flushNow();
+      } else if (data.type === "drawio:editor:shape-library") {
+        applyShapeLibrary(data.library, true);
       }
     });
     post({ type: "drawio:editor:bridge-installed" });
@@ -19615,6 +19724,7 @@ window.__biaoyueBridgeStart = function () {
     var lang = data && data.lang === "en" ? "en" : "zh";
     try { window.mxLanguage = lang; } catch (e) {}
     try { window.__BI_BOOT_DARK__ = !!(data && data.dark); } catch (e) {}
+    try { window.__BI_SHAPE_LIBRARY__ = data && data.shapeLibrary; } catch (e) {}
     try { window.__biaoyueApplyColors(data && data.colors); } catch (e) {}
     try { window.__biaoyueApplyFonts((data && data.fonts) || []); } catch (e) {}
     try {

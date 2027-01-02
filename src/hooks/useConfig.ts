@@ -169,6 +169,9 @@ let lastLocalSaveAt = 0;
 export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   "patch_config",
   "patch_data_surface",
+  "shape_library_add",
+  "shape_library_remove",
+  "shape_library_restore",
 ]);
 
 /** echo 窗口内待补的 reload 调度状态（模块级，与 lastLocalSaveAt 同源）。 */
