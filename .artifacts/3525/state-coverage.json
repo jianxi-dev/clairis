@@ -1,0 +1,34 @@
+{
+  "states": [
+    {
+      "state": "s1-default-tiles-icons-scratchpad-first",
+      "screenshot": ".artifacts/3525/01-default-tiles-icons.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s2-search-clear-right-icon",
+      "screenshot": ".artifacts/3525/02-search-clear.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s3-collapsed-in-tile-view",
+      "screenshot": ".artifacts/3525/03-collapsed-in-tile-view.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s4-multi-expanded",
+      "screenshot": ".artifacts/3525/04-multi-expanded.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s5-tile-reordered",
+      "screenshot": ".artifacts/3525/05-tile-reordered.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s6-native-title-drag",
+      "screenshot": ".artifacts/3525/06-native-title-drag.png",
+      "assertion": "passed"
+    }
+  ]
+}

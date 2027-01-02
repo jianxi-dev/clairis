@@ -118,24 +118,33 @@ test("用户图形库：设置页增删/隐藏/恢复 + drawio 合并与热刷�
   });
   await page.waitForTimeout(700);
   const collectPalette = async (label: string, shot?: string) => {
-    await frame
+    const tile = frame
       .locator(`.biaoyue-cat-tile[aria-label="${label}"]`)
-      .first()
-      .click();
+      .first();
+    await expect(tile).toBeVisible({ timeout: 15000 });
+    const key = await tile.getAttribute("data-biaoyue-key");
+    expect(key).toBeTruthy();
+    const wrap = frame.locator(
+      `.biaoyue-palette-wrap[data-biaoyue-key="${key}"]`,
+    );
+    if ((await wrap.getAttribute("data-biaoyue-expanded")) !== "1") {
+      await tile.click();
+    }
+    await expect(wrap).toHaveAttribute("data-biaoyue-expanded", "1", {
+      timeout: 10000,
+    });
     await page.waitForTimeout(700);
     if (shot) await page.screenshot({ path: shot });
-    const data = await frame.locator("body").evaluate(() => {
-      const wrap = document.querySelector(
-        '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
-      );
-      const items = Array.from(wrap?.querySelectorAll(".geItem") ?? []);
+    const data = await frame.locator("body").evaluate((_body, k) => {
+      const target = Array.from(
+        document.querySelectorAll(".biaoyue-palette-wrap"),
+      ).find((e) => e.getAttribute("data-biaoyue-key") === k);
+      const items = Array.from(target?.querySelectorAll(".geItem") ?? []);
       return {
         n: items.length,
         labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
       };
-    });
-    await frame.locator(".biaoyue-cat-back").first().click();
-    await page.waitForTimeout(300);
+    }, key);
     return data;
   };
 

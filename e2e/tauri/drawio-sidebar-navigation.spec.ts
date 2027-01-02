@@ -36,6 +36,31 @@ async function bootEditor(page: Page) {
   return frame;
 }
 
+async function ensureTileExpanded(
+  frame: ReturnType<Page["frameLocator"]>,
+  label: string,
+) {
+  const tile = frame
+    .locator(`.biaoyue-cat-tile[aria-label="${label}"]`)
+    .first();
+  await expect(tile).toBeVisible({ timeout: 15000 });
+  const key = await tile.getAttribute("data-biaoyue-key");
+  expect(key).toBeTruthy();
+  const wrap = frame.locator(
+    `.biaoyue-palette-wrap[data-biaoyue-key="${key}"]`,
+  );
+  if ((await wrap.getAttribute("data-biaoyue-expanded")) !== "1") {
+    await tile.click();
+  }
+  await expect(wrap).toHaveAttribute("data-biaoyue-expanded", "1", {
+    timeout: 10000,
+  });
+  await expect(wrap.locator(".geItem").first()).toBeVisible({
+    timeout: 10000,
+  });
+  return { tile, wrap, key: key! };
+}
+
 function contrastRatio(rgb1: string, rgb2: string): number {
   const parse = (s: string) => (s.match(/\d+/g) ?? []).slice(0, 3).map(Number);
   const lum = (rgb: number[]) => {
@@ -70,50 +95,52 @@ test("drawio 左侧栏：分类磁贴 + 吸顶搜索/三图标 + 按钮对比（
     };
   });
   expect(tiles.columns).toBe(2);
+  expect(tiles.labels[0]).toBe("便笺本");
   expect(tiles.labels).toEqual(
     expect.arrayContaining(["通用", "基本", "流程图", "UML", "便笺本"]),
   );
   expect(tiles.footer).toBe(0);
   expect(tiles.actions).toEqual(["折叠所有", "展开所有", "更多图形"]);
 
-  // 点击磁贴 → 单分类瀑布展开 + 吸顶分类栏；返回全部分类
-  await frame.locator('.biaoyue-cat-tile[aria-label="基本"]').click();
-  await page.waitForTimeout(700);
+  // 点击磁贴 → 磁贴保持可见，下方瀑布展开该分类（多分类可同时展开）
+  const { tile: basicTile, wrap: basicWrap } = await ensureTileExpanded(
+    frame,
+    "基本",
+  );
+  await page.waitForTimeout(500);
   const cat = await frame.locator("body").evaluate(() => {
-    const active = document.querySelector(
-      '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
+    const wrap = document.querySelector(
+      '.biaoyue-palette-wrap[data-biaoyue-key="basic"]',
     ) as HTMLElement | null;
-    const bar = document.querySelector(".biaoyue-cat-bar") as HTMLElement;
     return {
       tilesVisible:
         (document.querySelector(".biaoyue-cat-tiles") as HTMLElement)
           .offsetParent !== null,
-      barVisible: bar.offsetParent !== null,
-      cur: (document.querySelector(".biaoyue-cat-current") as HTMLElement)
-        .textContent,
-      active: (
+      barCount: document.querySelectorAll(".biaoyue-cat-bar").length,
+      tileExpanded: (
         document.querySelector(
-          '.biaoyue-palette-title[data-biaoyue-active="1"]',
+          '.biaoyue-cat-tile[data-biaoyue-key="basic"]',
         ) as HTMLElement | null
-      )?.textContent?.trim(),
-      items: active?.querySelectorAll(".geItem").length ?? 0,
-      activeCount: document.querySelectorAll(
-        '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
-      ).length,
+      )?.getAttribute("aria-expanded"),
+      wrapExpanded: wrap?.getAttribute("data-biaoyue-expanded"),
+      wrapVisible: wrap ? wrap.offsetParent !== null : false,
+      items: wrap?.querySelectorAll(".geItem").length ?? 0,
     };
   });
-  expect(cat.tilesVisible).toBe(false);
-  expect(cat.barVisible).toBe(true);
-  expect(cat.cur).toBe("基本");
-  expect(cat.active).toBe("基本");
-  expect(cat.activeCount).toBe(1);
+  expect(cat.tilesVisible).toBe(true);
+  expect(cat.barCount).toBe(0);
+  expect(cat.tileExpanded).toBe("true");
+  expect(cat.wrapExpanded).toBe("1");
+  expect(cat.wrapVisible).toBe(true);
   expect(cat.items).toBeGreaterThan(0);
   await page.screenshot({ path: `${ART}/01-category-basic.png` });
-  await frame.locator(".biaoyue-cat-back").click();
-  await page.waitForTimeout(400);
-  await expect(
-    frame.locator('.biaoyue-cat-tile[aria-label="通用"]'),
-  ).toBeVisible();
+  // 再次点击磁贴收起，磁贴仍可见
+  await basicTile.click();
+  await page.waitForTimeout(300);
+  await expect(basicWrap).toHaveAttribute("data-biaoyue-expanded", "0");
+  await basicTile.click();
+  await page.waitForTimeout(300);
+  await expect(basicWrap).toHaveAttribute("data-biaoyue-expanded", "1");
 
   // 启用 Web Icons 库：磁贴重建为分类项；进网页徽标分类验证吸顶/折叠展开
   await frame.locator("body").evaluate(() => {
@@ -128,7 +155,7 @@ test("drawio 左侧栏：分类磁贴 + 吸顶搜索/三图标 + 按钮对比（
     ).__drawioEditorUi?.sidebar?.showEntries("webicons", false, true);
   });
   await page.waitForTimeout(800);
-  await frame.locator('.biaoyue-cat-tile[aria-label="网页徽标"]').click();
+  const { wrap: logosWrap } = await ensureTileExpanded(frame, "网页徽标");
   await page.waitForTimeout(700);
   const sticky = await frame.locator("body").evaluate(() => {
     const scroller = document.querySelector(
@@ -142,9 +169,6 @@ test("drawio 左侧栏：分类磁贴 + 吸顶搜索/三图标 + 按钮对比（
       before,
       after: input.getBoundingClientRect().top,
       overflowY: getComputedStyle(scroller).overflowY,
-      barTop: (
-        document.querySelector(".biaoyue-cat-bar") as HTMLElement
-      ).getBoundingClientRect().top,
     };
   });
   expect(sticky.overflowY).toBe("auto");
@@ -155,28 +179,22 @@ test("drawio 左侧栏：分类磁贴 + 吸顶搜索/三图标 + 按钮对比（
   // 折叠所有 / 展开所有
   await frame.locator('.biaoyue-sidebar-action[title="折叠所有"]').click();
   await page.waitForTimeout(600);
-  const collapsed = await frame.locator("body").evaluate(() => {
-    const content = document.querySelector(
-      '.biaoyue-palette-wrap[data-biaoyue-active="1"] > .geSidebar',
-    ) as HTMLElement | null;
-    return content ? getComputedStyle(content).display : "missing";
+  const collapsed = await logosWrap.evaluate((wrap) => {
+    const content = wrap.querySelector(":scope > .geSidebar") as HTMLElement;
+    return getComputedStyle(content).display;
   });
   expect(collapsed).toBe("none");
   await frame.locator('.biaoyue-sidebar-action[title="展开所有"]').click();
-  await page.waitForTimeout(700);
-  const expanded = await frame.locator("body").evaluate(() => {
-    const content = document.querySelector(
-      '.biaoyue-palette-wrap[data-biaoyue-active="1"] > .geSidebar',
-    ) as HTMLElement | null;
-    return content
-      ? {
-          display: getComputedStyle(content).display,
-          items: content.querySelectorAll(".geItem").length,
-        }
-      : null;
+  await page.waitForTimeout(900);
+  const expanded = await logosWrap.evaluate((wrap) => {
+    const content = wrap.querySelector(":scope > .geSidebar") as HTMLElement;
+    return {
+      display: getComputedStyle(content).display,
+      items: content.querySelectorAll(".geItem").length,
+    };
   });
-  expect(expanded?.display).not.toBe("none");
-  expect(expanded?.items ?? 0).toBeGreaterThan(0);
+  expect(expanded.display).not.toBe("none");
+  expect(expanded.items).toBeGreaterThan(0);
 
   // 更多图形图标打开弹窗，旧版/停用项不存在
   await frame.locator('.biaoyue-sidebar-action[title="更多图形"]').click();
@@ -209,7 +227,7 @@ test("drawio 左侧栏：分类磁贴 + 吸顶搜索/三图标 + 按钮对比（
       ".biaoyue-search-sticky",
     ) as HTMLElement;
     const active = document.querySelector(
-      '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
+      '.biaoyue-palette-wrap[data-biaoyue-expanded="1"]',
     ) as HTMLElement | null;
     const results = Array.from(
       document.querySelectorAll(".geSearchSidebar .geItem"),
@@ -271,16 +289,17 @@ test("drawio 左侧栏：分类磁贴 + 吸顶搜索/三图标 + 按钮对比（
   ).toBeGreaterThanOrEqual(4.5);
   await page.screenshot({ path: `${ART}/03-search-results.png` });
 
-  // 清空后返回先前分类视图；返回全部分类
-  await input.fill("");
-  await page.waitForTimeout(600);
-  await expect(frame.locator(".biaoyue-cat-bar")).toBeVisible();
-  await expect(frame.locator(".biaoyue-cat-tiles")).toBeHidden();
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(200);
-  await frame.locator(".biaoyue-cat-back").click();
-  await page.waitForTimeout(400);
+  // 点击右侧原生清除图标：清空并恢复磁贴与已展开分类
+  await frame
+    .locator(".geSearchSidebar > div:first-child > img.geAdaptiveAsset")
+    .click();
+  await page.waitForTimeout(500);
+  await expect(input).toHaveValue("");
   await expect(frame.locator(".biaoyue-cat-tiles")).toBeVisible();
+  await expect(logosWrap).toHaveAttribute("data-biaoyue-expanded", "1");
+  await expect(
+    frame.locator(".biaoyue-palette-wrap[data-biaoyue-expanded='1']").first(),
+  ).toBeVisible();
 });
 
 test("drawio 图形库：标识分类中文、旧版清理、品牌互补与 WorkBuddy 等新增（R-3）", async ({
@@ -312,21 +331,20 @@ test("drawio 图形库：标识分类中文、旧版清理、品牌互补与 Wor
     expect.arrayContaining(["标识 / 自然", "标识 / 科学", "标识 / 运动"]),
   );
   expect(signsTiles.some((x) => /Nature|Science|Sports/.test(x))).toBe(false);
-  await frame.locator('.biaoyue-cat-tile[aria-label="标识 / 自然"]').click();
-  await page.waitForTimeout(600);
-  const nature = await frame.locator("body").evaluate(() => {
-    const active = document.querySelector(
-      '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
-    ) as HTMLElement | null;
+  const { key: natureKey } = await ensureTileExpanded(frame, "标识 / 自然");
+  await page.waitForTimeout(500);
+  const nature = await frame.locator("body").evaluate((_body, k) => {
+    const wrap = Array.from(
+      document.querySelectorAll(".biaoyue-palette-wrap"),
+    ).find((e) => e.getAttribute("data-biaoyue-key") === k);
+    const title = Array.from(
+      document.querySelectorAll(".biaoyue-palette-title"),
+    ).find((e) => e.getAttribute("data-biaoyue-key") === k);
     return {
-      title: (
-        document.querySelector(
-          '.biaoyue-palette-title[data-biaoyue-active="1"]',
-        ) as HTMLElement | null
-      )?.textContent?.trim(),
-      items: active?.querySelectorAll(".geItem").length ?? 0,
+      title: (title?.textContent ?? "").trim(),
+      items: wrap?.querySelectorAll(".geItem").length ?? 0,
     };
-  });
+  }, natureKey);
   expect(nature.title).toBe("标识 / 自然");
   expect(nature.items).toBeGreaterThan(0);
   await page.screenshot({ path: `${ART}/04-signs-nature.png` });
@@ -395,12 +413,12 @@ test("drawio 图形库：标识分类中文、旧版清理、品牌互补与 Wor
   });
   await page.waitForTimeout(800);
   const collect = async (label: string) => {
-    await frame.locator(`.biaoyue-cat-tile[aria-label="${label}"]`).click();
+    const { key } = await ensureTileExpanded(frame, label);
     await page.waitForTimeout(700);
-    const data = await frame.locator("body").evaluate(() => {
-      const wrap = document.querySelector(
-        '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
-      );
+    const data = await frame.locator("body").evaluate((_body, k) => {
+      const wrap = Array.from(
+        document.querySelectorAll(".biaoyue-palette-wrap"),
+      ).find((e) => e.getAttribute("data-biaoyue-key") === k);
       const items = Array.from(wrap?.querySelectorAll(".geItem") ?? []);
       return {
         labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
@@ -408,9 +426,7 @@ test("drawio 图形库：标识分类中文、旧版清理、品牌互补与 Wor
           (e) => e.getAttribute("xlink:href") || e.getAttribute("href") || "",
         ),
       };
-    });
-    await frame.locator(".biaoyue-cat-back").click();
-    await page.waitForTimeout(300);
+    }, key);
     return data;
   };
   const logos = await collect("网页徽标");
