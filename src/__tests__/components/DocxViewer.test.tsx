@@ -851,39 +851,52 @@ describe("#3519 目录行 / 图片块标记与对齐", () => {
     expect(
       host.querySelector("#plain")?.hasAttribute("data-docx-image-block"),
     ).toBe(false);
-    // 目录行不参与两端对齐，图片块保持原对齐。
+    // 目录行不参与两端对齐；纯图片段落写内联 center 兜底（#3528）。
     expect((host.querySelector("#toc") as HTMLElement).style.textAlign).toBe(
       "",
     );
     expect((host.querySelector("#img") as HTMLElement).style.textAlign).toBe(
-      "",
+      "center",
     );
   });
+
+  function mockRangeRight(right: number): () => void {
+    const proto = Range.prototype as unknown as {
+      getBoundingClientRect?: () => DOMRect;
+    };
+    const original = proto.getBoundingClientRect;
+    proto.getBoundingClientRect = () => rect(right);
+    return () => {
+      if (original) proto.getBoundingClientRect = original;
+      else delete proto.getBoundingClientRect;
+    };
+  }
+
+  function rect(right: number): DOMRect {
+    return {
+      right,
+      width: 0,
+      left: 0,
+      top: 0,
+      bottom: 0,
+      height: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
 
   it("alignDocxTocLines 用行右缘与页码右缘的缺口写 --docx-toc-space", () => {
     const host = tocHost();
     enhanceDocxLayout(host);
     const line = host.querySelector("#toc") as HTMLElement;
-    const page = line.lastElementChild as HTMLElement;
-    const rect = (el: Element, right: number): DOMRect =>
-      ({
-        right,
-        width: 0,
-        left: 0,
-        top: 0,
-        bottom: 0,
-        height: 0,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    vi.spyOn(line, "getBoundingClientRect").mockImplementation(() =>
-      rect(line, 700),
-    );
-    vi.spyOn(page, "getBoundingClientRect").mockImplementation(() =>
-      rect(page, 276),
-    );
-    alignDocxTocLines(host);
+    vi.spyOn(line, "getBoundingClientRect").mockImplementation(() => rect(700));
+    const restore = mockRangeRight(276);
+    try {
+      alignDocxTocLines(host);
+    } finally {
+      restore();
+    }
     const tab = line.querySelector(".docx-tab-stop") as HTMLElement;
     expect(tab.style.getPropertyValue("--docx-toc-space")).toBe("424px");
     expect(tab.textContent).toBe("\u00a0");
@@ -893,26 +906,15 @@ describe("#3519 目录行 / 图片块标记与对齐", () => {
     const host = tocHost();
     enhanceDocxLayout(host);
     const line = host.querySelector("#toc") as HTMLElement;
-    const page = line.lastElementChild as HTMLElement;
-    const rect = (right: number): DOMRect =>
-      ({
-        right,
-        width: 0,
-        left: 0,
-        top: 0,
-        bottom: 0,
-        height: 0,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }) as DOMRect;
     vi.spyOn(line, "getBoundingClientRect").mockImplementation(() =>
       rect(700.8),
     );
-    vi.spyOn(page, "getBoundingClientRect").mockImplementation(() =>
-      rect(276.2),
-    );
-    alignDocxTocLines(host);
+    const restore = mockRangeRight(276.2);
+    try {
+      alignDocxTocLines(host);
+    } finally {
+      restore();
+    }
     expect(
       (
         line.querySelector(".docx-tab-stop") as HTMLElement
@@ -928,7 +930,7 @@ describe("#3519 目录行 / 图片块标记与对齐", () => {
     enhanceDocxLayout(host);
     const tdimg = host.querySelector("#tdimg") as HTMLElement;
     expect(tdimg.hasAttribute("data-docx-image-block")).toBe(true);
-    expect(tdimg.style.textAlign).toBe("");
+    expect(tdimg.style.textAlign).toBe("center");
   });
 
   it("alignDocxTocLines 在 jsdom 零几何下不写属性（无操作）", () => {
@@ -946,27 +948,63 @@ describe("#3519 目录行 / 图片块标记与对齐", () => {
     const host = tocHost();
     enhanceDocxLayout(host);
     const line = host.querySelector("#toc") as HTMLElement;
-    const page = line.lastElementChild as HTMLElement;
-    const rect = (right: number): DOMRect =>
-      ({
-        right,
-        width: 0,
-        left: 0,
-        top: 0,
-        bottom: 0,
-        height: 0,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }) as DOMRect;
     vi.spyOn(line, "getBoundingClientRect").mockImplementation(() => rect(300));
-    vi.spyOn(page, "getBoundingClientRect").mockImplementation(() => rect(500));
-    alignDocxTocLines(host);
+    const restore = mockRangeRight(500);
+    try {
+      alignDocxTocLines(host);
+    } finally {
+      restore();
+    }
     expect(
       (
         line.querySelector(".docx-tab-stop") as HTMLElement
       ).style.getPropertyValue("--docx-toc-space"),
     ).toBe("0px");
+  });
+
+  // #3528：SS26 目录行 tab 与页码在同一 run（同一 span），旧实现按
+  // last.contains(tab) 跳过整行。这里断言同 run 结构也写 --docx-toc-space。
+  it("alignDocxTocLines 同 run（tab 与页码同 span）仍写 --docx-toc-space", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p id="toc"><span>1. Collection Overview</span><span><span class="docx-tab-stop"> </span>3</span></p>
+    </article></section>`;
+    enhanceDocxLayout(host);
+    const line = host.querySelector("#toc") as HTMLElement;
+    vi.spyOn(line, "getBoundingClientRect").mockImplementation(() => rect(700));
+    const restore = mockRangeRight(276);
+    try {
+      alignDocxTocLines(host);
+    } finally {
+      restore();
+    }
+    expect(
+      (
+        line.querySelector(".docx-tab-stop") as HTMLElement
+      ).style.getPropertyValue("--docx-toc-space"),
+    ).toBe("424px");
+  });
+
+  // tab 之后无内容（tab 是行内最后一个元素）时不右推，避免撑出空白尾部。
+  it("alignDocxTocLines tab 后无内容时不写 --docx-toc-space", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article>
+      <p id="toc"><span>标题</span><span><span class="docx-tab-stop"> </span></span></p>
+    </article></section>`;
+    enhanceDocxLayout(host);
+    const line = host.querySelector("#toc") as HTMLElement;
+    vi.spyOn(line, "getBoundingClientRect").mockImplementation(() => rect(700));
+    const restore = mockRangeRight(700);
+    try {
+      alignDocxTocLines(host);
+    } finally {
+      restore();
+    }
+    expect(
+      (
+        line.querySelector(".docx-tab-stop") as HTMLElement
+      ).style.getPropertyValue("--docx-toc-space"),
+    ).toBe("");
   });
 });
 
@@ -1143,6 +1181,27 @@ describe("docx 表格样式 / 深色主题 / 大纲", () => {
     });
     expect(__parseCssColorForTests("not-a-color")).toBeNull();
     expect(__parseCssColorForTests("transparent")).toBeNull();
+  });
+
+  // #3528：表格单元格只有纯白才算纸张中性底；F7F7F7 等浅色是作者底纹，
+  // 必须走 light-bg 并保留内联 background（否则被 paper-bg !important 抹平）。
+  it("表格单元格 F7F7F7 保留底纹走 light-bg，纯白 FFFFFF 仍标 paper-bg", () => {
+    const host = document.createElement("div");
+    host.innerHTML = `<section class="docx"><article><table><tr>
+      <td id="light" style="background-color: rgb(247, 247, 247)">浅底</td>
+      <td id="white" style="background-color: rgb(255, 255, 255)">纯白</td>
+    </tr></table></article></section>`;
+    const light = host.querySelector("#light") as HTMLElement;
+    const white = host.querySelector("#white") as HTMLElement;
+    markDocxThemeColors(host);
+    expect(light.getAttribute("data-docx-light-bg")).toBe("true");
+    expect(light.getAttribute("data-docx-paper-bg")).toBeNull();
+    expect(light.style.getPropertyValue("--docx-orig-bg")).toBe(
+      "rgb(247, 247, 247)",
+    );
+    expect(light.style.backgroundColor).toBe("rgb(247, 247, 247)");
+    expect(white.getAttribute("data-docx-paper-bg")).toBe("true");
+    expect(white.getAttribute("data-docx-light-bg")).toBeNull();
   });
 
   it("纯白底纹（Word shd FFFFFF）标记为纸张中性底，不生成白色色块", () => {
