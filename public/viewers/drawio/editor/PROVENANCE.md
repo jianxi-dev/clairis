@@ -139,3 +139,9 @@ vsdx 外的目录 / `mxgraph/src/`（app.min.js 已内联 mxClient）/
 - 新增 20 个中国/中美热门品牌（品牌库 206 → 226）：携程（Trip.com）、搜狗、月之暗面（Moonshot AI）、魔搭社区（ModelScope）、大疆（DJI）、影石（Insta360）、OPPO、vivo、一加（OnePlus）、魅族、联想、荣耀、米哈游（miHoYo）、速卖通（AliExpress）、Ant Design、Dify、扣子（Coze）、LM Studio、n8n、vLLM。全部取自 simple-icons（CC0 1.0）；`resources/brands/` 与 `resources/brand-icons/` 同步生成，`src-tauri/src/resources/shape-library-builtins.json` 同步更新为 226 条（内置品牌清单唯一来源与 `MODERN_BRANDS` 对齐）。
 - **Orca 图标修复**：此前从本机 `Orca.app` 的 `logo.svg` 提取路径时，正则误匹配 `id="path1"` 的 `d="path1"`，导致图标为空；改为正确提取 `<path>` 的 `d` 属性后重新生成两套 Orca 资产。
 - **版权/商用口径**：本目录品牌资产仅使用明确许可的来源——simple-icons（CC0 1.0）、Pi 官方仓库 `earendil-works/pi`（MIT，`pi.dev/logo-auto.svg` 三色像素 π）、Orca 官方仓库 `stablyai/orca`（MIT，取自应用包 `logo.svg` 路径）。不收录版权/商用许可不明的图标或徽标；品牌商标权仍归各自权利人所有。
+
+## 侧栏导航轮：品牌互补拆分与最新热门工具（drawio-sidebar-navigation，2027-01-02）
+
+- 品牌库扩至 237 个并拆分为互补两套（不再跨库重复）：`网页徽标` 收录网站/社交/内容/电商/消费/AI 产品等品牌（115 个）；`网页图标` 收录 AI/开发工具/云/系统/技术工具（122 个）。移除与 Microsoft 图形重复的 Windows。
+- 新增 12 个品牌：WorkBuddy（自绘原创 W 字母徽标，不使用官方 Logo，规避版权）、CodeBuddy、Replit、v0、NotebookLM、Framer、Arc、Zen Browser、Vivaldi、GitHub Actions、Jupyter、Kaggle；除 WorkBuddy 外均来自 simple-icons（CC0 1.0）。
+- 所有图标仍只使用 CC0 / MIT / 自绘原创来源；品牌商标归各自权利人所有。

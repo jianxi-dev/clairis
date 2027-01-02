@@ -52,6 +52,7 @@ export function readDrawioThemeVars(): Record<string, string> {
     // 强调色（primary 按钮、更多图形、活动页签、选中、链接）
     "--primary-color": accentFill,
     "--primary-hover-color": primaryHover,
+    "--primary-text-color": onAccent,
     "--accent-color": accentSoft,
     "--accent-hover-color": accentHover,
     "--accent-text-color": accent,

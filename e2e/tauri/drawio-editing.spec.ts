@@ -229,6 +229,30 @@ test("drawio 编辑态：官方编辑器 chunk 按需加载（默认读路径不
 });
 
 /** 等官方 EditorUi 实例在 frame 内可用（事件驱动轮询，无 sleep）。 */
+async function ensureCategoryOpen(
+  frame: ReturnType<Page["frameLocator"]>,
+  label = "通用",
+) {
+  const active = frame.locator(
+    '.biaoyue-palette-wrap[data-biaoyue-active="1"] .geItem',
+  );
+  if ((await active.count()) > 0 && (await active.first().isVisible())) {
+    return;
+  }
+  if (!(await frame.locator(".biaoyue-cat-tiles").isVisible())) {
+    await frame.locator(".biaoyue-cat-back").click();
+  }
+  await expect(frame.locator(".biaoyue-cat-tiles")).toBeVisible({
+    timeout: 15000,
+  });
+  const tile = frame
+    .locator(`.biaoyue-cat-tile[aria-label="${label}"]`)
+    .first();
+  await expect(tile).toBeVisible({ timeout: 10000 });
+  await tile.click();
+  await expect(active.first()).toBeVisible({ timeout: 10000 });
+}
+
 async function waitForEditorUi(frame: ReturnType<Page["frameLocator"]>) {
   await expect
     .poll(
@@ -247,6 +271,7 @@ async function waitForEditorUi(frame: ReturnType<Page["frameLocator"]>) {
       { timeout: 15000, message: "官方 EditorUi 应就绪" },
     )
     .toBe(true);
+  await ensureCategoryOpen(frame);
 }
 
 /** 读 frame 内 EditorUi 当前页默认层下的图元数（真画布内容，非 DOM 图标）。 */
@@ -704,6 +729,7 @@ async function addLabeledShape(
   frame: ReturnType<Page["frameLocator"]>,
   text: string,
 ): Promise<void> {
+  await ensureCategoryOpen(frame);
   const sidebar = frame.locator(".geSidebarContainer").first();
   await expect(sidebar).toBeVisible({ timeout: 10000 });
   const shape = frame
@@ -1384,6 +1410,7 @@ test("Visio：.vsdx 默认只读预览 → 编辑 → 退出回预览 + 原文�
   const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
   const canvas = frame.locator(CANVAS).first();
   await expect(canvas).toBeVisible({ timeout: 30000 });
+  await ensureCategoryOpen(frame);
   const box = await canvas.boundingBox();
   expect(box, "vsdx 导入后画布应有几何盒").not.toBeNull();
   expect(box!.width, "画布宽应 > 0").toBeGreaterThan(0);
@@ -1780,6 +1807,7 @@ test("新建 Drawio 图：命令面板 → 无标题页签 + 可编辑画布（R
   const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
   const canvas = frame.locator(CANVAS).first();
   await expect(canvas).toBeVisible({ timeout: 30000 });
+  await ensureCategoryOpen(frame);
   const box = await canvas.boundingBox();
   expect(box, "画布容器应有几何盒").not.toBeNull();
   expect(box!.width, "画布宽应 > 0").toBeGreaterThan(0);
@@ -1860,6 +1888,7 @@ test("新建 Drawio 图：首次 ⌘S 另存为落盘 .drawio，再次 ⌘S 直�
   await page.screenshot({ path: `${ART_32}/02-save-as.png` });
 
   // 画布可画：从侧栏拖一个形状到画布（真实指针事件），元素数增加。
+  await ensureCategoryOpen(frame);
   const before = await graphCellCount(frame);
   const shape = frame
     .locator(".geSidebarContainer .geItem, .geSidebarContainer .geShape")
@@ -1970,6 +1999,7 @@ test("新建 Drawio 图：退出编辑真正退出（不自动重挂、不丢改
   await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
 
   // 拖一个形状，制造未保存改动。
+  await ensureCategoryOpen(frame);
   const before = await graphCellCount(frame);
   const shape = frame
     .locator(".geSidebarContainer .geItem, .geSidebarContainer .geShape")
@@ -2204,6 +2234,7 @@ test("drawio 编辑态：第二轮反馈（标题栏折叠 + 形状名中文 + �
   await page.getByTestId("drawio-edit-entry").click();
   const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
   await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await ensureCategoryOpen(frame);
   await expect
     .poll(
       async () =>
@@ -2224,9 +2255,9 @@ test("drawio 编辑态：第二轮反馈（标题栏折叠 + 形状名中文 + �
       __drawioEditorUi?: { scratchpad?: unknown };
       Menus?: { prototype?: { defaultFonts?: string[] } };
     };
-    const labels = Array.from(document.querySelectorAll("[aria-label]")).map(
-      (el) => el.getAttribute("aria-label") ?? "",
-    );
+    const labels = Array.from(
+      document.querySelectorAll(".geSidebar .geItem[aria-label]"),
+    ).map((el) => el.getAttribute("aria-label") ?? "");
     const cs = getComputedStyle(document.documentElement);
     const probe = document.createElement("div");
     probe.className = "mxPopupMenu";
@@ -2308,6 +2339,10 @@ test("drawio 编辑态：第二轮反馈（标题栏折叠 + 形状名中文 + �
   });
 
   // 拖一个图形到便笺本 → 便笺本数据增加。
+  await frame.locator(".biaoyue-cat-back").click();
+  await page.waitForTimeout(200);
+  await frame.locator('.biaoyue-cat-tile[aria-label="便笺本"]').click();
+  await page.waitForTimeout(500);
   const dragPts = await frame.locator("body").evaluate(() => {
     const svg = document.querySelector(".geDiagramContainer svg");
     const dt = document.querySelector(".geDropTarget") as HTMLElement | null;
@@ -2701,6 +2736,19 @@ test("drawio 编辑态：第三轮反馈（便笺本轻提示+拖入、折叠按
   const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
   await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
   await page.waitForTimeout(800);
+  const categoryLabels = await frame
+    .locator(".biaoyue-cat-tile")
+    .evaluateAll((nodes) =>
+      nodes.map((n) => n.getAttribute("aria-label") ?? ""),
+    );
+  for (const label of categoryLabels) {
+    await frame.locator(`.biaoyue-cat-tile[aria-label="${label}"]`).click();
+    await page.waitForTimeout(250);
+    await frame.locator(".biaoyue-cat-back").click();
+    await page.waitForTimeout(120);
+  }
+  await frame.locator('.biaoyue-cat-tile[aria-label="便笺本"]').click();
+  await page.waitForTimeout(500);
 
   const info = await frame.locator("body").evaluate(() => {
     const w = window as unknown as {
@@ -2769,7 +2817,9 @@ test("drawio 编辑态：第三轮反馈（便笺本轻提示+拖入、折叠按
   }
   const untranslated = info.labels.filter(
     (x) =>
-      /^[\x20-\x7e]+$/.test(x) && /[A-Za-z]/.test(x) && !/^draw\.io$/i.test(x),
+      /^[\x20-\x7e]+$/.test(x) &&
+      /[A-Za-z]/.test(x) &&
+      !/^(draw\.io|UML|BPMN|ER|ES)$/i.test(x),
   );
   expect(untranslated, "默认库形状名不应残留英文").toEqual([]);
   expect(info.cats).toContain("剪贴画 / 计算机");
@@ -3358,10 +3408,7 @@ test("drawio 编辑态：第九轮反馈（高级形状 Sub/Orgchart/Organizatio
   });
 
   // 展开高级库：不再出现 [object Object]/[object Element] 标题，且 Sub/Orgchart 已中文。
-  await frame
-    .locator(".geTitle", { hasText: /^高级$/ })
-    .first()
-    .click();
+  await frame.locator('.biaoyue-cat-tile[aria-label="高级"]').first().click();
   await page.waitForTimeout(600);
   const labels = await frame
     .locator("body")
@@ -3647,7 +3694,7 @@ test("drawio 编辑态：第十轮反馈（整词整体翻译、分类/添加元
 
   // 添加元素（更多图形）窗口：分类标题与条目名中文，不再残留英文分类名。
   const more = frame
-    .locator(".geSidebarFooter button, button", { hasText: /更多图形/ })
+    .locator('.biaoyue-sidebar-action[title="更多图形"]')
     .first();
   await expect(more).toBeVisible({ timeout: 10000 });
   await more.click();
@@ -3666,14 +3713,15 @@ test("drawio 编辑态：第十轮反馈（整词整体翻译、分类/添加元
       "通用",
       "阿里云",
       "谷歌云平台",
-      "旧版艾特莱森",
-      "旧版思杰",
       "架构建模 4",
       "价值流图",
       "系统建模语言",
       "威胁建模",
       "流体动力（ISO 1219）",
     ]),
+  );
+  expect(dlg.items.some((x) => /旧版艾特莱森|旧版思杰|已停用/.test(x))).toBe(
+    false,
   );
   expect(
     dlg.items.some((x) =>
@@ -3699,13 +3747,16 @@ test("drawio 编辑态：第十轮反馈（整词整体翻译、分类/添加元
   });
   expect(pal).toEqual(expect.arrayContaining(["网页图标", "网页徽标"]));
   await frame
-    .locator(".geTitle", { hasText: /^网页徽标$/ })
+    .locator('.biaoyue-cat-tile[aria-label="网页徽标"]')
     .first()
     .click();
   await page.waitForTimeout(1000);
   const web = await frame.locator("body").evaluate(async () => {
+    const wrap = document.querySelector(
+      '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
+    );
     const labels = Array.from(
-      document.querySelectorAll(".geSidebar [aria-label], .geSidebar [title]"),
+      wrap?.querySelectorAll(".geItem") ?? [],
       (e) => e.getAttribute("aria-label") || e.getAttribute("title") || "",
     ).filter(Boolean);
     const img = await new Promise<number>((resolve) => {
@@ -3716,19 +3767,12 @@ test("drawio 编辑态：第十轮反馈（整词整体翻译、分类/添加元
     });
     return {
       labels,
-      items: document.querySelectorAll(".geSidebar .geItem").length,
+      items: wrap?.querySelectorAll(".geItem").length ?? 0,
       img,
     };
   });
-  expect(web.items).toBeGreaterThanOrEqual(60);
-  for (const brand of [
-    "微信",
-    "哔哩哔哩",
-    "小红书",
-    "OpenAI",
-    "Claude",
-    "GitHub",
-  ]) {
+  expect(web.items).toBeGreaterThanOrEqual(100);
+  for (const brand of ["微信", "哔哩哔哩", "小红书", "OpenAI", "Claude"]) {
     expect(
       web.labels.some((x) => x.includes(brand)),
       `应包含现代品牌 ${brand}`,
@@ -3839,7 +3883,7 @@ test("drawio 编辑态：第十一轮反馈（箭头/标识/运动名称、现�
   });
   expect(left.filter((x) => !/^(TDD|USB) => /.test(x))).toEqual([]);
 
-  // 网页徽标（品牌色圆角底）与网页图标（透明底品牌色图形）区分，覆盖 171 个现代品牌。
+  // 网页徽标（品牌色圆角底）与网页图标（透明底品牌色图形）互补拆分，共 237 个品牌。
   await frame.locator("body").evaluate(() => {
     (
       window as unknown as {
@@ -3851,29 +3895,87 @@ test("drawio 编辑态：第十一轮反馈（箭头/标识/运动名称、现�
       }
     ).__drawioEditorUi?.sidebar?.showEntries("webicons", false, true);
   });
-  await page.waitForTimeout(600);
-  for (const title of ["网页徽标", "网页图标"]) {
+  await page.waitForTimeout(700);
+  const collectPalette = async (label: string) => {
     await frame
-      .locator(".geTitle", { hasText: new RegExp("^" + title + "$") })
+      .locator(`.biaoyue-cat-tile[aria-label="${label}"]`)
       .first()
       .click();
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(700);
+    const data = await frame.locator("body").evaluate(() => {
+      const wrap = document.querySelector(
+        '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
+      );
+      const items = Array.from(wrap?.querySelectorAll(".geItem") ?? []);
+      return {
+        n: items.length,
+        labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
+        imgs: Array.from(wrap?.querySelectorAll("image") ?? []).map(
+          (e) => e.getAttribute("xlink:href") || e.getAttribute("href") || "",
+        ),
+      };
+    });
+    await frame.locator(".biaoyue-cat-back").first().click();
+    await page.waitForTimeout(300);
+    return data;
+  };
+  const logos = await collectPalette("网页徽标");
+  const icons = await collectPalette("网页图标");
+  expect(logos.n).toBeGreaterThanOrEqual(100);
+  expect(icons.n).toBeGreaterThanOrEqual(100);
+  expect(logos.n + icons.n).toBe(237);
+  expect(
+    logos.labels.filter((x) => icons.labels.includes(x)),
+    "两套品牌库应互补不重复",
+  ).toEqual([]);
+  for (const label of [
+    "微信",
+    "抖音",
+    "DeepSeek",
+    "Kimi",
+    "通义千问",
+    "Google Gemini",
+    "Perplexity",
+    "OpenAI",
+    "Claude",
+    "网易云音乐",
+    "快手",
+  ]) {
+    expect(logos.labels, `网页徽标应包含 ${label}`).toContain(label);
   }
-  await page.waitForTimeout(800);
-  const brands = await frame.locator("body").evaluate(async () => {
-    const pals = Array.from(document.querySelectorAll(".geSidebar"))
-      .map((p) => {
-        const items = Array.from(p.querySelectorAll(".geItem"));
-        return {
-          n: items.length,
-          labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
-          imgs: Array.from(p.querySelectorAll("image")).map(
-            (e) => e.getAttribute("xlink:href") || e.getAttribute("href") || "",
-          ),
-        };
-      })
-      .filter((p) => p.n >= 150);
-    const loaded = await Promise.all(
+  for (const label of [
+    "Cursor",
+    "GitHub Copilot",
+    "GitHub",
+    "Vercel",
+    "Cloudflare",
+    "OpenCode",
+  ]) {
+    expect(icons.labels, `网页图标应包含 ${label}`).toContain(label);
+  }
+  for (const p of [logos, icons]) {
+    expect(p.labels).not.toContain("TikTok");
+    expect(p.labels).not.toContain("Windows");
+    expect(p.labels.some((x) => /^(Skype|Picasa)$/.test(x))).toBe(false);
+  }
+  expect(
+    logos.imgs.length,
+    "网页徽标应使用 brands/ 彩色底资源",
+  ).toBeGreaterThan(0);
+  expect(
+    logos.imgs.every((x) => x.includes("/resources/brands/")),
+    "网页徽标应使用 brands/ 彩色底资源",
+  ).toBe(true);
+  expect(
+    icons.imgs.length,
+    "网页图标应使用 brand-icons/ 透明底资源",
+  ).toBeGreaterThan(0);
+  expect(
+    icons.imgs.every((x) => x.includes("/resources/brand-icons/")),
+    "网页图标应使用 brand-icons/ 透明底资源",
+  ).toBe(true);
+  const loaded = await frame.locator("body").evaluate(async () => {
+    return await Promise.all(
       ["resources/brands/wechat.svg", "resources/brand-icons/wechat.svg"].map(
         (src) =>
           new Promise<number>((resolve) => {
@@ -3884,46 +3986,8 @@ test("drawio 编辑态：第十一轮反馈（箭头/标识/运动名称、现�
           }),
       ),
     );
-    return { pals, loaded };
   });
-  expect(brands.pals).toHaveLength(2);
-  for (const p of brands.pals) {
-    expect(p.n).toBeGreaterThanOrEqual(150);
-    for (const label of [
-      "微信",
-      "抖音",
-      "DeepSeek",
-      "Kimi",
-      "通义千问",
-      "Google Gemini",
-      "Perplexity",
-      "Cursor",
-      "GitHub Copilot",
-      "OpenAI",
-      "Claude",
-      "GitHub",
-      "网易云音乐",
-      "快手",
-      "Vercel",
-      "Cloudflare",
-    ]) {
-      expect(p.labels, `品牌库应包含 ${label}`).toContain(label);
-    }
-    expect(p.labels).not.toContain("TikTok");
-    expect(p.labels.some((x) => /^(Skype|Picasa)$/.test(x))).toBe(false);
-  }
-  const logos = brands.pals.find((p) =>
-    p.imgs.every((x) => x.includes("/resources/brands/")),
-  );
-  const icons = brands.pals.find((p) =>
-    p.imgs.every((x) => x.includes("/resources/brand-icons/")),
-  );
-  expect(logos, "网页徽标应使用 brands/ 彩色底资源").toBeTruthy();
-  expect(icons, "网页图标应使用 brand-icons/ 透明底资源").toBeTruthy();
-  expect(brands.loaded).toEqual(
-    expect.arrayContaining([expect.any(Number), expect.any(Number)]),
-  );
-  expect(brands.loaded.every((w) => w > 0)).toBe(true);
+  expect(loaded.every((w) => w > 0)).toBe(true);
 });
 
 test("drawio 编辑态：第十二轮反馈（加入 OpenCode/Pi/Orca/Omarchy 等热门 AI 与开发工具品牌）", async ({
@@ -3946,38 +4010,100 @@ test("drawio 编辑态：第十二轮反馈（加入 OpenCode/Pi/Orca/Omarchy �
       }
     ).__drawioEditorUi?.sidebar?.showEntries("webicons", false, true);
   });
-  await page.waitForTimeout(600);
-  for (const title of ["网页徽标", "网页图标"]) {
+  await page.waitForTimeout(700);
+  const collectPalette = async (label: string) => {
     await frame
-      .locator(".geTitle", { hasText: new RegExp("^" + title + "$") })
+      .locator(`.biaoyue-cat-tile[aria-label="${label}"]`)
       .first()
       .click();
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(700);
+    const data = await frame.locator("body").evaluate(() => {
+      const wrap = document.querySelector(
+        '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
+      );
+      const items = Array.from(wrap?.querySelectorAll(".geItem") ?? []);
+      return {
+        n: items.length,
+        labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
+      };
+    });
+    await frame.locator(".biaoyue-cat-back").first().click();
+    await page.waitForTimeout(300);
+    return data;
+  };
+  const logos = await collectPalette("网页徽标");
+  const icons = await collectPalette("网页图标");
+  const allLabels = [...new Set([...logos.labels, ...icons.labels])];
+  expect(logos.n + icons.n).toBe(237);
+  expect(logos.labels.filter((x) => icons.labels.includes(x))).toEqual([]);
+  for (const label of [
+    "OpenCode",
+    "Pi",
+    "Orca",
+    "Omarchy",
+    "Claude Code",
+    "Cline",
+    "Amp",
+    "Trae",
+    "Warp",
+    "Zed",
+    "VS Code",
+    "Neovim",
+    "Ghostty",
+    "Obsidian",
+    "Raycast",
+    "Homebrew",
+    "Arch Linux",
+    "Hyprland",
+    "携程",
+    "搜狗",
+    "月之暗面",
+    "魔搭社区",
+    "大疆",
+    "影石",
+    "OPPO",
+    "vivo",
+    "一加",
+    "魅族",
+    "联想",
+    "荣耀",
+    "米哈游",
+    "速卖通",
+    "Ant Design",
+    "Dify",
+    "扣子",
+    "LM Studio",
+    "n8n",
+    "vLLM",
+    "WorkBuddy",
+    "CodeBuddy",
+    "Replit",
+    "v0",
+    "NotebookLM",
+    "Framer",
+    "Arc",
+    "Zen Browser",
+    "Vivaldi",
+    "GitHub Actions",
+    "Jupyter",
+    "Kaggle",
+  ]) {
+    expect(allLabels, `品牌库应包含 ${label}`).toContain(label);
   }
-  await page.waitForTimeout(800);
-  const res = await frame.locator("body").evaluate(async () => {
-    const pals = Array.from(document.querySelectorAll(".geSidebar"))
-      .map((p) => {
-        const items = Array.from(p.querySelectorAll(".geItem"));
-        return {
-          n: items.length,
-          labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
-          imgs: Array.from(p.querySelectorAll("image")).map(
-            (e) => e.getAttribute("xlink:href") || e.getAttribute("href") || "",
-          ),
-        };
-      })
-      .filter((p) => p.n >= 200);
-    const loaded = await Promise.all(
+  expect(allLabels).not.toContain("Windows");
+  const loaded = await frame.locator("body").evaluate(async () => {
+    return await Promise.all(
       [
         "resources/brands/opencode.svg",
         "resources/brands/pi.svg",
         "resources/brands/orca.svg",
         "resources/brands/omarchy.svg",
+        "resources/brands/workbuddy.svg",
         "resources/brand-icons/opencode.svg",
         "resources/brand-icons/pi.svg",
         "resources/brand-icons/orca.svg",
         "resources/brand-icons/omarchy.svg",
+        "resources/brand-icons/workbuddy.svg",
       ].map(
         (src) =>
           new Promise<number>((resolve) => {
@@ -3988,56 +4114,8 @@ test("drawio 编辑态：第十二轮反馈（加入 OpenCode/Pi/Orca/Omarchy �
           }),
       ),
     );
-    return { pals, loaded };
   });
-  expect(res.pals).toHaveLength(2);
-  for (const p of res.pals) {
-    expect(p.n).toBeGreaterThanOrEqual(225);
-    for (const label of [
-      "OpenCode",
-      "Pi",
-      "Orca",
-      "Omarchy",
-      "Claude Code",
-      "Cline",
-      "Amp",
-      "Trae",
-      "Warp",
-      "Zed",
-      "VS Code",
-      "Neovim",
-      "Ghostty",
-      "Obsidian",
-      "Raycast",
-      "Homebrew",
-      "Arch Linux",
-      "Hyprland",
-      "携程",
-      "搜狗",
-      "月之暗面",
-      "魔搭社区",
-      "大疆",
-      "影石",
-      "OPPO",
-      "vivo",
-      "一加",
-      "魅族",
-      "联想",
-      "荣耀",
-      "米哈游",
-      "速卖通",
-      "Ant Design",
-      "Dify",
-      "扣子",
-      "LM Studio",
-      "n8n",
-      "vLLM",
-    ]) {
-      expect(p.labels, `品牌库应包含 ${label}`).toContain(label);
-    }
-    expect(p.labels).not.toContain("TikTok");
-  }
-  expect(res.loaded.every((w) => w > 0)).toBe(true);
+  expect(loaded.every((w) => w > 0)).toBe(true);
   const brandDir = path.resolve(
     process.cwd(),
     "public/viewers/drawio/editor/resources/brands",
@@ -4049,4 +4127,7 @@ test("drawio 编辑态：第十二轮反馈（加入 OpenCode/Pi/Orca/Omarchy �
   expect(orcaSvg).toContain("#242424");
   expect(orcaSvg).not.toContain('d="path1"');
   expect(orcaSvg).toMatch(/d="m /);
+  expect(readFileSync(path.join(brandDir, "workbuddy.svg"), "utf-8")).toContain(
+    "M2.2 5h3.4",
+  );
 });
