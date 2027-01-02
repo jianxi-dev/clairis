@@ -95,13 +95,34 @@ export interface DocxStructureUnit {
   table?: DocxTableInfo;
 }
 
+/**
+ * #3500：docx 图片走 Blob URL 而非 base64 data URL。
+ *
+ * 真机 24MB docx（单表格块引用 12 张大图）在 `useBase64URL:true` 下把每张图
+ * 内联成 `data:base64`，单片 HTML 字符串达 20.5MB：docx-preview 渲染 + DOMPurify
+ * 净化 + DOM 布局都被这一巨型字符串拖住（sanitize 176ms / mount 1.1s）。
+ * `useBase64URL:false` 时 docx-preview 走 `URL.createObjectURL(blob)`，DOM 里只留
+ * 极小的 `blob:` src，字节由浏览器按需解码。
+ *
+ * 环境守卫：jsdom / 非浏览器环境可能缺 `URL.createObjectURL` / `revokeObjectURL`，
+ * 此时回退 `true`（base64 内联），保证测试与旧环境行为不变。
+ */
+export function canCreateObjectUrl(): boolean {
+  return (
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function" &&
+    typeof URL.revokeObjectURL === "function"
+  );
+}
+
 /** docx-preview 渲染选项（与 spike #2791 一致，另加安全项）。 */
 const RENDER_OPTIONS = {
   // 编号跨片连续依赖 inWrapper:false：docx-preview 的编号 reset 写在 `:root`（全文档共享
   // html 级 counter）；若改回 wrapper，reset 会落到每片容器 → 跨片编号重启（#3089 实验）。
   inWrapper: false,
   experimental: true,
-  useBase64URL: true,
+  // #3500：浏览器环境用 Blob URL（见 canCreateObjectUrl 注释）；缺 API 时回退 base64。
+  useBase64URL: !canCreateObjectUrl(),
   // 安全：不渲染 altChunk（外部 HTML 块）、不加载远程字体。
   renderAltChunks: false,
   ignoreFonts: true,
@@ -109,6 +130,41 @@ const RENDER_OPTIONS = {
   renderHeaders: true,
   renderFooters: true,
 } as const;
+
+/**
+ * #3500：收集容器内 `blob:` 图片地址（去重）。
+ *
+ * 缓存条目 / 片 0 清理据此释放 Blob URL；同一 URL 被多张图引用时只记一次。
+ */
+export function collectBlobUrls(root: ParentNode): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  for (const img of root.querySelectorAll("img")) {
+    const src = img.getAttribute("src") ?? "";
+    if (!src.startsWith("blob:")) continue;
+    if (seen.has(src)) continue;
+    seen.add(src);
+    urls.push(src);
+  }
+  return urls;
+}
+
+/**
+ * #3500：释放一组 Blob URL（守卫非浏览器环境；逐个 try/catch，避免一个失败
+ * 影响其余释放）。调用方负责在释放后把 URL 从自己的跟踪集合里移除，避免重复
+ * 释放。
+ */
+export function revokeBlobUrls(urls: readonly string[]): void {
+  if (!canCreateObjectUrl()) return;
+  for (const url of urls) {
+    if (!url.startsWith("blob:")) continue;
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // 已释放 / 非法地址：忽略。
+    }
+  }
+}
 
 /**
  * 快照 styleContainer 内全部 `<style>` 的 CSS 文本（片 0 → 片 1+ 复用，#3393 T2）。
@@ -199,6 +255,15 @@ function isLocalAssetUrl(url: string): boolean {
 }
 
 /**
+ * DOMPurify 默认 URI 正则不接受 `data:` / `blob:`（历史实现靠净化后写 src
+ * 绕过）。#3500 起 docx-preview 直接产出 `blob:` src，必须在净化阶段放行本地
+ * 通路，否则 src 被剥离、图片全丢。扩展默认白名单而非放宽到任意协议：
+ * `javascript:` 等仍被拒。
+ */
+const ALLOWED_URI_REGEXP =
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|data|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+
+/**
  * #3473 后处理分块让出：累计同步工作超过 ~12ms 就在块之间让出主线程
  * （`scheduler.yield()` 优先，回退 `setTimeout(0)`），与 #3464 的 docx-preview
  * 分块渲染同一模式。返回一个 `shouldYield()`：调用方在每个顶层块后调用，
@@ -273,6 +338,7 @@ export function sanitizeDocxDom(container: HTMLElement): void {
     ALLOWED_TAGS,
     ALLOWED_ATTR,
     ALLOW_DATA_ATTR: false,
+    ALLOWED_URI_REGEXP,
   });
   sanitizeLocalAssets(container);
 }
@@ -289,6 +355,7 @@ export async function sanitizeDocxDomChunked(
     ALLOWED_TAGS,
     ALLOWED_ATTR,
     ALLOW_DATA_ATTR: false,
+    ALLOWED_URI_REGEXP,
   });
   const gate = createYieldGate();
   const imgs = Array.from(container.querySelectorAll("img"));
@@ -1406,6 +1473,8 @@ export async function renderDocxToContainer(
   const anchorMs = performance.now() - anchorStart;
   const postMs = performance.now() - postStart;
   if (import.meta.env.DEV) {
+    // #3500 真机取证：本片 blob: 图数量（Blob URL 通路生效的直接证据）。
+    const blobImgs = collectBlobUrls(container).length;
     log.info("DocxRender", "[docx-perf] RENDER", {
       renderMs: Math.round(renderMs),
       sanitizeMs: Math.round(sanitizeMs),
@@ -1414,6 +1483,7 @@ export async function renderDocxToContainer(
       themeMs: Math.round(themeMs),
       anchorMs: Math.round(anchorMs),
       anchors,
+      blobImgs,
       postMs: Math.round(postMs),
     });
   }
@@ -1453,6 +1523,26 @@ export async function renderDocxSlice(
   // 定位 key + 标题色标记（D3 / P1-3，供 CSS scroll-margin / 标题 token）。
   markDocxHeadingNodes(container, sliceUnits);
   return anchors;
+}
+
+/**
+ * #3500：图片懒加载 / 异步解码完成时通知宿主重排该片测量。
+ *
+ * docx-preview 对多数图会写 width/height 样式（几何稳定），但缺省尺寸的图在
+ * 解码前高度为 0、解码后撑开 → 首帧延迟测量（mountSlice 的 scheduleSliceMeasure）
+ * 拿到的几何偏小。这里给未解码的 `<img>` 挂一次性 load/error 监听，触发时派发
+ * `docx-slice-img-load` 自定义事件；DocxViewer 在挂载后订阅一次即重排测量。
+ * 监听器随 DOM 移除，无需清理；每图一次、有界。
+ */
+export function armDocxSliceImageLoad(container: HTMLElement): void {
+  for (const img of Array.from(container.querySelectorAll("img"))) {
+    if (img.complete) continue;
+    const onLoad = (): void => {
+      container.dispatchEvent(new CustomEvent("docx-slice-img-load"));
+    };
+    img.addEventListener("load", onLoad, { once: true });
+    img.addEventListener("error", onLoad, { once: true });
+  }
 }
 
 /**

@@ -7,12 +7,15 @@ import {
   applyDocxTableInfo,
   applySliceCounterOffsets,
   applyUnitsToSliceElementChunked,
+  armDocxSliceImageLoad,
   buildDocxOutline,
   buildOutlineFromUnits,
   captureDocxStyleSnapshot,
+  collectBlobUrls,
   markDocxHeadingNodes,
   renderDocxSlice,
   renderDocxToContainer,
+  revokeBlobUrls,
   unitsForSlice,
   type DocxOutlineEntry,
   type DocxStreamManifest,
@@ -557,7 +560,42 @@ export const __docxTestHooks = {
     docxCache.get(path),
   /** 仅供测试观察 HTML 缓存状态（#3394 T3）。 */
   getSliceHtmlCacheSize: () => sliceHtmlCache.size,
-  clearSliceHtmlCache: () => sliceHtmlCache.clear(),
+  /** 仅供测试断言缓存条目记录的 blob: 地址（#3500 所有权语义）。 */
+  getSliceHtmlCacheBlobUrls: (): string[] =>
+    Array.from(sliceHtmlCache.values()).flatMap((entry) => entry.blobUrls),
+  getSliceHtmlCacheKeys: (): string[] => Array.from(sliceHtmlCache.keys()),
+  getSliceHtmlCacheEntryBlobUrls: (key: string): string[] | undefined =>
+    sliceHtmlCache.get(key)?.blobUrls,
+  cacheSliceHtml: (
+    filePath: string | null,
+    index: number,
+    hash: string,
+    host: HTMLElement,
+  ): void => cacheSliceHtml(filePath, index, hash, host),
+  refreshSliceHtmlCacheAfterUnits: (
+    filePath: string | null,
+    index: number,
+    host: HTMLElement,
+    manifest: DocxStreamManifest,
+    units: DocxStructureUnit[],
+    anchorCount: number,
+  ): void =>
+    refreshSliceHtmlCacheAfterUnits(
+      filePath,
+      index,
+      host,
+      manifest,
+      units,
+      anchorCount,
+    ),
+  clearSliceHtmlCache: () => {
+    // #3500：清空缓存即废弃所有重放 HTML，条目里的 Blob URL 必须一并释放，
+    // 否则切文件后旧文档的 blob: 地址永久驻留（无 DOM 引用可回收）。
+    for (const entry of sliceHtmlCache.values()) {
+      revokeBlobUrls(entry.blobUrls);
+    }
+    sliceHtmlCache.clear();
+  },
 };
 
 // 分片净化 HTML 缓存（#3374 / #3394 T3，D4）：回滚重挂已访问片时跳过取字节 +
@@ -574,6 +612,35 @@ interface SliceHtmlCacheEntry {
    * 均在净化之后写入，已序列化进 HTML，命中时直接重放即可，无需再补结构属性。
    */
   html: string;
+  /**
+   * #3500：该 HTML 引用的 `blob:` 图片地址（去重）。缓存命中重放时这些 URL
+   * 必须仍然有效，故只在条目被驱逐 / 覆盖 / 清空时释放；卸载片不释放（缓存
+   * 可能再命中重放同一 HTML）。
+   */
+  blobUrls: string[];
+}
+
+/**
+ * #3500：从缓存条目集合里移除指定键并释放其 Blob URL（守卫空键）。
+ *
+ * `preserve` 里的 URL 视为「仍被别处引用」——同一渲染的 host DOM 与即将写入的
+ * 新条目共享同一批 blob: 地址，整组释放会同时打断活跃 DOM 与刚写好的缓存条目
+ * （首次打开 units 晚到、回退补齐后刷新缓存即触发）。此时只释放不在 `preserve`
+ * 中的 URL；LRU 驱逐 / clearCache 无此保证，传空集合即整组释放。
+ */
+function dropSliceHtmlCacheEntry(
+  key: string | undefined,
+  preserve?: ReadonlySet<string>,
+): void {
+  if (key === undefined) return;
+  const entry = sliceHtmlCache.get(key);
+  if (!entry) return;
+  sliceHtmlCache.delete(key);
+  if (preserve === undefined || preserve.size === 0) {
+    revokeBlobUrls(entry.blobUrls);
+    return;
+  }
+  revokeBlobUrls(entry.blobUrls.filter((u) => !preserve.has(u)));
 }
 
 // 片内容指纹：块区间 + 每块 contentHash（Rust 结构层已算好的 sha256 短哈希）。
@@ -627,14 +694,20 @@ function cacheSliceHtml(
   // 缓存其 innerHTML，重放后会与首次不一致。这里先规范化一次，使缓存与重放
   // 处于同一 DOM 形态（幂等），保证命中恢复与首次渲染逐字节一致。
   host.innerHTML = host.innerHTML;
-  const entry: SliceHtmlCacheEntry = { html: host.innerHTML };
+  // #3500：条目记录 blob: 地址，驱逐 / 覆盖 / 清空时据此释放。规范化只重排
+  // DOM 结构，img.src 原样保留，故此处收集即最终条目引用的地址。
+  const newUrls = collectBlobUrls(host);
+  const entry: SliceHtmlCacheEntry = {
+    html: host.innerHTML,
+    blobUrls: newUrls,
+  };
   const key = sliceHtmlCacheKey(filePath, index, hash);
-  sliceHtmlCache.delete(key);
+  // 覆盖同键条目时，旧条目与本条目共享同一 host 的 blob: 地址，只释放真正失效的。
+  dropSliceHtmlCacheEntry(key, new Set(newUrls));
   sliceHtmlCache.set(key, entry);
   while (sliceHtmlCache.size > SLICE_HTML_CACHE_LIMIT) {
     const oldest = sliceHtmlCache.keys().next().value;
-    if (oldest === undefined) break;
-    sliceHtmlCache.delete(oldest);
+    dropSliceHtmlCacheEntry(oldest);
   }
 }
 
@@ -665,8 +738,13 @@ function refreshSliceHtmlCacheAfterUnits(
   const hash = sliceContentHash(units, slice);
   const key = sliceHtmlCacheKey(filePath, index, hash);
   const prefix = `${filePath ?? ""}#${index}:`;
+  // 旧指纹条目与当前 host 是同一渲染产物，共享同一批 blob: 地址；只释放不再被
+  // host 引用的那些，活跃 DOM 与即将写入的新条目才不会被打断。
+  const liveUrls = new Set(collectBlobUrls(host));
   for (const [k] of Array.from(sliceHtmlCache.entries())) {
-    if (k !== key && k.startsWith(prefix)) sliceHtmlCache.delete(k);
+    if (k !== key && k.startsWith(prefix)) {
+      dropSliceHtmlCacheEntry(k, liveUrls);
+    }
   }
   const existing = sliceHtmlCache.get(key);
   if (existing && existing.html.includes("data-biaoyue-anchor")) return;
@@ -757,6 +835,12 @@ export default function DocxViewer({
    * 无界续排；新空闲周期重新获得 2 片额度。
    */
   const idlePrefetchCountRef = useRef(0);
+  /**
+   * #3500 片 0（body 本体，不进 sliceHtmlCache）引用的 `blob:` 图片地址。
+   * 切文件 / 卸载（load effect cleanup）时释放；`replaceChildren()` 前也先释放
+   * 旧文件残留，避免旧文档 blob: 永久驻留。
+   */
+  const slice0BlobUrlsRef = useRef<string[]>([]);
   /** #3438 滚动静默标记：滚动事件后 quiet 窗口内为 true，期间禁止启动挂载。 */
   const scrollingRef = useRef(false);
   /** #3438 滚动静默定时器句柄（清 / 重排 quiet 窗口）。 */
@@ -1664,8 +1748,20 @@ export default function DocxViewer({
         const insertStart =
           typeof performance !== "undefined" ? performance.now() : 0;
         host = document.createElement("div");
-        host.className = "docx-slice";
-        insertSliceHost(container, host, index);
+        const sliceHost = host;
+        sliceHost.className = "docx-slice";
+        insertSliceHost(container, sliceHost, index);
+        // #3500：图片懒加载 / 异步解码完成时重排该片测量，让 #3375 滚动几何补偿
+        // 跟上图片撑开的实际高度。事件在 host 移除时随之失效，无需清理。
+        const onImgLoad = (): void => {
+          if (token !== renderToken.current) return;
+          if (!sliceHost.isConnected) return;
+          scheduleSliceMeasure(
+            index,
+            () => sliceHost.getBoundingClientRect().height,
+          );
+        };
+        sliceHost.addEventListener("docx-slice-img-load", onImgLoad);
         if (typeof performance !== "undefined") {
           insertHostMs = Math.round(performance.now() - insertStart);
           syncMs += insertHostMs;
@@ -1788,6 +1884,9 @@ export default function DocxViewer({
           }
           cacheSliceHtml(filePath, index, hash, host);
         }
+        // #3500：渲染 / 缓存重放后给未解码图片挂一次性监听（缓存重放的是带
+        // blob: src 的 HTML，同样需要几何补偿）。
+        armDocxSliceImageLoad(host);
         // 过期挂载放弃（#3382）：切窗口时旧片可能已在途，渲染完成后其目标
         // 已被 cancel。此时不得插进新窗口 DOM（保留占位、不记高度、不消费
         // pending），否则 pumpSliceQueue 的 .then 仍会续排，但目标片早已出队。
@@ -2438,6 +2537,8 @@ export default function DocxViewer({
         // data-slice，避免 1.2 调度把全量容器误判为片 0。
         if (isSlice) {
           container.setAttribute("data-slice", "0");
+          // #3500：片 0 不进 HTML 缓存，单独跟踪其 blob: 地址，供切文件 / 卸载释放。
+          slice0BlobUrlsRef.current = collectBlobUrls(container);
           const slice0 = manifestRef.current?.slices[0];
           if (slice0?.counterOffsets) {
             applySliceCounterOffsets(container, slice0.counterOffsets);
@@ -2510,6 +2611,10 @@ export default function DocxViewer({
     renderToken.current += 1;
     // 路径切换 / 卸载：清掉上一次渲染产物，避免旧文档残留或并发写入。
     pendingBytes.current = null;
+    // #3500：replaceChildren 会丢弃旧 DOM，其引用的 blob: 地址随之失去引用，
+    // 先显式释放片 0 跟踪的 URL，避免旧文档图片字节驻留。
+    revokeBlobUrls(slice0BlobUrlsRef.current);
+    slice0BlobUrlsRef.current = [];
     containerRef.current?.replaceChildren();
     styleRef.current?.replaceChildren();
     sliceStyleSnapshotRef.current = null;
@@ -2550,6 +2655,9 @@ export default function DocxViewer({
       pendingOutlineKeyRef.current = null;
       pendingSliceIndexRef.current = null;
       cancelSliceProgression();
+      // #3500：卸载 / 切文件时释放片 0 的 blob: 地址（DOM 已随组件卸载 / 切文件清空）。
+      revokeBlobUrls(slice0BlobUrlsRef.current);
+      slice0BlobUrlsRef.current = [];
     };
 
     const cached = docxCache.get(filePath);
