@@ -232,25 +232,29 @@ test("drawio 编辑态：官方编辑器 chunk 按需加载（默认读路径不
 async function ensureCategoryOpen(
   frame: ReturnType<Page["frameLocator"]>,
   label = "通用",
+  requireItems = true,
 ) {
-  const active = frame.locator(
-    '.biaoyue-palette-wrap[data-biaoyue-active="1"] .geItem',
-  );
-  if ((await active.count()) > 0 && (await active.first().isVisible())) {
-    return;
-  }
-  if (!(await frame.locator(".biaoyue-cat-tiles").isVisible())) {
-    await frame.locator(".biaoyue-cat-back").click();
-  }
-  await expect(frame.locator(".biaoyue-cat-tiles")).toBeVisible({
-    timeout: 15000,
-  });
   const tile = frame
     .locator(`.biaoyue-cat-tile[aria-label="${label}"]`)
     .first();
-  await expect(tile).toBeVisible({ timeout: 10000 });
-  await tile.click();
-  await expect(active.first()).toBeVisible({ timeout: 10000 });
+  await expect(tile).toBeVisible({ timeout: 15000 });
+  const key = await tile.getAttribute("data-biaoyue-key");
+  expect(key, `分类 ${label} 应有 data-biaoyue-key`).toBeTruthy();
+  const wrap = frame.locator(
+    `.biaoyue-palette-wrap[data-biaoyue-key="${key}"]`,
+  );
+  if ((await wrap.getAttribute("data-biaoyue-expanded")) !== "1") {
+    await tile.click();
+  }
+  await expect(wrap).toHaveAttribute("data-biaoyue-expanded", "1", {
+    timeout: 10000,
+  });
+  if (requireItems) {
+    await expect(wrap.locator(".geItem").first()).toBeVisible({
+      timeout: 10000,
+    });
+  }
+  return { tile, wrap, key: key! };
 }
 
 async function waitForEditorUi(frame: ReturnType<Page["frameLocator"]>) {
@@ -2339,9 +2343,7 @@ test("drawio 编辑态：第二轮反馈（标题栏折叠 + 形状名中文 + �
   });
 
   // 拖一个图形到便笺本 → 便笺本数据增加。
-  await frame.locator(".biaoyue-cat-back").click();
-  await page.waitForTimeout(200);
-  await frame.locator('.biaoyue-cat-tile[aria-label="便笺本"]').click();
+  await ensureCategoryOpen(frame, "便笺本", false);
   await page.waitForTimeout(500);
   const dragPts = await frame.locator("body").evaluate(() => {
     const svg = document.querySelector(".geDiagramContainer svg");
@@ -2742,12 +2744,10 @@ test("drawio 编辑态：第三轮反馈（便笺本轻提示+拖入、折叠按
       nodes.map((n) => n.getAttribute("aria-label") ?? ""),
     );
   for (const label of categoryLabels) {
-    await frame.locator(`.biaoyue-cat-tile[aria-label="${label}"]`).click();
-    await page.waitForTimeout(250);
-    await frame.locator(".biaoyue-cat-back").click();
+    await ensureCategoryOpen(frame, label, label !== "便笺本");
     await page.waitForTimeout(120);
   }
-  await frame.locator('.biaoyue-cat-tile[aria-label="便笺本"]').click();
+  await ensureCategoryOpen(frame, "便笺本", false);
   await page.waitForTimeout(500);
 
   const info = await frame.locator("body").evaluate(() => {
@@ -3408,7 +3408,7 @@ test("drawio 编辑态：第九轮反馈（高级形状 Sub/Orgchart/Organizatio
   });
 
   // 展开高级库：不再出现 [object Object]/[object Element] 标题，且 Sub/Orgchart 已中文。
-  await frame.locator('.biaoyue-cat-tile[aria-label="高级"]').first().click();
+  await ensureCategoryOpen(frame, "高级");
   await page.waitForTimeout(600);
   const labels = await frame
     .locator("body")
@@ -3746,14 +3746,11 @@ test("drawio 编辑态：第十轮反馈（整词整体翻译、分类/添加元
     ).filter((t) => /网页/.test(t));
   });
   expect(pal).toEqual(expect.arrayContaining(["网页图标", "网页徽标"]));
-  await frame
-    .locator('.biaoyue-cat-tile[aria-label="网页徽标"]')
-    .first()
-    .click();
+  await ensureCategoryOpen(frame, "网页徽标");
   await page.waitForTimeout(1000);
   const web = await frame.locator("body").evaluate(async () => {
     const wrap = document.querySelector(
-      '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
+      '.biaoyue-palette-wrap[data-biaoyue-key="weblogos"]',
     );
     const labels = Array.from(
       wrap?.querySelectorAll(".geItem") ?? [],
@@ -3897,15 +3894,12 @@ test("drawio 编辑态：第十一轮反馈（箭头/标识/运动名称、现�
   });
   await page.waitForTimeout(700);
   const collectPalette = async (label: string) => {
-    await frame
-      .locator(`.biaoyue-cat-tile[aria-label="${label}"]`)
-      .first()
-      .click();
+    const { key } = await ensureCategoryOpen(frame, label);
     await page.waitForTimeout(700);
-    const data = await frame.locator("body").evaluate(() => {
-      const wrap = document.querySelector(
-        '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
-      );
+    const data = await frame.locator("body").evaluate((_body, k) => {
+      const wrap = Array.from(
+        document.querySelectorAll(".biaoyue-palette-wrap"),
+      ).find((e) => e.getAttribute("data-biaoyue-key") === k);
       const items = Array.from(wrap?.querySelectorAll(".geItem") ?? []);
       return {
         n: items.length,
@@ -3914,9 +3908,7 @@ test("drawio 编辑态：第十一轮反馈（箭头/标识/运动名称、现�
           (e) => e.getAttribute("xlink:href") || e.getAttribute("href") || "",
         ),
       };
-    });
-    await frame.locator(".biaoyue-cat-back").first().click();
-    await page.waitForTimeout(300);
+    }, key);
     return data;
   };
   const logos = await collectPalette("网页徽标");
@@ -4012,23 +4004,18 @@ test("drawio 编辑态：第十二轮反馈（加入 OpenCode/Pi/Orca/Omarchy �
   });
   await page.waitForTimeout(700);
   const collectPalette = async (label: string) => {
-    await frame
-      .locator(`.biaoyue-cat-tile[aria-label="${label}"]`)
-      .first()
-      .click();
+    const { key } = await ensureCategoryOpen(frame, label);
     await page.waitForTimeout(700);
-    const data = await frame.locator("body").evaluate(() => {
-      const wrap = document.querySelector(
-        '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
-      );
+    const data = await frame.locator("body").evaluate((_body, k) => {
+      const wrap = Array.from(
+        document.querySelectorAll(".biaoyue-palette-wrap"),
+      ).find((e) => e.getAttribute("data-biaoyue-key") === k);
       const items = Array.from(wrap?.querySelectorAll(".geItem") ?? []);
       return {
         n: items.length,
         labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
       };
-    });
-    await frame.locator(".biaoyue-cat-back").first().click();
-    await page.waitForTimeout(300);
+    }, key);
     return data;
   };
   const logos = await collectPalette("网页徽标");

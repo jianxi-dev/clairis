@@ -17357,7 +17357,7 @@ html
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   width: auto;
   height: 44px;
   box-sizing: border-box;
@@ -17375,34 +17375,39 @@ html
   min-width: 0;
   margin: 0;
   height: 30px;
-  padding: 6px 10px 6px 28px;
+  padding: 6px 24px 6px 10px;
   border: 1px solid light-dark(var(--field-border-color), var(--dark-field-border-color));
   background: light-dark(var(--field-color), var(--dark-field-color));
   color: light-dark(var(--strong-text-color), var(--dark-strong-text-color));
 }
 .biaoyue-search-sticky .geSearchSidebar > div:first-child > img.geAdaptiveAsset {
   position: absolute;
-  left: 8px;
+  left: auto;
+  right: 88px;
   top: 50%;
   transform: translateY(-50%);
-  height: 14px;
   width: 14px;
+  height: 14px;
   margin: 0;
-  opacity: 0.65;
-  pointer-events: none;
-  z-index: 1;
+  opacity: 0.62;
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 3;
 }
-.biaoyue-search-actions { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; }
+.biaoyue-search-actions { display: flex; align-items: center; gap: 1px; flex: 0 0 auto; margin-left: 2px; }
 .biaoyue-sidebar-action {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; padding: 0; margin: 0;
-  border: 1px solid transparent; border-radius: 6px;
+  width: 22px; height: 22px; padding: 0; margin: 0;
+  border: 1px solid transparent; border-radius: 5px;
   background: transparent;
-  color: light-dark(var(--strong-text-color), var(--dark-strong-text-color));
+  color: light-dark(var(--secondary-text-color), var(--dark-secondary-text-color));
   cursor: pointer;
 }
-.biaoyue-sidebar-action:hover { background: light-dark(var(--highlight-color), var(--dark-highlight-color)); }
-.biaoyue-sidebar-action svg { width: 16px; height: 16px; display: block; pointer-events: none; }
+.biaoyue-sidebar-action:hover {
+  color: light-dark(var(--strong-text-color), var(--dark-strong-text-color));
+  background: light-dark(var(--highlight-color), var(--dark-highlight-color));
+}
+.biaoyue-sidebar-action svg { width: 14px; height: 14px; display: block; pointer-events: none; }
 .biaoyue-cat-tiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -17419,11 +17424,19 @@ html
   background: light-dark(var(--field-color), var(--dark-field-color));
   color: light-dark(var(--strong-text-color), var(--dark-strong-text-color));
   text-align: left; cursor: pointer; font-family: inherit;
+  touch-action: none;
 }
 .biaoyue-cat-tile:hover {
   background: light-dark(var(--highlight-color), var(--dark-highlight-color));
   border-color: light-dark(var(--accent-text-color), var(--dark-accent-text-color));
 }
+.biaoyue-cat-tile[aria-expanded="true"] {
+  border-color: light-dark(var(--accent-text-color), var(--dark-accent-text-color));
+  background: light-dark(var(--highlight-color), var(--dark-highlight-color));
+}
+.biaoyue-cat-tile.biaoyue-tile-dragging { opacity: 0.45; }
+.biaoyue-cat-tile.biaoyue-tile-drop-before { box-shadow: inset 0 2px 0 0 light-dark(var(--focus-color), var(--dark-focus-color)); }
+.biaoyue-cat-tile.biaoyue-tile-drop-after { box-shadow: inset 0 -2px 0 0 light-dark(var(--focus-color), var(--dark-focus-color)); }
 .biaoyue-cat-glyph {
   width: 24px; height: 24px; flex: 0 0 24px;
   display: flex; align-items: center; justify-content: center;
@@ -17441,49 +17454,15 @@ html
   font-size: 12px; line-height: 1.25; font-weight: 500;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.biaoyue-cat-bar {
-  position: sticky;
-  top: 44px;
-  z-index: 7;
-  display: none;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  padding: 6px 8px;
-  background: light-dark(var(--ge-panel-color), var(--ge-dark-panel-color));
-  border-bottom: 1px solid light-dark(var(--border-color), var(--dark-border-color));
-}
-.biaoyue-nav-category .biaoyue-cat-bar { display: flex; }
-.biaoyue-nav-category .biaoyue-cat-tiles { display: none !important; }
-.biaoyue-cat-back {
-  display: inline-flex; align-items: center; gap: 2px;
-  flex: 0 0 auto; height: 26px; padding: 0 8px; margin: 0;
-  border-radius: 6px;
-  border: 1px solid light-dark(var(--border-color), var(--dark-border-color));
-  background: light-dark(var(--field-color), var(--dark-field-color));
-  color: light-dark(var(--strong-text-color), var(--dark-strong-text-color));
-  font-size: 11px; font-family: inherit; cursor: pointer;
-}
-.biaoyue-cat-back:hover { background: light-dark(var(--highlight-color), var(--dark-highlight-color)); }
-.biaoyue-cat-current {
-  min-width: 0; font-size: 12px; font-weight: 600;
-  color: light-dark(var(--strong-text-color), var(--dark-strong-text-color));
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.biaoyue-nav-tiles .biaoyue-palette-title,
-.biaoyue-nav-tiles .biaoyue-palette-wrap,
-.biaoyue-nav-category .biaoyue-palette-title:not([data-biaoyue-active="1"]),
-.biaoyue-nav-category .biaoyue-palette-wrap:not([data-biaoyue-active="1"]),
+.biaoyue-nav-ready .biaoyue-palette-title { display: none !important; }
+.biaoyue-nav-ready .biaoyue-palette-wrap { display: none !important; }
+.biaoyue-nav-ready .biaoyue-palette-title[data-biaoyue-expanded="1"] { display: flex !important; scroll-margin-top: 46px; }
+.biaoyue-nav-ready .biaoyue-palette-wrap[data-biaoyue-expanded="1"] { display: block !important; }
+.biaoyue-searching .biaoyue-cat-tiles,
 .biaoyue-searching .biaoyue-palette-title,
 .biaoyue-searching .biaoyue-palette-wrap,
-.biaoyue-searching .biaoyue-cat-tiles,
-.biaoyue-searching .biaoyue-cat-bar {
-  display: none !important;
-}
-.biaoyue-nav-category .biaoyue-palette-title[data-biaoyue-active="1"] { display: flex !important; }
-.biaoyue-nav-category .biaoyue-palette-wrap[data-biaoyue-active="1"] { display: block !important; }
-.biaoyue-searching .biaoyue-palette-title[data-biaoyue-active="1"],
-.biaoyue-searching .biaoyue-palette-wrap[data-biaoyue-active="1"] { display: none !important; }
+.biaoyue-nav-ready.biaoyue-searching .biaoyue-palette-title[data-biaoyue-expanded="1"],
+.biaoyue-nav-ready.biaoyue-searching .biaoyue-palette-wrap[data-biaoyue-expanded="1"] { display: none !important; }
 /* 旧版/停用图形隐藏（保留 DOM 以便回退，不物理删除） */
 .geSidebar .geItem[aria-label*="旧版"],
 .geSidebar .geItem[aria-label*="已停用"],
@@ -19611,10 +19590,11 @@ window.__biaoyueBridgeStart = function () {
       for (var i = 0; i < injected.length; i += 1) {
         if (injected[i].parentNode) injected[i].parentNode.removeChild(injected[i]);
       }
-      var marked = container.querySelectorAll(".biaoyue-search-sticky, .biaoyue-nav-tiles, .biaoyue-nav-category, .biaoyue-searching, .biaoyue-palette-title, .biaoyue-palette-wrap");
+      var marked = container.querySelectorAll(".biaoyue-search-sticky, .biaoyue-nav-ready, .biaoyue-nav-tiles, .biaoyue-nav-category, .biaoyue-searching, .biaoyue-palette-title, .biaoyue-palette-wrap");
       for (var j = 0; j < marked.length; j += 1) {
-        marked[j].classList.remove("biaoyue-search-sticky", "biaoyue-nav-tiles", "biaoyue-nav-category", "biaoyue-searching", "biaoyue-palette-title", "biaoyue-palette-wrap");
+        marked[j].classList.remove("biaoyue-search-sticky", "biaoyue-nav-ready", "biaoyue-nav-tiles", "biaoyue-nav-category", "biaoyue-searching", "biaoyue-palette-title", "biaoyue-palette-wrap");
         marked[j].removeAttribute("data-biaoyue-active");
+        marked[j].removeAttribute("data-biaoyue-expanded");
         marked[j].removeAttribute("data-biaoyue-key");
       }
       if (st && st.footer && st.parent) st.parent.insertBefore(st.footer, st.next || null);
@@ -19627,13 +19607,18 @@ window.__biaoyueBridgeStart = function () {
       if (!ui || !ui.sidebar || ui.__biaoyueSidebarNav) return;
       ui.__biaoyueSidebarNav = true;
       filterLegacySidebar(ui);
+      var sidebar = ui.sidebar;
       var container = document.querySelector(".geSidebarContainer");
       if (!container) return;
       var search = container.querySelector(".geSidebar.geSearchSidebar");
       var searchWrap = search && search.parentElement;
       var scroller = searchWrap && searchWrap.parentElement;
       if (!search || !searchWrap || !scroller) return;
+      var searchRow = search.children && search.children[0];
+      var input = search.querySelector ? search.querySelector("input") : null;
+      var searchIcon = searchRow ? searchRow.querySelector("img.geAdaptiveAsset") : null;
       searchWrap.classList.add("biaoyue-search-sticky");
+      scroller.classList.add("biaoyue-nav-ready", "biaoyue-nav-tiles");
       var footer = container.querySelector(".geSidebarFooter");
       var moreBtn = footer ? footer.querySelector("button") : null;
       if (footer && footer.parentNode) {
@@ -19647,26 +19632,33 @@ window.__biaoyueBridgeStart = function () {
           if (act && typeof act.funct === "function") { act.funct(); return; }
         } catch (e) {}
       }
-      var activeKey = null;
+      // 便笺本默认第一位（仅在没有已保存分类顺序时）
+      try {
+        var savedOrder = window.mxSettings && typeof mxSettings.getLibraryOrder === "function" ? mxSettings.getLibraryOrder() : null;
+        if (!savedOrder || savedOrder.length === 0) {
+          var scratch = sidebar.palettes && sidebar.palettes["L.scratchpad"];
+          var entryContainer = typeof sidebar.getEntryContainer === "function" ? sidebar.getEntryContainer() : scroller;
+          if (scratch && scratch[0] && scratch[1] && entryContainer) {
+            var firstTitle = null;
+            for (var ci = 0; ci < entryContainer.children.length; ci += 1) {
+              var child = entryContainer.children[ci];
+              if (!child || !child.classList || !child.classList.contains("geTitle")) continue;
+              if (child._paletteId === "L.scratchpad" || child._paletteId === "search") continue;
+              firstTitle = child;
+              break;
+            }
+            if (firstTitle && firstTitle !== scratch[0]) {
+              entryContainer.insertBefore(scratch[0], firstTitle);
+              entryContainer.insertBefore(scratch[1], firstTitle);
+            }
+          }
+        }
+      } catch (e) {}
       var tilesEl = document.createElement("div");
       tilesEl.className = "biaoyue-cat-tiles";
       tilesEl.setAttribute("role", "list");
       tilesEl.setAttribute("aria-label", "图形分类磁贴");
-      var barEl = document.createElement("div");
-      barEl.className = "biaoyue-cat-bar";
-      var backBtn = document.createElement("button");
-      backBtn.type = "button";
-      backBtn.className = "biaoyue-cat-back";
-      backBtn.textContent = "‹ 全部分类";
-      backBtn.setAttribute("aria-label", "返回全部分类");
-      var curLabel = document.createElement("span");
-      curLabel.className = "biaoyue-cat-current";
-      barEl.appendChild(backBtn);
-      barEl.appendChild(curLabel);
       scroller.insertBefore(tilesEl, searchWrap.nextSibling);
-      scroller.insertBefore(barEl, tilesEl.nextSibling);
-      var searchRow = search.children && search.children[0];
-      var input = search.querySelector ? search.querySelector("input") : null;
       var actions = document.createElement("div");
       actions.className = "biaoyue-search-actions";
       function makeActionButton(title, svg, onClick) {
@@ -19682,27 +19674,63 @@ window.__biaoyueBridgeStart = function () {
         });
         return b;
       }
-      var iconCollapse = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4l5 4 5-4M3 12l5-4 5 4"/></svg>';
-      var iconExpand = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l5-4 5 4M3 10l5 4 5-4"/></svg>';
-      var iconMore = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
+      var iconCollapse = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>';
+      var iconExpand = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>';
+      var iconMore = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
       actions.appendChild(makeActionButton("折叠所有", iconCollapse, function () { setVisibleExpanded(false); }));
       actions.appendChild(makeActionButton("展开所有", iconExpand, function () { setVisibleExpanded(true); }));
       actions.appendChild(makeActionButton("更多图形", iconMore, openMoreShapes));
-      if (searchRow) {
-        searchRow.appendChild(actions);
-      } else {
-        search.appendChild(actions);
+      if (searchRow) searchRow.appendChild(actions);
+      else search.appendChild(actions);
+      var tileMap = {};
+      var syncTimer = null;
+      function scheduleSync() {
+        if (syncTimer) return;
+        syncTimer = window.setTimeout(function () {
+          syncTimer = null;
+          try { syncExpansionState(); } catch (e) {}
+        }, 0);
       }
-      function collectPalettes() {
-        var sb = ui.sidebar;
+      function scheduleSyncAfterTransition() {
+        var delay = 260;
+        try {
+          var td = window.Editor && typeof window.Editor.transitionDelay === "number" ? window.Editor.transitionDelay : 0.2;
+          delay = Math.max(80, td * 1000 + 80);
+        } catch (e) {}
+        window.setTimeout(function () { try { syncExpansionState(); } catch (e) {} }, delay);
+      }
+      function paletteKeysInDomOrder() {
+        var keys = [];
+        try {
+          if (typeof sidebar.getCurrentPaletteOrder === "function") keys = sidebar.getCurrentPaletteOrder() || [];
+        } catch (e) { keys = []; }
+        var palettes = sidebar.palettes || {};
         var out = [];
-        var keys = Object.keys((sb && sb.palettes) || {});
+        var seen = {};
         for (var i = 0; i < keys.length; i += 1) {
           var key = keys[i];
-          if (key === "search") continue;
-          var p = sb.palettes[key];
+          if (key === "search" || seen[key] || !palettes[key]) continue;
+          seen[key] = true;
+          out.push(key);
+        }
+        var all = Object.keys(palettes);
+        for (var j = 0; j < all.length; j += 1) {
+          var extra = all[j];
+          if (extra === "search" || seen[extra]) continue;
+          seen[extra] = true;
+          out.push(extra);
+        }
+        return out;
+      }
+      function collectPalettes() {
+        var out = [];
+        var keys = paletteKeysInDomOrder();
+        for (var i = 0; i < keys.length; i += 1) {
+          var key = keys[i];
+          var p = sidebar.palettes[key];
           if (!p || !p[0] || !p[1]) continue;
-          var title = p[0], wrap = p[1];
+          var title = p[0];
+          var wrap = p[1];
           var label = String(title.textContent || "").replace(/\s+/g, " ").trim();
           if (!label) continue;
           if (isLegacyNavText(label) || isLegacyNavText(key)) continue;
@@ -19715,6 +19743,15 @@ window.__biaoyueBridgeStart = function () {
         }
         return out;
       }
+      function findEntry(key) {
+        var list = collectPalettes();
+        for (var i = 0; i < list.length; i += 1) if (list[i].key === key) return list[i];
+        return null;
+      }
+      function isEntryExpanded(entry) {
+        var content = entry.wrap && entry.wrap.firstChild;
+        return !!(content && content.style.display !== "none");
+      }
       function tileParts(label) {
         var idx = label.indexOf(" / ");
         if (idx > 0) {
@@ -19722,45 +19759,117 @@ window.__biaoyueBridgeStart = function () {
         }
         return { kicker: "", main: label };
       }
-      function selectCategory(key) {
-        activeKey = key;
-        try { scroller.scrollTop = 0; } catch (e) {}
-        applyView();
-      }
-      function clearActiveAttrs(list) {
-        for (var i = 0; i < list.length; i += 1) {
-          try { list[i].title.removeAttribute("data-biaoyue-active"); list[i].wrap.removeAttribute("data-biaoyue-active"); } catch (e) {}
-        }
-      }
-      function applyView() {
+      function syncExpansionState() {
         var list = collectPalettes();
-        var searching = !!(input && String(input.value || "").trim().length > 0);
-        scroller.classList.toggle("biaoyue-searching", searching);
-        if (searching) return;
-        var entry = null;
-        if (activeKey) {
-          for (var i = 0; i < list.length; i += 1) {
-            if (list[i].key === activeKey && list[i].visible) { entry = list[i]; break; }
+        var live = {};
+        for (var i = 0; i < list.length; i += 1) {
+          var entry = list[i];
+          live[entry.key] = true;
+          var expanded = entry.visible && isEntryExpanded(entry);
+          entry.title.setAttribute("data-biaoyue-expanded", expanded ? "1" : "0");
+          entry.wrap.setAttribute("data-biaoyue-expanded", expanded ? "1" : "0");
+          var btn = tileMap[entry.key];
+          if (btn) {
+            btn.setAttribute("aria-expanded", expanded ? "true" : "false");
+            btn.classList.toggle("biaoyue-cat-tile-expanded", expanded);
           }
-          if (!entry) activeKey = null;
         }
-        scroller.classList.remove("biaoyue-nav-tiles", "biaoyue-nav-category");
-        clearActiveAttrs(list);
-        if (activeKey && entry) {
-          scroller.classList.add("biaoyue-nav-category");
-          entry.title.setAttribute("data-biaoyue-active", "1");
-          entry.wrap.setAttribute("data-biaoyue-active", "1");
-          curLabel.textContent = entry.label;
-          var content = entry.wrap.firstChild;
-          if (!content || content.style.display === "none") {
-            try { entry.title.click(); } catch (e) {}
+        for (var key in tileMap) {
+          if (!live[key]) {
+            var stale = tileMap[key];
+            if (stale && stale.getAttribute("aria-expanded") !== "false") stale.setAttribute("aria-expanded", "false");
           }
-        } else {
-          scroller.classList.add("biaoyue-nav-tiles");
         }
+      }
+      function revealEntry(key) {
+        window.setTimeout(function () {
+          try {
+            var entry = findEntry(key);
+            if (entry && entry.visible && isEntryExpanded(entry)) entry.title.scrollIntoView({ block: "start", behavior: "smooth" });
+          } catch (e) {}
+        }, 220);
+      }
+      function toggleCategory(key) {
+        var entry = findEntry(key);
+        if (!entry || !entry.visible) return;
+        var wasExpanded = isEntryExpanded(entry);
+        try { entry.title.click(); } catch (e) {}
+        window.setTimeout(syncExpansionState, 0);
+        scheduleSyncAfterTransition();
+        if (!wasExpanded) revealEntry(key);
+      }
+      function movePalettePair(dragKey, targetKey, after) {
+        try {
+          var drag = sidebar.palettes[dragKey];
+          var target = sidebar.palettes[targetKey];
+          if (!drag || !target || !drag[0] || !drag[1] || !target[0] || !target[1]) return;
+          var parent = drag[0].parentNode;
+          if (!parent) return;
+          var ref = after ? target[1].nextSibling : target[0];
+          if (ref === drag[0] || ref === drag[1]) return;
+          parent.insertBefore(drag[0], ref);
+          parent.insertBefore(drag[1], ref);
+          if (typeof sidebar.savePaletteOrder === "function") sidebar.savePaletteOrder();
+          rebuildNav();
+        } catch (e) {}
+      }
+      function clearDropTargets() {
+        var marked = tilesEl.querySelectorAll(".biaoyue-tile-drop-before, .biaoyue-tile-drop-after");
+        for (var i = 0; i < marked.length; i += 1) marked[i].classList.remove("biaoyue-tile-drop-before", "biaoyue-tile-drop-after");
+      }
+      function installTileDrag(btn, key) {
+        btn.addEventListener("pointerdown", function (ev) {
+          if (ev.button !== 0) return;
+          var startX = ev.clientX;
+          var startY = ev.clientY;
+          var dragging = false;
+          var targetKey = null;
+          var after = false;
+          function onMove(me) {
+            var dx = me.clientX - startX;
+            var dy = me.clientY - startY;
+            if (!dragging && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
+              dragging = true;
+              btn.classList.add("biaoyue-tile-dragging");
+            }
+            if (!dragging) return;
+            try { me.preventDefault(); } catch (e) {}
+            var el = document.elementFromPoint(me.clientX, me.clientY);
+            var target = el && el.closest ? el.closest(".biaoyue-cat-tile") : null;
+            if (target === btn) target = null;
+            clearDropTargets();
+            if (target) {
+              var rect = target.getBoundingClientRect();
+              targetKey = target.getAttribute("data-biaoyue-key");
+              after = me.clientY > rect.top + rect.height / 2;
+              target.classList.add(after ? "biaoyue-tile-drop-after" : "biaoyue-tile-drop-before");
+            } else {
+              targetKey = null;
+            }
+          }
+          function cleanup() {
+            document.removeEventListener("pointermove", onMove);
+            document.removeEventListener("pointerup", onUp);
+            document.removeEventListener("pointercancel", onUp);
+            btn.classList.remove("biaoyue-tile-dragging");
+            clearDropTargets();
+          }
+          function onUp() {
+            var wasDragging = dragging;
+            cleanup();
+            if (!wasDragging) return;
+            btn.__biaoyueDragMoved = true;
+            window.setTimeout(function () { btn.__biaoyueDragMoved = false; }, 350);
+            if (targetKey && targetKey !== key) movePalettePair(key, targetKey, after);
+          }
+          document.addEventListener("pointermove", onMove, { passive: false });
+          document.addEventListener("pointerup", onUp);
+          document.addEventListener("pointercancel", onUp);
+        });
       }
       function renderTiles(list) {
         tilesEl.innerHTML = "";
+        tileMap = {};
         for (var i = 0; i < list.length; i += 1) {
           var entry = list[i];
           if (!entry.visible) continue;
@@ -19772,6 +19881,9 @@ window.__biaoyueBridgeStart = function () {
           btn.setAttribute("data-biaoyue-key", entry.key);
           btn.title = entry.label;
           btn.setAttribute("aria-label", entry.label);
+          var expanded = isEntryExpanded(entry);
+          btn.setAttribute("aria-expanded", expanded ? "true" : "false");
+          btn.classList.toggle("biaoyue-cat-tile-expanded", expanded);
           var glyph = document.createElement("span");
           glyph.className = "biaoyue-cat-glyph";
           glyph.textContent = Array.from(parts.main)[0] || "图";
@@ -19789,50 +19901,78 @@ window.__biaoyueBridgeStart = function () {
           text.appendChild(name);
           btn.appendChild(glyph);
           btn.appendChild(text);
-          (function (key) {
-            btn.addEventListener("click", function (ev) {
+          (function (tileKey, tileBtn) {
+            tileBtn.addEventListener("click", function (ev) {
               try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
-              selectCategory(key);
+              if (tileBtn.__biaoyueDragMoved) return;
+              toggleCategory(tileKey);
             });
-          })(entry.key);
+            installTileDrag(tileBtn, tileKey);
+          })(entry.key, btn);
+          tileMap[entry.key] = btn;
           tilesEl.appendChild(btn);
         }
       }
       function rebuildNav() {
         filterLegacySidebar(ui);
         var list = collectPalettes();
-        var visible = list.filter(function (e) { return e.visible; });
-        if (activeKey && !visible.some(function (e) { return e.key === activeKey; })) activeKey = null;
         renderTiles(list);
-        applyView();
+        syncExpansionState();
       }
       function setVisibleExpanded(expanded) {
         var list = collectPalettes();
         for (var i = 0; i < list.length; i += 1) {
-          if (!list[i].visible) continue;
-          if (activeKey && list[i].key !== activeKey) continue;
-          var content = list[i].wrap.firstChild;
-          if (!content) continue;
-          var isExpanded = content.style.display !== "none";
-          if (isExpanded === expanded) continue;
-          try { list[i].title.click(); } catch (e) {}
+          var entry = list[i];
+          if (!entry.visible) continue;
+          if (isEntryExpanded(entry) === expanded) continue;
+          try { entry.title.click(); } catch (e) {}
         }
+        window.setTimeout(function () {
+          syncExpansionState();
+          if (!expanded) { try { scroller.scrollTop = 0; } catch (e) {} }
+        }, 400);
       }
-      backBtn.addEventListener("click", function (ev) {
-        try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
-        activeKey = null;
-        try { scroller.scrollTop = 0; } catch (e) {}
-        applyView();
-      });
+      try {
+        if (!sidebar.__biaoyueContentVisibleWrapped && typeof sidebar.setContentVisible === "function") {
+          var origSetContentVisible = sidebar.setContentVisible;
+          sidebar.setContentVisible = function () {
+            var r = origSetContentVisible.apply(this, arguments);
+            scheduleSync();
+            scheduleSyncAfterTransition();
+            return r;
+          };
+          sidebar.__biaoyueContentVisibleWrapped = true;
+        }
+      } catch (e) {}
+      try {
+        if (!sidebar.__biaoyuePaletteOrderWrapped && typeof sidebar.savePaletteOrder === "function") {
+          var origSavePaletteOrder = sidebar.savePaletteOrder;
+          sidebar.savePaletteOrder = function () {
+            var r = origSavePaletteOrder.apply(this, arguments);
+            window.setTimeout(function () { try { rebuildNav(); } catch (e) {} }, 0);
+            return r;
+          };
+          sidebar.__biaoyuePaletteOrderWrapped = true;
+        }
+      } catch (e) {}
       if (input) {
         input.addEventListener("input", function () {
           var searching = String(input.value || "").trim().length > 0;
           scroller.classList.toggle("biaoyue-searching", searching);
-          if (!searching) applyView();
+          if (!searching) syncExpansionState();
+        });
+      }
+      if (searchIcon) {
+        searchIcon.addEventListener("click", function () {
+          window.setTimeout(function () {
+            if (!input || String(input.value || "").trim().length === 0) {
+              scroller.classList.remove("biaoyue-searching");
+              syncExpansionState();
+            }
+          }, 0);
         });
       }
       window.__biaoyueRebuildSidebarNav = rebuildNav;
-      // 更多图形库变更后重建磁贴
       try {
         if (window.Sidebar && Sidebar.prototype.showEntries && !Sidebar.prototype.showEntries.__biaoyueNavWrapped) {
           var origShowEntries = Sidebar.prototype.showEntries;
