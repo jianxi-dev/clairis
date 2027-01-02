@@ -462,6 +462,8 @@
  * --docx-toc-space 驱动；!important 用来盖过 docx-preview 500ms 定时器后续
  * 写入的内联 wordSpacing（作者样式 !important > 内联普通声明）。 */
 .docx-body [data-docx-toc-line] {
+  /* #3519：默认值供 token gate 双向对账；实际值由 alignDocxTocLines 按行内联写入。 */
+  --docx-toc-space: 0;
   text-align: left;
 }
 
