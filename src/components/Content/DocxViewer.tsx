@@ -82,6 +82,39 @@ function scrollAncestorOf(node: HTMLElement): HTMLElement {
 }
 
 /**
+ * #3529：取 body/container 的直接子元素里带 data-slice 的片宿主 / 占位
+ * （`.docx-slice[data-slice]` / `.docx-slice-placeholder[data-slice]`），按 DOM
+ * 顺序返回。片 1+ 的宿主与占位都是 `.docx-body` 的直接子元素（见 insertSliceHost
+ * 的 insertBefore/appendChild），片 0 是 body 本体（自身带 data-slice="0"，不是
+ * 子元素，故不在返回内——调用方按既有语义单独处理片 0）。
+ *
+ * 旧实现用 `container.querySelectorAll(".docx-slice[data-slice], …")` 扫整棵
+ * 子树：33MB 文档正文数万节点，每次 onScroll 都全树遍历 + 逐片
+ * getBoundingClientRect，是滚动 / 停手仍卡的第二根因（#3529）。直接子元素遍历
+ * 只触及片宿主层（≤ 片数 + 少量正文直子），语义与旧实现一致。
+ */
+function directSliceChildren(
+  container: HTMLElement,
+  index?: number,
+): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (const el of Array.from(container.children)) {
+    if (!(el instanceof HTMLElement)) continue;
+    const n = Number(el.getAttribute("data-slice"));
+    if (!Number.isInteger(n)) continue;
+    if (
+      !el.classList.contains("docx-slice") &&
+      !el.classList.contains("docx-slice-placeholder")
+    ) {
+      continue;
+    }
+    if (index !== undefined && n !== index) continue;
+    out.push(el);
+  }
+  return out;
+}
+
+/**
  * 把片容器按片序号插入 docx-body：片 0 是 body 本体，片 1+ 是子 div。
  * 滚动补片可能跳号挂载，必须按 data-slice 顺序落位，保证跨片编号接续依赖的
  * DOM 串联稳定（1.3 编号实验前提）。
@@ -93,12 +126,8 @@ function insertSliceHost(
 ): void {
   // 真实片与占位节点都参与排序：重挂时 host 插到同片占位节点之前，
   // 挂载成功后再移除占位，避免窗口收缩 / 重排时顺序错位。
-  const slices = Array.from(
-    container.querySelectorAll<HTMLElement>(
-      ".docx-slice[data-slice], .docx-slice-placeholder[data-slice]",
-    ),
-  );
-  for (const el of slices) {
+  // #3529：只遍历直接子元素（片宿主 / 占位），不再 querySelectorAll 全树。
+  for (const el of directSliceChildren(container)) {
     const n = Number(el.getAttribute("data-slice"));
     if (Number.isInteger(n) && n >= index) {
       container.insertBefore(host, el);
@@ -260,9 +289,9 @@ export function readDomSliceRects(
   const bodyTop = (bodyRect ?? body.getBoundingClientRect()).top;
   const byIndex = new Map<number, { top: number; bottom: number }>();
   let firstChildTop: number | null = null;
-  const children = body.querySelectorAll<HTMLElement>(
-    ".docx-slice[data-slice], .docx-slice-placeholder[data-slice]",
-  );
+  // #3529：片宿主 / 占位是 body 直接子元素，只遍历该层，不再 querySelectorAll
+  // 扫整棵正文子树（33MB 文档数万节点，每次 onScroll 都全树遍历是卡顿根因）。
+  const children = directSliceChildren(body);
   for (const el of children) {
     const rect = el.getBoundingClientRect();
     const relTop = rect.top - bodyTop;
@@ -328,9 +357,8 @@ function sliceTopInDom(
       ? 0
       : bodyOffsetInScroller(scroller, container);
   }
-  const candidates = container.querySelectorAll<HTMLElement>(
-    `.docx-slice[data-slice="${index}"], .docx-slice-placeholder[data-slice="${index}"]`,
-  );
+  // #3529：只遍历直接子元素（片宿主 / 占位），不再 querySelectorAll 全树。
+  const candidates = directSliceChildren(container, index);
   if (candidates.length === 0) return null;
   const scrollerRect = scroller.getBoundingClientRect();
   for (const el of candidates) {
@@ -499,9 +527,8 @@ function bodyOffsetInScroller(
  * 无占位时返回 null（保持旧估算，不猜）。
  */
 function measureSlice0Height(body: HTMLElement): number | null {
-  const slice1 = body.querySelector<HTMLElement>(
-    '.docx-slice[data-slice="1"], .docx-slice-placeholder[data-slice="1"]',
-  );
+  // #3529：片 1 宿主 / 占位是 body 直接子元素，只遍历该层。
+  const slice1 = directSliceChildren(body, 1)[0];
   if (!slice1) return null;
   const bodyTop = body.getBoundingClientRect().top;
   const top = slice1.getBoundingClientRect().top - bodyTop;
@@ -609,7 +636,7 @@ export const __docxTestHooks = {
       anchorCount,
     ),
   clearSliceHtmlCache: () => {
-    // #3500 / #3516：清空缓存即废弃所有重放 HTML。条目里的 Blob URL 先转入
+    // #3500 / #3516：清空缓存即废弃所有重放 HTML。条目里的 blob: 地址先转入
     // pending 再 prune：仍被活跃 DOM（已挂载片 / 片 0）引用的地址必须保留，
     // 否则清缓存瞬间仍在显示的图片会破图；无 DOM 引用的立即释放。
     for (const entry of sliceHtmlCache.values()) {
@@ -726,6 +753,18 @@ function sliceHtmlCacheKey(
   hash: string,
 ): string {
   return `${filePath ?? ""}#${index}:${hash}`;
+}
+
+/** #3529：该片在当前 units 指纹下是否已缓存（挂载前命中判定 / idle 预取跳过共用）。 */
+function isSliceCached(
+  filePath: string | null,
+  index: number,
+  slice: DocxStreamSliceInfo,
+  units: DocxStructureUnit[],
+): boolean {
+  return sliceHtmlCache.has(
+    sliceHtmlCacheKey(filePath, index, sliceContentHash(units, slice)),
+  );
 }
 
 // 卸载的片进入「待重挂」状态，是缓存的主要服务对象：把它的条目移到 LRU 尾部，
@@ -1559,7 +1598,8 @@ export default function DocxViewer({
       if (mountedRef.current.has(slice.index)) continue;
       if (sliceFailedRef.current.has(slice.index)) continue;
       if (placeholderRefs.current.has(slice.index)) continue;
-      if (container.querySelector(`.docx-slice[data-slice="${slice.index}"]`)) {
+      // #3529：只查直接子元素，不再 querySelectorAll 全树。
+      if (directSliceChildren(container, slice.index).length > 0) {
         continue;
       }
       const placeholder = makeSlicePlaceholder(slice.index);
@@ -1583,8 +1623,9 @@ export default function DocxViewer({
       const container = containerRef.current;
       if (!container) return;
       cancelQueuedSlice(index);
-      const host = container.querySelector<HTMLElement>(
-        `.docx-slice[data-slice="${index}"]`,
+      // #3529：只遍历直接子元素（片宿主 / 占位），不再 querySelectorAll 全树。
+      const host = directSliceChildren(container, index).find((el) =>
+        el.classList.contains("docx-slice"),
       );
       if (!host) {
         mountedRef.current.delete(index);
@@ -1805,12 +1846,11 @@ export default function DocxViewer({
       let cached: SliceHtmlCacheEntry | null = null;
       // #3446：本次挂载在「取字节之前」是否已命中缓存。缓存命中无 await，不受
       // 在途抢占影响；只有真取字节（await invoke）的挂载才需要让位给跳转 / 滚动。
-      const cacheHitBeforeIpc = sliceHtmlCache.has(
-        sliceHtmlCacheKey(
-          filePath,
-          index,
-          sliceContentHash(unitsRef.current, slice),
-        ),
+      const cacheHitBeforeIpc = isSliceCached(
+        filePath,
+        index,
+        slice,
+        unitsRef.current,
       );
       try {
         // 补偿前置：占位高度（#3375 补偿口径由 compensateScrollForHeight 统一计算）。
@@ -2383,6 +2423,19 @@ export default function DocxViewer({
     if (mounted.has(candidate.index)) return;
     if (sliceFailedRef.current.has(candidate.index)) return;
     if (sliceQueueRef.current.includes(candidate.index)) return;
+    // #3529：已缓存的候选不得再 idle 预取。否则该片被窗口收敛卸载后，每次
+    // 停手 250ms 的新空闲周期又会从缓存把它挂回窗口外（cache-hit 重挂），
+    // 下一次滚动再卸载，形成周期性主线程 / 布局抖动（真机 SS26/33MB 日志即
+    // 「重复 idle cache-hit 重挂」）。缓存命中重挂本就更便宜，idle 预取的价值是
+    // 「把未渲染的片挪进空闲窗口」；已缓存的片再挂一次只是 churn。
+    // 注意：remountQueue 里「未缓存」的片（#3446 在途让路回退额度后推入）仍要
+    // 允许 idle 预取重试，故此处只查缓存，不查 remountQueue。
+    if (isSliceCached(filePath, candidate.index, candidate, unitsRef.current)) {
+      // #3529 门禁命中打点（AGENTS.md：新增门禁须证明被执行）：真机日志出现
+      // `IDLE_SKIP_CACHED` 即证明缓存跳过分支真的跑到，而非死代码。
+      logDocxPerf("IDLE_SKIP_CACHED", { slice: candidate.index });
+      return;
+    }
     idlePrefetchCountRef.current += 1;
     if (idlePrefetchCountRef.current > IDLE_LOOKAHEAD_LIMIT) {
       idlePrefetchCountRef.current = IDLE_LOOKAHEAD_LIMIT;
@@ -2398,7 +2451,7 @@ export default function DocxViewer({
       idleLookaheadCancelRef.current = null;
       pumpSliceQueueRef.current();
     }, SLICE_IDLE_LOOKAHEAD_MS);
-  }, []);
+  }, [filePath]);
 
   const pumpSliceQueue = useCallback(() => {
     // 页签不可见（keep-alive 隐藏）时整体暂停：不在后台抢主线程（#3156）。
@@ -2938,81 +2991,107 @@ export default function DocxViewer({
       // 任何滚动都先暂停批量推进（滚动期间不和主线程抢），停手后恢复。
       pause();
       noteScrollActivity();
-      const manifest = manifestRef.current;
-      if (!manifest || manifest.slices.length <= 1) return;
-      if (renderToken.current === 0) return;
-      // 片 0 首帧尚未完成时只暂停，不抢首帧渲染；首帧完成后再按视口补片。
-      if (!mountedRef.current.has(0)) return;
-      // 视口虚拟化（D1）：按布局高度把视口几何映射到片号，收敛 ±1 窗口。
-      const fallback =
-        typeof window !== "undefined" ? Math.round(window.innerHeight) : 800;
-      // #3453：容器矩形每帧只读一次，同时供 bodyOffset 与 DOM 片矩形使用。
-      const bodyRect = body.getBoundingClientRect();
-      const bodyTop = bodyOffsetInScroller(scroller, body, bodyRect);
-      const viewportTop = Math.max(0, scroller.scrollTop - bodyTop);
-      const viewportBottom = viewportTop + scroller.clientHeight;
-      const layout = sliceLayoutRef.current;
-      // #3453：优先按真实 DOM 几何映射视口片。布局高度（sliceLayoutRef）是
-      // 占位估算 + 实测的混合，33MB 文档里会累积漂移（实测 ~12k px ≈ 2 片），
-      // 用估算中心收敛窗口会把刚跳到的目标片挤出窗口并卸载 → 视口落在占位里
-      // 只剩「加载中…」= 黑屏。DOM 几何缺失（jsdom / 元素未及）时回退旧估算。
-      const domRects = readDomSliceRects(body, bodyRect);
+      // #3529：低频诊断探针——只在本帧滚动处理 ≥8ms 时输出，用于真机判断
+      // onScroll 主体（DOM 几何扫描 / 窗口收敛 / 近底预取）是否仍是卡顿瓶颈；
+      // 正常帧不打。用 try/finally 覆盖所有正常路径：虚拟化大文档在
+      // reconcileVirtualWindow 后提前 return，探针也必须输出（33MB 文档主体
+      // 正是这条路径）。计时从 pause/noteScrollActivity 之后开始，只包围滚动处理。
+      const scrollStart =
+        typeof performance !== "undefined" ? performance.now() : 0;
+      let rectCount = 0;
+      try {
+        const manifest = manifestRef.current;
+        if (!manifest || manifest.slices.length <= 1) return;
+        if (renderToken.current === 0) return;
+        // 片 0 首帧尚未完成时只暂停，不抢首帧渲染；首帧完成后再按视口补片。
+        if (!mountedRef.current.has(0)) return;
+        // 视口虚拟化（D1）：按布局高度把视口几何映射到片号，收敛 ±1 窗口。
+        const fallback =
+          typeof window !== "undefined" ? Math.round(window.innerHeight) : 800;
+        // #3453：容器矩形每帧只读一次，同时供 bodyOffset 与 DOM 片矩形使用。
+        const bodyRect = body.getBoundingClientRect();
+        const bodyTop = bodyOffsetInScroller(scroller, body, bodyRect);
+        const viewportTop = Math.max(0, scroller.scrollTop - bodyTop);
+        const viewportBottom = viewportTop + scroller.clientHeight;
+        const layout = sliceLayoutRef.current;
+        // #3453：优先按真实 DOM 几何映射视口片。布局高度（sliceLayoutRef）是
+        // 占位估算 + 实测的混合，33MB 文档里会累积漂移（实测 ~12k px ≈ 2 片），
+        // 用估算中心收敛窗口会把刚跳到的目标片挤出窗口并卸载 → 视口落在占位里
+        // 只剩「加载中…」= 黑屏。DOM 几何缺失（jsdom / 元素未及）时回退旧估算。
+        const domRects = readDomSliceRects(body, bodyRect);
+        rectCount = domRects.length;
 
-      const domFirst =
-        sliceIndexAtDomOffset(domRects, viewportTop) ??
-        sliceIndexAtOffset(manifest, layout, viewportTop, fallback);
-      const domLast =
-        sliceIndexAtDomOffset(
-          domRects,
-          Math.max(viewportTop, viewportBottom - 1),
-        ) ??
-        sliceIndexAtOffset(
-          manifest,
-          layout,
-          Math.max(viewportTop, viewportBottom - 1),
-          fallback,
+        const domFirst =
+          sliceIndexAtDomOffset(domRects, viewportTop) ??
+          sliceIndexAtOffset(manifest, layout, viewportTop, fallback);
+        const domLast =
+          sliceIndexAtDomOffset(
+            domRects,
+            Math.max(viewportTop, viewportBottom - 1),
+          ) ??
+          sliceIndexAtOffset(
+            manifest,
+            layout,
+            Math.max(viewportTop, viewportBottom - 1),
+            fallback,
+          );
+        const domCenter =
+          sliceIndexAtDomOffset(
+            domRects,
+            viewportTop + scroller.clientHeight / 2,
+          ) ??
+          sliceIndexAtOffset(
+            manifest,
+            layout,
+            viewportTop + scroller.clientHeight / 2,
+            fallback,
+          );
+        reconcileVirtualWindow(domCenter, domFirst, domLast);
+        if (manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT) return;
+        // #3179：未挂载片没有高度，不能用「已挂载高度比例 × 全文档块数」估算目标
+        //（滚一点就跳到尾部片、中间永远不挂 → 空白）。改为：距底部一定屏高内
+        // 就优先挂下一个未挂载片（按文档顺序），持续滚动逐片补齐，避免跳号与空白。
+        // #3203：边距回到 0.6 屏高（#3201 曾放大到 1.5 屏，配合当时的全量队列；
+        // 现在只预取 1 片，过大边距会让用户还没到底就白挂一片）。
+        const nearBottom =
+          scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
+          Math.max(200, Math.round(scroller.clientHeight * 0.6));
+        if (!nearBottom) return;
+        // 虚拟化（D1）：已卸载待重挂的片（remountQueue）不算「下一个未挂载片」，
+        // 否则 #3203 会把刚卸载的窗口外片立刻挂回来，窗口永远收敛不了。
+        const next = manifest.slices.find(
+          (s) =>
+            !mountedRef.current.has(s.index) &&
+            !sliceFailedRef.current.has(s.index) &&
+            !remountQueueRef.current.includes(s.index),
         );
-      const domCenter =
-        sliceIndexAtDomOffset(
-          domRects,
-          viewportTop + scroller.clientHeight / 2,
-        ) ??
-        sliceIndexAtOffset(
-          manifest,
-          layout,
-          viewportTop + scroller.clientHeight / 2,
-          fallback,
-        );
-      reconcileVirtualWindow(domCenter, domFirst, domLast);
-      if (manifest.slices.length > VIRTUAL_WINDOW_FULL_LIMIT) return;
-      // #3179：未挂载片没有高度，不能用「已挂载高度比例 × 全文档块数」估算目标
-      //（滚一点就跳到尾部片、中间永远不挂 → 空白）。改为：距底部一定屏高内
-      // 就优先挂下一个未挂载片（按文档顺序），持续滚动逐片补齐，避免跳号与空白。
-      // #3203：边距回到 0.6 屏高（#3201 曾放大到 1.5 屏，配合当时的全量队列；
-      // 现在只预取 1 片，过大边距会让用户还没到底就白挂一片）。
-      const nearBottom =
-        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
-        Math.max(200, Math.round(scroller.clientHeight * 0.6));
-      if (!nearBottom) return;
-      // 虚拟化（D1）：已卸载待重挂的片（remountQueue）不算「下一个未挂载片」，
-      // 否则 #3203 会把刚卸载的窗口外片立刻挂回来，窗口永远收敛不了。
-      const next = manifest.slices.find(
-        (s) =>
-          !mountedRef.current.has(s.index) &&
-          !sliceFailedRef.current.has(s.index) &&
-          !remountQueueRef.current.includes(s.index),
-      );
-      if (!next) return;
-      const target = next.index;
-      const queue = sliceQueueRef.current;
-      const at = queue.indexOf(target);
-      if (at >= 0) queue.splice(at, 1);
-      // 视口片插队首并标优先：绕过交互暂停立即挂载（见 pumpSliceQueue）。
-      queue.unshift(target);
-      prioritySliceRef.current = target;
-      // #3425 探针：滚动近底预取按视口优先计。
-      mountTriggerRef.current = "scroll-priority";
-      pumpSliceQueueRef.current();
+        if (!next) return;
+        const target = next.index;
+        const queue = sliceQueueRef.current;
+        const at = queue.indexOf(target);
+        if (at >= 0) queue.splice(at, 1);
+        // 视口片插队首并标优先：绕过交互暂停立即挂载（见 pumpSliceQueue）。
+        queue.unshift(target);
+        prioritySliceRef.current = target;
+        // #3425 探针：滚动近底预取按视口优先计。
+        mountTriggerRef.current = "scroll-priority";
+        pumpSliceQueueRef.current();
+      } finally {
+        // #3529：主体跑完（含虚拟化大文档的提前 return）后判耗时。
+        if (typeof performance !== "undefined") {
+          const durationMs = Math.round(performance.now() - scrollStart);
+          if (durationMs >= 8) {
+            logDocxPerf("SCROLL", {
+              durationMs,
+              rects: rectCount,
+              mounted: mountedRef.current.size,
+              window: virtualWindowRef.current
+                ? `${virtualWindowRef.current.start}..${virtualWindowRef.current.end}`
+                : "null",
+            });
+          }
+        }
+      }
     };
 
     scroller.addEventListener("scroll", onScroll, { passive: true });
