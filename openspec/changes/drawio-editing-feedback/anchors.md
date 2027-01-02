@@ -258,3 +258,9 @@ vsdx 默认只读预览、可编辑、退出回预览；图形选择框延迟隐
 |---|---|---|---|---|
 | A-31.1 | state-machine | 徽标与图标视觉区分 | 启用 Web Icons 库并展开网页徽标/网页图标后，两栏各有 ≥150 个条目（171 个）；网页徽标的图片引用 `resources/brands/`（品牌色圆角底），网页图标引用 `resources/brand-icons/`（透明底品牌色图形）；两套 wechat.svg 均可加载 naturalWidth > 0 | 一手观察:十一轮#3;决策:D37 |
 | A-31.2 | exact | 中美 AI/网站/工具覆盖与抖音命名 | 两个品牌栏 aria-label 均含 微信/抖音/DeepSeek/Kimi/通义千问/Google Gemini/Perplexity/Cursor/GitHub Copilot/OpenAI/Claude/GitHub/网易云音乐/快手/Vercel/Cloudflare；不含 TikTok/Skype/Picasa | 一手观察:十一轮#3,#4;决策:D37 |
+
+## R-32 第十二轮：热门 AI / 开发工具品牌扩充（第十二轮 #1）
+
+| id | kind | claim | assert | source |
+|---|---|---|---|---|
+| A-32.1 | state-machine | 热门 AI/开发工具品牌加入两套图标库 | 展开网页徽标/网页图标后各 ≥200 项（206 项），aria-label 含 OpenCode/Pi/Orca/Omarchy/Claude Code/Cline/Amp/Trae/Warp/Zed/VS Code/Neovim/Ghostty/Obsidian/Raycast/Homebrew/Arch Linux/Hyprland；两套库 opencode/pi/orca/omarchy SVG 全部可加载；Pi 保留官方三色（#F09082）、Orca 使用官方路径（底 #242424） | 一手观察:十二轮#1;决策:D38 |

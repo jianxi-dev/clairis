@@ -260,3 +260,11 @@
   - **为什么**: 用户反馈网页徽标与网页图标内容完全相同没有区分意义，覆盖图标还不够，要求列出中美知名 AI 模型、网站、工具等，并指定 TikTok 默认显示抖音。
   - **验收**: 启用 Web Icons 库后展开「网页徽标」「网页图标」各 ≥150 项（171 项）；徽标图片引用 `resources/brands/`，图标引用 `resources/brand-icons/`，两者图片均可加载；aria-label 含 微信/抖音/DeepSeek/Kimi/通义千问/Google Gemini/Perplexity/Cursor/GitHub Copilot/OpenAI/Claude/GitHub/网易云音乐/快手/Vercel/Cloudflare，不含 TikTok/Skype/Picasa。
   - **数据面**: 无
+
+## 32. 第十二轮：热门 AI / 开发工具品牌扩充（对账第十二轮 #1）
+
+- [x] 32.1 `[change=drawio-editing-feedback/32.1]` 加入 OpenCode、Pi、Orca、Omarchy 等热门 AI 与开发工具品牌（品牌库 171 → 206）
+  - **做什么**: `MODERN_BRANDS` 新增 35 个热门 AI/开发工具与桌面工具品牌：OpenCode、Pi（官方 `pi.dev/logo-auto.svg` 彩色像素 π）、Orca（官方 `Orca.app` logo SVG 重着色）、Omarchy；Claude Code、Cline、Amp、Trae、Warp；Zed、VS Code、VSCodium、JetBrains、IntelliJ IDEA、PyCharm、WebStorm、Neovim、Vim、Sublime Text；Ghostty、Alacritty、kitty、tmux、iTerm2、fish shell、Homebrew、Raycast；Arch Linux、CachyOS、Hyprland、GNOME、KDE、NixOS；Obsidian、Anytype。重新生成 `resources/brands/*.svg` 与 `resources/brand-icons/*.svg` 各 206 个（徽标为品牌色圆角底，图标为透明底图形）。
+  - **为什么**: 用户第十二轮反馈要求把现在热门的 opencode/pi/orca 等及 omarchy 等加入图形库。
+  - **验收**: 展开「网页徽标」「网页图标」各 ≥200 项（206 项），aria-label 含 OpenCode/Pi/Orca/Omarchy/Claude Code/Cline/Amp/Trae/Warp/Zed/VS Code/Neovim/Ghostty/Obsidian/Raycast/Homebrew/Arch Linux/Hyprland 等；`brands` 与 `brand-icons` 下 opencode/pi/orca/omarchy SVG 均可加载；Pi 保留官方三色路径、Orca 使用官方鲸鱼路径与 `#242424` 底。
+  - **数据面**: 无

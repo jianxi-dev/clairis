@@ -3925,3 +3925,107 @@ test("drawio 编辑态：第十一轮反馈（箭头/标识/运动名称、现�
   );
   expect(brands.loaded.every((w) => w > 0)).toBe(true);
 });
+
+test("drawio 编辑态：第十二轮反馈（加入 OpenCode/Pi/Orca/Omarchy 等热门 AI 与开发工具品牌）", async ({
+  page,
+}) => {
+  await boot(page);
+  await openDrawio(page, "/Users/test/sample-fidelity.drawio");
+  await page.getByTestId("drawio-edit-entry").click();
+  const frame = page.frameLocator('[data-testid="drawio-editor-frame"]');
+  await expect(frame.locator(CANVAS).first()).toBeVisible({ timeout: 30000 });
+  await page.waitForTimeout(600);
+  await frame.locator("body").evaluate(() => {
+    (
+      window as unknown as {
+        __drawioEditorUi?: {
+          sidebar?: {
+            showEntries: (k: string, m: boolean, n: boolean) => void;
+          };
+        };
+      }
+    ).__drawioEditorUi?.sidebar?.showEntries("webicons", false, true);
+  });
+  await page.waitForTimeout(600);
+  for (const title of ["网页徽标", "网页图标"]) {
+    await frame
+      .locator(".geTitle", { hasText: new RegExp("^" + title + "$") })
+      .first()
+      .click();
+    await page.waitForTimeout(500);
+  }
+  await page.waitForTimeout(800);
+  const res = await frame.locator("body").evaluate(async () => {
+    const pals = Array.from(document.querySelectorAll(".geSidebar"))
+      .map((p) => {
+        const items = Array.from(p.querySelectorAll(".geItem"));
+        return {
+          n: items.length,
+          labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
+          imgs: Array.from(p.querySelectorAll("image")).map(
+            (e) => e.getAttribute("xlink:href") || e.getAttribute("href") || "",
+          ),
+        };
+      })
+      .filter((p) => p.n >= 200);
+    const loaded = await Promise.all(
+      [
+        "resources/brands/opencode.svg",
+        "resources/brands/pi.svg",
+        "resources/brands/orca.svg",
+        "resources/brands/omarchy.svg",
+        "resources/brand-icons/opencode.svg",
+        "resources/brand-icons/pi.svg",
+        "resources/brand-icons/orca.svg",
+        "resources/brand-icons/omarchy.svg",
+      ].map(
+        (src) =>
+          new Promise<number>((resolve) => {
+            const im = new Image();
+            im.onload = () => resolve(im.naturalWidth);
+            im.onerror = () => resolve(0);
+            im.src = src;
+          }),
+      ),
+    );
+    return { pals, loaded };
+  });
+  expect(res.pals).toHaveLength(2);
+  for (const p of res.pals) {
+    expect(p.n).toBeGreaterThanOrEqual(200);
+    for (const label of [
+      "OpenCode",
+      "Pi",
+      "Orca",
+      "Omarchy",
+      "Claude Code",
+      "Cline",
+      "Amp",
+      "Trae",
+      "Warp",
+      "Zed",
+      "VS Code",
+      "Neovim",
+      "Ghostty",
+      "Obsidian",
+      "Raycast",
+      "Homebrew",
+      "Arch Linux",
+      "Hyprland",
+    ]) {
+      expect(p.labels, `品牌库应包含 ${label}`).toContain(label);
+    }
+    expect(p.labels).not.toContain("TikTok");
+  }
+  expect(res.loaded.every((w) => w > 0)).toBe(true);
+  const brandDir = path.resolve(
+    process.cwd(),
+    "public/viewers/drawio/editor/resources/brands",
+  );
+  expect(readFileSync(path.join(brandDir, "pi.svg"), "utf-8")).toContain(
+    "#F09082",
+  );
+  expect(readFileSync(path.join(brandDir, "orca.svg"), "utf-8")).toContain(
+    "#242424",
+  );
+});

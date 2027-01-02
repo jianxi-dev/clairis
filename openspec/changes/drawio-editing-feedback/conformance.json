@@ -655,6 +655,19 @@
           "source": "一手观察:十一轮#3,#4;决策:D37"
         }
       ]
+    },
+    {
+      "id": "R-32",
+      "text": "第十二轮：热门 AI / 开发工具品牌扩充（第十二轮 #1）",
+      "anchors": [
+        {
+          "id": "A-32.1",
+          "claim": "热门 AI/开发工具品牌加入两套图标库",
+          "kind": "state-machine",
+          "assert": "展开网页徽标/网页图标后各 ≥200 项（206 项），aria-label 含 OpenCode/Pi/Orca/Omarchy/Claude Code/Cline/Amp/Trae/Warp/Zed/VS Code/Neovim/Ghostty/Obsidian/Raycast/Homebrew/Arch Linux/Hyprland；两套库 opencode/pi/orca/omarchy SVG 全部可加载；Pi 保留官方三色（#F09082）、Orca 使用官方路径（底 #242424）",
+          "source": "一手观察:十二轮#1;决策:D38"
+        }
+      ]
     }
   ]
 }

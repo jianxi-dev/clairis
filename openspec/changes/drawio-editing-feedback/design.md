@@ -207,3 +207,11 @@ bridge 覆盖样式隐藏 `.geAppIcon` / `.geFilenameContainer` / `.geButtonCont
 - `MODERN_BRANDS` 从 68 扩充至 171：在原有中国/全球互联网品牌基础上，补齐中国 AI（DeepSeek/Kimi/通义千问/MiniMax）与平台（网易云音乐/快手/字节跳动/微信读书/阿里巴巴/Signal 等）、美国 AI 与工具（Anthropic/Google Gemini/Perplexity/Hugging Face/Cursor/GitHub Copilot/Windsurf/Meta AI/Ollama/Mistral AI/OpenRouter/LangChain/Replicate/Suno/ElevenLabs 等）、开发者/云/办公/数据库/金融/娱乐/学习站点（Vercel/Cloudflare/AWS/Azure/Supabase/Notion 类之外新增 Jira/Confluence/Linear/Stripe/MongoDB/PostgreSQL/Redis/Steam/PlayStation/Duolingo/Grammarly 等）。
 - `tiktok` 品牌默认标签改为「抖音」，检索仍保留 `tiktok` slug 关键字；`MODERN_BRAND_LABELS` 跳过名称二次翻译，保持官方名（GitHub、OpenAI 等）与中文名（微信、抖音等）。
 - 两个 palette 分别设置 tooltip 前缀「网页徽标」「网页图标」，使用相同品牌列表但不同视觉资产。
+
+## 第十二轮反馈决策（D38）
+
+### D38 热门 AI / 开发工具品牌扩充
+
+- `MODERN_BRANDS` 从 171 扩充到 206（新增 35 个）：opencode、pi、orca、omarchy 四个用户点名品牌，并补齐热门 AI/终端/编辑器/开发工具与桌面生态：Claude Code、Cline、Amp、Trae、Warp、Zed、VS Code、VSCodium、JetBrains、IntelliJ IDEA、PyCharm、WebStorm、Neovim、Vim、Sublime Text、Ghostty、Alacritty、kitty、tmux、iTerm2、fish shell、Homebrew、Raycast、Arch Linux、CachyOS、Hyprland、GNOME、KDE、NixOS、Obsidian、Anytype。
+- 图标来源：opencode / omarchy / 其余开发工具来自 simple-icons（CC0）；Pi 使用官方 `https://pi.dev/logo-auto.svg` 的三色像素 π（转为 24×24，保留原填色）；Orca 使用本机正式应用 `Orca.app` 包内 `logo.svg` 的鲸鱼路径（转为 24×24 居中，品牌底色取应用图标主色 `#242424`）。
+- 两套资产同步重新生成：`resources/brands/`（彩色圆角底徽标，64px 模板）与 `resources/brand-icons/`（透明底图形，48px 模板）各 206 个；`MODERN_BRAND_LABELS` 自动包含新增名称，保持官方显示名（OpenCode/Pi/Orca/Omarchy 等）并保留搜索 slug。
