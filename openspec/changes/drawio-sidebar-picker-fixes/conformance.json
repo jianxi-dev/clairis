@@ -1,0 +1,51 @@
+{
+  "change": "drawio-sidebar-picker-fixes",
+  "requirements": [
+    {
+      "id": "R-1",
+      "text": "折叠/展开单状态切换（design D1）",
+      "anchors": [
+        {
+          "id": "A-1.1",
+          "claim": "单个上下三角切换图标",
+          "kind": "state-machine",
+          "assert": "侧栏搜索右侧仅有 2 个操作按钮（切换 + 更多图形）；任意分类展开时切换按钮 title 为「折叠所有」且 SVG path `d` 为向上三角 `M8 4l5 8H3z`；点击后所有分类收起、title 变为「展开所有」、path 变为向下三角 `M8 12L3 4h10z`；再点击恢复展开并回到向上三角",
+          "source": "决策:D1;一手观察:反馈#1"
+        }
+      ]
+    },
+    {
+      "id": "R-2",
+      "text": "右侧格式面板布局（design D2）",
+      "anchors": [
+        {
+          "id": "A-2.1",
+          "claim": "右侧格式面板不被左侧栏规则拉满高度",
+          "kind": "exact",
+          "assert": "打开格式面板后 `.geFormatContainer .geFormatTitleContainer` 计算高度为 `34px`（非整屏）；`.geFormatTitle` 列宽与面板宽度紧凑且样式设置区在正常纵向位置；左侧栏滚动规则仅匹配 `.geSidebarContainer:not(.geFormatContainer, .mxWindowPane *) > div:first-child`",
+          "source": "决策:D2;一手观察:反馈#2"
+        }
+      ]
+    },
+    {
+      "id": "R-3",
+      "text": "形状选择浮层关闭与预览方向（design D3）",
+      "anchors": [
+        {
+          "id": "A-3.1",
+          "claim": "鼠标离开浮层立即关闭且无残留",
+          "kind": "state-machine",
+          "assert": "显示 `.geShapePicker` 并悬停条目出现预览后，将鼠标移到浮层外：`.geShapePicker` 数量严格等于 0、预览 `.geSidebarTooltip` 不可见、`ui.shapePicker == null`；再次显示新浮层后页面浮层数量仍 = 1",
+          "source": "决策:D3;一手观察:反馈#3"
+        },
+        {
+          "id": "A-3.2",
+          "claim": "预览按展开方向显示在浮层外侧",
+          "kind": "exact",
+          "assert": "浮层标记 `data-biaoyue-picker-dir=\"east\"` 时预览 left ≥ 浮层 right + 4；标记 `west` 时预览 right ≤ 浮层 left - 4；`north`/`south`/空时预览位于左右不重叠一侧且 left ≥ 8、right ≤ viewport 宽 - 8",
+          "source": "决策:D3;一手观察:反馈#3"
+        }
+      ]
+    }
+  ]
+}

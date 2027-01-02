@@ -17320,7 +17320,7 @@ html
 .biaoyue-toast.is-shown { opacity: 1; }
 
 /* ── 左侧图形栏：吸顶搜索、三图标、磁贴分类导航、旧版图形隐藏 ── */
-.geSidebarContainer > div:first-child {
+.geSidebarContainer:not(.geFormatContainer, .mxWindowPane *) > div:first-child {
   position: relative;
   overflow: hidden auto;
   left: 0px;
@@ -19473,33 +19473,113 @@ window.__biaoyueBridgeStart = function () {
     }, true);
   }
 
-  // 形状选择框（悬停图标弹出的「下一个图形」）：官方 hoverIcons reset 会立刻
-  // hideShapePicker(true)，鼠标从箭头移入弹层前就消失；这里延迟隐藏并在指针进入
-  // 弹层后取消，保留离开弹层立即关闭。
+  // 形状选择框（悬停图标/连接扩展出的选择图形）：离开浮层立即收起，
+  // 同一时刻最多一个浮层；悬停预览按浮层展开方向放在浮层外侧。
   function ensureShapePickerGrace(ui) {
     if (ui.__biaoyuePickerGrace) return;
     ui.__biaoyuePickerGrace = true;
     var origHide = ui.hideShapePicker;
-    if (typeof origHide !== "function") return;
+    var origShow = ui.showShapePicker;
+    if (typeof origHide !== "function" || typeof origShow !== "function") return;
     var hideTimer = null;
-    var insidePicker = false;
+    var lastX = -1;
+    var lastY = -1;
+    var enteredPicker = false;
     function cancel() {
-      if (hideTimer !== null) { window.clearTimeout(hideTimer); hideTimer = null; }
+      if (hideTimer !== null) {
+        window.clearTimeout(hideTimer);
+        hideTimer = null;
+      }
     }
-    ui.hideShapePicker = function () {
-      var args = arguments;
-      if (insidePicker) return;
-      if (!ui.shapePicker) { cancel(); return origHide.apply(ui, args); }
+    function hideSidebarTooltip() {
+      try {
+        if (ui.sidebar && typeof ui.sidebar.hideTooltip === "function") ui.sidebar.hideTooltip();
+      } catch (e) {}
+    }
+    function hideNow(ignoreCallback) {
       cancel();
+      enteredPicker = false;
+      hideSidebarTooltip();
+      origHide.call(ui, ignoreCallback);
+    }
+    function pointerInPicker(picker) {
+      if (!picker || lastX < 0 || lastY < 0) return false;
+      var r = picker.getBoundingClientRect();
+      return lastX >= r.left && lastX <= r.right && lastY >= r.top && lastY <= r.bottom;
+    }
+    function scheduleHide() {
+      if (hideTimer !== null) return;
       hideTimer = window.setTimeout(function () {
         hideTimer = null;
-        if (!insidePicker) origHide.apply(ui, args);
-      }, 240);
+        var current = ui.shapePicker;
+        if (!current) return;
+        if (pointerInPicker(current)) {
+          enteredPicker = true;
+          return;
+        }
+        hideNow(true);
+      }, 180);
+    }
+    function requestHide(args) {
+      var picker = ui.shapePicker;
+      if (!picker) {
+        cancel();
+        return origHide.apply(ui, args);
+      }
+      if (pointerInPicker(picker)) {
+        enteredPicker = true;
+        cancel();
+        return;
+      }
+      cancel();
+      scheduleHide();
+    }
+    ui.hideShapePicker = function () {
+      if (!ui.shapePicker) {
+        cancel();
+        return origHide.apply(ui, arguments);
+      }
+      requestHide(arguments);
     };
+    ui.showShapePicker = function () {
+      cancel();
+      enteredPicker = false;
+      hideSidebarTooltip();
+      if (ui.shapePicker) {
+        try { origHide.call(ui, true); } catch (e) {}
+      }
+      var result = origShow.apply(this, arguments);
+      try {
+        if (result) {
+          var dir = arguments[4];
+          result.setAttribute("data-biaoyue-picker-dir", typeof dir === "string" ? dir : "");
+        }
+      } catch (e) {}
+      return result;
+    };
+    function updatePointer(ev) {
+      try {
+        if (ev && typeof ev.clientX === "number" && typeof ev.clientY === "number") {
+          lastX = ev.clientX;
+          lastY = ev.clientY;
+        }
+        var picker = ui.shapePicker;
+        if (!picker) return;
+        if (pointerInPicker(picker)) {
+          enteredPicker = true;
+          cancel();
+        } else {
+          scheduleHide();
+        }
+      } catch (e) {}
+    }
+    document.addEventListener("pointermove", updatePointer, true);
+    document.addEventListener("mousemove", updatePointer, true);
     document.addEventListener("mouseover", function (ev) {
       try {
-        if (ev.target && ev.target.closest && ev.target.closest(".geShapePicker")) {
-          insidePicker = true;
+        var picker = ev.target && ev.target.closest ? ev.target.closest(".geShapePicker") : null;
+        if (picker && picker === ui.shapePicker) {
+          enteredPicker = true;
           cancel();
         }
       } catch (e) {}
@@ -19507,24 +19587,59 @@ window.__biaoyueBridgeStart = function () {
     document.addEventListener("mouseout", function (ev) {
       try {
         var from = ev.target && ev.target.closest ? ev.target.closest(".geShapePicker") : null;
+        if (!from || from !== ui.shapePicker) return;
         var to = ev.relatedTarget && ev.relatedTarget.closest ? ev.relatedTarget.closest(".geShapePicker") : null;
-        if (from && !to) {
-          insidePicker = false;
-          cancel();
-          origHide.call(ui, false);
-        }
+        if (to === from) return;
+        hideNow(false);
       } catch (e) {}
     }, true);
     document.addEventListener("mousedown", function (ev) {
       try {
-        if (!(ev.target && ev.target.closest && ev.target.closest(".geShapePicker"))) {
-          insidePicker = false;
-          cancel();
-        }
+        if (!ui.shapePicker) return;
+        var inside = ev.target && ev.target.closest ? ev.target.closest(".geShapePicker") : null;
+        if (!inside) hideNow(true);
       } catch (e) {}
     }, true);
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && ui.shapePicker) hideNow(true);
+    }, true);
+    window.addEventListener("mouseleave", function () {
+      if (ui.shapePicker) hideNow(true);
+    }, true);
+    // 预览缩略图按浮层展开方向显示在浮层外侧（east 右 / west 左；其余按视口空间选择）
+    try {
+      if (window.Sidebar && !Sidebar.prototype.__biaoyueTooltipOffsetWrapped) {
+        var origOffset = Sidebar.prototype.getTooltipOffset;
+        Sidebar.prototype.getTooltipOffset = function (item, bounds) {
+          try {
+            var picker = item && item.closest ? item.closest(".geShapePicker") : null;
+            if (picker) {
+              var pr = picker.getBoundingClientRect();
+              var border = this.tooltipBorder || 0;
+              var tw = bounds && typeof bounds.width === "number" ? bounds.width + 2 * border + 4 : 120;
+              var th = bounds && typeof bounds.height === "number" ? bounds.height + 2 * border : 80;
+              var dir = picker.getAttribute("data-biaoyue-picker-dir") || "";
+              var side;
+              if (dir === "west") side = "left";
+              else if (dir === "east") side = "right";
+              else side = pr.left + pr.width / 2 > window.innerWidth / 2 ? "left" : "right";
+              var x = side === "left" ? pr.left - tw - 6 : pr.right + 6;
+              if (side === "left" ? x < 8 : x + tw > window.innerWidth - 8) {
+                side = side === "left" ? "right" : "left";
+                x = side === "left" ? pr.left - tw - 6 : pr.right + 6;
+              }
+              x = Math.max(8, Math.min(x, window.innerWidth - tw - 8));
+              var y = pr.top + pr.height / 2 - th / 2;
+              y = Math.max(8, Math.min(y, window.innerHeight - th - 8));
+              return new mxPoint(x, y);
+            }
+          } catch (e) {}
+          return origOffset.apply(this, arguments);
+        };
+        Sidebar.prototype.__biaoyueTooltipOffsetWrapped = true;
+      }
+    } catch (e) {}
   }
-
 
   // ── 左侧图形栏：磁贴分类导航 + 吸顶搜索三图标 + 旧版清理（drawio-sidebar-navigation）──
   function isLegacyNavText(value) {
@@ -19674,11 +19789,11 @@ window.__biaoyueBridgeStart = function () {
         });
         return b;
       }
-      var iconCollapse = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>';
-      var iconExpand = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>';
+      var iconCollapse = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 4l5 8H3z"/></svg>';
+      var iconExpand = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 12L3 4h10z"/></svg>';
       var iconMore = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-      actions.appendChild(makeActionButton("折叠所有", iconCollapse, function () { setVisibleExpanded(false); }));
-      actions.appendChild(makeActionButton("展开所有", iconExpand, function () { setVisibleExpanded(true); }));
+      var toggleAction = makeActionButton("折叠所有", iconCollapse, function () { setVisibleExpanded(!hasAnyExpanded()); });
+      actions.appendChild(toggleAction);
       actions.appendChild(makeActionButton("更多图形", iconMore, openMoreShapes));
       if (searchRow) searchRow.appendChild(actions);
       else search.appendChild(actions);
@@ -19759,13 +19874,31 @@ window.__biaoyueBridgeStart = function () {
         }
         return { kicker: "", main: label };
       }
+      function hasAnyExpanded() {
+        var list = collectPalettes();
+        for (var i = 0; i < list.length; i += 1) {
+          if (list[i].visible && isEntryExpanded(list[i])) return true;
+        }
+        return false;
+      }
+      function updateToggleButton(anyExpanded) {
+        if (!toggleAction) return;
+        var title = anyExpanded ? "折叠所有" : "展开所有";
+        toggleAction.title = title;
+        toggleAction.setAttribute("aria-label", title);
+        toggleAction.setAttribute("data-biaoyue-state", anyExpanded ? "expanded" : "collapsed");
+        var html = anyExpanded ? iconCollapse : iconExpand;
+        if (toggleAction.innerHTML !== html) toggleAction.innerHTML = html;
+      }
       function syncExpansionState() {
         var list = collectPalettes();
         var live = {};
+        var anyExpanded = false;
         for (var i = 0; i < list.length; i += 1) {
           var entry = list[i];
           live[entry.key] = true;
           var expanded = entry.visible && isEntryExpanded(entry);
+          if (expanded) anyExpanded = true;
           entry.title.setAttribute("data-biaoyue-expanded", expanded ? "1" : "0");
           entry.wrap.setAttribute("data-biaoyue-expanded", expanded ? "1" : "0");
           var btn = tileMap[entry.key];
@@ -19780,6 +19913,7 @@ window.__biaoyueBridgeStart = function () {
             if (stale && stale.getAttribute("aria-expanded") !== "false") stale.setAttribute("aria-expanded", "false");
           }
         }
+        updateToggleButton(anyExpanded);
       }
       function revealEntry(key) {
         window.setTimeout(function () {
