@@ -609,12 +609,14 @@ export const __docxTestHooks = {
       anchorCount,
     ),
   clearSliceHtmlCache: () => {
-    // #3500：清空缓存即废弃所有重放 HTML，条目里的 Blob URL 必须一并释放，
-    // 否则切文件后旧文档的 blob: 地址永久驻留（无 DOM 引用可回收）。
+    // #3500 / #3516：清空缓存即废弃所有重放 HTML。条目里的 Blob URL 先转入
+    // pending 再 prune：仍被活跃 DOM（已挂载片 / 片 0）引用的地址必须保留，
+    // 否则清缓存瞬间仍在显示的图片会破图；无 DOM 引用的立即释放。
     for (const entry of sliceHtmlCache.values()) {
-      revokeBlobUrls(entry.blobUrls);
+      for (const url of entry.blobUrls) pendingBlobUrls.add(url);
     }
     sliceHtmlCache.clear();
+    prunePendingBlobUrls();
   },
 };
 
@@ -641,12 +643,48 @@ interface SliceHtmlCacheEntry {
 }
 
 /**
- * #3500：从缓存条目集合里移除指定键并释放其 Blob URL（守卫空键）。
+ * #3516：待释放的 Blob URL 集合。
  *
- * `preserve` 里的 URL 视为「仍被别处引用」——同一渲染的 host DOM 与即将写入的
- * 新条目共享同一批 blob: 地址，整组释放会同时打断活跃 DOM 与刚写好的缓存条目
- * （首次打开 units 晚到、回退补齐后刷新缓存即触发）。此时只释放不在 `preserve`
- * 中的 URL；LRU 驱逐 / clearCache 无此保证，传空集合即整组释放。
+ * 缓存条目被驱逐 / 覆盖 / 清空时，其 blob: 地址可能仍被活跃 DOM（已挂载片、
+ * 片 0）或其它缓存条目引用。立即 revoke 会让仍在显示的 `<img>` 变成破图
+ * （#3516 现象：图片先破后恢复）。故先入 `pendingBlobUrls`，等引用真正消失
+ * 时再由 `prunePendingBlobUrls()` 释放。
+ */
+const pendingBlobUrls = new Set<string>();
+
+/**
+ * #3516：释放 `pendingBlobUrls` 中已无任何引用的 Blob URL。
+ *
+ * 「在用」= 任一缓存条目的 `blobUrls` ∪ 当前 `document` 内所有 `img[src^="blob:"]`。
+ * 仍被引用的一律保留在 pending，等引用消失后的下一次 prune 释放。守卫非浏览器
+ * 环境（document / querySelectorAll 缺失）时退化为「无 DOM 引用」，直接释放。
+ */
+function prunePendingBlobUrls(): void {
+  if (pendingBlobUrls.size === 0) return;
+  const inUse = new Set<string>();
+  for (const entry of sliceHtmlCache.values()) {
+    for (const url of entry.blobUrls) inUse.add(url);
+  }
+  if (typeof document !== "undefined" && document.querySelectorAll) {
+    for (const img of document.querySelectorAll('img[src^="blob:"]')) {
+      const src = img.getAttribute("src");
+      if (src) inUse.add(src);
+    }
+  }
+  for (const url of Array.from(pendingBlobUrls)) {
+    if (inUse.has(url)) continue;
+    pendingBlobUrls.delete(url);
+    revokeBlobUrls([url]);
+  }
+}
+
+/**
+ * #3500 / #3516：从缓存条目集合里移除指定键，并把其 Blob URL 转入待释放集合。
+ *
+ * #3516 起不再直接 revoke：被驱逐条目的地址可能仍被活跃 DOM 引用（LRU 驱逐
+ * 发生在图片密集的片仍挂载时即打断其 `<img>`）。统一走「入 pending → prune」
+ * 延迟释放，引用消失时才真正 revoke。`preserve` 保留旧语义用于测试断言与
+ * 内部调用方的显式豁免，但释放动作本身已延迟。
  */
 function dropSliceHtmlCacheEntry(
   key: string | undefined,
@@ -656,11 +694,12 @@ function dropSliceHtmlCacheEntry(
   const entry = sliceHtmlCache.get(key);
   if (!entry) return;
   sliceHtmlCache.delete(key);
-  if (preserve === undefined || preserve.size === 0) {
-    revokeBlobUrls(entry.blobUrls);
-    return;
-  }
-  revokeBlobUrls(entry.blobUrls.filter((u) => !preserve.has(u)));
+  const urls =
+    preserve === undefined || preserve.size === 0
+      ? entry.blobUrls
+      : entry.blobUrls.filter((u) => !preserve.has(u));
+  for (const url of urls) pendingBlobUrls.add(url);
+  prunePendingBlobUrls();
 }
 
 // 片内容指纹：块区间 + 每块 contentHash（Rust 结构层已算好的 sha256 短哈希）。
@@ -856,9 +895,10 @@ export default function DocxViewer({
    */
   const idlePrefetchCountRef = useRef(0);
   /**
-   * #3500 片 0（body 本体，不进 sliceHtmlCache）引用的 `blob:` 图片地址。
-   * 切文件 / 卸载（load effect cleanup）时释放；`replaceChildren()` 前也先释放
-   * 旧文件残留，避免旧文档 blob: 永久驻留。
+   * #3500 / #3516 片 0（body 本体，不进 sliceHtmlCache）引用的 `blob:` 图片地址。
+   * 切文件 / 卸载（load effect cleanup）时先转入 pending，待容器清空、DOM 引用
+   * 消失后再由 prune 释放；`replaceChildren()` 前同样先入 pending，避免旧文档
+   * blob: 永久驻留，也不在 DOM 仍引用时打断显示。
    */
   const slice0BlobUrlsRef = useRef<string[]>([]);
   /** #3438 滚动静默标记：滚动事件后 quiet 窗口内为 true，期间禁止启动挂载。 */
@@ -1566,6 +1606,9 @@ export default function DocxViewer({
       } else {
         host.remove();
       }
+      // #3516：host 已移出 DOM，其引用的 blob: 若不再被缓存 / 其它 DOM 引用，
+      // 此时 prune 释放；仍被缓存条目（待重挂命中）引用的保留。
+      prunePendingBlobUrls();
       mountedRef.current.delete(index);
       touchSliceHtmlCache(filePath, index);
       if (!remountQueueRef.current.includes(index)) {
@@ -2665,12 +2708,13 @@ export default function DocxViewer({
     renderToken.current += 1;
     // 路径切换 / 卸载：清掉上一次渲染产物，避免旧文档残留或并发写入。
     pendingBytes.current = null;
-    // #3500：replaceChildren 会丢弃旧 DOM，其引用的 blob: 地址随之失去引用，
-    // 先显式释放片 0 跟踪的 URL，避免旧文档图片字节驻留。
-    revokeBlobUrls(slice0BlobUrlsRef.current);
+    // #3500 / #3516：片 0 的 blob: 地址先转入 pending，replaceChildren 丢弃旧
+    // DOM 后再 prune 释放，避免旧文档图片字节驻留，也不在 DOM 仍引用时打断显示。
+    for (const url of slice0BlobUrlsRef.current) pendingBlobUrls.add(url);
     slice0BlobUrlsRef.current = [];
     containerRef.current?.replaceChildren();
     styleRef.current?.replaceChildren();
+    prunePendingBlobUrls();
     sliceStyleSnapshotRef.current = null;
     setOutline([]);
     setActiveOutlineKey(null);
@@ -2709,9 +2753,11 @@ export default function DocxViewer({
       pendingOutlineKeyRef.current = null;
       pendingSliceIndexRef.current = null;
       cancelSliceProgression();
-      // #3500：卸载 / 切文件时释放片 0 的 blob: 地址（DOM 已随组件卸载 / 切文件清空）。
-      revokeBlobUrls(slice0BlobUrlsRef.current);
+      // #3500 / #3516：卸载 / 切文件时片 0 的 blob: 地址转入 pending，组件已卸载、
+      // DOM 引用消失，prune 随即释放。
+      for (const url of slice0BlobUrlsRef.current) pendingBlobUrls.add(url);
       slice0BlobUrlsRef.current = [];
+      prunePendingBlobUrls();
     };
 
     const cached = docxCache.get(filePath);

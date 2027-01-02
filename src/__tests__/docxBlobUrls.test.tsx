@@ -266,12 +266,18 @@ describe("docx Blob URL 渲染与生命周期（#3500）", () => {
     for (const s of srcs) expect(s.startsWith("blob:")).toBe(true);
     const before = revokeSpy.mock.calls.length;
 
-    // 命中重放（清缓存前再挂一次不触发释放）：直接清空再重挂会释放，故这里
-    // 只验证「重放路径不主动 revoke」——清缓存是唯一释放点。
+    // #3516：清缓存时片 1 仍挂载、其 <img> 仍引用这些 blob:，故清缓存不得释放
+    // （否则正在显示的图片会破图）。
     __docxTestHooks.clearSliceHtmlCache();
-    expect(revokeSpy.mock.calls.length).toBeGreaterThan(before);
-    // 清缓存释放的正是渲染时创建的 blob: 地址。
-    const revoked = revokeSpy.mock.calls.map((c) => c[0]);
+    const revokedOnClear = revokeSpy.mock.calls
+      .slice(before)
+      .map((c) => c[0] as string);
+    for (const s of srcs) expect(revokedOnClear).not.toContain(s);
+
+    // 活跃 DOM 引用消失（片 1 卸载）后再 prune，此时无缓存 / DOM 引用 → 释放。
+    slice1.remove();
+    __docxTestHooks.clearSliceHtmlCache();
+    const revoked = revokeSpy.mock.calls.map((c) => c[0] as string);
     for (const s of srcs) expect(revoked).toContain(s);
     revokeSpy.mockRestore();
   });
@@ -734,5 +740,120 @@ describe("docx Blob URL 渲染与生命周期（#3500）", () => {
     }
     host.remove();
     style.remove();
+  });
+
+  /**
+   * #3516：LRU 驱逐 / 清缓存不得释放仍被活跃 DOM 引用的 blob:。
+   *
+   * 复现路径：图片密集的片仍挂载时其缓存条目被 LRU 挤出，若立即 revoke，
+   * 正在显示的 <img> 会先破图再恢复（#3516）。修复后改为「入 pending →
+   * 引用消失才 prune」，故断言：
+   * - 驱逐时 DOM 仍引用 → 不 revoke；
+   * - DOM 引用消失后再 prune → revoke。
+   */
+  it("LRU 驱逐时仍被活跃 DOM 引用的 blob: 不释放，DOM 移除后才释放（#3516）", () => {
+    const filePath = "/tmp/blob-evict-live-dom.docx";
+    const uLive = URL.createObjectURL(new Blob(["live"]));
+    const uGone = URL.createObjectURL(new Blob(["gone"]));
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL");
+    // 活跃 host 引用 uLive；uGone 无 DOM 引用。
+    const liveHost = imageHost([uLive]);
+    document.body.appendChild(liveHost);
+    try {
+      __docxTestHooks.cacheSliceHtml(
+        filePath,
+        1,
+        "hash-a",
+        imageHost([uLive, uGone]),
+      );
+      const oldKey = __docxTestHooks
+        .getSliceHtmlCacheKeys()
+        .find((k) => k.startsWith(`${filePath}#1:`))!;
+      const before = revokeSpy.mock.calls.length;
+      // 用当前 units 指纹刷新缓存：旧指纹条目被删除（等价 LRU 挤出路径）。
+      const manifest = manifestFor([
+        { index: 0, blockCount: 3, blockIndexStart: 0 },
+        { index: 1, blockCount: 3, blockIndexStart: 3 },
+      ]);
+      __docxTestHooks.refreshSliceHtmlCacheAfterUnits(
+        filePath,
+        1,
+        liveHost,
+        manifest,
+        units,
+        3,
+      );
+      expect(__docxTestHooks.getSliceHtmlCacheKeys()).not.toContain(oldKey);
+      const revokedOnEvict = revokeSpy.mock.calls
+        .slice(before)
+        .map((c) => c[0] as string);
+      // uLive 仍被活跃 DOM 引用 → 保留；uGone 无引用 → 立即释放。
+      expect(revokedOnEvict).not.toContain(uLive);
+      expect(revokedOnEvict).toContain(uGone);
+
+      // 活跃 DOM 引用消失后再 prune → uLive 释放。
+      liveHost.remove();
+      __docxTestHooks.clearSliceHtmlCache();
+      const revoked = revokeSpy.mock.calls.map((c) => c[0] as string);
+      expect(revoked).toContain(uLive);
+      revokeSpy.mockRestore();
+    } finally {
+      liveHost.remove();
+      URL.revokeObjectURL(uLive);
+      URL.revokeObjectURL(uGone);
+    }
+  });
+
+  it("清缓存时仍被活跃 DOM 引用的 blob: 保留，DOM 移除后释放（#3516）", () => {
+    const filePath = "/tmp/blob-clear-live-dom.docx";
+    const uLive = URL.createObjectURL(new Blob(["live"]));
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL");
+    const liveHost = imageHost([uLive]);
+    document.body.appendChild(liveHost);
+    try {
+      __docxTestHooks.cacheSliceHtml(
+        filePath,
+        1,
+        "hash-live",
+        imageHost([uLive]),
+      );
+      const before = revokeSpy.mock.calls.length;
+      __docxTestHooks.clearSliceHtmlCache();
+      // 清缓存后 DOM 仍引用 → 不释放。
+      expect(
+        revokeSpy.mock.calls.slice(before).map((c) => c[0] as string),
+      ).not.toContain(uLive);
+      // DOM 移除后再 prune → 释放。
+      liveHost.remove();
+      __docxTestHooks.clearSliceHtmlCache();
+      expect(revokeSpy.mock.calls.map((c) => c[0] as string)).toContain(uLive);
+      revokeSpy.mockRestore();
+    } finally {
+      liveHost.remove();
+      URL.revokeObjectURL(uLive);
+    }
+  });
+
+  it("无 DOM 引用时驱逐 / 清缓存立即释放 blob:（#3516 不回归）", () => {
+    const filePath = "/tmp/blob-evict-no-dom.docx";
+    const u = URL.createObjectURL(new Blob(["orphan"]));
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL");
+    try {
+      __docxTestHooks.cacheSliceHtml(
+        filePath,
+        1,
+        "hash-orphan",
+        imageHost([u]),
+      );
+      const before = revokeSpy.mock.calls.length;
+      __docxTestHooks.clearSliceHtmlCache();
+      // 无缓存 / DOM 引用 → prune 立即释放。
+      expect(
+        revokeSpy.mock.calls.slice(before).map((c) => c[0] as string),
+      ).toContain(u);
+      revokeSpy.mockRestore();
+    } finally {
+      URL.revokeObjectURL(u);
+    }
   });
 });
