@@ -451,6 +451,48 @@
   background-color: var(--viewer-paper) !important;
 }
 
+/* #3519：docx-preview 预置样式 `.docx { color: black }` 让未标记内联颜色的
+ * 表格正文继承黑色；暗色主题下不可读。这里按主题墨色覆盖继承链，不加
+ * !important，源文档显式彩色内联色仍优先。 */
+.dark .docx-body .docx {
+  color: var(--viewer-ink);
+}
+
+/* #3519：目录行页码贴行右缘。tab 宽度由 alignDocxTocLines 测出的
+ * --docx-toc-space 驱动；!important 用来盖过 docx-preview 500ms 定时器后续
+ * 写入的内联 wordSpacing（作者样式 !important > 内联普通声明）。 */
+.docx-body [data-docx-toc-line] {
+  /* #3519：默认值供 token gate 双向对账；实际值由 alignDocxTocLines 按行内联写入。 */
+  --docx-toc-space: 0;
+  text-align: left;
+}
+
+.docx-body [data-docx-toc-line] .docx-tab-stop {
+  word-spacing: var(--docx-toc-space, 0) !important;
+}
+
+/* #3519：纯图片段落居中（含图 + 文字的段落不带此标记，仍按正文排版）。
+ * docx-preview 把图片包进内联块 div（部分浮动图带 float:left、宽度写死 pt），
+ * 居中必须作用在包装层；max-width 让超宽图按纸宽收缩，否则溢出时行内对齐
+ * 退化为左对齐。 */
+.docx-body [data-docx-image-block] {
+  text-align: center;
+}
+
+.docx-body [data-docx-image-block] > span > div,
+.docx-body [data-docx-image-block] > div {
+  float: none !important;
+  max-width: 100%;
+}
+
+.docx-body [data-docx-image-block] img {
+  display: inline-block;
+  margin-left: auto;
+  margin-right: auto;
+  max-width: 100%;
+  height: auto !important;
+}
+
 /* 深色主题自适应：只作用于解析到显式浅底 / 深字 / 深边框的节点；亮色主题
  * 完全不改源文档颜值。 !important 用来盖过 docx-preview 写入的 inline style。 */
 .dark .docx-body [data-docx-light-bg] {

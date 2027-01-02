@@ -618,10 +618,29 @@ function applyDocxSectionPadding(section: HTMLElement): void {
   }
 }
 
+/**
+ * #3519：段落仅含图片（无可见文字）时视为图片块，用于居中标记。
+ * 含图 + 文字的段落不标记，仍按正文排版。
+ */
+function isDocxImageOnlyParagraph(node: HTMLElement): boolean {
+  if (node.querySelector("img") === null) return false;
+  return (node.textContent ?? "").trim() === "";
+}
+
 function justifyDocxParagraph(node: HTMLElement): void {
+  // #3519：目录行由 docx-preview 的 tab-stop 机制排版，不参与两端对齐；
+  // 打标后由 alignDocxTocLines + CSS 把页码推到行右缘。
+  if (node.querySelector(".docx-tab-stop")) {
+    node.setAttribute("data-docx-toc-line", "true");
+    return;
+  }
+  // #3519：纯图片段落打标居中（含图 + 文字的段落不标记，仍按正文排版）。
+  // 放在 table 守卫之前：表格单元格里的纯图片段落同样居中。
+  if (isDocxImageOnlyParagraph(node)) {
+    node.setAttribute("data-docx-image-block", "true");
+    return;
+  }
   if (node.closest("table")) return;
-  // 目录行由 docx-preview 的 tab-stop 机制排版，不参与两端对齐。
-  if (node.querySelector(".docx-tab-stop")) return;
   if (/(?:heading|title)/i.test(node.className)) return;
   // #3473：不再读 getComputedStyle（每个段落一次强制样式解析，33MB 文档
   // 数千段 → postMs 的主要来源）。docx-preview 把段落对齐写进内联
@@ -630,6 +649,63 @@ function justifyDocxParagraph(node: HTMLElement): void {
   const inlineAlign = node.style.textAlign;
   if (inlineAlign === "" || inlineAlign === "left" || inlineAlign === "start") {
     node.style.textAlign = "justify";
+  }
+}
+
+/**
+ * #3519：把目录行（含 `.docx-tab-stop` 的段落）的页码推到行右缘。
+ *
+ * docx-preview 的 tab-stop 由 `refreshTabStops` 的 500ms 定时器写内联
+ * `wordSpacing`；本仓 `cacheSliceHtml` 在此之前用 `host.innerHTML =
+ * host.innerHTML` 重建过 DOM，定时器随后更新的是已脱离文档的旧 span →
+ * 活跃 DOM 的页码停在标题后。这里改为渲染后同步测量一次：先把 tab 宽度归零，
+ * 量出「行右缘 − 页码右缘」的缺口，写进自定义属性 `--docx-toc-space`，
+ * CSS 用 `!important` 的 `word-spacing: var(--docx-toc-space, 0px)` 盖过
+ * 定时器后续写入的内联值。属性随 innerHTML 序列化进缓存，重放无需重测。
+ *
+ * 归零与 NBSP 归一化保证幂等：无论定时器是否已跑过（片 0 不被
+ * `host.innerHTML` 重建，定时器会直接改活跃 tab 的内容与内联 wordSpacing），
+ * 测得的缺口都是「页码紧跟标题」到行右缘的完整距离，不会把已生效的 tab 宽度
+ * 重复计算，也不会因定时器把内容从 `\u2003` 换成 `&nbsp;` 产生宽度偏差。
+ */
+export function alignDocxTocLines(container: HTMLElement): void {
+  const lines = Array.from(
+    container.querySelectorAll<HTMLElement>("[data-docx-toc-line]"),
+  );
+  if (lines.length === 0) return;
+  const rows: Array<{ line: HTMLElement; tab: HTMLElement }> = [];
+  for (const line of lines) {
+    const tab = line.querySelector<HTMLElement>(".docx-tab-stop");
+    if (!tab) continue;
+    const last = line.lastElementChild as HTMLElement | null;
+    // tab 之后没有页码时不做右推（否则 word-spacing 会撑出空白尾部）。
+    if (!last || last.contains(tab)) continue;
+    rows.push({ line, tab });
+  }
+  if (rows.length === 0) return;
+  // 写：宽度归零 + tab 内容归一为 NBSP（与 docx-preview 定时器最终形态一致）。
+  for (const { tab } of rows) {
+    tab.style.setProperty("--docx-toc-space", "0px");
+    if (tab.textContent !== "\u00a0") tab.textContent = "\u00a0";
+  }
+  // 批量读（一次布局）：行右缘 − 页码右缘 = 需要补的 tab 宽度。
+  const measures = rows.map(({ line, tab }) => ({
+    tab,
+    lineRight: line.getBoundingClientRect().right,
+    lastRight:
+      (line.lastElementChild as HTMLElement | null)?.getBoundingClientRect()
+        .right ?? 0,
+  }));
+  // 批量写：无布局几何（jsdom / 隐藏）时移除属性回到无操作状态。
+  for (const m of measures) {
+    if (m.lineRight <= 0 || m.lastRight <= 0) {
+      m.tab.style.removeProperty("--docx-toc-space");
+      continue;
+    }
+    // 向下取整：向上取整会让「标题 + tab + 页码」超出纸宽零点几像素而触发
+    // 行尾换行，整行 tab 被挤到下一行后反而离右缘差一个标题宽度。
+    const gap = Math.floor(m.lineRight - m.lastRight);
+    m.tab.style.setProperty("--docx-toc-space", `${Math.max(0, gap)}px`);
   }
 }
 
@@ -1471,6 +1547,9 @@ export async function renderDocxToContainer(
   const anchors =
     units.length === 0 ? 0 : await applyDocxAnchorsChunked(container, units);
   const anchorMs = performance.now() - anchorStart;
+  // #3519：目录行右对齐必须在 cacheSliceHtml 抓 HTML 之前跑，缺口才会随
+  // innerHTML 序列化进缓存（命中重放无需重测）。
+  alignDocxTocLines(container);
   const postMs = performance.now() - postStart;
   if (import.meta.env.DEV) {
     // #3500 真机取证：本片 blob: 图数量（Blob URL 通路生效的直接证据）。
