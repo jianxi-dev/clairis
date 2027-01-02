@@ -636,10 +636,6 @@
     "label": "Ubuntu"
   },
   {
-    "id": "windows",
-    "label": "Windows"
-  },
-  {
     "id": "react",
     "label": "React"
   },
@@ -902,5 +898,53 @@
   {
     "id": "vllm",
     "label": "vLLM"
+  },
+  {
+    "id": "workbuddy",
+    "label": "WorkBuddy"
+  },
+  {
+    "id": "codebuddy",
+    "label": "CodeBuddy"
+  },
+  {
+    "id": "replit",
+    "label": "Replit"
+  },
+  {
+    "id": "v0",
+    "label": "v0"
+  },
+  {
+    "id": "notebooklm",
+    "label": "NotebookLM"
+  },
+  {
+    "id": "framer",
+    "label": "Framer"
+  },
+  {
+    "id": "arc",
+    "label": "Arc"
+  },
+  {
+    "id": "zenbrowser",
+    "label": "Zen Browser"
+  },
+  {
+    "id": "vivaldi",
+    "label": "Vivaldi"
+  },
+  {
+    "id": "githubactions",
+    "label": "GitHub Actions"
+  },
+  {
+    "id": "jupyter",
+    "label": "Jupyter"
+  },
+  {
+    "id": "kaggle",
+    "label": "Kaggle"
   }
 ]

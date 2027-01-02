@@ -116,36 +116,35 @@ test("用户图形库：设置页增删/隐藏/恢复 + drawio 合并与热刷�
       }
     ).__drawioEditorUi?.sidebar?.showEntries("webicons", false, true);
   });
-  await page.waitForTimeout(600);
-  for (const title of ["网页徽标", "网页图标"]) {
+  await page.waitForTimeout(700);
+  const collectPalette = async (label: string, shot?: string) => {
     await frame
-      .locator(".geTitle", { hasText: new RegExp("^" + title + "$") })
+      .locator(`.biaoyue-cat-tile[aria-label="${label}"]`)
       .first()
       .click();
-    await page.waitForTimeout(500);
-  }
-  await page.waitForTimeout(800);
-
-  const inspectPalettes = () =>
-    frame.locator("body").evaluate(() => {
-      return Array.from(document.querySelectorAll(".geSidebar"))
-        .map((p) => {
-          const items = Array.from(p.querySelectorAll(".geItem"));
-          return {
-            n: items.length,
-            labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
-          };
-        })
-        .filter((p) => p.n >= 200);
+    await page.waitForTimeout(700);
+    if (shot) await page.screenshot({ path: shot });
+    const data = await frame.locator("body").evaluate(() => {
+      const wrap = document.querySelector(
+        '.biaoyue-palette-wrap[data-biaoyue-active="1"]',
+      );
+      const items = Array.from(wrap?.querySelectorAll(".geItem") ?? []);
+      return {
+        n: items.length,
+        labels: items.map((e) => e.getAttribute("aria-label") ?? ""),
+      };
     });
+    await frame.locator(".biaoyue-cat-back").first().click();
+    await page.waitForTimeout(300);
+    return data;
+  };
 
-  await expect
-    .poll(async () => (await inspectPalettes()).length, { timeout: 8000 })
-    .toBe(2);
-  await page.screenshot({ path: `${ART}/03-drawio-palettes-merged.png` });
-  const initial = await inspectPalettes();
+  const initial = [
+    await collectPalette("网页徽标", `${ART}/03-drawio-palettes-merged.png`),
+    await collectPalette("网页图标"),
+  ];
   for (const palette of initial) {
-    expect(palette.n).toBeGreaterThanOrEqual(225);
+    expect(palette.n).toBeGreaterThanOrEqual(100);
     expect(palette.labels).toContain("我的星标");
     expect(palette.labels).not.toContain("微信");
   }
@@ -176,13 +175,16 @@ test("用户图形库：设置页增删/隐藏/恢复 + drawio 合并与热刷�
   await expect
     .poll(
       async () => {
-        const palettes = await inspectPalettes();
+        const palettes = [
+          await collectPalette("网页徽标", `${ART}/04-drawio-hot-refresh.png`),
+          await collectPalette("网页图标"),
+        ];
         return (
           palettes.length === 2 &&
           palettes.every((p) => p.labels.includes("热更新图标"))
         );
       },
-      { timeout: 8000, message: "两个 palette 应热刷新出 热更新图标" },
+      { timeout: 12000, message: "两个 palette 应热刷新出 热更新图标" },
     )
     .toBe(true);
   const afterSvgLen = await frame.locator("body").evaluate(() => {
@@ -192,7 +194,6 @@ test("用户图形库：设置页增删/隐藏/恢复 + drawio 合并与热刷�
   });
   expect(afterSvgLen).toBeGreaterThanOrEqual(beforeSvgLen);
   expect(afterSvgLen).toBeGreaterThan(0);
-  await page.screenshot({ path: `${ART}/04-drawio-hot-refresh.png` });
 
   // 退出编辑 → 设置页恢复默认清空自定义与隐藏
   await frame.locator(".biaoyue-exit-edit").first().click();

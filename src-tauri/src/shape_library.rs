@@ -685,9 +685,9 @@ mod tests {
     }
 
     #[test]
-    fn builtin_resource_has_226_unique_brands() {
+    fn builtin_resource_has_237_unique_brands() {
         let brands = builtin_brands();
-        assert_eq!(brands.len(), 226);
+        assert_eq!(brands.len(), 237);
         let mut ids = HashSet::new();
         for brand in brands {
             assert!(ids.insert(brand.id.clone()), "重复 id {}", brand.id);

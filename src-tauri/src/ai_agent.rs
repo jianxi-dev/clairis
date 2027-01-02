@@ -9346,7 +9346,7 @@ mod tests {
                 .unwrap();
         assert_eq!(list0["ok"], json!(true));
         assert_eq!(list0["result"]["library"]["items"], json!([]));
-        assert_eq!(list0["result"]["builtins"].as_array().unwrap().len(), 226);
+        assert_eq!(list0["result"]["builtins"].as_array().unwrap().len(), 237);
 
         let added: Value = serde_json::from_str(
             &dispatch_tool(

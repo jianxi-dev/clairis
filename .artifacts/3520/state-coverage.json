@@ -1,0 +1,29 @@
+{
+  "states": [
+    {
+      "state": "s1-category-tiles",
+      "screenshot": ".artifacts/3520/01-category-basic.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s2-category-sticky-web-logos",
+      "screenshot": ".artifacts/3520/02-category-web-logos-sticky.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s3-search-results",
+      "screenshot": ".artifacts/3520/03-search-results.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s4-signs-nature",
+      "screenshot": ".artifacts/3520/04-signs-nature.png",
+      "assertion": "passed"
+    },
+    {
+      "state": "s5-workbuddy-brands",
+      "screenshot": ".artifacts/3520/05-workbuddy-brands.png",
+      "assertion": "passed"
+    }
+  ]
+}
